@@ -6,7 +6,7 @@
 set -euo pipefail
 
 export SAKURAOPS_DEV_UID="${SAKURAOPS_DEV_UID:-$(id -u)}" SAKURAOPS_DEV_GID="${SAKURAOPS_DEV_GID:-$(id -g)}"
-if [[ "${SAKURAOPS_DEV_UID}" == 0 ]]; then echo "refusing to run as uid 0" >&2; exit 1; fi
+sh "$(dirname "${BASH_SOURCE[0]}")/dev-ids.sh" "${SAKURAOPS_DEV_UID}" "${SAKURAOPS_DEV_GID}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 file="${root}/deployment/compose/compose.dev.yaml"

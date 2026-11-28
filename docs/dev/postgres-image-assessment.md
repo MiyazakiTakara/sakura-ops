@@ -7,13 +7,16 @@ verified exploitability. Linked from docs/dev/supply-chain.md (Image scanning, K
 
 ## Follow-up: derived image without gosu
 
-`deployment/docker/postgres.Dockerfile` is `FROM` the same pinned digest, deletes
-`/usr/local/bin/gosu` and runs as non-root (the `postgres` user renumbered to the developer
+`deployment/docker/postgres.Dockerfile` (development only, never distributed) is `FROM` the same
+pinned digest, deletes `/usr/local/bin/gosu` in a derived layer and runs as non-root (the `postgres` user renumbered to the developer
 uid:gid, no `cap_add`). The official entrypoint calls `gosu` only when started as root, which
-SakuraOps never does. The Go stdlib findings below therefore **disappear because the binary is not in
-the image**, not because of an ignore entry or a policy change. Everything else in this document, the
+SakuraOps never does. The deletion removes gosu from the merged runtime filesystem only; the pinned
+base layers of the OCI image still contain the file under a whiteout, so this is **not** removal from
+all image layers. The claim is: gosu is not present or executable in the running container and is not
+reported by the scanners for the final image. The Go stdlib findings below therefore disappear for that
+reason, not because of an ignore entry or a policy change. Everything else in this document, the
 Debian package findings (OpenSSL, libxml2, glibc and so on), is unchanged in the derived image and is
-still printed as `WARNING (unfixed)` on every run; the derived image adds no package. The scan now
+still printed as `WARNING (unfixed)` on every run (111 HIGH/CRITICAL in CI; these are NOT accepted risk); the derived image adds no package. The scan now
 evaluates the union of direct and SBOM-mode results for every image, so findings that only the SBOM
 mode sees (in this image or in hub and migrator) are evaluated too. The tables below are the
 pre-change measurements of the official image and are kept as the baseline; the numbers for the derived
@@ -69,7 +72,7 @@ the container entrypoint; **tooling** = present in the image but not used by ser
 
 No findings in the PostgreSQL server package or libpq themselves in registry mode.
 
-## Go stdlib in gosu (not seen by the gate before the follow-up; binary now removed)
+## Go stdlib in gosu (not seen by the gate before the follow-up; absent from the derived image's final filesystem)
 
 gosu v1.20.0 (go1.24.6) is in every variant. Registry mode reports zero Go matches; the SBOM mode
 reports 61 distinct Go stdlib advisories (3 Critical, 32 High, 24 Medium, 2 Low), fixed only in

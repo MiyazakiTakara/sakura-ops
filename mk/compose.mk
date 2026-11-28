@@ -14,7 +14,9 @@ dev-secrets:
 
 ## dev-up: start postgres, role bootstrap, migrator and hub in order, waiting for health.
 dev-up: dev-secrets
-	@if [ "$(SAKURAOPS_DEV_UID)" = 0 ]; then echo "refusing to run the dev stack as uid 0"; exit 1; fi
+	@sh scripts/dev-ids.sh "$(SAKURAOPS_DEV_UID)" "$(SAKURAOPS_DEV_GID)"
+	$(COMPOSE_DEV) build postgres
+	SAKURAOPS_DEV_PG_IMAGE=sakuraops-dev-postgres:uid-$(SAKURAOPS_DEV_UID)-gid-$(SAKURAOPS_DEV_GID) ./scripts/dev-check-volume.sh
 	$(COMPOSE_DEV) up -d --build --wait --wait-timeout 300
 
 ## dev-smoke: assert health, isolation and hardening of the running stack.
@@ -29,7 +31,7 @@ dev-scenarios:
 dev-down:
 	$(COMPOSE_DEV) down --remove-orphans
 
-## dev-clean: like dev-down but also deletes the database volume. Needs CONFIRM=1.
+## dev-clean: like dev-down but also DELETES the database volume (all dev data; back up first, docs/dev/compose.md). Needs CONFIRM=1.
 dev-clean:
 	@if [ "$(CONFIRM)" != "1" ]; then \
 		echo "dev-clean deletes the development database volume; rerun with CONFIRM=1"; exit 1; fi

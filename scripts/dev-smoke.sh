@@ -5,6 +5,7 @@
 set -euo pipefail
 
 export SAKURAOPS_DEV_UID="${SAKURAOPS_DEV_UID:-$(id -u)}" SAKURAOPS_DEV_GID="${SAKURAOPS_DEV_GID:-$(id -g)}"
+sh "$(dirname "${BASH_SOURCE[0]}")/dev-ids.sh" "${SAKURAOPS_DEV_UID}" "${SAKURAOPS_DEV_GID}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose=(docker compose -f "${root}/deployment/compose/compose.dev.yaml")
 port="${SAKURAOPS_DEV_HUB_PORT:-8080}"
@@ -67,8 +68,8 @@ check "postgres process holds no effective capability" bash -c 'docker exec "$1"
 check "postgres is not privileged" test "$(insp '{{.HostConfig.Privileged}}' "${pg}")" = false
 check "PGDATA is owned by uid ${SAKURAOPS_DEV_UID} with mode 0700" bash -c '[[ "$(docker exec "$1" bash -c "stat -c \"%u %a\" \"\$PGDATA\"")" == "$2 700" ]]' _ "${pg}" "${SAKURAOPS_DEV_UID}"
 check "postgres password file is owned by the postgres uid, mode 0600" bash -c 'docker cp "$1:/run/secrets/postgres_password" - | tar --numeric-owner -tvf - | grep -q "^-rw------- $2/"' _ "${pg}" "${SAKURAOPS_DEV_UID}"
-check "postgres service uses the locally built derived image" test "$(insp '{{.Config.Image}}' "${pg}")" = sakuraops-dev-postgres:local
-check "db-bootstrap uses the derived postgres image tag" test "$(insp '{{.Config.Image}}' "${boot}")" = sakuraops-dev-postgres:local
+check "postgres service uses the locally built derived image" test "$(insp '{{.Config.Image}}' "${pg}")" = sakuraops-dev-postgres:uid-${SAKURAOPS_DEV_UID}-gid-${SAKURAOPS_DEV_GID}
+check "db-bootstrap uses the derived postgres image tag" test "$(insp '{{.Config.Image}}' "${boot}")" = sakuraops-dev-postgres:uid-${SAKURAOPS_DEV_UID}-gid-${SAKURAOPS_DEV_GID}
 
 # --- Wiring: bootstrap -> migrate -> hub ---
 latest="$(ls "${root}"/db/migrations/*.sql | sed 's#.*/0*\([0-9]*\)_.*#\1#' | sort -n | tail -1)"

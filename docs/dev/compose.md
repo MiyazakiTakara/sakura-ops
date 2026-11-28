@@ -22,7 +22,7 @@ make dev-smoke     # assert health, hardening, secret isolation and DB permissio
 make dev-scenarios # fresh start, restart, DB down, schema behind, migration failure (throwaway projects)
 make dev-logs      # follow logs
 make dev-down      # remove containers and networks, KEEP the database volume
-make dev-clean CONFIRM=1   # also delete the database volume (refuses without CONFIRM=1)
+make dev-clean CONFIRM=1   # also DELETE the database volume = all dev data (refuses without CONFIRM=1; back up first, see Existing database volumes)
 ```
 
 Then open `http://127.0.0.1:8080/` (or `/spike/terminal`). `curl http://127.0.0.1:8080/healthz`
@@ -36,7 +36,7 @@ Start order, enforced with `depends_on` conditions: `postgres` (`service_healthy
 
 | Service | Image | Notes |
 | --- | --- | --- |
-| `postgres` | `deployment/docker/postgres.Dockerfile`, built locally: `FROM postgres:18-trixie` pinned by digest, `/usr/local/bin/gosu` removed, `postgres` user renumbered to the developer uid:gid | runs as `SAKURAOPS_DEV_UID:GID` (never root), `POSTGRES_PASSWORD_FILE` from the admin secret, named volume `pgdata`, `pg_isready` health check, `cap_drop: ALL` with no `cap_add`, `no-new-privileges` |
+| `postgres` | `deployment/docker/postgres.Dockerfile`, built locally: `FROM postgres:18-trixie` pinned by digest, `/usr/local/bin/gosu` deleted in a derived layer, `postgres` user renumbered to the developer uid:gid | runs as `SAKURAOPS_DEV_UID:GID` (never root), `POSTGRES_PASSWORD_FILE` from the admin secret, named volume `pgdata`, `pg_isready` health check, `cap_drop: ALL` with no `cap_add`, `no-new-privileges` |
 | `db-bootstrap` | same derived postgres image (ships `psql`) | runs `db/bootstrap/roles.sql` once per `up` with the admin credential; idempotent, resets the two role passwords; read-only rootfs, `cap_drop: ALL`, non-root |
 | `migrate` | `hub.Dockerfile` target `migrator` (distroless, only `sakuraops-migrate`) | `sakuraops-migrate -database-url-file ... up` with the migrator DSN only; exits 0 when done; read-only rootfs, `cap_drop: ALL`, non-root |
 | `hub` | `hub.Dockerfile` target `hub` | Node 22 builds the SPA, Go 1.27.4 builds a static `CGO_ENABLED=0 -trimpath` binary with the embedded UI, runtime is `distroless/static-debian13:nonroot` (no shell); started with `-database-url-file` for the app DSN only |
@@ -63,11 +63,11 @@ Outside Swarm, Compose bind-mounts file secrets with the host owner and mode and
 `uid`/`gid`/`mode`. The DSN reader (`internal/dsnfile`) refuses anything looser than 0640, so
 the mode cannot be loosened to make a file readable. Instead `hub`, `migrate` and
 `db-bootstrap` run as the invoking host user (`SAKURAOPS_DEV_UID`/`SAKURAOPS_DEV_GID`, filled
-in by `make` from `id -u`/`id -g`; `make dev-up` refuses uid 0). They are still non-root, but
+in by `make` from `id -u`/`id -g`; `make dev-up` refuses uid/gid 0, leading zeros and non-numbers). They are still non-root, but
 not uid 65532 as in the production image. `postgres` runs the same way: the official image
 starts as root only to chown PGDATA and then drops privileges with `gosu`, which would need
 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID` and `SETGID`. The derived image
-(`deployment/docker/postgres.Dockerfile`) removes `gosu`, and `make dev-up` builds it with
+(`deployment/docker/postgres.Dockerfile`) deletes `gosu` (from the final filesystem only), and `make dev-up` builds it with
 `POSTGRES_UID`/`POSTGRES_GID` set to the developer uid:gid, which (1) renumbers the image's `postgres`
 user so `initdb` finds a passwd entry for the running uid and (2) makes `/var/lib/postgresql` and
 `/var/run/postgresql` owned by that uid in the image, so a fresh named volume (which takes
@@ -75,16 +75,41 @@ ownership from the image directory) is writable without root at runtime. The con
 with `user: uid:gid`, `cap_drop: [ALL]`, no `cap_add`, and reads its 0600 secret as its own
 uid. Running `docker compose` by hand needs those two variables set.
 
-**Existing dev volumes:** a `pgdata` volume created by the previous setup is owned by uid 999
-(the image's old `postgres` uid) and is not accessible to the developer uid, so `postgres` fails
-to start on it (permission denied on the data directory). Run `make dev-clean CONFIRM=1` once; this
-deletes the development database (disposable by definition, nothing is migrated). A
-non-destructive chown would need a root container and is deliberately not provided. The same applies
-if you change `SAKURAOPS_DEV_UID`/`GID` later. The image tag `sakuraops-dev-postgres:local` is
-per uid: two users sharing one Docker daemon overwrite each other's build (`make dev-up` always
-rebuilds, so the last one wins). The image scan builds with the Dockerfile defaults (1000:1000);
-the ownership args do not change package content. `SAKURAOPS_DEV_SECRETS_DIR` points the stack at another secrets directory
+**Image tags and shared daemons:** the derived postgres image is tagged
+`sakuraops-dev-postgres:uid-<uid>-gid-<gid>`, so developers with different uid:gid on one Docker
+daemon never overwrite each other's build. The Compose project name (`sakuraops-dev`), its
+containers, network and `pgdata` volume are still shared per daemon: **one developer per Docker
+daemon**, or give each their own `COMPOSE_PROJECT_NAME`. The `hub` and `migrator` tags do not depend
+on the uid and are not affected. The image scan builds with the Dockerfile defaults (1000:1000);
+the ownership args do not change package content.
+
+The derived image only deletes `gosu` in a derived layer: it is gone from the merged runtime
+filesystem, not from the pinned base layers of the OCI image. It is a development image, never
+distributed, and the residual Debian HIGH/CRITICAL findings (111 unfixed warnings in CI) remain and
+are not accepted risk.
+
+`SAKURAOPS_DEV_SECRETS_DIR` points the stack at another secrets directory
 (used by `make dev-scenarios`).
+
+## Existing database volumes
+
+A `pgdata` volume created by the previous setup is owned by uid 999 (the image's old `postgres`
+uid) and is not accessible to the developer uid. `make dev-up` detects this (read-only check
+`scripts/dev-check-volume.sh`) and stops with a message; it never chowns, changes or deletes the
+volume, and no script deletes a volume of your project. The same applies if you change
+`SAKURAOPS_DEV_UID`/`GID` later. Non-destructive options, in this order:
+
+1. **Keep the old volume untouched, start fresh beside it:** use another project, e.g.
+   `COMPOSE_PROJECT_NAME=sakuraops-dev2 make dev-up` (new `sakuraops-dev2_pgdata` volume). The old
+   volume stays as it is.
+2. **Carry the data over:** before switching, with the OLD image/commit still checked out and the
+   stack running, `docker compose -f deployment/compose/compose.dev.yaml exec postgres pg_dumpall -U sakuraops_admin > pgdump.sql`
+   (keep the file private; it contains your dev data). Then switch, start under a new project name
+   as in 1, and restore with `psql -U sakuraops_admin -d postgres < pgdump.sql` in the new
+   `postgres` container.
+3. **Only when the data is disposable and you have a backup if needed:** `make dev-clean CONFIRM=1`
+   DESTROYS the development database volume (all dev data, irreversible). It is never run
+   automatically except on the ephemeral CI runner.
 
 ## Database bootstrap assumptions
 

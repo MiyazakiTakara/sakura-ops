@@ -169,7 +169,7 @@ var (
 
 func TestParseReportAccepts(t *testing.T) {
 	r, err := ParseReport("pg", report(nil), extWant)
-	if err != nil || len(r.Findings) != 2 || r.Matches != 3 {
+	if err != nil || len(r.Findings) != 3 || r.HighCount() != 2 || r.Matches != 3 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if len(r.Findings[0].Fixed) == 0 || len(r.Findings[1].Fixed) != 0 || r.Findings[0].Digest != dg {
@@ -409,7 +409,7 @@ func TestTrimmedRealFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := ParseReport("postgres", b, extWant)
-	if err != nil || r.Matches != 2 || len(r.Findings) != 1 {
+	if err != nil || r.Matches != 2 || len(r.Findings) != 2 || r.HighCount() != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
@@ -426,5 +426,107 @@ func TestParseReportAcceptsContainerdLocalID(t *testing.T) {
 	r, err := ParseReport("hub", in, Expect{GrypeVersion: "0.122.1", ImageID: id})
 	if err != nil || r.Identity != id {
 		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+func TestCombineCrossModeSeverityAndFix(t *testing.T) {
+	highUnfixed := Finding{ID: "CVE-X", Severity: "HIGH", Package: "stdlib", Version: "go1.24.6"}
+	medFixed := Finding{ID: "CVE-X", Severity: "MEDIUM", Package: "stdlib", Version: "go1.24.6", Fixed: []string{"1.24.8"}}
+	for name, c := range map[string][2]Finding{"direct HIGH unfixed, sbom MEDIUM fixed": {highUnfixed, medFixed},
+		"direct MEDIUM fixed, sbom HIGH unfixed": {medFixed, highUnfixed}} {
+		t.Run(name, func(t *testing.T) {
+			sc, err := Combine("pg", rpt("pg", c[0]), rpt("pg", c[1]))
+			if err != nil || len(sc.Findings) != 1 {
+				t.Fatalf("%v %+v", err, sc)
+			}
+			if sc.Findings[0].Severity != "HIGH" || len(sc.Findings[0].Fixed) != 1 {
+				t.Errorf("%+v", sc.Findings[0])
+			}
+			if res := Evaluate(sc.Findings, &IgnoreFile{}, now); res.OK() || len(res.Failures) != 1 || len(res.Warnings) != 0 {
+				t.Errorf("must fail, not warn: %+v", res)
+			}
+			per, _ := Summarize([]*ImageScan{sc}, Evaluate(sc.Findings, &IgnoreFile{}, now))
+			// per-mode counts: the MEDIUM side is a match but not a HIGH finding
+			if per[0].DirectMatches != 1 || per[0].SBOMMatches != 1 || per[0].UnionHigh != 1 {
+				t.Errorf("%+v", per[0])
+			}
+			if per[0].DirectHigh+per[0].SBOMHigh != 1 {
+				t.Errorf("per-mode HIGH counts wrong: %+v", per[0])
+			}
+		})
+	}
+	t.Run("below HIGH in both modes is dropped after the union", func(t *testing.T) {
+		m := medFixed
+		sc, err := Combine("pg", rpt("pg", m), rpt("pg", m))
+		if err != nil || len(sc.Findings) != 0 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+	})
+	t.Run("UNKNOWN never masks a higher severity", func(t *testing.T) {
+		u := highUnfixed
+		u.Severity = "UNKNOWN"
+		for _, order := range [][2]Finding{{u, highUnfixed}, {highUnfixed, u}} {
+			sc, err := Combine("pg", rpt("pg", order[0]), rpt("pg", order[1]))
+			if err != nil || len(sc.Findings) != 1 || sc.Findings[0].Severity != "HIGH" {
+				t.Fatalf("%v %+v", err, sc.Findings)
+			}
+		}
+	})
+	t.Run("MEDIUM sbom-only is not a finding", func(t *testing.T) {
+		sc, err := Combine("pg", rpt("pg"), rpt("pg", medFixed))
+		if err != nil || len(sc.Findings) != 0 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+	})
+	t.Run("CRITICAL stays CRITICAL against HIGH", func(t *testing.T) {
+		cr := highUnfixed
+		cr.Severity = "CRITICAL"
+		sc, _ := Combine("pg", rpt("pg", cr), rpt("pg", highUnfixed))
+		if sc.Findings[0].Severity != "CRITICAL" {
+			t.Errorf("%+v", sc.Findings[0])
+		}
+	})
+}
+
+func TestParseReportSeverityAndFixMetadata(t *testing.T) {
+	one := func(sev, state string, versions []string) []byte {
+		return report(func(m map[string]any) {
+			m["matches"] = []any{map[string]any{"vulnerability": map[string]any{"id": "CVE-9", "severity": sev,
+				"fix": map[string]any{"versions": versions, "state": state}},
+				"artifact": map[string]any{"name": "a", "version": "1"}}}
+		})
+	}
+	for name, in := range map[string][]byte{
+		"unknown severity string": one("Catastrophic", "fixed", []string{"2"}),
+		"unknown fix state":       one("High", "maybe-fixed", nil),
+		"empty fix version":       one("High", "fixed", []string{""}),
+	} {
+		if _, err := ParseReport("pg", in, extWant); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+	for name, c := range map[string]struct {
+		in    []byte
+		fixed bool
+	}{
+		"fixed with versions":             {one("High", "fixed", []string{"2"}), true},
+		"fixed without versions":          {one("High", "fixed", nil), true},
+		"versions but not-fixed state":    {one("High", "not-fixed", []string{"2"}), true},
+		"versions but wont-fix state":     {one("High", "wont-fix", []string{"2"}), true},
+		"versions with empty state":       {one("High", "", []string{"2"}), true},
+		"not-fixed":                       {one("High", "not-fixed", nil), false},
+		"wont-fix":                        {one("High", "wont-fix", nil), false},
+		"unknown state":                   {one("High", "unknown", nil), false},
+		"Unknown severity and NEGLIGIBLE": {one("Unknown", "fixed", []string{"2"}), true},
+	} {
+		r, err := ParseReport("pg", c.in, extWant)
+		if err != nil || len(r.Findings) != 1 || (len(r.Findings[0].Fixed) > 0) != c.fixed {
+			t.Errorf("%s: %v %+v", name, err, r)
+		}
+	}
+	for _, sev := range []string{"Negligible", "Low", "Medium", "Unknown", "high", "CRITICAL"} {
+		if _, err := ParseReport("pg", one(sev, "not-fixed", nil), extWant); err != nil {
+			t.Errorf("severity %s: %v", sev, err)
+		}
 	}
 }

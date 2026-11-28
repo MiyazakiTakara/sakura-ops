@@ -16,7 +16,7 @@ services:
       args:
         POSTGRES_UID: "${SAKURAOPS_DEV_UID:?set by make dev-up}"
         POSTGRES_GID: "${SAKURAOPS_DEV_GID:?set by make dev-up}"
-    image: sakuraops-dev-postgres:local
+    image: sakuraops-dev-postgres:uid-${SAKURAOPS_DEV_UID:?set by make dev-up}-gid-${SAKURAOPS_DEV_GID:?set by make dev-up}
     user: "${SAKURAOPS_DEV_UID:?set by make dev-up}:${SAKURAOPS_DEV_GID:?set by make dev-up}"
     restart: unless-stopped
     environment:
@@ -51,7 +51,7 @@ services:
       args:
         POSTGRES_UID: "${SAKURAOPS_DEV_UID:?set by make dev-up}"
         POSTGRES_GID: "${SAKURAOPS_DEV_GID:?set by make dev-up}"
-    image: sakuraops-dev-postgres:local
+    image: sakuraops-dev-postgres:uid-${SAKURAOPS_DEV_UID:?set by make dev-up}-gid-${SAKURAOPS_DEV_GID:?set by make dev-up}
     restart: "no"
     user: "${SAKURAOPS_DEV_UID:?set by make dev-up}:${SAKURAOPS_DEV_GID:?set by make dev-up}"
     read_only: true

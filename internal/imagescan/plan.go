@@ -13,9 +13,11 @@ import (
 
 // The only builds the scan reproduces (scripts/image-scan.sh): Compose context
 // is always the repository root, the Dockerfile one of the allowlisted files,
-// and the only accepted build args are the ones that change file ownership,
-// never package content. Any other build section is rejected rather than
-// silently scanning a different image.
+// and the only accepted build args are the ones that change file ownership of
+// the postgres image, never package content. Any other build-affecting key
+// (platforms, additional_contexts, dockerfile_inline, ssh, secrets, cache_from,
+// network, extra_hosts, labels, ...) or a service-level platform is rejected
+// rather than silently scanning a different image.
 const buildContext = "../.."
 
 var allowedDockerfiles = map[string]bool{
@@ -23,7 +25,15 @@ var allowedDockerfiles = map[string]bool{
 	"deployment/docker/postgres.Dockerfile": true,
 }
 
-var allowedBuildArgs = map[string]bool{"POSTGRES_UID": true, "POSTGRES_GID": true}
+const postgresDockerfile = "deployment/docker/postgres.Dockerfile"
+
+// allowedBuildArgs maps a Dockerfile to the ownership-only args it accepts.
+var allowedBuildArgs = map[string]map[string]bool{
+	postgresDockerfile: {"POSTGRES_UID": true, "POSTGRES_GID": true},
+}
+
+// allowedBuildKeys are the only keys of a build mapping the scan reproduces.
+var allowedBuildKeys = map[string]bool{"context": true, "dockerfile": true, "target": true, "args": true}
 
 var pinnedRef = regexp.MustCompile(`^([a-z0-9][a-z0-9._/-]*)@(sha256:[0-9a-f]{64})$`)
 
@@ -52,8 +62,10 @@ type Plan struct {
 
 type composeFile struct {
 	Services map[string]struct {
-		Image string    `yaml:"image"`
-		Build yaml.Node `yaml:"build"`
+		Image    string    `yaml:"image"`
+		Build    yaml.Node `yaml:"build"`
+		Platform string    `yaml:"platform"`
+		Extends  yaml.Node `yaml:"extends"`
 	} `yaml:"services"`
 }
 
@@ -76,15 +88,27 @@ func ParsePlan(b []byte) (*Plan, error) {
 	sort.Strings(names)
 
 	p := &Plan{}
-	byRepo := map[string]string{}  // repo -> digest
-	byLabel := map[string]string{} // label -> what claimed it
-	byBuild := map[string]string{} // dockerfile|target -> first service
+	byRepo := map[string]string{}    // repo -> digest
+	byLabel := map[string]string{}   // label -> what claimed it
+	byBuild := map[string]string{}   // dockerfile|target -> first service
+	buildArgs := map[string]string{} // dockerfile|target -> canonical args
 	for _, n := range names {
 		s := c.Services[n]
+		if s.Platform != "" {
+			return nil, fmt.Errorf("service %s: platform %q is not supported (the scan builds for the host platform, not what Compose would build)", n, s.Platform)
+		}
+		if s.Extends.Kind != 0 {
+			return nil, fmt.Errorf("service %s: extends is not supported (the scan would not see the inherited build)", n)
+		}
 		if s.Build.Kind != 0 {
 			target := ""
 			if s.Build.Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("service %s: build must be a mapping with context %s and an allowlisted dockerfile (the scan builds only that)", n, buildContext)
+			}
+			for i := 0; i+1 < len(s.Build.Content); i += 2 {
+				if k := s.Build.Content[i].Value; !allowedBuildKeys[k] {
+					return nil, fmt.Errorf("service %s: build key %q is not supported (only context, dockerfile, target and ownership args; the scan would not build what Compose builds)", n, k)
+				}
 			}
 			var bs struct {
 				Context    string         `yaml:"context"`
@@ -102,16 +126,29 @@ func ParsePlan(b []byte) (*Plan, error) {
 			if bs.Dockerfile == "" || !allowedDockerfiles[df] {
 				return nil, fmt.Errorf("service %s: build dockerfile %q is not one of the allowlisted Dockerfiles (hub.Dockerfile, postgres.Dockerfile under deployment/docker); the scan would not build what Compose builds", n, bs.Dockerfile)
 			}
-			for k := range bs.Args {
-				if !allowedBuildArgs[k] {
-					return nil, fmt.Errorf("service %s: build arg %q is not allowed (the scan builds with Dockerfile defaults)", n, k)
+			args := make([]string, 0, len(bs.Args))
+			for k, v := range bs.Args {
+				if !allowedBuildArgs[df][k] {
+					return nil, fmt.Errorf("service %s: build arg %q is not allowed for %s (the scan builds with Dockerfile defaults)", n, k, df)
 				}
+				switch v.(type) {
+				case string, int, int64, uint64:
+				default:
+					return nil, fmt.Errorf("service %s: build arg %q must be a scalar string or integer", n, k)
+				}
+				args = append(args, fmt.Sprintf("%s=%v", k, v))
 			}
+			sort.Strings(args)
+			canon := strings.Join(args, "\n")
 			target = strings.TrimSpace(bs.Target)
 			key := df + "|" + target
 			if _, dup := byBuild[key]; dup {
+				if buildArgs[key] != canon {
+					return nil, fmt.Errorf("service %s: build of %s (target %q) has different args than service %s; the scan builds one image per Dockerfile and target, so the services must use identical args", n, df, target, byBuild[key])
+				}
 				continue // identical build: already in the plan
 			}
+			buildArgs[key] = canon
 			label := target
 			if label == "" {
 				base := path.Base(df)

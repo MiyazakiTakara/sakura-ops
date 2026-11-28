@@ -87,7 +87,10 @@ func ParseIgnore(b []byte) (*IgnoreFile, error) {
 	return &f, nil
 }
 
-// Finding is one HIGH or CRITICAL match.
+// Finding is one validated match of any severity. Only HIGH and CRITICAL
+// findings are evaluated, but all are retained until the direct and SBOM-mode
+// reports are united so that fix evidence or a higher severity from one mode is
+// never lost.
 type Finding struct {
 	Image    string
 	Digest   string // identity of the scanned image (repo digest or local image ID)
@@ -110,9 +113,30 @@ type Expect struct {
 type Report struct {
 	Image    string
 	Identity string
-	Matches  int // all matches, any severity
-	Findings []Finding
+	Matches  int       // all matches, any severity
+	Findings []Finding // all validated matches, any severity (see HighCount)
 }
+
+// HighCount is the number of HIGH or CRITICAL findings of the report.
+func (r *Report) HighCount() int {
+	n := 0
+	for _, f := range r.Findings {
+		if isHigh(f.Severity) {
+			n++
+		}
+	}
+	return n
+}
+
+func isHigh(sev string) bool { return sev == "HIGH" || sev == "CRITICAL" }
+
+// severityRank orders the grype severities. UNKNOWN ranks lowest so that it can
+// never mask a known severity reported by the other mode; any other string is a
+// parse error rather than being silently ignored.
+var severityRank = map[string]int{"UNKNOWN": 0, "NEGLIGIBLE": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
+
+// fixStates are the grype fix.state values. Anything else fails closed.
+var fixStates = map[string]bool{"": true, "fixed": true, "not-fixed": true, "wont-fix": true, "unknown": true}
 
 type grypeMatch struct {
 	Vulnerability struct {
@@ -148,8 +172,8 @@ type grypeReport struct {
 	} `json:"descriptor"`
 }
 
-// ParseReport validates a grype JSON report and extracts its HIGH and CRITICAL
-// findings. It is deliberately strict so that an empty, truncated, foreign or
+// ParseReport validates a grype JSON report and extracts all of its
+// findings (any severity, so the union keeps cross-mode evidence). It is deliberately strict so that an empty, truncated, foreign or
 // wrong-image file cannot pass as a clean scan: the document must be a single
 // JSON value with a non-null matches array, an image source whose identity
 // equals the expected one, a grype descriptor of the pinned version, and every
@@ -194,17 +218,29 @@ func ParseReport(image string, b []byte, want Expect) (*Report, error) {
 		if m.Vulnerability.ID == "" || m.Vulnerability.Severity == "" || m.Artifact.Name == "" || m.Artifact.Version == "" {
 			return fail("match %d lacks vulnerability id, severity, artifact name or version", i)
 		}
-		sev := strings.ToUpper(m.Vulnerability.Severity)
-		if sev != "HIGH" && sev != "CRITICAL" {
-			continue
+		sev := strings.ToUpper(strings.TrimSpace(m.Vulnerability.Severity))
+		if _, ok := severityRank[sev]; !ok {
+			return fail("match %d (%s): unrecognised severity %q", i, m.Vulnerability.ID, m.Vulnerability.Severity)
+		}
+		state := strings.ToLower(strings.TrimSpace(m.Vulnerability.Fix.State))
+		if !fixStates[state] {
+			return fail("match %d (%s): unrecognised fix state %q", i, m.Vulnerability.ID, m.Vulnerability.Fix.State)
+		}
+		for _, v := range m.Vulnerability.Fix.Versions {
+			if strings.TrimSpace(v) == "" {
+				return fail("match %d (%s): empty entry in fix versions", i, m.Vulnerability.ID)
+			}
 		}
 		f := Finding{Image: image, Digest: identity, ID: m.Vulnerability.ID, Severity: sev,
 			Package: m.Artifact.Name, Version: m.Artifact.Version}
 		for _, rel := range m.Related {
 			f.Related = append(f.Related, rel.ID)
 		}
-		f.Fixed = m.Vulnerability.Fix.Versions
-		if len(f.Fixed) == 0 && strings.EqualFold(m.Vulnerability.Fix.State, "fixed") {
+		// A listed fix version, or state "fixed" without a listed version, means a
+		// fix exists. A fix version listed next to a "not-fixed"/"wont-fix" state is
+		// contradictory; the fix evidence wins (fail closed).
+		f.Fixed = append([]string(nil), m.Vulnerability.Fix.Versions...)
+		if len(f.Fixed) == 0 && state == "fixed" {
 			f.Fixed = []string{"(fixed, version not listed)"}
 		}
 		rep.Findings = append(rep.Findings, f)
@@ -307,13 +343,16 @@ type ImageScan struct {
 	Image    string
 	Direct   *Report
 	SBOM     *Report
-	Findings []Finding // union, deduplicated by (image, id, package, version)
+	Findings []Finding // HIGH/CRITICAL after the union, deduplicated by (image, id, package, version)
 }
 
 // Combine builds the union of the direct and the SBOM-mode report. Both are
 // mandatory: a missing mode is an error, never a silent single-mode pass.
 // Findings present in both modes are counted once; if the modes disagree the
-// stricter view wins (higher severity, union of fix versions and related ids).
+// stricter view wins (maximum severity, union of fix versions and related ids).
+// Reports carry findings of every severity; the HIGH/CRITICAL filter is applied
+// to the merged result, so e.g. a HIGH unfixed direct match and a MEDIUM fixed
+// SBOM match of the same advisory/package/version fail as HIGH with a fix.
 func Combine(image string, direct, sbom *Report) (*ImageScan, error) {
 	if direct == nil {
 		return nil, fmt.Errorf("%s: direct image report is missing", image)
@@ -327,21 +366,29 @@ func Combine(image string, direct, sbom *Report) (*ImageScan, error) {
 	}
 	type key struct{ id, pkg, ver string }
 	idx := map[key]int{}
-	sc := &ImageScan{Image: image, Direct: direct, SBOM: sbom}
+	var merged []Finding
 	for _, f := range append(append([]Finding{}, direct.Findings...), sbom.Findings...) {
 		k := key{f.ID, f.Package, f.Version}
 		i, dup := idx[k]
 		if !dup {
-			idx[k] = len(sc.Findings)
-			sc.Findings = append(sc.Findings, f)
+			f.Fixed = appendMissing(nil, f.Fixed)
+			f.Related = appendMissing(nil, f.Related)
+			idx[k] = len(merged)
+			merged = append(merged, f)
 			continue
 		}
-		e := &sc.Findings[i]
-		if f.Severity == "CRITICAL" {
-			e.Severity = "CRITICAL"
+		e := &merged[i]
+		if severityRank[f.Severity] > severityRank[e.Severity] {
+			e.Severity = f.Severity
 		}
 		e.Fixed = appendMissing(e.Fixed, f.Fixed)
 		e.Related = appendMissing(e.Related, f.Related)
+	}
+	sc := &ImageScan{Image: image, Direct: direct, SBOM: sbom}
+	for _, f := range merged {
+		if isHigh(f.Severity) { // filter only after the union
+			sc.Findings = append(sc.Findings, f)
+		}
 	}
 	return sc, nil
 }
@@ -452,7 +499,7 @@ func Summarize(scans []*ImageScan, res Result) (perImage []ImageSummary, distinc
 	for _, sc := range scans {
 		idx[sc.Image] = len(perImage)
 		perImage = append(perImage, ImageSummary{Image: sc.Image, DirectMatches: sc.Direct.Matches, SBOMMatches: sc.SBOM.Matches,
-			DirectHigh: len(sc.Direct.Findings), SBOMHigh: len(sc.SBOM.Findings), UnionHigh: len(sc.Findings)})
+			DirectHigh: sc.Direct.HighCount(), SBOMHigh: sc.SBOM.HighCount(), UnionHigh: len(sc.Findings)})
 	}
 	ids := map[string]bool{}
 	count := func(fs []Finding, add func(*ImageSummary)) {

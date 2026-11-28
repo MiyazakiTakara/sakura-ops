@@ -156,9 +156,15 @@ YAML parsing in Go (`imagescan plan -compose <file>`, tab-separated output), nev
   (`postgres`) when there is none. Services with an identical (Dockerfile, target) build, such as
   `postgres` and `db-bootstrap`, are one entry. `context` must resolve to the repository root
   (`../..`), the short `build: <path>` form and any other Dockerfile are errors, and the only
-  accepted build args are `POSTGRES_UID` and `POSTGRES_GID` (ownership only; the scan builds with the
-  Dockerfile defaults), so the scan can never build a different image than the one the script
-  builds. Built images are tagged `sakuraops-image-scan-<label>:local`. A unit test also requires
+  accepted build args are `POSTGRES_UID` and `POSTGRES_GID`, and only for `postgres.Dockerfile`
+  (ownership of two directories only, never package content; the scan builds with the Dockerfile
+  defaults 1000:1000). Any other key of the build mapping (`platforms`, `additional_contexts`,
+  `dockerfile_inline`, `ssh`, `secrets`, `cache_from`, `network`, `extra_hosts`, `labels`, ...), a
+  service-level `platform` and `extends` are errors, not ignored, so the scan cannot build a
+  different image or platform than Compose. Services that share a (Dockerfile, target) must have
+  identical args, otherwise the plan fails (one scanned image per build). The Dockerfile accepts
+  only decimal uid/gid 1..2147483646 without leading zeros and asserts that the renumbered user is
+  not 0. Built images are tagged `sakuraops-image-scan-<label>:local`. A unit test also requires
   every `FROM` of both Dockerfiles to be digest-pinned (or an earlier stage), so an unpinned
   base cannot slip in.
 
@@ -170,8 +176,15 @@ direct `grype docker:<image>` report and (b) `grype sbom:<file>` on the syft-jso
 image (`syft scan docker:<image> -o syft-json`, pinned syft; the CycloneDX SBOM is still produced).
 Both are mandatory: a missing report, missing SBOM or missing `sbom-report=`/`syft=` argument is an
 input error (exit 2), never a silent single-mode pass. Findings are united and deduplicated by
-(image, vulnerability id, package, version); if the modes disagree on one finding the stricter view
-is kept (higher severity, union of fix versions). Both reports go through the same validation below,
+(image, vulnerability id, package, version). Each report retains ALL validated matches of any
+severity until the union: the severity is the maximum over both modes (order UNKNOWN < NEGLIGIBLE <
+LOW < MEDIUM < HIGH < CRITICAL, so UNKNOWN never masks a known severity), fix versions and related
+ids are united, and only then are HIGH/CRITICAL selected and evaluated. Example: direct HIGH without
+a fix plus SBOM MEDIUM with a fix for the same advisory/package/version fails as HIGH with a fix, in
+either order. An unrecognised severity string, an unrecognised `fix.state` (known: fixed, not-fixed,
+wont-fix, unknown, empty) or an empty fix version is a report error (exit 2), never an unfixed
+warning. A listed fix version, or state `fixed` without versions, means fixable even if the state
+says otherwise (contradictory data fails closed). Both reports go through the same validation below,
 including the image identity, and the syft SBOM is verified on its own too (`source.type` image,
 the same identity rules, `descriptor.name` `syft` with the pinned version, at least one artifact), so
 the SBOM that is scanned is provably the SBOM of the image under test. The per-image summary line
@@ -208,7 +221,7 @@ threshold and the verdict comes from the checker):
 - HIGH or CRITICAL with a fix available: **fail**.
 - HIGH or CRITICAL without a fix (including `wont-fix`): printed as `WARNING (unfixed)`, does not
   fail. These stay visible in every run.
-- Lower severities are not evaluated.
+- Lower severities are not evaluated on their own, but are kept until the union (above).
 - The summary prints, per image, the matches and HIGH/CRITICAL counts of both modes, the union, fixable
   failures, unfixed warnings and ignored findings, plus the number of distinct HIGH/CRITICAL advisory
   ids across all images.
@@ -251,8 +264,11 @@ without distro fix data show as unfixed and only warn; the build-stage images ar
   direct scan reported zero matches, while `grype sbom:` on a syft SBOM reported 61 distinct Go stdlib
   advisories. The gate now evaluates the union of both modes (Image scanning), which closes this
   particular hole. The cause inside grype is unverified, so the same effect could hide other
-  embedded Go binaries in both modes. In the derived PostgreSQL image `gosu` is deleted, so those
-  findings disappear because the binary is gone, not because they are ignored
+  embedded Go binaries in both modes. In the derived (development-only, not distributed) PostgreSQL
+  image `gosu` is deleted in a derived layer: it is absent from the merged runtime filesystem and
+  from what the scanners report for the final image, but the pinned base layers of the OCI image
+  still contain it (whiteout), so this is not removal from all layers. The findings disappear
+  because the binary is not in the final filesystem, not because they are ignored
   ([postgres-image-assessment.md](postgres-image-assessment.md)). The remaining PostgreSQL findings
   (Debian packages) are unchanged and still printed as warnings.
 
