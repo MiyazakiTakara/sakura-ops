@@ -72,6 +72,9 @@ export const ISSUE_TEXT: Record<string, string> = {
 	too_many_issues: 'Za dużo problemów: pokazano pierwsze 20. Popraw je i sprawdź ponownie.',
 	internal_error:
 		'Błąd wewnętrzny walidatora. Zgłoś go administratorowi z identyfikatorem żądania.',
+	// binding of input values when a plan is created (not produced by validation of a document)
+	missing_input: 'Brakuje wartości wymaganego wejścia.',
+	not_in_enum: 'Wartość wejścia nie należy do listy dozwolonych wartości.',
 	// added by the catalog service on a draft and on publish
 	invalid_slug:
 		'Identyfikator zadania jest niepoprawny: małe litery ASCII, cyfry, myślnik lub podkreślenie, zaczyna się od litery (do 63 znaków).',
