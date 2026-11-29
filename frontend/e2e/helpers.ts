@@ -25,7 +25,7 @@ export function termInput(page: Page): Locator {
 /** Opens the spike page and waits until the terminal shows the first prompt. */
 export async function openSpike(page: Page): Promise<void> {
 	await page.goto('/spike/terminal');
-	await page.getByRole('region', { name: 'skr' }).waitFor();
+	await win(page).waitFor();
 	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 }
 
@@ -36,7 +36,7 @@ export async function openShellTerminal(page: Page, path = '/'): Promise<void> {
 	const menu = page.getByRole('button', { name: 'Menu' });
 	if (await menu.isVisible()) await menu.click(); // phone width: the capsule sits behind Menu
 	await page.getByRole('button', { name: 'Terminal' }).click();
-	await page.getByRole('region', { name: 'skr' }).waitFor();
+	await win(page).waitFor();
 	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 	await termInput(page).focus();
 }
@@ -57,8 +57,15 @@ export async function cursorChar(page: Page): Promise<string> {
 	return (t ?? '').replace(/\u00a0/g, ' ');
 }
 
+/**
+ * The floating window. Located by its label attribute, not by `getByRole('region', { name })`:
+ * in Playwright 1.65 with Firefox 159, computing that accessible name and then running axe-core
+ * on the same document crashes the content process (SIGSEGV; reproduced with axe alone on a
+ * page with a labelled section). The landmark role and name are asserted in shell.spec.ts
+ * ("terminal opens from the nav by keyboard", getByRole region), which runs no axe.
+ */
 export function win(page: Page): Locator {
-	return page.getByRole('region', { name: 'skr' });
+	return page.locator('section[aria-label="skr"]');
 }
 
 export function titlebar(page: Page): Locator {

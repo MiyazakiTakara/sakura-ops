@@ -5,7 +5,7 @@
 // Signed-in behaviour against a real database is in settings-auth.spec.ts.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { watchPage } from './helpers';
+import { watchPage, win } from './helpers';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const ROUTES: ReadonlyArray<readonly [string, string]> = [
@@ -124,6 +124,7 @@ test.describe('routes and navigation', () => {
 		const hrefs = new Set<string>();
 		for (const [path] of ROUTES) {
 			await page.goto(path);
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // hydrated
 			for (const h of await page
 				.locator('a[href^="/"]')
 				.evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? ''))) {
@@ -369,7 +370,7 @@ test.describe('accessibility and layout of every route', () => {
 		await expect(group).toBeVisible();
 		await expect(group).toHaveAccessibleDescription(/Ctrl\+\]/);
 		await expect(page.locator('.terminal-host [lang="en"]')).toHaveCount(0);
-		await expect(page.getByRole('region', { name: 'skr' })).toHaveAttribute('lang', 'pl');
+		await expect(win(page)).toHaveAttribute('lang', 'pl');
 		await expect(page.locator('.xterm-rows')).not.toContainText(/spike/i);
 		await expect(page.locator('.xterm-helper-textarea')).toHaveAttribute(
 			'aria-label',

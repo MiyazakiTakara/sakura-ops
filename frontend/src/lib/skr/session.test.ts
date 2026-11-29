@@ -160,6 +160,9 @@ describe('commands against the API', () => {
 		expect(dev.calls.some((c) => c.includes('/api/v1/status'))).toBe(false);
 		const o2 = await run(make(routes).s, 'status');
 		expect(text(o2)).toContain('v0.0.1');
+		// The database state is Polish like the GUI status panel, not the raw enum.
+		expect(text(o2)).toMatch(/Baza danych:\s+gotowa, schemat 6/);
+		expect(text(o2)).not.toMatch(/\bready\b/);
 	});
 	it('whoami reads the session and never prints the CSRF token', async () => {
 		const { s } = make({
@@ -177,8 +180,11 @@ describe('commands against the API', () => {
 		});
 		const o = await run(s, 'whoami');
 		expect(text(o)).toContain('host.read');
-		expect(text(o)).toContain('viewer');
+		expect(text(o)).toContain('viewer (zezwala, globalnie)');
 		expect(text(o)).toContain('zmiana hasła');
+		// Label and value are always separated by at least two spaces, the long label included.
+		expect(text(o)).toMatch(/Uprawnienia w grupach:\s{2,}\(brak\)/);
+		expect(text(o)).not.toContain('allow');
 		expect(text(o)).not.toContain('csrf-secret-value');
 	});
 	it('go navigates and logout asks first', async () => {

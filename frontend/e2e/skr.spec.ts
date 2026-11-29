@@ -53,7 +53,7 @@ test.describe('skr with a session', () => {
 				.poll(() => outputText(page))
 				.toMatch(new RegExp(`Użytkownik:\\s+${viewer.username}`));
 			expect(await outputText(page)).toContain('host.read');
-			expect(await outputText(page)).toContain('viewer (allow, globalnie)');
+			expect(await outputText(page)).toContain('viewer (zezwala, globalnie)');
 
 			await run(page, 'status');
 			await expect.poll(() => outputText(page)).toContain('Wersja huba:');

@@ -92,6 +92,11 @@ test.describe('skip link and keyboard-only flow', () => {
 		await page.goto('/');
 		const link = page.getByRole('link', { name: 'Serwery' });
 		await link.focus();
+		// Firefox matches :focus-visible for script focus only after keyboard use, so arrive by
+		// key: away and back with Shift+Tab, Tab (what a keyboard user does).
+		await page.keyboard.press('Shift+Tab');
+		await page.keyboard.press('Tab');
+		await expect(link).toBeFocused();
 		const outline = await link.evaluate((el) => getComputedStyle(el).outlineStyle);
 		expect(outline).not.toBe('none');
 	});

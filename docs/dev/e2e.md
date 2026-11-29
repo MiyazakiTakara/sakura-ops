@@ -1,13 +1,15 @@
 # Browser tests (Playwright)
 
-Status: NEXT-005/006 browser tests of the technical spike UI. Not a product test suite yet.
+Status: NEXT-005/006 spike tests, extended in NEXT-012 with Firefox, WebKit, touch/phone and a keyboard-only journey.
 
 ## Run
 
 ```
 make web-install        # once: npm ci
-make e2e-install        # once: Chromium + system libraries (npx playwright install --with-deps, uses apt/sudo)
-make e2e                # runs all tests
+make e2e-install        # once: Chromium, Firefox, WebKit + system libraries (npx playwright install --with-deps, uses apt/sudo)
+make e2e-install E2E_BROWSERS=firefox   # only one family
+make e2e                # runs every project (needs all three browsers)
+SAKURAOPS_E2E_BROWSER=chromium make e2e   # one family: chromium | firefox | webkit
 cd frontend && npx playwright test e2e/window.spec.ts   # one file
 ```
 
@@ -17,11 +19,51 @@ Docker Compose on 8080. There is no Vite dev server and no mocked backend in the
 already running server on 18181 is reused (start it yourself after `make build` to skip the build);
 when `CI` is set the config refuses to reuse one. The binary must be built from the code under test.
 
+## Browser matrix (projects)
+
+`SAKURAOPS_E2E_BROWSER` (`chromium`, `firefox`, `webkit`, default `all`) selects a family; CI runs
+one job per family in parallel (`.github/workflows/e2e.yml`, matrix; the check names are
+`Playwright (Chromium)`, `Playwright (Firefox)`, `Playwright (WebKit)`).
+
+| Project | Browser / device | Server | Specs |
+| --- | --- | --- | --- |
+| `chromium` | Desktop Chrome | no database | every spec except the auth ones below, `mobile` and `touch` |
+| `chromium-auth` | Desktop Chrome | login + PostgreSQL | `auth`, `account`, `settings-auth`, `skr`, `journey-auth` |
+| `firefox`, `webkit` | Desktop Firefox, Desktop Safari (WebKit) | no database | the product UI: `shell`, `routes`, `devmode`, `a11y`, `server` (CSP, `/healthz`), `keyboard`, `terminal` |
+| `firefox-auth`, `webkit-auth` | same | login + PostgreSQL | the same auth specs as `chromium-auth` |
+| `tablet-chromium` | Galaxy Tab S4 landscape (1138x712, touch, coarse pointer) | no database | `touch`: tap, window drag and resize by finger, 44 px controls |
+| `phone-chromium` | Pixel 7 emulation at 360x740 | login + PostgreSQL | `mobile`: login, Menu, every route, Ustawienia, Konto, terminal by tap, logout |
+| `phone-webkit` | iPhone SE emulation (WebKit) | login + PostgreSQL | `mobile` |
+
+Chromium-only on purpose: `window`, `layout`, `editor` (they test the spike page and pixel-exact
+window geometry, including their emulated 200% zoom case; the terminal's own zoom case runs everywhere); the window drag and resize by finger in
+`touch.spec.ts`, because it sends touch events through the DevTools protocol (Firefox and WebKit
+offer no equivalent to automation; tap, focus and layout on phones run in WebKit too). Firefox has
+no mobile emulation. No browser-specific `skip` or `fixme` exists in the suite.
+
+All auth projects (every browser, phones included) keep `trace: 'off'` and `video: 'off'`; the
+single `check-no-secrets.mjs` pass covers `test-results/` and `playwright-report/` for all of them.
+
+Test helpers that exist because of browser behaviour (not hacks to pass):
+
+- `win(page)` locates the floating window by `section[aria-label="skr"]`, not by
+  `getByRole('region', { name: 'skr' })`. In Playwright 1.65 with Firefox 159, computing that
+  accessible name and then running axe-core on the same document crashed the content process in
+  the maintainer's environment (reproduced with axe alone; signal 11). The role and name are
+  still asserted in `shell.spec.ts` without axe.
+- The paste test attaches `clipboardData` to a plain `paste` event, because Firefox ignores the
+  `clipboardData` option of the `ClipboardEvent` constructor. The handler under test is the same.
+- Focus-ring checks reach the control by keyboard (Shift+Tab, Tab): Firefox applies
+  `:focus-visible` to script focus only after keyboard use, exactly like a real user's Tab.
+
+Local note: WebKit needs system libraries (`make e2e-install` with `--with-deps`, uses apt/sudo).
+Where they are missing the WebKit projects cannot launch; that is "not run", never a pass.
+
 ## Two servers: without and with login
 
 The default project (`chromium`) runs against the hub WITHOUT a database, where login is not
 configured (`auth_not_configured`): this covers the prototype mode and its notice
-(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts`, `account.spec.ts` and `skr.spec.ts`) runs against a second REAL hub
+(`devmode.spec.ts`). The auth projects (`auth.spec.ts`, `account.spec.ts`, `skr.spec.ts`, `settings-auth.spec.ts`, `journey-auth.spec.ts`) runs against a second REAL hub
 on port 18182 (`SAKURAOPS_E2E_AUTH_PORT`) that has login and a real PostgreSQL.
 `frontend/e2e/support/auth-server.mjs` starts it as a Playwright webServer, after the first
 server has built the binary:
@@ -39,7 +81,7 @@ Credentials live in `bin/e2e-auth-<port>/` (0700, git-ignored) and everything, i
 container or cluster, is removed when the run ends. CI uploads reports from a public repository, so
 artifacts must never hold a password, even a throwaway one:
 
-- The `chromium-auth` project sets `trace: 'off'` and `video: 'off'` (traces record typed values);
+- Every auth project (all browsers, phones) sets `trace: 'off'` and `video: 'off'` (traces record typed values);
   only failure screenshots remain, and password inputs render masked. `auth-server.mjs` never prints
   credentials, and tests keep the password out of titles and messages.
 - The generated password starts with the fixed marker `sakuraops-e2e-secret-`.
@@ -69,7 +111,7 @@ failed tests (`frontend/test-results/`, HTML report in `frontend/playwright-repo
 workflow `.github/workflows/e2e.yml` (pull_request only, `contents: read`) uploads them only on
 failure with 7 days retention. They show the fictional spike page only.
 
-## What is covered (Chromium only)
+## What is covered
 
 | File | Covered |
 | --- | --- |
@@ -85,6 +127,9 @@ failure with 7 days retention. They show the fictional spike page only.
 | `account.spec.ts` | (project `chromium-auth`, real hub and PostgreSQL; users are created through the real API as the shared administrator, behaviour is driven through the UI, passwords are fictional and carry the marker) password change (client validation without a request, wrong current password generic, success keeps the session with a rotated cookie, old password fails, new one works), another session and a token of the user stop working, own tokens (create with reauth dialog, shown once and not in the list or DOM after, works for the CLI, revoke with confirm, ends it), user without eligible permissions, admin creates user, grants viewer, temporary password forces `/account`, administrator reset kills the user's session (401) and forces another change, disable/enable/unlock, last-administrator error, non-admin has no link and gets the forbidden state (server 403), axe with dialogs open, keyboard-only dialog flows (focus in, Tab stays inside, Escape, focus returns), 360 px, signed-out visitor on both pages |
 | `routes.spec.ts` | NEXT-009 without a database: SPA fallback for route ids ending in every static extension (`/servers/web.css` is the shell, `/_app/missing.js` and missing root files are JSON 404, a real asset keeps its type and immutable cache header), nav links, titles and `aria-current`, no dead links, keyboard navigation and focus, history, honest empty states of Serwery/Zadania, Ustawienia unavailable in development mode (no settings request), 404 page, forbidden, loading, error with retry, stale after a failed refresh and hub status row (intercepted fictional session), Polish terminal name, axe and 360 px on every route including the 404 |
 | `settings-auth.spec.ts` | NEXT-010 against the real hub and PostgreSQL (project `chromium-auth`): administrator edit with the password dialog (wrong then right password, saved, persisted after reload, password not in page/URL/storage), second change inside the window without a new prompt, cancel by button and Escape, client-side and server-side validation per field, conflict from a second writer, viewer read-only and a forged PATCH refused (403), role-less user sees the forbidden state, real status row (same schema version as `/readyz`), status contract keys, keyboard flow through nav and edit form, axe and 360 px on every signed-in route |
+| `journey-auth.spec.ts` | one keyboard-only journey on the real hub: login by Tab/Enter, skip link, every nav route and the account pages through the tab order (focus follows navigation), terminal open by Enter, `help`, Ctrl+] to the title bar, window controls by Tab, close returns focus to the opener, logout by Space; a visible focus ring (outline >= 2 px or shadow) is asserted at every stop |
+| `touch.spec.ts` | (project `tablet-chromium`) coarse pointer, tap opens the floating window, 44 px controls and resize corner, drag the title bar by finger and clamp at the edge, resize by finger within bounds, tap minimize/maximize/restore/close, tap focuses the terminal input |
+| `mobile.spec.ts` | (projects `phone-chromium`, `phone-webkit`; real hub with login) taps only: login view and 44 px targets, Menu opens/closes, every route by tap, Ustawienia edit form and cancel, Konto form validation without a request, terminal full screen by tap (no resize handle), `help`, `whoami`, close and logout by tap; axe and no horizontal scroll at each step |
 | `devmode.spec.ts` | no login configured: shell with the notice, no account controls, only a GET to the session endpoint, axe |
 | `a11y.spec.ts` | axe-core (WCAG 2.0/2.1/2.2 A and AA plus best-practice rules) on `/` and `/spike/terminal` |
 
@@ -111,11 +156,23 @@ breakpoint, so the window is full-screen and has no resize handle in this test, 
 
 ## Not covered
 
-- Firefox and WebKit: Chromium only for now; add projects to the config in a later task.
 - RBAC, other real APIs and SSE: none exist yet; authentication is covered by `auth.spec.ts`. Tests must move to seeded fictional data
   against the real API when it does (docs/17-testing.md).
-- Touch input, screen readers, high-contrast mode, real browser page zoom (not drivable in headless Chromium; `--force-device-scale-factor` did not change the CSS viewport, see `terminal.md`). The terminal tests use the spike page for the technical window tests (`window.spec.ts`, `keyboard.spec.ts`, `layout.spec.ts`, `editor.spec.ts`) and the shell for the production behaviour.
+- Physical touch devices and on-screen keyboards, screen readers, high-contrast mode, real browser page zoom (not drivable in headless Chromium; `--force-device-scale-factor` did not change the CSS viewport, see `terminal.md`). The terminal tests use the spike page for the technical window tests (`window.spec.ts`, `keyboard.spec.ts`, `layout.spec.ts`, `editor.spec.ts`) and the shell for the production behaviour.
 - Visual regression screenshots; there are no baselines.
+
+## Manual QA that automation does not replace (owner)
+
+These stay open on issue #26 until someone does them and records the result:
+
+- Screen reader pass: NVDA (Windows), Orca (Linux) and VoiceOver (macOS/iOS): accessible names, the
+  terminal live region (summaries, not the full log), dialogs, the forced password change.
+- Real browser zoom at 200% (and 400% reflow) on shell routes and the terminal; the suite only
+  emulates it with a 640x360 viewport at 2x density.
+- A physical touch device: on-screen keyboard raising and the `100dvh` window with it open, OS
+  gestures, long-press and selection in the terminal, drag and resize on a real tablet.
+- Safari on macOS and iOS (the suite runs Playwright WebKit, not Safari), high-contrast and
+  forced-colors modes.
 
 ## Licences
 
