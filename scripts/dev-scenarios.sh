@@ -61,7 +61,7 @@ pg_hardened() { # postgres runs as the expected non-root uid, without gosu or ca
 admin_sql() { dc exec -T postgres psql -X -tA -v ON_ERROR_STOP=1 -U sakuraops_admin -d sakuraops -c "$1"; }
 no_secret_in() { # text-file ...: none of the generated secret values appears
   local f
-  for f in postgres_password migrator_password app_password signer_password; do
+  for f in postgres_password migrator_password app_password signer_password issuer_password; do
     if grep -qFf "${good}/${f}" "$@"; then return 1; fi
   done
 }

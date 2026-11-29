@@ -1,0 +1,58 @@
+-- Agent identities and certificates (NEXT-017a). The hub reads and revokes; the issuer inserts certificates;
+-- the gateway's revocation checker reads. Grants are in db/migrations/00012_agent_identity.sql.
+
+-- name: InsertAgentIdentity :one
+INSERT INTO sakuraops.agent_identities (host_id, created_at, created_by)
+VALUES (@host_id, @created_at, @created_by)
+RETURNING id;
+
+-- name: GetAgentIdentityForUpdate :one
+SELECT id, host_id, state, created_at, created_by, revoked_at, revoked_by, revoked_reason
+FROM sakuraops.agent_identities WHERE id = $1 FOR UPDATE;
+
+-- name: GetAgentIdentityHost :one
+SELECT host_id FROM sakuraops.agent_identities WHERE id = $1;
+
+-- name: GetActiveAgentIdentityOfHostForUpdate :one
+SELECT id FROM sakuraops.agent_identities WHERE host_id = $1 AND state = 'active' FOR UPDATE;
+
+-- name: ListAgentIdentitiesOfHost :many
+SELECT id, host_id, state, created_at, revoked_at, revoked_reason
+FROM sakuraops.agent_identities WHERE host_id = $1 ORDER BY created_at DESC, id LIMIT 50;
+
+-- name: ListAgentCertificatesOfAgent :many
+-- The summary only: never the DER, never a key.
+SELECT issuer_key_id, serial, key_fingerprint, not_before, not_after, issued_at, revoked_at, revoked_reason
+FROM sakuraops.agent_certificates WHERE agent_id = $1 ORDER BY issued_at DESC, serial LIMIT 100;
+
+-- name: CountLiveAgentCertificates :one
+SELECT count(*) FROM sakuraops.agent_certificates WHERE agent_id = $1 AND revoked_at IS NULL;
+
+-- name: RevokeAgentIdentity :execrows
+-- The trigger agent_identities_guard revokes every certificate of the identity in the same statement.
+UPDATE sakuraops.agent_identities
+SET state = 'revoked', revoked_at = @at, revoked_by = @by, revoked_reason = @reason::text
+WHERE id = @id AND state = 'active';
+
+-- name: IssuerGetIdentity :one
+-- What the issuer may read: the identity and the minimum of its host (state, env).
+SELECT i.id, i.host_id, i.state, h.state AS host_state, h.env AS host_env
+FROM sakuraops.agent_identities i JOIN sakuraops.hosts h ON h.id = i.host_id
+WHERE i.id = @id::uuid;
+
+-- name: InsertAgentCertificate :exec
+INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, issued_at, cert_der)
+VALUES (@issuer_key_id, @serial, @agent_id, @host_id, @key_fingerprint, @not_before, @not_after, @issued_at, @cert_der);
+
+-- name: InsertIssuerJournal :exec
+INSERT INTO sakuraops.issuer_journal (issuer_key_id, serial, agent_id, host_id, key_fingerprint, cert_sha256, not_before, not_after, peer_uid, issued_at)
+VALUES (@issuer_key_id, @serial, @agent_id, @host_id, @key_fingerprint, @cert_sha256, @not_before, @not_after, @peer_uid, @issued_at);
+
+-- name: LookupAgentCertificate :one
+-- The gateway's revocation lookup: one row by (issuer, serial), joined with the identity and host state.
+SELECT c.agent_id, c.host_id, c.key_fingerprint, c.not_after, c.revoked_at, c.revoked_reason,
+       i.state AS identity_state, h.state AS host_state
+FROM sakuraops.agent_certificates c
+JOIN sakuraops.agent_identities i ON i.id = c.agent_id
+JOIN sakuraops.hosts h ON h.id = c.host_id
+WHERE c.issuer_key_id = @issuer_key_id AND c.serial = @serial;

@@ -8,6 +8,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type SakuraopsAgentCertificate struct {
+	IssuerKeyID    string
+	Serial         string
+	AgentID        pgtype.UUID
+	HostID         pgtype.UUID
+	KeyFingerprint string
+	NotBefore      pgtype.Timestamptz
+	NotAfter       pgtype.Timestamptz
+	IssuedAt       pgtype.Timestamptz
+	CertDer        []byte
+	RevokedAt      pgtype.Timestamptz
+	RevokedReason  pgtype.Text
+}
+
+type SakuraopsAgentIdentity struct {
+	ID            pgtype.UUID
+	HostID        pgtype.UUID
+	State         string
+	CreatedAt     pgtype.Timestamptz
+	CreatedBy     pgtype.UUID
+	RevokedAt     pgtype.Timestamptz
+	RevokedBy     pgtype.UUID
+	RevokedReason pgtype.Text
+}
+
 type SakuraopsApiToken struct {
 	ID           pgtype.UUID
 	UserID       pgtype.UUID
@@ -90,6 +115,21 @@ type SakuraopsInstanceSetting struct {
 	Revision     int64
 	UpdatedAt    pgtype.Timestamptz
 	PublicUrl    pgtype.Text
+}
+
+type SakuraopsIssuerJournal struct {
+	ID             int64
+	IssuerKeyID    string
+	Serial         string
+	AgentID        pgtype.UUID
+	HostID         pgtype.UUID
+	KeyFingerprint string
+	CertSha256     string
+	NotBefore      pgtype.Timestamptz
+	NotAfter       pgtype.Timestamptz
+	PeerUid        int64
+	IssuedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
 }
 
 type SakuraopsLoginThrottle struct {

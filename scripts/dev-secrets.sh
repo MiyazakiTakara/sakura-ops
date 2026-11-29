@@ -5,9 +5,11 @@
 #   migrator_password        sakuraops_migrator password: db-bootstrap
 #   app_password             sakuraops_app password: db-bootstrap
 #   signer_password          sakuraops_signer password: db-bootstrap
+#   issuer_password          sakuraops_issuer password: db-bootstrap
 #   migrator_database_url    DSN of sakuraops_migrator: the migrate job only
 #   app_database_url         DSN of sakuraops_app: the hub only
 #   signer_database_url      DSN of sakuraops_signer: the signer only (no container uses it yet; P06)
+#   issuer_database_url      DSN of sakuraops_issuer: the issuer only (no container uses it yet; NEXT-017a)
 # The DSN files are rewritten from the password files on every run, so they cannot
 # drift from them. Passwords are hex: no characters that need URL quoting.
 set -euo pipefail
@@ -42,7 +44,9 @@ ensure_password postgres_password
 ensure_password migrator_password
 ensure_password app_password
 ensure_password signer_password
+ensure_password issuer_password
 write_dsn migrator_database_url sakuraops_migrator migrator_password
 write_dsn app_database_url sakuraops_app app_password
 write_dsn signer_database_url sakuraops_signer signer_password
+write_dsn issuer_database_url sakuraops_issuer issuer_password
 echo "dev-secrets: database URL files written (values not shown)"
