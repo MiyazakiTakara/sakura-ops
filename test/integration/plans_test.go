@@ -1173,3 +1173,47 @@ func TestPlanRoutesRequireASession(t *testing.T) {
 		t.Errorf("group selector is not implemented and must not be silently ignored: %d %s", r.code, r.body)
 	}
 }
+
+// The largest plan: exactly MaxTargets hosts, in a group each pair so memberships differ, committed through the
+// same triggers (sorted, distinct, count tied to the document) as any other plan.
+func TestPlanWithTheMaximumNumberOfTargets(t *testing.T) {
+	w := newPlanWorld(t, authOpts{})
+	e := w.e
+	su := e.c.superConn(t, e.db)
+	ctx := context.Background()
+	if _, err := su.Exec(ctx, `INSERT INTO sakuraops.hosts (alias, alias_norm, env, state)
+		SELECT 'bulk-' || n, 'bulk-' || n, 'lab', 'active' FROM generate_series(1, $1::int - 1) AS n`, plans.MaxTargets); err != nil {
+		t.Fatal(describe(err))
+	}
+	rows, err := su.Query(ctx, `SELECT id::text FROM sakuraops.hosts WHERE state = 'active' ORDER BY random()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) != plans.MaxTargets {
+		t.Fatalf("hosts = %d", len(ids))
+	}
+	p := e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), ids...))
+	if len(p.Targets) != plans.MaxTargets {
+		t.Fatalf("targets = %d", len(p.Targets))
+	}
+	for i := 1; i < len(p.Targets); i++ {
+		if p.Targets[i-1].HostId >= p.Targets[i].HostId {
+			t.Fatal("targets are not sorted by host id")
+		}
+	}
+	if ck := e.checkPlan(w.bob, p.Id); !ck.Ok || len(ck.Targets) != plans.MaxTargets {
+		t.Fatalf("check: ok=%v targets=%d", ck.Ok, len(ck.Targets))
+	}
+	if r := e.postPlan(w.bob, planBody("echo-plan", inputs(nil), append(ids, uuid0)...)); r.code != 422 || r.errCode() != "too_many_targets" {
+		t.Fatalf("101 targets: %d %s", r.code, r.body)
+	}
+}
