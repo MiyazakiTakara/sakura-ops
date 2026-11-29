@@ -48,6 +48,7 @@ type cluster struct {
 	migPW   string
 	appPW   string
 	stopped bool
+	local   *localPG // non-nil: throwaway cluster from a local PostgreSQL binary set instead of docker
 }
 
 func randHex(n int) string {
@@ -73,6 +74,9 @@ func docker(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 
 // startCluster launches a throwaway PostgreSQL and waits until it accepts logins.
 func startCluster() (*cluster, error) {
+	if bin := os.Getenv("SAKURAOPS_IT_LOCAL_PG_BIN"); bin != "" {
+		return startLocalCluster(bin)
+	}
 	c := &cluster{name: "sakuraops-it-" + randHex(4), superPW: randHex(16), migPW: randHex(16), appPW: randHex(16)}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -121,6 +125,10 @@ func startCluster() (*cluster, error) {
 }
 
 func (c *cluster) remove() {
+	if c.local != nil {
+		c.local.stop()
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, _ = docker(ctx, nil, "rm", "-f", c.name)
@@ -128,6 +136,11 @@ func (c *cluster) remove() {
 
 func (c *cluster) stop(t testing.TB) {
 	t.Helper()
+	if c.local != nil {
+		c.local.stop()
+		c.stopped = true
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if _, err := docker(ctx, nil, "stop", "-t", "1", c.name); err != nil {
@@ -137,6 +150,9 @@ func (c *cluster) stop(t testing.TB) {
 }
 
 func (c *cluster) dsn(user, db, password string) string {
+	if c.local != nil {
+		return fmt.Sprintf("postgres://%s:%s@/%s?host=%s&sslmode=disable", user, password, db, c.local.sock)
+	}
 	return fmt.Sprintf("postgres://%s:%s@127.0.0.1:%s/%s?sslmode=disable", user, password, c.port, db)
 }
 
@@ -192,6 +208,9 @@ func (c *cluster) bootstrap(t testing.TB, db string) {
 // bootstrapRaw runs roles.sql with an optional stdin prelude and extra
 // `docker exec` environment (KEY=VALUE).
 func (c *cluster) bootstrapRaw(db, prelude string, env []string) ([]byte, error) {
+	if c.local != nil {
+		return c.local.psql(c.superPW, db, append([]byte(prelude), bootstrapSQL...), env)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	args := []string{"exec", "-i"}

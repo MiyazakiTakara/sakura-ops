@@ -54,6 +54,11 @@ Without `make web-build`, only `internal/webui/dist/.gitkeep` exists: the Go pac
 compile and `go test ./...` passes, and the server answers 503 `frontend_not_built` for
 application routes while `/healthz` keeps working. Built assets are git-ignored.
 
+## Local login
+
+`docs/dev/auth.md`: bootstrap the first administrator
+(`sakuraops-server admin bootstrap`), cookie and TLS modes, session lifetimes, CSRF, throttle.
+
 ## HTTP behaviour worth knowing
 
 - `/api`, `/api/...`, `/healthz` and `/healthz/...` never fall back to `index.html`; unknown
@@ -85,7 +90,7 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 ## More developer documents
 
 [`ci.md`](ci.md) (workflows, required checks), [`contracts.md`](contracts.md),
-[`database.md`](database.md), [`compose.md`](compose.md), [`e2e.md`](e2e.md),
+[`database.md`](database.md), [`auth.md`](auth.md) (local login, sessions, CSRF, bootstrap), [`compose.md`](compose.md), [`e2e.md`](e2e.md),
 [`ux-shell.md`](ux-shell.md) (UX shell prototype),
 [`supply-chain.md`](supply-chain.md), [`spike-results.md`](spike-results.md).
 

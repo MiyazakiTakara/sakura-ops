@@ -21,7 +21,7 @@ Nothing here connects to a real instance: tests start a throwaway container.
 | Role | Can | Cannot |
 | --- | --- | --- |
 | `sakuraops_migrator` | owns schema `sakuraops` and everything in it, runs migrations, owns the goose table | create objects in `public`, superuser, create roles or databases |
-| `sakuraops_app` (hub) | `USAGE` on schema, exactly the grants each migration gives it (baseline: `SELECT, UPDATE` on `instance_settings`), `EXECUTE sakuraops.schema_version()` | any DDL (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`), temp tables, `INSERT`/`DELETE` on settings, read or write the goose table, `SET ROLE` |
+| `sakuraops_app` (hub) | `USAGE` on schema, exactly the grants each migration gives it (baseline: `SELECT, UPDATE` on `instance_settings`; 00002: `SELECT, INSERT` on `users` and `audit_events`, full DML on `sessions` and `login_throttle`, no `UPDATE`/`DELETE` on audit), `EXECUTE sakuraops.schema_version()` | any DDL (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`), temp tables, `INSERT`/`DELETE` on settings, read or write the goose table, `SET ROLE` |
 
 - Everything lives in schema `sakuraops`; `CREATE` on `public` is revoked from `PUBLIC`, and
   `PUBLIC` has no `CONNECT` on the database. Both roles are `LOGIN` only (no superuser,
@@ -81,9 +81,9 @@ sakuraops-migrate [-database-url-file PATH] [-timeout 2m] up|status|version
 - Destructive changes need a backup and restore plan in the PR (docs/22-data-model.md).
 - Upgrade test: the integration tests apply an earlier version, write data through the
   application role, upgrade, and check the data survived.
-  Only one real migration exists, so the second step is a test-only fixture migration in the
-  same goose table; the mechanics are identical to a real `00002`. Add a real stepwise case
-  with the first real follow-up migration.
+  `TestStepwiseUpgradeKeepsData` uses a test-only fixture as the second step; the real stepwise
+  case is `TestMigration00002UpgradeFromBaseline` (baseline, data written, upgrade to the real
+  `00002_local_auth.sql`, data kept, only 00002 applied).
 - The hub requires `schema_version == migrations.LatestVersion()` (compiled in) for `/readyz`.
   A database that is ahead of the binary is not ready either (`schema_ahead`).
 - There is **no binary downgrade**. A database migrated by a newer release is refused by an
@@ -133,5 +133,6 @@ password and refused connection, bootstrap hardening of pre-existing roles, and 
 
 - Backups and restore tooling, TLS to PostgreSQL (see Transport security above; the test connections use `sslmode=disable`
   on loopback), connection poolers, row-level security.
-- Any table other than `instance_settings`; the rest of docs/22-data-model.md arrives with
-  NEXT-013, 014, 015, 018.
+- Tables other than `instance_settings`, `users`, `sessions`, `login_throttle` and `audit_events`
+  (migration 00002, `docs/dev/auth.md`); the rest of docs/22-data-model.md arrives with
+  NEXT-008, 013, 014, 015, 018.

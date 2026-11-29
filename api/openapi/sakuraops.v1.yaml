@@ -7,7 +7,9 @@ info:
     Contract v1 and still evolving (docs/23-api-contract.md is the planning scope).
     This file lists ONLY behaviour that the server implements and tests today:
     liveness (`GET /healthz`), readiness (`GET /readyz`) and the reserved `/api` namespace, which answers every
-    request with the error envelope below. Planned endpoints are intentionally absent;
+    request with the error envelope below, except `/api/v1/auth/*` (local authentication,
+    NEXT-007; needs a database and a configured public origin, otherwise 503
+    `auth_not_configured`). Planned endpoints are intentionally absent;
     they are added together with their implementation, never before.
 servers:
   - url: /
@@ -15,6 +17,8 @@ servers:
 tags:
   - name: system
     description: Liveness and readiness.
+  - name: auth
+    description: Local login, server-side session and CSRF token (NEXT-007).
 paths:
   /healthz:
     get:
@@ -66,6 +70,123 @@ paths:
                 $ref: "#/components/schemas/Error"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with a local username and password
+      description: |
+        Creates a server-side session and sets the session cookie (`HttpOnly`, `SameSite=Strict`,
+        `Path=/`, `Secure` and named `__Host-sakuraops_session` unless the explicit loopback-only
+        insecure development mode is on, where it is `sakuraops_session`). A session cookie sent
+        with the request is revoked (rotation). The body also carries the CSRF token for later mutations.
+
+        Like every state-changing request under `/api/`, the request needs `Content-Type:
+        application/json` and an `Origin` header equal to the configured public origin (or, without
+        `Origin`, `Sec-Fetch-Site: same-origin`); otherwise 403 `origin_forbidden`. This is the
+        login-CSRF defence; there is no CSRF token before a session exists.
+
+        Unknown user, wrong password, disabled user and an unusable password all answer
+        401 `invalid_credentials` with the same body. After repeated failures per username
+        or per client address the answer is 429 `login_throttled` with `Retry-After`
+        (also identical for existing and unknown usernames).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session cookie.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "400":
+          description: Malformed body (`bad_request`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Credentials rejected (`invalid_credentials`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/OriginForbidden"
+        "415":
+          description: Content type is not `application/json` (`unsupported_media_type`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Throttled (`login_throttled`).
+          headers:
+            Retry-After:
+              description: Seconds until another attempt is accepted.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Authentication unavailable (`auth_not_configured`, `busy`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Revoke the current session
+      description: |
+        Revokes the session on the server and clears the cookie. Needs the session cookie and the
+        `X-CSRF-Token` header; the origin rules of the login endpoint apply.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Signed out.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/OriginForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /api/v1/auth/session:
+    get:
+      tags: [auth]
+      operationId: getSession
+      summary: Current user and CSRF token
+      description: Returns the authenticated user and the CSRF token bound to this session.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: A valid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /api:
     get:
       tags: [system]
@@ -86,21 +207,51 @@ paths:
     get:
       tags: [system]
       operationId: reservedApiNamespace
-      summary: Reserved API namespace (no endpoints yet)
+      summary: Reserved API namespace
       description: |
-        Every method on `/api/...` (and on the bare `/api`, see above) currently answers 404 with the error
-        envelope and never falls back to the web UI. Real endpoints under `/api/v1`
-        are added with their implementation.
+        Every method on `/api/...` (and on the bare `/api`, see above) that is not a documented
+        endpoint answers 404 with the error envelope and never falls back to the web UI.
+        Real endpoints under `/api/v1` are added with their implementation.
       responses:
         "404":
           $ref: "#/components/responses/NotFound"
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-sakuraops_session
+      description: |
+        Opaque server-side session token. Named `sakuraops_session` (without the prefix and
+        without `Secure`) only in the explicit loopback development mode.
+  parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+      schema:
+        type: string
   headers:
     XRequestID:
       description: Correlation ID, equal to `request_id` in an error body.
       schema:
         type: string
   responses:
+    Unauthenticated:
+      description: No valid session (`unauthenticated`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    OriginForbidden:
+      description: |
+        Cross-origin or missing origin evidence (`origin_forbidden`) or a missing or wrong
+        CSRF token (`csrf_invalid`). The body never says which check failed beyond the code.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     NotFound:
       description: No such API endpoint.
       headers:
@@ -124,6 +275,51 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: At most 256 bytes; longer input is rejected as invalid credentials without hashing.
+    AuthUser:
+      type: object
+      additionalProperties: false
+      required: [id, username, is_admin]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          description: User UUID (lower-case canonical form).
+        username:
+          type: string
+        is_admin:
+          type: boolean
+          description: Placeholder until RBAC (docs/15) replaces it with role grants.
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required: [user, csrf_token, idle_expires_at, absolute_expires_at]
+      properties:
+        user:
+          $ref: "#/components/schemas/AuthUser"
+        csrf_token:
+          type: string
+          description: Send as `X-CSRF-Token` on every POST/PUT/PATCH/DELETE under `/api/`.
+        idle_expires_at:
+          type: string
+          format: date-time
+          description: Current idle deadline (slides with use, never past the absolute one).
+        absolute_expires_at:
+          type: string
+          format: date-time
     Health:
       type: object
       additionalProperties: false

@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,7 @@ func TestAppRoleCannotChangeSchema(t *testing.T) {
 		t.Errorf("app SELECT: %q %v", name, describe(err))
 	}
 	var v int64
-	if err := app.QueryRow(ctx, "SELECT sakuraops.schema_version()").Scan(&v); err != nil || v != 1 {
+	if err := app.QueryRow(ctx, "SELECT sakuraops.schema_version()").Scan(&v); err != nil || v != migrations.LatestVersion() {
 		t.Errorf("schema_version via app: %d %v", v, describe(err))
 	}
 }

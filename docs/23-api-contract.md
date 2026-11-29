@@ -8,8 +8,8 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 
 | Method / path | Contract / response |
 | --- | --- |
-| POST /auth/login | username/password, generic invalid, session cookie + CSRF |
-| POST /auth/logout; GET /auth/me | revoke; identity/scopes/available features |
+| POST /auth/login | username/password, generic invalid, session cookie + CSRF. Implemented (NEXT-007): `/api/v1/auth/login`, see docs/dev/auth.md and the OpenAPI file; 401 `invalid_credentials`, 429 `login_throttled`, 403 `origin_forbidden`/`csrf_invalid` |
+| POST /auth/logout; GET /auth/me | revoke; identity/scopes/available features. Implemented so far: `POST /api/v1/auth/logout` and `GET /api/v1/auth/session` (user, CSRF token, expiries); scopes and features arrive with RBAC (NEXT-008), where `/auth/me` replaces or extends `session` |
 | GET /system/status; GET/PATCH /settings | redacted status; validated config+revision |
 | GET/POST /users; PATCH /users/:id; roles/tokens | admin scoped, auth revision and revoke |
 | GET/POST /hosts; GET/PATCH /hosts/:id | filter/paginate; metadata/env/profile ref, If-Match |
