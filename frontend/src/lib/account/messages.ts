@@ -24,7 +24,16 @@ export type Context =
 	| 'host_update'
 	| 'host_env'
 	| 'host_lifecycle'
-	| 'host_group';
+	| 'host_group'
+	| 'tasks'
+	| 'task'
+	| 'task_validate'
+	| 'task_save'
+	| 'task_publish'
+	| 'task_copy'
+	| 'task_retire'
+	| 'task_delete'
+	| 'drafts';
 
 const WORK: Record<Context, string> = {
 	password: 'zmienić hasła',
@@ -47,7 +56,16 @@ const WORK: Record<Context, string> = {
 	host_update: 'zapisać zmian serwera',
 	host_env: 'zmienić środowiska serwera',
 	host_lifecycle: 'zmienić stanu serwera',
-	host_group: 'zmienić grup serwera'
+	host_group: 'zmienić grup serwera',
+	tasks: 'wczytać katalogu zadań',
+	task: 'wczytać zadania',
+	task_validate: 'sprawdzić dokumentu',
+	task_save: 'zapisać szkicu',
+	task_publish: 'opublikować wersji',
+	task_copy: 'skopiować zadania',
+	task_retire: 'wycofać zadania',
+	task_delete: 'usunąć szkicu',
+	drafts: 'wczytać szkiców'
 };
 
 /** Text for a failed call. Specific codes first, then the status, then a generic line. */

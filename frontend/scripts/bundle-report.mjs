@@ -75,7 +75,7 @@ console.log(`  ${fmt(total(shell))}; ${flags(shell)}`);
 // Dynamic imports that matter: what they add beyond the union above.
 console.log('On demand (dynamic imports, bytes not already in the application first load):');
 for (const [k, c] of entries) {
-	if (!/skr\/(TerminalPane|ScratchEditor)\.svelte$/.test(k)) continue;
+	if (!/(skr\/(TerminalPane|ScratchEditor)|tasks\/CodeEditor)\.svelte$/.test(k)) continue;
 	const extra = new Set([...staticGraph([k])].filter((f) => !shell.has(f)));
 	console.log(`  ${k}: ${fmt(total(extra))}; ${flags(extra)}`);
 }

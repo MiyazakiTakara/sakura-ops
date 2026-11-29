@@ -1,0 +1,222 @@
+/* Task catalog, detail and editor screens. Builds on account.css (acc-*), hosts.css (hs-*) and
+   the DESIGN.md tokens only. */
+.ts-risk-D0 {
+	border-color: var(--success);
+}
+.ts-risk-D1,
+.ts-risk-Z1 {
+	border-color: var(--warning);
+	color: var(--warning);
+}
+.ts-risk-Z2 {
+	border-color: var(--danger);
+	color: var(--danger);
+	font-weight: 600;
+}
+.ts-avail-no {
+	border-style: dashed;
+	color: var(--muted);
+	white-space: normal;
+}
+.ts-avail-yes {
+	border-color: var(--success);
+	color: var(--success);
+}
+.ts-slug {
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
+}
+.ts-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.ts-tabs a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+	color: var(--text);
+	text-decoration: none;
+}
+.ts-tabs a[aria-current='page'] {
+	border-color: var(--accent);
+	font-weight: 600;
+	text-decoration: underline;
+}
+.ts-legend dl {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: var(--space-1) var(--space-3);
+	margin: var(--space-2) 0 0;
+}
+.ts-legend dd {
+	margin: 0;
+}
+.ts-legend summary {
+	cursor: pointer;
+	min-height: 24px;
+}
+.ts-banner {
+	border-left: 3px solid var(--warning);
+}
+.ts-pre-wrap {
+	max-height: 32rem;
+	overflow: auto;
+	background: var(--terminal);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+}
+.ts-pre-wrap pre {
+	margin: 0;
+	padding: var(--space-3);
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+	white-space: pre;
+}
+.ts-digest {
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	overflow-wrap: anywhere;
+}
+.ts-versions {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+.ts-versions a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+	color: var(--text);
+}
+.ts-versions a[aria-current='page'] {
+	border-color: var(--accent);
+	font-weight: 600;
+	text-decoration: underline;
+}
+.ts-preview {
+	border: 1px dashed var(--accent);
+}
+.ts-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	max-width: 36rem;
+}
+.ts-form fieldset {
+	border: none;
+	margin: 0;
+	padding: 0;
+}
+.ts-req {
+	color: var(--warning);
+	margin-left: var(--space-1);
+}
+/* Editor screen */
+.ts-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3);
+}
+.ts-toolbar .acc-actions {
+	margin: 0;
+}
+.ts-format {
+	display: inline-flex;
+	gap: var(--space-3);
+	border: none;
+	margin: 0;
+	padding: 0;
+	align-items: center;
+}
+.ts-format legend {
+	float: left;
+	margin-right: var(--space-2);
+	padding: 0;
+}
+.ts-size {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.ts-size.over {
+	color: var(--danger);
+	font-weight: 600;
+}
+.ts-issues {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.ts-issue {
+	display: block;
+	width: 100%;
+	text-align: left;
+	font: inherit;
+	color: var(--text);
+	background: var(--elevated);
+	border: 1px solid var(--control-border);
+	border-left: 3px solid var(--danger);
+	border-radius: var(--radius-control);
+	padding: var(--space-2) var(--space-3);
+	min-height: 44px;
+	cursor: pointer;
+}
+.ts-issue:hover {
+	background: var(--panel);
+}
+.ts-issue-pos {
+	font-weight: 600;
+	margin-right: var(--space-2);
+}
+.ts-issue-meta {
+	display: block;
+	color: var(--muted);
+	font-size: 0.8125rem;
+	overflow-wrap: anywhere;
+}
+.ts-editor-keys {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.ts-editor-keys kbd {
+	font-family: var(--font-mono);
+	border: 1px solid var(--control-border);
+	border-radius: 3px;
+	padding: 0 var(--space-1);
+}
+.ts-loading-editor {
+	display: flex;
+	align-items: center;
+	min-height: 14rem;
+	background: var(--terminal);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+	padding: var(--space-3);
+	color: var(--muted);
+}
+@media (max-width: 40rem) {
+	.ts-legend dl {
+		grid-template-columns: 1fr;
+	}
+}
+.hs-table-wrap.ts-flush {
+	padding: 0;
+	background: none;
+}

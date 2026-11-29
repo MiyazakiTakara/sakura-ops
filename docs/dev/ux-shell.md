@@ -26,18 +26,19 @@ and `GET/PATCH /api/v1/settings` (see "Routes and states" below).
 
 ## Routes and states (NEXT-009)
 
-| Route                         | Content                                                                                                                             | Data source                                             | States implemented                                                                                                                                                   |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/` Pulpit                    | status panel only                                                                                                                   | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below)                                                                                                                 |
-| `/servers` Serwery            | host registry list (NEXT-013b, see "Host registry screens" below); without login or database: honest "Niedostępne" with no controls | `GET /api/v1/hosts`, `GET /api/v1/groups`               | loading, ok, stale, forbidden, refused, unreachable, empty (no hosts / no match), "Pokaż więcej" error                                                               |
-| `/servers/[id]` Karta serwera | all fields, admin actions in dialogs; hidden host = missing host                                                                    | `GET /api/v1/hosts/{id}` and the write endpoints        | loading, ok, stale, forbidden, refused, unreachable, not found (404)                                                                                                 |
-| `/tasks` Zadania              | the same for the task catalogue and runs                                                                                            | none                                                    | honest empty                                                                                                                                                         |
-| `/settings` Ustawienia        | read view and (administrators) edit form of the instance settings, then the status panel                                            | `GET/PATCH /api/v1/settings`, status endpoints          | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
-| any other path                | 404 page inside the shell with a link to Pulpit, no current item in the navigation                                                  | none                                                    | not found                                                                                                                                                            |
+| Route                                         | Content                                                                                                                             | Data source                                             | States implemented                                                                                                                                                   |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/` Pulpit                                    | status panel only                                                                                                                   | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below)                                                                                                                 |
+| `/servers` Serwery                            | host registry list (NEXT-013b, see "Host registry screens" below); without login or database: honest "Niedostępne" with no controls | `GET /api/v1/hosts`, `GET /api/v1/groups`               | loading, ok, stale, forbidden, refused, unreachable, empty (no hosts / no match), "Pokaż więcej" error                                                               |
+| `/servers/[id]` Karta serwera                 | all fields, admin actions in dialogs; hidden host = missing host                                                                    | `GET /api/v1/hosts/{id}` and the write endpoints        | loading, ok, stale, forbidden, refused, unreachable, not found (404)                                                                                                 |
+| `/tasks` Zadania                              | task catalogue (NEXT-014c, see "Task screens" below); without login or database: honest "Niedostępne" with no controls              | `GET /api/v1/tasks`, `GET /api/v1/task-drafts`          | loading, ok, stale, forbidden, refused, unreachable, empty (no tasks / no match), "Pokaż więcej" error                                                               |
+| `/tasks/[slug]`, `/tasks/[slug]/versions/[n]` | one published version, read only                                                                                                    | `GET /api/v1/tasks/{slug}`, `.../versions/{n}`          | loading, ok, stale, forbidden, refused, unreachable, not found (404)                                                                                                 |
+| `/tasks/drafts/new`, `/tasks/drafts/[id]`     | the editor                                                                                                                          | `/api/v1/task-drafts*`, `POST /api/v1/tasks/validate`   | loading, ok, forbidden, not found, checking, valid, issues, conflict (412), saving, publishing                                                                       |
+| `/settings` Ustawienia                        | read view and (administrators) edit form of the instance settings, then the status panel                                            | `GET/PATCH /api/v1/settings`, status endpoints          | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
+| any other path                                | 404 page inside the shell with a link to Pulpit, no current item in the navigation                                                  | none                                                    | not found                                                                                                                                                            |
 
 There are no dead links: the test walks every route and asserts that every in-app link is one of the four
-routes. Servers and tasks do not fetch anything, so they have no loading or error state to fake; they say
-that the API does not exist yet. The hub answers every non-asset, non-API path with the application shell
+routes. Without a database neither Serwery nor Zadania fetches anything; they say so. The hub answers every non-asset, non-API path with the application shell
 (HTTP 200), so the 404 page is rendered by the client router.
 
 Generic page-load rules (`frontend/src/lib/api/resource.ts`, `resourceStore.svelte.ts`, tested in
@@ -197,3 +198,52 @@ everything; the GUI only renders what it returns and hides controls the session 
 - **Not yet.** Agent status and last contact, group and profile management, host history, bulk
   selection and sorting (the API orders by lower-cased alias), host creation wizard with an invitation
   (enrollment).
+
+## Task screens (NEXT-014c)
+
+Frontend only, against the NEXT-014b API (docs/dev/tasks.md). Nothing here runs a task: there is no Run
+control anywhere, a banner says so, and every row and the detail page show `niedostępne: adapter
+nieodebrany` in words (dashed badge, not colour alone) while `availability.runnable` is false.
+
+- **Catalog (`/tasks`).** Table of the latest published version: name, id, source (wbudowane/własne),
+  version, risk (class letter + Polish name + explanation in a title and for screen readers; a legend
+  explains D0/D1/Z1/Z2) and availability. Filters (text, source, risk, "Pokaż wycofane") live in the URL
+  and are applied by the server; the text field follows the URL with the same `followUrl` rule as the host
+  filters. Cursor paging ("Pokaż więcej") with an error that keeps the loaded part. With `task.write`
+  (a hint only) a second view `?widok=szkice` lists the caller's own drafts and "Nowe zadanie" appears. The
+  drafts list is a view of `/tasks`, not `/tasks/drafts`, because `drafts` is a valid task slug.
+- **Detail.** Versions list, summary, steps table (id, `action@version`, `when` summary read from the
+  canonical model), inputs, capabilities, the canonical JSON model with its digest, and the form preview.
+  Availability is the API's per-version fact; the API does not report it per step. A path segment that is
+  not a slug or version number is the shell's not-found page and sends no request. "Kopiuj jako własne"
+  (dialog: new slug; the reserved prefixes `linux-`, `agent-`, `sakura-`, `builtin-` and `validate` are a
+  client hint, the server answers authoritatively) creates a draft and opens the editor. "Wycofaj" (custom,
+  `task.publish`) asks for the typed id and the password (shared reauth flow); it is final.
+- **Editor.** CodeMirror 6, lazy (YAML or JSON, `@codemirror/lang-json` added, MIT; one chunk,
+  not in the first load). The text is validated by the server after 600 ms of silence: at most one request in
+  flight, a newer text aborts the running one and a late answer is dropped. Issues are mapped from the stable
+  code to Polish (every code of docs/dev/tasks.md; an unknown code is shown as the code) and each is a
+  button that moves the cursor to line and column; issue lines are also marked in the editor. Size shown
+  against 64 KiB (an oversized text is not sent). Save = POST (new) / PUT with `If-Match` (existing); a draft only
+  stores text that compiles, so an invalid save is a 422 with the issue list and writes nothing. A 412 opens a
+  conflict dialog that offers reloading the server's version, never overwriting. Leaving with unsaved changes
+  asks first. Format switch converts only a document the server just accepted (re-written from the canonical
+  model: comments and key order are lost, said in the notice); otherwise the text is left alone and the page says so.
+  Publish needs `task.publish` (hint), a saved and valid draft, a confirmation dialog and the password
+  dialog; 201 opens the new version, 200 says "Ta wersja jest już opublikowana". Because the server recomputes the draft's
+  validation (`version_conflict`, `version_not_greater`, `task_retired`), publish is off while those issues show.
+- **Keyboard in the editor.** Tab is not bound to indentation, so it always leaves the editor (no
+  trap); indent with Ctrl+] / Ctrl+[. Ctrl+S saves, Ctrl+Enter validates now. Issues are buttons, so
+  Tab/Enter reaches the same cursor jump without a mouse.
+- **Form preview.** Generated from the version's inputs: string, integer (digits, safe range), boolean
+  (checkbox), string_list (one per line), enum as a select, defaults prefilled, required marked in words.
+  Labelled "Podgląd formularza — uruchamianie zadań będzie dostępne po wdrożeniu planów"; there is no submit
+  and no button in it. Binding real values is a later gate (plan), and a blocky visual builder is post-MVP.
+- **skr.** `tasks [filtr]` and `task <id> [wersja]`, read only, sanitised, bounded to 50 rows.
+- **Tests.** Vitest: `api/tasks.test.ts`, `tasks/{issues,form,model,validator,convert,listStore,messages}.test.ts`
+  (the issue mapping is checked against the codes of docs/dev/tasks.md and of the Go sources),
+  `skr/tasks.test.ts`. Playwright: `tasks-auth.spec.ts` (every browser's `-auth` project) and a 360 px
+  check in `mobile.spec.ts`.
+- **Not yet.** Plans, running, history, per-step availability, import from a file, diff between versions,
+  the blocky builder. An operator who holds `task.write` without `task.publish` cannot be created yet (the
+  roles do not allow it); the 403 on publish is covered with a stubbed answer.

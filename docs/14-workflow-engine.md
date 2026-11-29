@@ -1,6 +1,6 @@
 # 14. Sakura Task v1: jednolity język zadań
 
-Status: kontrakt + biblioteka Go `internal/task` (NEXT-014a): ścisły parser YAML/JSON, walidacja schema Draft 2020-12, walidacja semantyczna względem rejestru ActionContract, canonical JSON (RFC 8785) i digest SHA-256. NEXT-014b dodaje zapis zadań i niezmiennych TaskVersion (import → draft → validate → publish), ładowanie 18 builtin jako opublikowanych wersji przy starcie hubu i API katalogu (docs/dev/tasks.md, „Storage and publishing”). Nie ma jeszcze UI katalogu (NEXT-014c), planów, workera, silnika wykonania ani działających adapterów; przestrzeń nazw builtin jest zarezerwowana: id zadania własnego nie może zaczynać się od `linux-`, `agent-`, `sakura-` ani `builtin-` (409 `slug_reserved`, CHECK w bazie), a każdy builtin musi mieć jedno z tych id (test); nic z tego, co przechodzi walidację lub jest opublikowane, nie jest wykonywalne (`availability.runnable=false`, powód `adapter_not_accepted`, dla każdej wersji z akcją bez zaakceptowanego adaptera; dziś tylko `sakura.simulator.echo`). Linux-only, Go + Svelte, bez Ansible. Wszystkie 18 planowanych zadań wbudowanych ma własny manifest w ../builtin/tasks/; wszystkie zadania użytkownika i wbudowane używają identycznego formatu, walidacji, planowania, kolejki, polityki, wykonania i historii. Nie tworzyć osobnych runnerów dla builtin.
+Status: kontrakt + biblioteka Go `internal/task` (NEXT-014a): ścisły parser YAML/JSON, walidacja schema Draft 2020-12, walidacja semantyczna względem rejestru ActionContract, canonical JSON (RFC 8785) i digest SHA-256. NEXT-014b dodaje zapis zadań i niezmiennych TaskVersion (import → draft → validate → publish), ładowanie 18 builtin jako opublikowanych wersji przy starcie hubu i API katalogu (docs/dev/tasks.md, „Storage and publishing”). NEXT-014c dodaje UI: katalog, szczegóły wersji, edytor CodeMirror z walidacją po stronie serwera, szkice, publikację i podgląd formularza z inputów (bez wysyłania; docs/dev/ux-shell.md, „Task screens”). Nie ma jeszcze planów, workera, silnika wykonania ani działających adapterów; przestrzeń nazw builtin jest zarezerwowana: id zadania własnego nie może zaczynać się od `linux-`, `agent-`, `sakura-` ani `builtin-` (409 `slug_reserved`, CHECK w bazie), a każdy builtin musi mieć jedno z tych id (test); nic z tego, co przechodzi walidację lub jest opublikowane, nie jest wykonywalne (`availability.runnable=false`, powód `adapter_not_accepted`, dla każdej wersji z akcją bez zaakceptowanego adaptera; dziś tylko `sakura.simulator.echo`). Linux-only, Go + Svelte, bez Ansible. Wszystkie 18 planowanych zadań wbudowanych ma własny manifest w ../builtin/tasks/; wszystkie zadania użytkownika i wbudowane używają identycznego formatu, walidacji, planowania, kolejki, polityki, wykonania i historii. Nie tworzyć osobnych runnerów dla builtin.
 
 ## Format
 
@@ -12,16 +12,16 @@ Nie przyjmować hosts, risk, sudo, become, command, executable, adapter, credent
 
 ## Jedna akcja, wiele adapterów
 
-| Akcja | Ubuntu/Debian | Oracle Linux/RHEL |
-| --- | --- | --- |
-| linux.facts | wspólny Linux | wspólny Linux |
-| linux.resources | proc/sysfs/API | proc/sysfs/API |
-| linux.packages.info | APT/dpkg | DNF/RPM |
-| linux.updates.audit | adapter APT (cache) | adapter DNF (cache) |
-| linux.updates.refresh | adapter APT | adapter DNF |
-| linux.updates.security/selected | zatwierdzony plan APT | zatwierdzony plan DNF |
-| linux.services.* | systemd | systemd |
-| linux.certificates.audit | odczyt dopuszczonych certyfikatów | odczyt dopuszczonych certyfikatów |
+| Akcja                           | Ubuntu/Debian                     | Oracle Linux/RHEL                 |
+| ------------------------------- | --------------------------------- | --------------------------------- |
+| linux.facts                     | wspólny Linux                     | wspólny Linux                     |
+| linux.resources                 | proc/sysfs/API                    | proc/sysfs/API                    |
+| linux.packages.info             | APT/dpkg                          | DNF/RPM                           |
+| linux.updates.audit             | adapter APT (cache)               | adapter DNF (cache)               |
+| linux.updates.refresh           | adapter APT                       | adapter DNF                       |
+| linux.updates.security/selected | zatwierdzony plan APT             | zatwierdzony plan DNF             |
+| linux.services.*                | systemd                           | systemd                           |
+| linux.certificates.audit        | odczyt dopuszczonych certyfikatów | odczyt dopuszczonych certyfikatów |
 
 ActionContract jest zaufanym, wersjonowanym kontraktem dostarczanym z release (Go): ID, version, typed parameter/output schema, efekty, risk, role, capabilities, timeout i dozwolone adaptery. Adapter wybierany na podstawie zweryfikowanych faktów OS, menedżera pakietów, wersji i capabilities, lokalnie sprawdzany przez agenta. Nie wymuszać dowolnego adaptera, nie zgadywać systemu i nie stosować losowego fallback. Brak kompatybilnego adaptera = unsupported przed startem; brak klasyfikacji security = unknown, nie zero. Wspólny output zawiera znormalizowane pola, jednostki, observed_at, adapter_id/version, status, error_code i changed. Klasy i warunki zgodne z 04-task-catalog.md. Wersje i szczegółowe parametry adapterów w przyszłych kontraktach i testach.
 

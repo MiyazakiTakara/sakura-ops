@@ -2,11 +2,21 @@
 // AuthStore client (CSRF header, 401 handling) and turns every outcome into a typed result, so
 // the screens never look at raw responses and never show a server message verbatim.
 import { parseRetryAfter } from './auth';
-import { readApiError, type FieldError } from './errors';
+import { parseApiError, type FieldError } from './errors';
 
 /** What the helper needs from AuthStore (the real one or a test double). */
 export interface Requester {
 	fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+/** One validation issue of a task source (422 invalid_task and POST /tasks/validate). */
+export interface TaskIssue {
+	code: string;
+	/** RFC 6901 JSON pointer; empty for the document root. */
+	path: string;
+	line?: number;
+	column?: number;
+	message: string;
 }
 
 export interface ApiFailure {
@@ -18,6 +28,8 @@ export interface ApiFailure {
 	requestId?: string;
 	fieldErrors: FieldError[];
 	retryAfterSec?: number;
+	/** Validation issues of a 422 `invalid_task` answer. */
+	issues?: TaskIssue[];
 }
 
 export type ApiResult<T> =
@@ -46,6 +58,8 @@ export interface CallOptions<T> {
 	body?: unknown;
 	/** Extra request headers (e.g. If-Match). Never used for CSRF; the auth store adds that. */
 	headers?: Record<string, string>;
+	/** Cancels the request (a newer one replaced it): the result is `cancelled`, never an error. */
+	signal?: AbortSignal;
 	/** Narrows the success body; return null when it does not match the contract. */
 	parse?: (v: unknown) => T | null;
 }
@@ -61,7 +75,9 @@ export async function call<T = undefined>(
 		method,
 		headers,
 		cache: 'no-store',
-		signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+		signal: opts.signal
+			? AbortSignal.any([opts.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)])
+			: AbortSignal.timeout(CALL_TIMEOUT_MS)
 	};
 	if (opts.body !== undefined) {
 		headers['Content-Type'] = 'application/json';
@@ -71,7 +87,7 @@ export async function call<T = undefined>(
 	try {
 		res = await r.fetch(path, init);
 	} catch {
-		return failure('unreachable');
+		return opts.signal?.aborted ? failure('cancelled') : failure('unreachable');
 	}
 	if (res.ok) {
 		if (!opts.parse) return { ok: true, status: res.status, data: undefined as T };
@@ -90,7 +106,7 @@ export async function call<T = undefined>(
 					...(res.headers.get('ETag') ? { etag: res.headers.get('ETag') as string } : {})
 				};
 	}
-	const err = await readApiError(res);
+	const { err, issues } = await readFailure(res);
 	const retry = parseRetryAfter(res.headers.get('Retry-After'));
 	return {
 		ok: false,
@@ -98,6 +114,53 @@ export async function call<T = undefined>(
 		code: err?.code ?? 'bad_response',
 		requestId: err?.request_id || undefined,
 		fieldErrors: err?.field_errors ?? [],
-		...(retry === null ? {} : { retryAfterSec: retry })
+		...(retry === null ? {} : { retryAfterSec: retry }),
+		...(issues ? { issues } : {})
 	};
+}
+
+function toIssue(v: unknown): TaskIssue | null {
+	if (!isRecord(v) || typeof v.code !== 'string' || typeof v.path !== 'string') return null;
+	if (typeof v.message !== 'string') return null;
+	const num = (x: unknown): number | undefined =>
+		typeof x === 'number' && Number.isInteger(x) && x >= 1 ? x : undefined;
+	const line = num(v.line);
+	const column = num(v.column);
+	return {
+		code: v.code,
+		path: v.path,
+		message: v.message,
+		...(line === undefined ? {} : { line }),
+		...(column === undefined ? {} : { column })
+	};
+}
+
+/** Issues of a validation answer; null when the value is not a list of well-formed issues. */
+export function toIssues(v: unknown): TaskIssue[] | null {
+	if (!Array.isArray(v)) return null;
+	const out: TaskIssue[] = [];
+	for (const it of v) {
+		const i = toIssue(it);
+		if (!i) return null;
+		out.push(i);
+	}
+	return out;
+}
+
+/** The error envelope, plus the `issues` list the task endpoints add to it (422). */
+async function readFailure(
+	res: Response
+): Promise<{ err: ReturnType<typeof parseApiError>; issues?: TaskIssue[] }> {
+	let body: unknown;
+	try {
+		body = await res.json();
+	} catch {
+		return { err: null };
+	}
+	if (isRecord(body) && 'issues' in body) {
+		const { issues, ...rest } = body;
+		const parsed = toIssues(issues);
+		return parsed ? { err: parseApiError(rest), issues: parsed } : { err: null };
+	}
+	return { err: parseApiError(body) };
 }

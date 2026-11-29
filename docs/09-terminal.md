@@ -8,22 +8,22 @@ Terminal skr nie jest narzędziem pomocniczym, lecz jednym z dwóch równorzędn
 
 ## Macierz zachowania
 
-| Poprzedni pomysł | Decyzja v2 |
-| --- | --- |
-| Grafit, przygaszony róż, zielony prompt, zwarta kapsuła po lewej | Zachować kierunek i kolory, testować WCAG AA i reflow |
-| Pływające okno terminala, drag/resize/minimize/maximize/close | Zachować, jako jedyne ruchome okno, od pierwszej funkcjonalnej wersji |
-| Prompt skr, tryby exec/config/config-server | Zachować i rozwijać z autoryzacją każdego polecenia |
-| Help, ?, historia, Tab, Ctrl+L, edycja linii | Zachować kontekstowe podpowiedzi i sprawdzone zachowania |
-| Edytor CodeMirror, edit/nano, Ctrl+S | Zachować dla zdefiniowanych plików roboczych i później repozytoriów, bez dostępu do FS systemu |
-| show status/version/servers/jobs, configure terminal | Zachować zgodne komendy i tryby; stare aliasy tam gdzie semantyka identyczna |
-| Wspólne API GUI i CLI | Zachować; parser nie jest alternatywną ścieżką uprzywilejowaną |
-| Git, sync, edycja, diff, commit, push | Opcjonalny zaawansowany moduł, typowane definicje, nie wymóg onboardingu |
-| Inventory i playbooki Ansible | Zastąpić rejestrem hostów/grup oraz katalogiem typowanych akcji, opcjonalny statyczny import |
-| SSE, kolejka, live log, historia, cancel | Zachować, zunifikować model Run/HostResult/Event |
-| Preflight, pin SHA, jawne zgody, podpisy, nonce, izolacja | Zachować koncepcję, rozszerzyć o wersję akcji, frozen targets i lokalną politykę agenta |
-| Lokalne logowanie i opcjonalny Keycloak | Zachować, lokalne konto awaryjne i niezależne uprawnienia |
-| Lokalny runner, SSH i Ansible ping jako oddzielne panele | Zastąpić jednym katalogiem zadań i jednym przepływem wykonania |
-| Interaktywny shell na zarządzanym Linux | Nowa osobna karta SSH WWW, później i tylko po autoryzacji; nie shell w skr |
+| Poprzedni pomysł                                                 | Decyzja v2                                                                                     |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Grafit, przygaszony róż, zielony prompt, zwarta kapsuła po lewej | Zachować kierunek i kolory, testować WCAG AA i reflow                                          |
+| Pływające okno terminala, drag/resize/minimize/maximize/close    | Zachować, jako jedyne ruchome okno, od pierwszej funkcjonalnej wersji                          |
+| Prompt skr, tryby exec/config/config-server                      | Zachować i rozwijać z autoryzacją każdego polecenia                                            |
+| Help, ?, historia, Tab, Ctrl+L, edycja linii                     | Zachować kontekstowe podpowiedzi i sprawdzone zachowania                                       |
+| Edytor CodeMirror, edit/nano, Ctrl+S                             | Zachować dla zdefiniowanych plików roboczych i później repozytoriów, bez dostępu do FS systemu |
+| show status/version/servers/jobs, configure terminal             | Zachować zgodne komendy i tryby; stare aliasy tam gdzie semantyka identyczna                   |
+| Wspólne API GUI i CLI                                            | Zachować; parser nie jest alternatywną ścieżką uprzywilejowaną                                 |
+| Git, sync, edycja, diff, commit, push                            | Opcjonalny zaawansowany moduł, typowane definicje, nie wymóg onboardingu                       |
+| Inventory i playbooki Ansible                                    | Zastąpić rejestrem hostów/grup oraz katalogiem typowanych akcji, opcjonalny statyczny import   |
+| SSE, kolejka, live log, historia, cancel                         | Zachować, zunifikować model Run/HostResult/Event                                               |
+| Preflight, pin SHA, jawne zgody, podpisy, nonce, izolacja        | Zachować koncepcję, rozszerzyć o wersję akcji, frozen targets i lokalną politykę agenta        |
+| Lokalne logowanie i opcjonalny Keycloak                          | Zachować, lokalne konto awaryjne i niezależne uprawnienia                                      |
+| Lokalny runner, SSH i Ansible ping jako oddzielne panele         | Zastąpić jednym katalogiem zadań i jednym przepływem wykonania                                 |
+| Interaktywny shell na zarządzanym Linux                          | Nowa osobna karta SSH WWW, później i tylko po autoryzacji; nie shell w skr                     |
 
 ## Okno i zachowanie
 
@@ -35,23 +35,23 @@ Prompt skr >, skr(config)# i skr(config-server:alias)# (nazwy ostatecznie zgodne
 
 Przykłady składni docelowej; implementować tylko komendy mające działające endpointy. Zachować dawny styl show/configure terminal zamiast wymagać nowego prefixu w pływającym oknie. Zewnętrzny CLI może używać prefixu skr, np. skr show servers, i --json.
 
-| Komenda | Funkcja GUI / zasada |
-| --- | --- |
-| help, ?, show commands | Pomoc z aktualnego rejestru i RBAC |
-| show version, show status | Stan instancji, bez sekretów |
-| show servers, show server ALIAS, show groups | Lista i szczegóły hostów z tym samym scope |
-| show tasks, show task ACTION | Katalog zadań i schema |
-| task plan ACTION --host ALIAS / --group GROUP | Ten sam preflight co kreator, jawne cele, frozen plan |
-| task run PLAN_ID | Uruchom po wymaganej zgodzie; nigdy nie auto-approve |
-| task approve PLAN_ID | Wymagana rola, niezależna osoba dla ryzykownych zmian |
-| show jobs, show job RUN_ID | Historia i wyniki per host |
-| task cancel RUN_ID | Żądanie anulowania, nie obietnica rollback |
-| configure terminal | Tryb konfiguracji, bez automatycznego wzrostu uprawnień |
-| server ALIAS, description TEKST, end, exit | Edycja zatwierdzonych pól rejestru, walidacja i audyt |
-| show schedules | Harmonogramy i blokady |
-| files, cat, edit, nano | Ograniczony workspace, edytor, bez arbitralnych ścieżek |
-| show repositories, repository sync NAME | Moduł Git, jeśli włączony |
-| repository edit/status/commit/push | Walidowany edytor, diff i osobne potwierdzenie commita/push |
+| Komenda                                       | Funkcja GUI / zasada                                        |
+| --------------------------------------------- | ----------------------------------------------------------- |
+| help, ?, show commands                        | Pomoc z aktualnego rejestru i RBAC                          |
+| show version, show status                     | Stan instancji, bez sekretów                                |
+| show servers, show server ALIAS, show groups  | Lista i szczegóły hostów z tym samym scope                  |
+| show tasks, show task ACTION                  | Katalog zadań i schema                                      |
+| task plan ACTION --host ALIAS / --group GROUP | Ten sam preflight co kreator, jawne cele, frozen plan       |
+| task run PLAN_ID                              | Uruchom po wymaganej zgodzie; nigdy nie auto-approve        |
+| task approve PLAN_ID                          | Wymagana rola, niezależna osoba dla ryzykownych zmian       |
+| show jobs, show job RUN_ID                    | Historia i wyniki per host                                  |
+| task cancel RUN_ID                            | Żądanie anulowania, nie obietnica rollback                  |
+| configure terminal                            | Tryb konfiguracji, bez automatycznego wzrostu uprawnień     |
+| server ALIAS, description TEKST, end, exit    | Edycja zatwierdzonych pól rejestru, walidacja i audyt       |
+| show schedules                                | Harmonogramy i blokady                                      |
+| files, cat, edit, nano                        | Ograniczony workspace, edytor, bez arbitralnych ścieżek     |
+| show repositories, repository sync NAME       | Moduł Git, jeśli włączony                                   |
+| repository edit/status/commit/push            | Walidowany edytor, diff i osobne potwierdzenie commita/push |
 
 Nie zachowujemy komend ssh diagnose/ansible ping jako starych runnerów; nowe akcje diagnostyczne są w katalogu. Stare aliasy mogą kierować do identycznej, bezpiecznej operacji tylko po jawnej dokumentacji, nie do innego działania. Komendy nieobsługiwane zwracają komunikat, nie wykonują polecenia OS. Brak eval, shell metaznaków interpretowanych przez system, arbitrary subprocess lub su. Parser lexuje i waliduje, a usługa aplikacyjna niezależnie egzekwuje role, scope, wersję, plan, idempotency i audyt.
 
@@ -88,10 +88,10 @@ CodeMirror edytuje Sakura Task v1 (YAML/JSON). Docelowo task validate FILE, task
 
 Zaimplementowano pierwszą działającą wersję pływającego okna skr: parser z ostrą gramatyką, rejestr
 typowanych poleceń, polecenia tylko do odczytu oparte na istniejących API (`help`, `clear`, `history`,
-`whoami`, `status`, `settings show`, `groups list|show`, `hosts [filtr]`, `host <alias|UUID>` (NEXT-013b, tylko odczyt, to samo API co widok Serwery), `users list`, `tokens list`, `go`, `logout`,
+`whoami`, `status`, `settings show`, `groups list|show`, `hosts [filtr]`, `host <alias|UUID>` (NEXT-013b, tylko odczyt, to samo API co widok Serwery), `tasks [filtr]`, `task <id> [wersja]` (NEXT-014c, tylko odczyt katalogu zadań: ryzyko, dostępność, wejścia, kroki; nic nie uruchamiają), `users list`, `tokens list`, `go`, `logout`,
 `edit`, `draft show`), historia, Ctrl+R, Tab (w tym id grup z API), tryb edytora CodeMirror ładowany na
 żądanie, maksymalizacja, zapamiętana pozycja i rozmiar, klawisz wyjścia Ctrl+] (Escape wychodzi tylko w
 karcie skr; w przyszłej karcie SSH trafia do PTY). Nie ma jeszcze trybów `configure terminal`/`config`,
-komend `show tasks/jobs` i mutacji hostów (`hosts`/`host` tylko czytają; zmiany wymagają reauth i są w GUI), `task *`, plików i Git: brak odpowiednich API; nie są udawane.
+komend `show tasks/jobs`, `task plan|validate|import` i mutacji hostów i zadań (`hosts`/`host`/`tasks`/`task` tylko czytają; zmiany wymagają reauth i są w GUI), plików i Git: brak odpowiednich API; nie są udawane.
 Mutacje z skr ograniczono do `logout`, bo pozostałe wymagają ponownego potwierdzenia hasła i sekretów.
 Gramatyka, limity, bezpieczeństwo wyjścia, historia i znane ograniczenia: `docs/dev/terminal.md`.

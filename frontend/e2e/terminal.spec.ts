@@ -104,6 +104,40 @@ test.describe('skr terminal input', () => {
 		await expect.poll(() => lastLine(page)).toBe('skr >');
 	});
 
+	test('go keeps the keyboard in the terminal: keys typed right after it are not lost', async ({
+		page
+	}) => {
+		// Deterministic check: record every element that receives focus during the navigation.
+		await page.evaluate(() => {
+			const w = window as unknown as { __focused: string[] };
+			w.__focused = [];
+			document.addEventListener('focusin', (e) => w.__focused.push((e.target as Element).id));
+		});
+		await run(page, 'go zadania');
+		await run(page, 'help'); // typed at once, without waiting for the routed page
+		await expect.poll(() => termText(page)).toContain('Skróty:');
+		await expect(page).toHaveURL(/\/tasks$/);
+		await expect(termInput(page)).toBeFocused();
+		const focused = await page.evaluate(
+			() => (window as unknown as { __focused: string[] }).__focused
+		);
+		expect(focused).not.toContain('main-content'); // focus never left the terminal for the page
+		expect(
+			await page.evaluate(() => document.activeElement === document.getElementById('main-content'))
+		).toBe(false);
+	});
+
+	test('a navigation that is not from skr still moves focus to the page content', async ({
+		page
+	}) => {
+		await page
+			.getByRole('navigation', { name: 'Główna nawigacja' })
+			.getByRole('link', { name: 'Zadania' })
+			.click();
+		await expect(page).toHaveURL(/\/tasks$/);
+		await expect(page.getByRole('main')).toBeFocused();
+	});
+
 	test('Ctrl+R finds an older command; Enter accepts it without running it', async ({ page }) => {
 		await run(page, 'go serwery');
 		await run(page, 'help');
