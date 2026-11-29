@@ -20,6 +20,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
+	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 )
 
@@ -52,6 +53,11 @@ func WithSettings(svc *settings.Service) Option {
 // WithTasks enables the task catalog API (needs WithAuth).
 func WithTasks(t *catalog.Service) Option {
 	return func(s *server) { s.tasks = t }
+}
+
+// WithProfiles enables the profile API and the effective host configuration (needs WithAuth).
+func WithProfiles(p *profiles.Service) Option {
+	return func(s *server) { s.profiles = p }
 }
 
 // WithHosts enables the host registry API (needs WithAuth).
@@ -100,6 +106,7 @@ type server struct {
 	settings *settings.Service
 	hosts    *hosts.Service
 	tasks    *catalog.Service
+	profiles *profiles.Service
 	build    buildinfo.Info
 	routes   []RouteInfo
 	authCfg  AuthConfig

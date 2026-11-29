@@ -39,9 +39,6 @@
 	const canAdd = $derived(auth.hasGlobal('enrollment.manage'));
 	const data = $derived(dataOf(list.state));
 	const shown = $derived(data ? visibleHosts(data.items, filters) : []);
-	const hiddenRetired = $derived(
-		data && !showsRetired(filters) ? data.items.length - shown.length : 0
-	);
 	const stale = $derived(list.state.kind === 'stale' ? list.state : null);
 
 	let groups = $state<Group[]>([]);
@@ -136,24 +133,14 @@
 			{:else}
 				<p class="hs-count" role="status" data-testid="hosts-count">
 					Wyświetlono: {shown.length}
-					{shown.length === 1 ? 'serwer' : 'serwerów'}{data.next
-						? '. Są kolejne strony.'
-						: '.'}{hiddenRetired > 0 ? ` Ukryto wycofane: ${hiddenRetired}.` : ''}
+					{shown.length === 1 ? 'serwer' : 'serwerów'}{data.next ? '. Są kolejne strony.' : '.'}
 				</p>
-				{#if shown.length === 0 && data.next}
-					<section class="hs-card" aria-labelledby="hs-only-h" data-testid="hosts-only-hidden">
-						<h2 id="hs-only-h">Wczytane strony zawierają tylko wycofane serwery</h2>
-						<p class="acc-lead">
-							Kolejne strony mogą zawierać pozostałe serwery. Użyj „Pokaż więcej” albo włącz „Pokaż
-							wycofane”.
-						</p>
-					</section>
-				{:else if shown.length === 0}
+				{#if shown.length === 0}
 					<section class="hs-card" aria-labelledby="hs-empty-h" data-testid="hosts-empty">
 						{#if anyFilter(filters)}
 							<h2 id="hs-empty-h">Brak wyników</h2>
 							<p class="acc-lead">
-								Żaden serwer widoczny dla tego konta nie pasuje do filtrów.{hiddenRetired > 0
+								Żaden serwer widoczny dla tego konta nie pasuje do filtrów.{!showsRetired(filters)
 									? ' Wycofane serwery są ukryte; włącz „Pokaż wycofane”.'
 									: ''}
 							</p>

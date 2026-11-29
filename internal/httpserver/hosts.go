@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
@@ -29,6 +30,8 @@ func (s *server) registerHosts(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/hosts/{host_id}/suspend", ep(http.MethodPost, manage.WithReauth(), s.suspendHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/resume", ep(http.MethodPost, manage.WithReauth(), s.resumeHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/retire", ep(http.MethodPost, manage.WithReauth(), s.retireHost))
+	s.route(mux, "/api/v1/hosts/{host_id}/profile",
+		ep(http.MethodPut, Needs(authz.PolicyManage).WithReauth().NeedsHostService(), s.assignHostProfile))
 	membership := Needs(authz.RBACManage).WithReauth().NeedsHostService()
 	s.route(mux, "/api/v1/hosts/{host_id}/groups/{group_id}",
 		ep(http.MethodPut, membership, s.addHostToGroup),
@@ -45,6 +48,9 @@ func toAPIHost(h hosts.Host) apitypes.Host {
 	if h.StateReason != "" {
 		r := apitypes.HostReason(h.StateReason)
 		out.StateReason = &r
+	}
+	if h.Profile != nil {
+		out.Profile = &apitypes.HostProfileRef{VersionId: h.Profile.VersionID, Slug: h.Profile.Slug, Version: h.Profile.Version, Retired: h.Profile.Retired}
 	}
 	for _, g := range h.Groups {
 		out.Groups = append(out.Groups, apitypes.HostGroupRef{Id: g.ID, Name: g.Name})
@@ -63,6 +69,8 @@ func (s *server) writeHostError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "alias_taken", "Host alias already taken.")
 	case errors.Is(err, hosts.ErrRetired):
 		writeError(w, http.StatusConflict, "host_retired", "The host is retired and cannot change.")
+	case errors.Is(err, hosts.ErrProfileRetired):
+		writeError(w, http.StatusConflict, "profile_retired", "The profile is retired and cannot be assigned.")
 	case errors.Is(err, hosts.ErrInvalidState):
 		writeError(w, http.StatusConflict, "invalid_state", "Not allowed in the current host state.")
 	case errors.Is(err, hosts.ErrPreconditionFailed):
@@ -119,6 +127,14 @@ func (s *server) listHosts(w http.ResponseWriter, r *http.Request, p *principal)
 			return
 		}
 		f.State = v
+	}
+	if v := q.Get("exclude_retired"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			bad("Invalid exclude_retired filter.")
+			return
+		}
+		f.ExcludeRetired = b
 	}
 	if v := q.Get("env"); v != "" {
 		if !hosts.ValidEnv(v) {
@@ -318,4 +334,25 @@ func (s *server) addHostToGroup(w http.ResponseWriter, r *http.Request, p *princ
 
 func (s *server) removeHostFromGroup(w http.ResponseWriter, r *http.Request, p *principal) {
 	s.membership(w, r, p, false)
+}
+
+func (s *server) assignHostProfile(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	rev, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var req apitypes.AssignHostProfileRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	h, err := s.hosts.AssignProfile(r.Context(), s.actor(r, p, w), id, rev, req.ProfileVersionId)
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	writeHost(w, http.StatusOK, h)
 }

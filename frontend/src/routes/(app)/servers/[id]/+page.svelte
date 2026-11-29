@@ -18,7 +18,13 @@
 	import GroupsDialog from '../../../../lib/hosts/GroupsDialog.svelte';
 	import '../../../../lib/hosts/hosts.css';
 	import LifecycleDialog from '../../../../lib/hosts/LifecycleDialog.svelte';
-	import { NO_DESCRIPTION, NO_GROUPS, NO_TAGS, REASON_LABEL } from '../../../../lib/hosts/model';
+	import {
+		NO_DESCRIPTION,
+		NO_GROUPS,
+		NO_PROFILE,
+		NO_TAGS,
+		REASON_LABEL
+	} from '../../../../lib/hosts/model';
 	import StateBadge from '../../../../lib/hosts/StateBadge.svelte';
 	import NotAvailable from '../../../../lib/shell/NotAvailable.svelte';
 	import ResourceNotice from '../../../../lib/shell/ResourceNotice.svelte';
@@ -215,6 +221,13 @@
 					<dd data-testid="host-agent">
 						Agent: niezarejestrowany
 						<span class="hs-none">Ten serwer nie ma jeszcze zarejestrowanego agenta.</span>
+					</dd>
+					<dt>Profil</dt>
+					<dd data-testid="host-profile">
+						{#if h.profile}
+							<code>{h.profile.slug}@{h.profile.version}</code>
+							{#if h.profile.retired}<span class="hs-none">Profil wycofany</span>{/if}
+						{:else}<span class="hs-none">{NO_PROFILE}</span>{/if}
 					</dd>
 					<dt>Grupy</dt>
 					<dd>

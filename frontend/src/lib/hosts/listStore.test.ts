@@ -58,21 +58,16 @@ describe('HostList', () => {
 		expect(l.state.kind === 'ok' && l.state.data.items.map((h) => h.alias)).toEqual(['a1', 'a2']);
 		expect(l.state.kind === 'ok' && l.state.data.next).toBeUndefined();
 	});
-	it('fetches on when the retired-hidden rule empties a page that has a successor', async () => {
-		const { r, paths } = server([
-			{ items: [mk('r1', 'retired')], next: 'c2' },
-			{ items: [mk('a2')] }
-		]);
+	it('asks the server to leave retired hosts out unless they are wanted', async () => {
+		const { r, paths } = server([{ items: [mk('a1')] }]);
 		const l = new HostList(r, NO_FILTERS);
 		await l.reset(NO_FILTERS);
-		expect(paths).toHaveLength(2);
-		expect(l.state.kind === 'ok' && l.state.data.items).toHaveLength(2);
-	});
-	it('does not auto-fetch when retired hosts are shown', async () => {
-		const { r, paths } = server([{ items: [mk('r1', 'retired')], next: 'c2' }]);
-		const l = new HostList(r, NO_FILTERS);
+		expect(paths[0]).toContain('exclude_retired=true');
 		await l.reset({ ...NO_FILTERS, retired: true });
-		expect(paths).toHaveLength(1);
+		expect(paths[1]).not.toContain('exclude_retired');
+		await l.reset({ ...NO_FILTERS, state: 'retired' });
+		expect(paths[2]).not.toContain('exclude_retired');
+		expect(paths).toHaveLength(3);
 	});
 	it('403 is forbidden and drops data; other failures keep it as stale', async () => {
 		const { r } = server([{ items: [mk('a1')] }, { status: 500 }, { status: 403 }]);
@@ -97,16 +92,5 @@ describe('HostList', () => {
 		await l.reset(NO_FILTERS);
 		await l.reset({ ...NO_FILTERS, q: 'b' });
 		expect(l.state.kind).toBe('refused');
-	});
-});
-
-describe('HostList auto-fetch stops cleanly', () => {
-	it('after 5 extra pages of only retired hosts it stops and keeps the cursor', async () => {
-		const { r, paths } = server([{ items: [mk('r1', 'retired')], next: 'c' }]);
-		const l = new HostList(r, NO_FILTERS);
-		await l.reset(NO_FILTERS);
-		expect(paths).toHaveLength(6);
-		expect(l.state.kind === 'ok' && l.state.data.next).toBe('c');
-		expect(l.moreFailed).toBe(false);
 	});
 });
