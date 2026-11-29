@@ -211,6 +211,120 @@ func (e Permission) Valid() bool {
 	}
 }
 
+// Defines values for PlanReason.
+const (
+	PlanReasonActionUnavailable   PlanReason = "action_unavailable"
+	PlanReasonActorLostPermission PlanReason = "actor_lost_permission"
+	PlanReasonCancelled           PlanReason = "cancelled"
+	PlanReasonExpired             PlanReason = "expired"
+	PlanReasonHostPolicyChanged   PlanReason = "host_policy_changed"
+	PlanReasonHostStateChanged    PlanReason = "host_state_changed"
+	PlanReasonMembershipChanged   PlanReason = "membership_changed"
+	PlanReasonPlanIntegrityFailed PlanReason = "plan_integrity_failed"
+	PlanReasonProfileChanged      PlanReason = "profile_changed"
+	PlanReasonTaskDigestMismatch  PlanReason = "task_digest_mismatch"
+	PlanReasonTaskRetired         PlanReason = "task_retired"
+)
+
+// Valid indicates whether the value is a known member of the PlanReason enum.
+func (e PlanReason) Valid() bool {
+	switch e {
+	case PlanReasonActionUnavailable:
+		return true
+	case PlanReasonActorLostPermission:
+		return true
+	case PlanReasonCancelled:
+		return true
+	case PlanReasonExpired:
+		return true
+	case PlanReasonHostPolicyChanged:
+		return true
+	case PlanReasonHostStateChanged:
+		return true
+	case PlanReasonMembershipChanged:
+		return true
+	case PlanReasonPlanIntegrityFailed:
+		return true
+	case PlanReasonProfileChanged:
+		return true
+	case PlanReasonTaskDigestMismatch:
+		return true
+	case PlanReasonTaskRetired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlanRefusedErrorCode.
+const (
+	PlanRefusedErrorCodeActionUnavailable  PlanRefusedErrorCode = "action_unavailable"
+	PlanRefusedErrorCodeDuplicateTarget    PlanRefusedErrorCode = "duplicate_target"
+	PlanRefusedErrorCodeHostNotActive      PlanRefusedErrorCode = "host_not_active"
+	PlanRefusedErrorCodeHostWithoutProfile PlanRefusedErrorCode = "host_without_profile"
+	PlanRefusedErrorCodeInvalidInputs      PlanRefusedErrorCode = "invalid_inputs"
+	PlanRefusedErrorCodeInvalidTarget      PlanRefusedErrorCode = "invalid_target"
+	PlanRefusedErrorCodeInvalidTtl         PlanRefusedErrorCode = "invalid_ttl"
+	PlanRefusedErrorCodeNoTargets          PlanRefusedErrorCode = "no_targets"
+	PlanRefusedErrorCodeRiskNotAllowed     PlanRefusedErrorCode = "risk_not_allowed"
+	PlanRefusedErrorCodeSimulatorLabOnly   PlanRefusedErrorCode = "simulator_lab_only"
+	PlanRefusedErrorCodeTaskNotInProfile   PlanRefusedErrorCode = "task_not_in_profile"
+	PlanRefusedErrorCodeTooManyTargets     PlanRefusedErrorCode = "too_many_targets"
+)
+
+// Valid indicates whether the value is a known member of the PlanRefusedErrorCode enum.
+func (e PlanRefusedErrorCode) Valid() bool {
+	switch e {
+	case PlanRefusedErrorCodeActionUnavailable:
+		return true
+	case PlanRefusedErrorCodeDuplicateTarget:
+		return true
+	case PlanRefusedErrorCodeHostNotActive:
+		return true
+	case PlanRefusedErrorCodeHostWithoutProfile:
+		return true
+	case PlanRefusedErrorCodeInvalidInputs:
+		return true
+	case PlanRefusedErrorCodeInvalidTarget:
+		return true
+	case PlanRefusedErrorCodeInvalidTtl:
+		return true
+	case PlanRefusedErrorCodeNoTargets:
+		return true
+	case PlanRefusedErrorCodeRiskNotAllowed:
+		return true
+	case PlanRefusedErrorCodeSimulatorLabOnly:
+		return true
+	case PlanRefusedErrorCodeTaskNotInProfile:
+		return true
+	case PlanRefusedErrorCodeTooManyTargets:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlanStatus.
+const (
+	PlanStatusCancelled PlanStatus = "cancelled"
+	PlanStatusExpired   PlanStatus = "expired"
+	PlanStatusReady     PlanStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the PlanStatus enum.
+func (e PlanStatus) Valid() bool {
+	switch e {
+	case PlanStatusCancelled:
+		return true
+	case PlanStatusExpired:
+		return true
+	case PlanStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProfileSource.
 const (
 	ProfileSourceBuiltin ProfileSource = "builtin"
@@ -645,6 +759,22 @@ type CreateHostRequest struct {
 	Tags *[]string `json:"tags,omitempty"`
 }
 
+// CreatePlanRequest defines model for CreatePlanRequest.
+type CreatePlanRequest struct {
+	// Inputs Values by input name: string, integer, boolean or list of strings, matching the task's declared inputs.
+	// Unknown names are refused; missing inputs take their default.
+	Inputs  *map[string]any `json:"inputs,omitempty"`
+	Targets struct {
+		// HostIds Explicit host ids (no group selector in this stage), distinct.
+		HostIds []string `json:"host_ids"`
+	} `json:"targets"`
+	TaskSlug    string `json:"task_slug"`
+	TaskVersion int    `json:"task_version"`
+
+	// TtlSeconds Time to live; default 900 (15 minutes).
+	TtlSeconds *int `json:"ttl_seconds,omitempty"`
+}
+
 // CreateTokenRequest defines model for CreateTokenRequest.
 type CreateTokenRequest struct {
 	ExpiresInDays int          `json:"expires_in_days"`
@@ -936,6 +1066,128 @@ type PatchUserRequest struct {
 
 // Permission defines model for Permission.
 type Permission string
+
+// Plan defines model for Plan.
+type Plan struct {
+	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
+
+	// CancelledBy UUID, lower-case canonical form.
+	CancelledBy *UUID     `json:"cancelled_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+
+	// CreatedBy UUID, lower-case canonical form.
+	CreatedBy UUID `json:"created_by"`
+
+	// Digest `sha256:` over the canonical plan document (docs/dev/plans.md): everything above plus the target
+	// snapshots. A later stage signs commands against this digest.
+	Digest    string    `json:"digest"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// Inputs The BOUND inputs (every declared input; defaults applied once, at creation).
+	Inputs       map[string]any `json:"inputs"`
+	InputsDigest string         `json:"inputs_digest"`
+	Risk         TaskRisk       `json:"risk"`
+
+	// Status `expired` is derived from `expires_at` on read (nothing has to run to expire a plan); only `ready` and
+	// `cancelled` are stored.
+	Status  PlanStatus   `json:"status"`
+	Targets []PlanTarget `json:"targets"`
+	Task    PlanTask     `json:"task"`
+}
+
+// PlanCheck defines model for PlanCheck.
+type PlanCheck struct {
+	CheckedAt  time.Time `json:"checked_at"`
+	Ok         bool      `json:"ok"`
+	PlanDigest string    `json:"plan_digest"`
+
+	// PlanId UUID, lower-case canonical form.
+	PlanId UUID        `json:"plan_id"`
+	Reason *PlanReason `json:"reason,omitempty"`
+
+	// Reasons Every reason of the plan and of all targets, in priority order; `reason` is the first.
+	Reasons []PlanReason      `json:"reasons"`
+	Targets []PlanCheckTarget `json:"targets"`
+}
+
+// PlanCheckTarget defines model for PlanCheckTarget.
+type PlanCheckTarget struct {
+	// HostId UUID, lower-case canonical form.
+	HostId  UUID         `json:"host_id"`
+	Ok      bool         `json:"ok"`
+	Reasons []PlanReason `json:"reasons"`
+}
+
+// PlanPage defines model for PlanPage.
+type PlanPage struct {
+	Items      []Plan  `json:"items"`
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// PlanProfileRef defines model for PlanProfileRef.
+type PlanProfileRef struct {
+	Digest string `json:"digest"`
+
+	// VersionId UUID, lower-case canonical form.
+	VersionId UUID `json:"version_id"`
+}
+
+// PlanReason defines model for PlanReason.
+type PlanReason string
+
+// PlanRefusedError defines model for PlanRefusedError.
+type PlanRefusedError struct {
+	Action *string              `json:"action,omitempty"`
+	Code   PlanRefusedErrorCode `json:"code"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId *UUID `json:"host_id,omitempty"`
+
+	// Issues With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
+	Issues    *[]TaskIssue `json:"issues,omitempty"`
+	Message   string       `json:"message"`
+	RequestId string       `json:"request_id"`
+}
+
+// PlanRefusedErrorCode defines model for PlanRefusedError.Code.
+type PlanRefusedErrorCode string
+
+// PlanStatus `expired` is derived from `expires_at` on read (nothing has to run to expire a plan); only `ready` and
+// `cancelled` are stored.
+type PlanStatus string
+
+// PlanTarget The frozen snapshot of one host at planning time.
+type PlanTarget struct {
+	// Adapter Adapter selection from the host's reported capabilities; null until facts exist (a later stage).
+	Adapter *string `json:"adapter"`
+
+	// Env Security property of the host (docs/21); not derived from a profile.
+	Env HostEnv `json:"env"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// MembershipDigest Digest over the host's groups (id and revision).
+	MembershipDigest string `json:"membership_digest"`
+	PolicyRev        int64  `json:"policy_rev"`
+
+	// Profile The pinned profile version; null for a host that had no profile.
+	Profile *PlanProfileRef `json:"profile"`
+
+	// State Always `active` (a host in any other state cannot be planned against).
+	State string `json:"state"`
+}
+
+// PlanTask defines model for PlanTask.
+type PlanTask struct {
+	// Digest Digest of the published task version the plan is bound to.
+	Digest  string `json:"digest"`
+	Id      string `json:"id"`
+	Version int    `json:"version"`
+}
 
 // Profile defines model for Profile.
 type Profile struct {
@@ -1415,6 +1667,9 @@ type IfMatch = string
 // Limit defines model for Limit.
 type Limit = int
 
+// PlanId defines model for PlanId.
+type PlanId = string
+
 // ProfileSlug defines model for ProfileSlug.
 type ProfileSlug = string
 
@@ -1461,6 +1716,9 @@ type OriginForbidden = Error
 // PayloadTooLarge Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type PayloadTooLarge = Error
+
+// PlanRefused defines model for PlanRefused.
+type PlanRefused = PlanRefusedError
 
 // PreconditionFailed Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -1593,6 +1851,27 @@ type RetireHostParams struct {
 
 // SuspendHostParams defines parameters for SuspendHost.
 type SuspendHostParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListPlansParams defines parameters for ListPlans.
+type ListPlansParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreatePlanParams defines parameters for CreatePlan.
+type CreatePlanParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// CancelPlanParams defines parameters for CancelPlan.
+type CancelPlanParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
@@ -1763,6 +2042,9 @@ type RetireHostJSONRequestBody = HostReasonRequest
 
 // SuspendHostJSONRequestBody defines body for SuspendHost for application/json ContentType.
 type SuspendHostJSONRequestBody = HostReasonRequest
+
+// CreatePlanJSONRequestBody defines body for CreatePlan for application/json ContentType.
+type CreatePlanJSONRequestBody = CreatePlanRequest
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = PatchSettingsRequest

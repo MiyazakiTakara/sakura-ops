@@ -38,6 +38,12 @@ tags:
       Versioned profiles (NEXT-013c). MVP: the builtin `linux-basic` only, read-only. Reads need `host.read` in some
       scope. A host's profile is assigned with `PUT /api/v1/hosts/{host_id}/profile` (`policy.manage`, password
       confirmation); a profile grants nothing and never moves a host by itself.
+  - name: plans
+    description: |
+      Immutable plans with frozen targets (NEXT-015a). A plan binds a published task version, the bound inputs and a
+      snapshot of every target host into one digest; it expires by time and is rechecked against the live state
+      before use. Needs `run.plan` on every target to create; reads are scoped to hosts the caller may read. Session
+      only. Nothing runs: signing and runs are later stages.
   - name: settings
     description: |
       Instance name, default time zone and public URL (NEXT-010). Read needs `host.read` in some
@@ -1905,6 +1911,184 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/plans:
+    get:
+      tags: [plans]
+      operationId: listPlans
+      summary: List the caller's own plans
+      description: |
+        Needs `host.read` in at least one scope; session only (a token is refused). Returns only plans the caller
+        created and whose EVERY target host the caller may still read (filtered in the query before ordering and
+        paging; no total). Newest first. `status` is `expired` once `expires_at` has passed, computed on read.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of plans.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [plans]
+      operationId: createPlan
+      summary: Freeze a plan (immutable, with a target snapshot)
+      description: |
+        Needs `run.plan` (and `host.read`) on EVERY target host, rechecked inside the transaction; session only. A
+        target that does not exist or that the caller cannot read makes the whole request 404 `not_found` (nothing
+        says which host); a readable target without `run.plan` makes it 403 `forbidden`; there is never a partial
+        plan. Checks, in this order: task version exists (404 `task_not_found`) and is not retired (409
+        `task_retired`); risk is D0 (422 `risk_not_allowed`); every action has an accepted adapter (422
+        `action_unavailable`, with `action`); the inputs bind (422 `invalid_inputs`, with `issues`); the caller's
+        permissions; the ready-plan cap (409 `plan_limit`); then per host: active (422 `host_not_active`), a
+        simulator task only on a `lab` host (422 `simulator_lab_only`), a task with a real action needs a host profile
+        that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`). The plan stores the
+        bound inputs (defaults applied once, here), a snapshot of every host, and a digest over all of it; it never
+        changes afterwards (only a cancellation is recorded) and expires at `expires_at`. Audited `plan.create`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePlanRequest"
+      responses:
+        "201":
+          description: Created. `Location` names the plan; the `ETag` is the plan digest.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/PlanRefused"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/plans/{plan_id}:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    get:
+      tags: [plans]
+      operationId: getPlan
+      summary: Read one plan
+      description: |
+        Needs `host.read` in some scope; session only. The caller must be able to read EVERY target host now, and
+        must have created the plan or hold `run.cancel.any` on every target; anything else, a missing plan and a
+        malformed id answer 404 `not_found`. The stored document is verified against its digest on every read; a
+        mismatch is 503 `integrity_error` and nothing is served. The `ETag` is the plan digest (immutable).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The plan.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/plans/{plan_id}/check:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    get:
+      tags: [plans]
+      operationId: checkPlan
+      summary: Dry-run recheck of a plan against the live state
+      description: |
+        Same visibility as `getPlan`. Compares the frozen plan with the live state in one consistent snapshot and
+        changes nothing: expiry, cancellation, the task version (retired, digest), action availability, the
+        permissions the plan CREATOR holds now, and every target host (state, environment and policy revision,
+        profile, group membership). Every reason that applies is listed; `ok` is true only when there is none. The
+        same check runs before a plan is used (a later stage).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The recheck result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanCheck"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/plans/{plan_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [plans]
+      operationId: cancelPlan
+      summary: Cancel a plan
+      description: |
+        Session only. The plan must be visible as for `getPlan` (else 404). Then the creator needs `run.cancel.own`
+        and anyone else `run.cancel.any` on every target (else 403 `forbidden`), rechecked inside the transaction.
+        Cancelling a cancelled plan returns it unchanged without a write or an audit row. Audited `plan.cancel`. The
+        plan stays readable; a cancelled plan is stale for every later use.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The plan after the cancellation.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -1999,6 +2183,12 @@ components:
         type: string
     HostId:
       name: host_id
+      in: path
+      required: true
+      schema:
+        type: string
+    PlanId:
+      name: plan_id
       in: path
       required: true
       schema:
@@ -2100,7 +2290,8 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: |
-        `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`
+        `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`,
+        `task_retired`, `task_changed` and `plan_limit` (too many ready plans) for plans,
         (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
         or `invalid_state` (the lifecycle change is not allowed from the host's current state).
       content:
@@ -2125,6 +2316,16 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    PlanRefused:
+      description: |
+        The plan is refused by policy or the request does not validate (`risk_not_allowed`, `action_unavailable`,
+        `invalid_inputs` with `issues`, `host_not_active`, `simulator_lab_only`, `host_without_profile`,
+        `task_not_in_profile`, `too_many_targets`, `no_targets`, `duplicate_target`, `invalid_target`, `invalid_ttl`).
+        A host is named only after the caller was authorized on every target.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PlanRefusedError"
     Unavailable:
       description: Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`).
       content:
@@ -3370,3 +3571,208 @@ components:
           minLength: 1
         message:
           type: string
+    PlanStatus:
+      type: string
+      enum: [ready, expired, cancelled]
+      description: |
+        `expired` is derived from `expires_at` on read (nothing has to run to expire a plan); only `ready` and
+        `cancelled` are stored.
+    PlanTask:
+      type: object
+      additionalProperties: false
+      required: [id, version, digest]
+      properties:
+        id:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        digest:
+          type: string
+          description: Digest of the published task version the plan is bound to.
+    PlanProfileRef:
+      type: object
+      additionalProperties: false
+      required: [version_id, digest]
+      properties:
+        version_id:
+          $ref: "#/components/schemas/UUID"
+        digest:
+          type: string
+    PlanTarget:
+      type: object
+      additionalProperties: false
+      description: The frozen snapshot of one host at planning time.
+      required: [host_id, env, state, policy_rev, profile, membership_digest, adapter]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        env:
+          $ref: "#/components/schemas/HostEnv"
+        state:
+          type: string
+          description: Always `active` (a host in any other state cannot be planned against).
+        policy_rev:
+          type: integer
+          format: int64
+        profile:
+          description: The pinned profile version; null for a host that had no profile.
+          oneOf:
+            - $ref: "#/components/schemas/PlanProfileRef"
+            - type: "null"
+        membership_digest:
+          type: string
+          description: Digest over the host's groups (id and revision).
+        adapter:
+          description: Adapter selection from the host's reported capabilities; null until facts exist (a later stage).
+          type: [string, "null"]
+    Plan:
+      type: object
+      additionalProperties: false
+      required: [id, status, task, risk, inputs, inputs_digest, created_by, created_at, expires_at, digest, targets]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        status:
+          $ref: "#/components/schemas/PlanStatus"
+        task:
+          $ref: "#/components/schemas/PlanTask"
+        risk:
+          $ref: "#/components/schemas/TaskRisk"
+        inputs:
+          type: object
+          additionalProperties: true
+          description: The BOUND inputs (every declared input; defaults applied once, at creation).
+        inputs_digest:
+          type: string
+        created_by:
+          $ref: "#/components/schemas/UUID"
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        cancelled_at:
+          type: string
+          format: date-time
+        cancelled_by:
+          $ref: "#/components/schemas/UUID"
+        digest:
+          type: string
+          description: |
+            `sha256:` over the canonical plan document (docs/dev/plans.md): everything above plus the target
+            snapshots. A later stage signs commands against this digest.
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanTarget"
+    PlanPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Plan"
+        next_cursor:
+          type: string
+    CreatePlanRequest:
+      type: object
+      additionalProperties: false
+      required: [task_slug, task_version, targets]
+      properties:
+        task_slug:
+          type: string
+          maxLength: 63
+        task_version:
+          type: integer
+          minimum: 1
+        inputs:
+          type: object
+          additionalProperties: true
+          description: |
+            Values by input name: string, integer, boolean or list of strings, matching the task's declared inputs.
+            Unknown names are refused; missing inputs take their default.
+        targets:
+          type: object
+          additionalProperties: false
+          required: [host_ids]
+          properties:
+            host_ids:
+              type: array
+              minItems: 1
+              maxItems: 100
+              items:
+                type: string
+              description: Explicit host ids (no group selector in this stage), distinct.
+        ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          description: Time to live; default 900 (15 minutes).
+    PlanReason:
+      type: string
+      enum: [plan_integrity_failed, cancelled, expired, task_retired, task_digest_mismatch, action_unavailable,
+             actor_lost_permission, host_state_changed, host_policy_changed, profile_changed, membership_changed]
+    PlanCheckTarget:
+      type: object
+      additionalProperties: false
+      required: [host_id, ok, reasons]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        ok:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanReason"
+    PlanCheck:
+      type: object
+      additionalProperties: false
+      required: [plan_id, plan_digest, checked_at, ok, reasons, targets]
+      properties:
+        plan_id:
+          $ref: "#/components/schemas/UUID"
+        plan_digest:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        ok:
+          type: boolean
+        reason:
+          $ref: "#/components/schemas/PlanReason"
+        reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanReason"
+          description: Every reason of the plan and of all targets, in priority order; `reason` is the first.
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanCheckTarget"
+    PlanRefusedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum: [risk_not_allowed, action_unavailable, invalid_inputs, host_not_active, simulator_lab_only, host_without_profile,
+                 task_not_in_profile, too_many_targets, no_targets, duplicate_target, invalid_target, invalid_ttl]
+        message:
+          type: string
+        request_id:
+          type: string
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        action:
+          type: string
+        issues:
+          type: array
+          description: With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
+          items:
+            $ref: "#/components/schemas/TaskIssue"

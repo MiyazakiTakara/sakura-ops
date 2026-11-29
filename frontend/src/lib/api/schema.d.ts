@@ -1026,6 +1026,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's own plans
+         * @description Needs `host.read` in at least one scope; session only (a token is refused). Returns only plans the caller
+         *     created and whose EVERY target host the caller may still read (filtered in the query before ordering and
+         *     paging; no total). Newest first. `status` is `expired` once `expires_at` has passed, computed on read.
+         */
+        get: operations["listPlans"];
+        put?: never;
+        /**
+         * Freeze a plan (immutable, with a target snapshot)
+         * @description Needs `run.plan` (and `host.read`) on EVERY target host, rechecked inside the transaction; session only. A
+         *     target that does not exist or that the caller cannot read makes the whole request 404 `not_found` (nothing
+         *     says which host); a readable target without `run.plan` makes it 403 `forbidden`; there is never a partial
+         *     plan. Checks, in this order: task version exists (404 `task_not_found`) and is not retired (409
+         *     `task_retired`); risk is D0 (422 `risk_not_allowed`); every action has an accepted adapter (422
+         *     `action_unavailable`, with `action`); the inputs bind (422 `invalid_inputs`, with `issues`); the caller's
+         *     permissions; the ready-plan cap (409 `plan_limit`); then per host: active (422 `host_not_active`), a
+         *     simulator task only on a `lab` host (422 `simulator_lab_only`), a task with a real action needs a host profile
+         *     that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`). The plan stores the
+         *     bound inputs (defaults applied once, here), a snapshot of every host, and a digest over all of it; it never
+         *     changes afterwards (only a cancellation is recorded) and expires at `expires_at`. Audited `plan.create`.
+         */
+        post: operations["createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one plan
+         * @description Needs `host.read` in some scope; session only. The caller must be able to read EVERY target host now, and
+         *     must have created the plan or hold `run.cancel.any` on every target; anything else, a missing plan and a
+         *     malformed id answer 404 `not_found`. The stored document is verified against its digest on every read; a
+         *     mismatch is 503 `integrity_error` and nothing is served. The `ETag` is the plan digest (immutable).
+         */
+        get: operations["getPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Dry-run recheck of a plan against the live state
+         * @description Same visibility as `getPlan`. Compares the frozen plan with the live state in one consistent snapshot and
+         *     changes nothing: expiry, cancellation, the task version (retired, digest), action availability, the
+         *     permissions the plan CREATOR holds now, and every target host (state, environment and policy revision,
+         *     profile, group membership). Every reason that applies is listed; `ok` is true only when there is none. The
+         *     same check runs before a plan is used (a later stage).
+         */
+        get: operations["checkPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a plan
+         * @description Session only. The plan must be visible as for `getPlan` (else 404). Then the creator needs `run.cancel.own`
+         *     and anyone else `run.cancel.any` on every target (else 403 `forbidden`), rechecked inside the transaction.
+         *     Cancelling a cancelled plan returns it unchanged without a write or an audit row. Audited `plan.cancel`. The
+         *     plan stays readable; a cancelled plan is stale for every later use.
+         */
+        post: operations["cancelPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -1682,6 +1794,111 @@ export interface components {
             code: string;
             message: string;
         };
+        /**
+         * @description `expired` is derived from `expires_at` on read (nothing has to run to expire a plan); only `ready` and
+         *     `cancelled` are stored.
+         * @enum {string}
+         */
+        PlanStatus: "ready" | "expired" | "cancelled";
+        PlanTask: {
+            id: string;
+            version: number;
+            /** @description Digest of the published task version the plan is bound to. */
+            digest: string;
+        };
+        PlanProfileRef: {
+            version_id: components["schemas"]["UUID"];
+            digest: string;
+        };
+        /** @description The frozen snapshot of one host at planning time. */
+        PlanTarget: {
+            host_id: components["schemas"]["UUID"];
+            env: components["schemas"]["HostEnv"];
+            /** @description Always `active` (a host in any other state cannot be planned against). */
+            state: string;
+            /** Format: int64 */
+            policy_rev: number;
+            /** @description The pinned profile version; null for a host that had no profile. */
+            profile: components["schemas"]["PlanProfileRef"] | null;
+            /** @description Digest over the host's groups (id and revision). */
+            membership_digest: string;
+            /** @description Adapter selection from the host's reported capabilities; null until facts exist (a later stage). */
+            adapter: string | null;
+        };
+        Plan: {
+            id: components["schemas"]["UUID"];
+            status: components["schemas"]["PlanStatus"];
+            task: components["schemas"]["PlanTask"];
+            risk: components["schemas"]["TaskRisk"];
+            /** @description The BOUND inputs (every declared input; defaults applied once, at creation). */
+            inputs: {
+                [key: string]: unknown;
+            };
+            inputs_digest: string;
+            created_by: components["schemas"]["UUID"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            cancelled_at?: string;
+            cancelled_by?: components["schemas"]["UUID"];
+            /**
+             * @description `sha256:` over the canonical plan document (docs/dev/plans.md): everything above plus the target
+             *     snapshots. A later stage signs commands against this digest.
+             */
+            digest: string;
+            targets: components["schemas"]["PlanTarget"][];
+        };
+        PlanPage: {
+            items: components["schemas"]["Plan"][];
+            next_cursor?: string;
+        };
+        CreatePlanRequest: {
+            task_slug: string;
+            task_version: number;
+            /**
+             * @description Values by input name: string, integer, boolean or list of strings, matching the task's declared inputs.
+             *     Unknown names are refused; missing inputs take their default.
+             */
+            inputs?: {
+                [key: string]: unknown;
+            };
+            targets: {
+                /** @description Explicit host ids (no group selector in this stage), distinct. */
+                host_ids: string[];
+            };
+            /** @description Time to live; default 900 (15 minutes). */
+            ttl_seconds?: number;
+        };
+        /** @enum {string} */
+        PlanReason: "plan_integrity_failed" | "cancelled" | "expired" | "task_retired" | "task_digest_mismatch" | "action_unavailable" | "actor_lost_permission" | "host_state_changed" | "host_policy_changed" | "profile_changed" | "membership_changed";
+        PlanCheckTarget: {
+            host_id: components["schemas"]["UUID"];
+            ok: boolean;
+            reasons: components["schemas"]["PlanReason"][];
+        };
+        PlanCheck: {
+            plan_id: components["schemas"]["UUID"];
+            plan_digest: string;
+            /** Format: date-time */
+            checked_at: string;
+            ok: boolean;
+            reason?: components["schemas"]["PlanReason"];
+            /** @description Every reason of the plan and of all targets, in priority order; `reason` is the first. */
+            reasons: components["schemas"]["PlanReason"][];
+            targets: components["schemas"]["PlanCheckTarget"][];
+        };
+        PlanRefusedError: {
+            /** @enum {string} */
+            code: "risk_not_allowed" | "action_unavailable" | "invalid_inputs" | "host_not_active" | "simulator_lab_only" | "host_without_profile" | "task_not_in_profile" | "too_many_targets" | "no_targets" | "duplicate_target" | "invalid_target" | "invalid_ttl";
+            message: string;
+            request_id: string;
+            host_id?: components["schemas"]["UUID"];
+            action?: string;
+            /** @description With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`). */
+            issues?: components["schemas"]["TaskIssue"][];
+        };
     };
     responses: {
         /** @description No valid session (`unauthenticated`). */
@@ -1726,7 +1943,8 @@ export interface components {
             };
         };
         /**
-         * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`
+         * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`,
+         *     `task_retired`, `task_changed` and `plan_limit` (too many ready plans) for plans,
          *     (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
          *     or `invalid_state` (the lifecycle change is not allowed from the host's current state).
          */
@@ -1763,6 +1981,20 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The plan is refused by policy or the request does not validate (`risk_not_allowed`, `action_unavailable`,
+         *     `invalid_inputs` with `issues`, `host_not_active`, `simulator_lab_only`, `host_without_profile`,
+         *     `task_not_in_profile`, `too_many_targets`, `no_targets`, `duplicate_target`, `invalid_target`, `invalid_ttl`).
+         *     A host is named only after the caller was authorized on every target.
+         */
+        PlanRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PlanRefusedError"];
             };
         };
         /** @description Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`). */
@@ -1838,6 +2070,7 @@ export interface components {
         /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
         CsrfToken: string;
         HostId: string;
+        PlanId: string;
         /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
         IfMatch: string;
         HostStateFilter: components["schemas"]["HostState"];
@@ -3498,6 +3731,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EffectiveConfig"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listPlans: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of plans. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. `Location` names the plan; the `ETag` is the plan digest. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["PlanRefused"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    checkPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recheck result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCheck"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    cancelPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan after the cancellation. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

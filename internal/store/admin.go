@@ -60,6 +60,26 @@ func (s *Store) adminTx(ctx context.Context, c admin.Check, fn func(q *dbgen.Que
 // apply further decisions (e.g. host visibility) on the same grants.
 func (s *Store) permTx(ctx context.Context, c admin.Check, perm authz.Permission, needReauth bool,
 	fn func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject) error) error {
+	decide := func(sub authz.Subject) error {
+		if d := authz.Decide(sub, perm, authz.Global()); !d.Allow {
+			return &admin.DeniedError{Decision: d}
+		}
+		return nil
+	}
+	return s.actorTx(ctx, c, decide, func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject, ss dbgen.GetSessionReauthRow) error {
+		if needReauth && (!ss.ReauthAt.Valid || c.Now.Sub(ss.ReauthAt.Time) > c.ReauthWindow || ss.ReauthAt.Time.After(c.Now.Add(time.Second))) {
+			return admin.ErrReauthRequired
+		}
+		return fn(q, actor, sub)
+	})
+}
+
+// actorTx is the common start of every mutation by a signed-in user: the serialising advisory lock, then the
+// recheck of the actor under it (still the same revision, enabled, a live session). fn receives the actor's
+// subject as rechecked. decide (optional) is applied right after the revision check, before the session is
+// read (global permissions in permTx); per-host decisions are made by fn itself (plans).
+func (s *Store) actorTx(ctx context.Context, c admin.Check, decide func(sub authz.Subject) error,
+	fn func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject, ss dbgen.GetSessionReauthRow) error) error {
 	actor, err := parseUUID(c.Actor.UserID)
 	if err != nil || !actor.Valid {
 		return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeSubjectInvalid, Reason: "invalid actor"}}
@@ -87,8 +107,10 @@ func (s *Store) permTx(ctx context.Context, c admin.Check, perm authz.Permission
 		if st.Revision != c.Actor.Revision {
 			return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeStaleRevision, Reason: "the actor's grants changed since authentication", Revision: st.Revision}}
 		}
-		if d := authz.Decide(sub, perm, authz.Global()); !d.Allow {
-			return &admin.DeniedError{Decision: d}
+		if decide != nil {
+			if err := decide(sub); err != nil {
+				return err
+			}
 		}
 		ss, err := q.GetSessionReauth(ctx, sid)
 		if err != nil {
@@ -100,10 +122,7 @@ func (s *Store) permTx(ctx context.Context, c admin.Check, perm authz.Permission
 		if ss.RevokedAt.Valid {
 			return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeSubjectInvalid, Reason: "session revoked", Revision: st.Revision}}
 		}
-		if needReauth && (!ss.ReauthAt.Valid || c.Now.Sub(ss.ReauthAt.Time) > c.ReauthWindow || ss.ReauthAt.Time.After(c.Now.Add(time.Second))) {
-			return admin.ErrReauthRequired
-		}
-		return fn(q, actor, sub)
+		return fn(q, actor, sub, ss)
 	})
 }
 
