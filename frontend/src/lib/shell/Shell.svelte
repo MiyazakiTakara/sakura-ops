@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getContext, onMount, setContext, tick } from 'svelte';
 	import { AUTH_KEY, type AuthStore } from '../auth/store.svelte';
 	import { MSG_NOT_CONFIGURED_BANNER } from '../auth/messages';
-	import FloatingWindow from '../skr/FloatingWindow.svelte';
-	import TerminalPane from '../skr/TerminalPane.svelte';
+	import type { SkrHost } from '../skr/context';
+	import TerminalHost from '../skr/TerminalHost.svelte';
 	import { isActive, NAV_ITEMS } from './nav';
 	import { STATUS_KEY, StatusStore } from './statusStore.svelte';
 
@@ -24,11 +24,26 @@
 	let mainEl: HTMLElement;
 
 	// The terminal lives in the layout, so routing never destroys its session (docs/09-terminal.md).
-	let terminalOpen = $state(false);
-	let win = $state<FloatingWindow>();
-	let startX = $state(32);
-	let startY = $state(96);
-	let pane = $state<TerminalPane>();
+	let terminal = $state<TerminalHost>();
+	// Getters keep the terminal in step with the session; the terminal never holds credentials.
+	const skrHost: SkrHost = {
+		get mode() {
+			return auth.state === 'signed_in'
+				? 'signed_in'
+				: auth.state === 'auth_not_configured'
+					? 'dev'
+					: 'signed_out';
+		},
+		get username() {
+			return auth.username;
+		},
+		get globalPermissions() {
+			return auth.globalPermissions;
+		},
+		fetch: (path, init) => auth.fetch(path, init),
+		navigate: (path) => goto(path),
+		logout: () => auth.logout()
+	};
 
 	onMount(() => {
 		const prev = document.documentElement.lang;
@@ -48,23 +63,7 @@
 	});
 
 	async function openTerminal(): Promise<void> {
-		if (!terminalOpen) {
-			// Open at the right and below the horizontal capsule on narrower screens, so the window
-			// does not cover the navigation it was summoned from.
-			startX = Math.max(0, window.innerWidth - 640 - 32);
-			startY = window.innerWidth >= 1200 ? 96 : 200;
-			terminalOpen = true;
-			await tick();
-		} else {
-			await win?.reveal();
-		}
-		pane?.focus();
-	}
-
-	async function closeTerminal(): Promise<void> {
-		terminalOpen = false;
-		await tick();
-		terminalButton?.focus(); // restore focus to what summoned the window
+		await terminal?.openTerminal();
 	}
 
 	async function logout(): Promise<void> {
@@ -143,19 +142,7 @@
 	</main>
 </div>
 
-{#if terminalOpen}
-	<div lang="en" class="terminal-host">
-		<FloatingWindow
-			bind:this={win}
-			title="skr"
-			initialX={startX}
-			initialY={startY}
-			onclose={closeTerminal}
-		>
-			<TerminalPane bind:this={pane} />
-		</FloatingWindow>
-	</div>
-{/if}
+<TerminalHost bind:this={terminal} host={skrHost} onclosed={() => terminalButton?.focus()} />
 
 <style>
 	.skip {
