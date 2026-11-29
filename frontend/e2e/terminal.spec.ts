@@ -434,7 +434,8 @@ test.describe('accessibility', () => {
 		expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 360, 640]);
 		await expect(page.getByRole('button', { name: 'Maksymalizuj' })).toHaveCount(0);
 		await run(page, 'help');
-		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		// The command list is longer than the 360 px screen, so the end of it is what stays visible.
+		await expect.poll(() => termText(page)).toContain('Skróty:');
 		const overflow = await page.evaluate(
 			() => document.documentElement.scrollWidth > document.documentElement.clientWidth
 		);

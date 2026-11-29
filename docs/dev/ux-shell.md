@@ -29,7 +29,8 @@ and `GET/PATCH /api/v1/settings` (see "Routes and states" below).
 | Route | Content | Data source | States implemented |
 | --- | --- | --- | --- |
 | `/` Pulpit | status panel only | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below) |
-| `/servers` Serwery | empty state: no server API, no agents; says what will appear and that nothing was checked | none | honest empty ("Niedostępne"), no controls, no table |
+| `/servers` Serwery | host registry list (NEXT-013b, see "Host registry screens" below); without login or database: honest "Niedostępne" with no controls | `GET /api/v1/hosts`, `GET /api/v1/groups` | loading, ok, stale, forbidden, refused, unreachable, empty (no hosts / no match), "Pokaż więcej" error |
+| `/servers/[id]` Karta serwera | all fields, admin actions in dialogs; hidden host = missing host | `GET /api/v1/hosts/{id}` and the write endpoints | loading, ok, stale, forbidden, refused, unreachable, not found (404) |
 | `/tasks` Zadania | the same for the task catalogue and runs | none | honest empty |
 | `/settings` Ustawienia | read view and (administrators) edit form of the instance settings, then the status panel | `GET/PATCH /api/v1/settings`, status endpoints | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
 | any other path | 404 page inside the shell with a link to Pulpit, no current item in the navigation | none | not found |
@@ -60,7 +61,7 @@ shows it for a signed-in user without any role (real, in `settings-auth.spec.ts`
 files (`favicon.ico`, `favicon.svg`, `favicon.png`, `robots.txt`, `manifest.webmanifest`). A missing file
 in that namespace is a JSON 404, so a failed script or stylesheet request never gets HTML. Every other
 path is an application route and receives `index.html`, whatever its last segment looks like:
-`/servers/web.css`, `/tasks/linux.facts.json` and `/hosts/a.map` are identifiers, not files. The check
+`/servers/web.css`, `/tasks/linux.facts.json` and `/hosts/a.map` are identifiers, not files (since NEXT-013b the first one is the host-card route with the id `web.css`, so `routes.spec.ts` uses `/tasks/web.css` for the not-found page). The check
 uses the path only, never the extension list. The Go unit tests cover every former static extension
 (case-insensitive) and the e2e test `routes.spec.ts` asserts it against the real binary. A file that
 happens to be in the embedded directory outside that namespace is not served by name.
@@ -99,7 +100,7 @@ not exist (agents, SSH gateway, scheduler) are not listed, and the panel says so
 | Refused ("Niegotowy") | `/readyz` 503 envelope: `db_not_configured`, `db_unavailable`, `schema_outdated`, `schema_ahead`, unknown code; shows cause, next step, code and request id |
 | Unavailable ("Brak odpowiedzi" / "Niedostępne") | network error, timeout (5 s), or a 200/5xx body that does not match the contract (the body is never displayed) |
 | Stale ("Nieaktualne") | a success older than 60 s with no newer check; after a failed refresh the last success is mentioned only as outdated, never shown as current |
-| Empty / not available | Serwery, Zadania and the not-yet-implemented parts of Ustawienia say "Niedostępne" and why; there are no buttons |
+| Empty / not available | Zadania, Serwery without login/database and the not-yet-implemented parts of Ustawienia say "Niedostępne" and why; there are no buttons |
 | Forbidden | rendered for a 403 on a read (settings); see "Routes and states" |
 
 Against the e2e server (no database) `/readyz` really answers 503 `db_not_configured`, so that is what
@@ -156,3 +157,43 @@ the whole area. Command results are announced in a polite live region as one sum
    editing arrives with NEXT-014.
 6. Contrast was computed for tokens and checked by axe on rendered pages; a screen reader pass and
    Firefox/WebKit are not done.
+
+## Host registry screens (NEXT-013b)
+
+UI for the NEXT-013a API (docs/dev/auth.md, "Host registry"). The server scopes and authorises
+everything; the GUI only renders what it returns and hides controls the session says are unavailable.
+
+- **List `/servers`.** A semantic table (caption, column headers, alias as row header and link) of
+  alias, environment (`lab`, `prod`; prod has an accent outline, not an alarm colour), state
+  (`oczekuje na agenta`, `aktywny`, `wstrzymany`, `wycofany`), groups (only those the API returns) and
+  tags. Below 40 rem the same markup is stacked into one block per host (360 px reflow), the header
+  row stays for screen readers. Filters: alias prefix (debounced 300 ms, lower-cased, checked against
+  `^[a-z0-9][a-z0-9.-]{0,62}$` before any request, the server stays the authority), state, environment,
+  group (options from `GET /groups`), tag. Everything is in the URL query (`q`, `state`, `env`, `group`,
+  `tag`, `retired=1`), so reload and Back keep it. Pages of 50 with a cursor ("Pokaż więcej"). The API
+  has no "not retired" filter, so retired hosts are hidden client-side by default ("Pokaż wycofane"
+  or the state filter `wycofany` shows them); when that hides a whole page and more pages exist, the
+  next pages are fetched (at most 5) so an empty list is never shown while visible hosts exist. The
+  count line says how many retired hosts were hidden on the loaded pages.
+- **Card `/servers/[id]`.** Alias, description, environment, state with reason, groups, tags,
+  dates. Revisions are not shown. The agent row is the honest placeholder "Agent: brak (rejestracja w
+  P08)": there is no agent status to show yet. 404 (hidden or missing or malformed id) renders one
+  not-found section that says nothing about which.
+- **Actions** (buttons appear from the session permissions: `enrollment.manage` for add, edit, environment,
+  suspend/resume/retire; `rbac.manage` for groups; a hint only, a 403 is shown as such). Every write
+  goes through the shared reauth flow (a `reauth_required` answer opens the password dialog and the same
+  call is repeated once). Edit sends `PATCH` with the `ETag` read with the card as `If-Match`; on 412
+  the dialog says someone changed the host and offers "Odśwież dane serwera", which reloads the card
+  and drops the edit, never overwriting. Environment change names the host and effect, prod to lab needs
+  an acknowledgement checkbox. Suspend and retire take a reason from the closed vocabulary (Polish
+  labels); retire is irreversible and needs the alias typed. Group dialog adds/removes membership one
+  action at a time and shows the server's answer after each.
+- **skr.** `hosts [filtr]` (alias prefix, first 50 non-retired rows, says when the list was cut or
+  retired hosts were hidden) and `host <alias|UUID>` (card; an alias is resolved through the list
+  endpoint, where an exact alias sorts first). Read only; sanitised output; Tab completes the names.
+- **Tests.** Vitest: `api/hosts.test.ts`, `hosts/model.test.ts`, `hosts/listStore.test.ts`,
+  `skr/hosts.test.ts`. Playwright: `hosts-auth.spec.ts` (every browser's `-auth` project) and a 360 px
+  check in `mobile.spec.ts`.
+- **Not yet.** Agent status and last contact, group and profile management, host history, bulk
+  selection and sorting (the API orders by lower-cased alias), host creation wizard with an invitation
+  (enrollment).

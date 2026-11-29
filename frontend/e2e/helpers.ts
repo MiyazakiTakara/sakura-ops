@@ -150,8 +150,17 @@ export async function adminApi(playwright: PlaywrightWorkerArgs['playwright'], b
 	});
 	if (!login.ok()) throw new Error(`admin login failed: ${login.status()}`);
 	const csrf = ((await login.json()) as { csrf_token: string }).csrf_token;
-	const send = async (method: string, path: string, data?: unknown) => {
-		const r = await ctx.fetch(path, { method, data, headers: { 'X-CSRF-Token': csrf } });
+	const send = async (
+		method: string,
+		path: string,
+		data?: unknown,
+		headers: Record<string, string> = {}
+	) => {
+		const r = await ctx.fetch(path, {
+			method,
+			data,
+			headers: { 'X-CSRF-Token': csrf, ...headers }
+		});
 		return r;
 	};
 	const reauth = async () => {

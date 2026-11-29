@@ -71,7 +71,8 @@ test.describe('SPA fallback: route identifiers may end in a static extension (#2
 	}
 
 	test('the shell renders the not-found page for such an identifier', async ({ page }) => {
-		await page.goto('/servers/web.css');
+		// /servers/<id> is a real route since NEXT-013b, so a route that has no page is used here.
+		await page.goto('/tasks/web.css');
 		await expect(
 			page.getByRole('heading', { level: 1, name: 'Nie znaleziono strony' })
 		).toBeVisible();

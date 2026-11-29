@@ -100,7 +100,7 @@
 						aria-label={`Usuń serwer ${host.alias} z grupy ${g.name}`}
 						onclick={() => apply('remove', g.id, g.name)}
 					>
-						Usuń z grupy
+						Usuń
 					</button>
 				</li>
 			{/each}
