@@ -25,12 +25,14 @@ jobs:
         with:
           persist-credentials: false
       - run: make dev-secrets
+      - name: Invalid uid/gid must be refused by make and by the Dockerfile
+        run: ./scripts/dev-ids-ci-check.sh
       - run: make dev-up
       - run: make dev-smoke
       - name: Container logs on failure
         if: failure()
         run: docker compose -f deployment/compose/compose.dev.yaml logs --no-color --tail=100
-      - name: Tear down and remove the volume
+      - name: Tear down and remove the volume (ephemeral CI runner only)
         if: always()
         run: |
           make dev-down

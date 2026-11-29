@@ -2,7 +2,8 @@
 // file. Policy: HIGH or CRITICAL findings with a fix available fail; unfixed
 // HIGH or CRITICAL findings are warnings. Ignore entries need an id, image,
 // package, reason, reviewer and an unexpired date; unused and expired entries
-// fail. Nothing here lowers severities or short-circuits a failure.
+// fail. Findings of the direct and the SBOM-mode scan of an image are united.
+// Nothing here lowers severities or short-circuits a failure.
 package imagescan
 
 import (
@@ -86,7 +87,10 @@ func ParseIgnore(b []byte) (*IgnoreFile, error) {
 	return &f, nil
 }
 
-// Finding is one HIGH or CRITICAL match.
+// Finding is one validated match of any severity. Only HIGH and CRITICAL
+// findings are evaluated, but all are retained until the direct and SBOM-mode
+// reports are united so that fix evidence or a higher severity from one mode is
+// never lost.
 type Finding struct {
 	Image    string
 	Digest   string // identity of the scanned image (repo digest or local image ID)
@@ -109,9 +113,30 @@ type Expect struct {
 type Report struct {
 	Image    string
 	Identity string
-	Matches  int // all matches, any severity
-	Findings []Finding
+	Matches  int       // all matches, any severity
+	Findings []Finding // all validated matches, any severity (see HighCount)
 }
+
+// HighCount is the number of HIGH or CRITICAL findings of the report.
+func (r *Report) HighCount() int {
+	n := 0
+	for _, f := range r.Findings {
+		if isHigh(f.Severity) {
+			n++
+		}
+	}
+	return n
+}
+
+func isHigh(sev string) bool { return sev == "HIGH" || sev == "CRITICAL" }
+
+// severityRank orders the grype severities. UNKNOWN ranks lowest so that it can
+// never mask a known severity reported by the other mode; any other string is a
+// parse error rather than being silently ignored.
+var severityRank = map[string]int{"UNKNOWN": 0, "NEGLIGIBLE": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
+
+// fixStates are the grype fix.state values. Anything else fails closed.
+var fixStates = map[string]bool{"": true, "fixed": true, "not-fixed": true, "wont-fix": true, "unknown": true}
 
 type grypeMatch struct {
 	Vulnerability struct {
@@ -147,8 +172,8 @@ type grypeReport struct {
 	} `json:"descriptor"`
 }
 
-// ParseReport validates a grype JSON report and extracts its HIGH and CRITICAL
-// findings. It is deliberately strict so that an empty, truncated, foreign or
+// ParseReport validates a grype JSON report and extracts all of its
+// findings (any severity, so the union keeps cross-mode evidence). It is deliberately strict so that an empty, truncated, foreign or
 // wrong-image file cannot pass as a clean scan: the document must be a single
 // JSON value with a non-null matches array, an image source whose identity
 // equals the expected one, a grype descriptor of the pinned version, and every
@@ -181,34 +206,9 @@ func ParseReport(image string, b []byte, want Expect) (*Report, error) {
 		return fail("report source is missing or not an image")
 	}
 	t := r.Source.Target
-	identity := ""
-	if want.ImageID != "" {
-		// The classic Docker image store reports the config digest as the image
-		// ID (grype: imageID). With the containerd image store (default on
-		// current Docker, e.g. GitHub runners) `docker image inspect .Id` is the
-		// image index digest, which grype lists in repoDigests as
-		// "<name>@<digest>". Both are exact SHA-256 identities of the same image.
-		ok := t.ImageID == want.ImageID
-		for _, d := range t.RepoDigests {
-			if strings.HasSuffix(d, "@"+want.ImageID) {
-				ok = true
-			}
-		}
-		if !ok {
-			return fail("source image ID %q (repo digests %v) does not match expected %q", t.ImageID, t.RepoDigests, want.ImageID)
-		}
-		identity = want.ImageID
-	} else {
-		ok := t.ManifestDigest == want.Digest
-		for _, d := range t.RepoDigests {
-			if strings.HasSuffix(d, "@"+want.Digest) {
-				ok = true
-			}
-		}
-		if !ok {
-			return fail("source does not carry expected digest %s", want.Digest)
-		}
-		identity = want.Digest
+	identity, err := matchIdentity(t.ImageID, t.ManifestDigest, t.RepoDigests, want)
+	if err != nil {
+		return fail("%v", err)
 	}
 	if r.Matches == nil {
 		return fail("report has no matches array (null or missing)")
@@ -218,22 +218,192 @@ func ParseReport(image string, b []byte, want Expect) (*Report, error) {
 		if m.Vulnerability.ID == "" || m.Vulnerability.Severity == "" || m.Artifact.Name == "" || m.Artifact.Version == "" {
 			return fail("match %d lacks vulnerability id, severity, artifact name or version", i)
 		}
-		sev := strings.ToUpper(m.Vulnerability.Severity)
-		if sev != "HIGH" && sev != "CRITICAL" {
-			continue
+		sev := strings.ToUpper(strings.TrimSpace(m.Vulnerability.Severity))
+		if _, ok := severityRank[sev]; !ok {
+			return fail("match %d (%s): unrecognised severity %q", i, m.Vulnerability.ID, m.Vulnerability.Severity)
+		}
+		state := strings.ToLower(strings.TrimSpace(m.Vulnerability.Fix.State))
+		if !fixStates[state] {
+			return fail("match %d (%s): unrecognised fix state %q", i, m.Vulnerability.ID, m.Vulnerability.Fix.State)
+		}
+		for _, v := range m.Vulnerability.Fix.Versions {
+			if strings.TrimSpace(v) == "" {
+				return fail("match %d (%s): empty entry in fix versions", i, m.Vulnerability.ID)
+			}
 		}
 		f := Finding{Image: image, Digest: identity, ID: m.Vulnerability.ID, Severity: sev,
 			Package: m.Artifact.Name, Version: m.Artifact.Version}
 		for _, rel := range m.Related {
 			f.Related = append(f.Related, rel.ID)
 		}
-		f.Fixed = m.Vulnerability.Fix.Versions
-		if len(f.Fixed) == 0 && strings.EqualFold(m.Vulnerability.Fix.State, "fixed") {
+		// A listed fix version, or state "fixed" without a listed version, means a
+		// fix exists. A fix version listed next to a "not-fixed"/"wont-fix" state is
+		// contradictory; the fix evidence wins (fail closed).
+		f.Fixed = append([]string(nil), m.Vulnerability.Fix.Versions...)
+		if len(f.Fixed) == 0 && state == "fixed" {
 			f.Fixed = []string{"(fixed, version not listed)"}
 		}
 		rep.Findings = append(rep.Findings, f)
 	}
 	return rep, nil
+}
+
+// matchIdentity proves that a source (grype report or syft SBOM) describes the
+// expected image and returns the identity that was matched.
+func matchIdentity(imageID, manifestDigest string, repoDigests []string, want Expect) (string, error) {
+	if want.ImageID != "" {
+		// The classic Docker image store reports the config digest as the image
+		// ID (grype: imageID). With the containerd image store (default on
+		// current Docker, e.g. GitHub runners) `docker image inspect .Id` is the
+		// image index digest, which grype lists in repoDigests as
+		// "<name>@<digest>". Both are exact SHA-256 identities of the same image.
+		ok := imageID == want.ImageID
+		for _, d := range repoDigests {
+			if strings.HasSuffix(d, "@"+want.ImageID) {
+				ok = true
+			}
+		}
+		if !ok {
+			return "", fmt.Errorf("source image ID %q (repo digests %v) does not match expected %q", imageID, repoDigests, want.ImageID)
+		}
+		return want.ImageID, nil
+	}
+	ok := manifestDigest == want.Digest
+	for _, d := range repoDigests {
+		if strings.HasSuffix(d, "@"+want.Digest) {
+			ok = true
+		}
+	}
+	if !ok {
+		return "", fmt.Errorf("source does not carry expected digest %s", want.Digest)
+	}
+	return want.Digest, nil
+}
+
+type syftSBOM struct {
+	Artifacts *[]json.RawMessage `json:"artifacts"`
+	Source    *struct {
+		Type     string `json:"type"`
+		Metadata *struct {
+			ImageID        string   `json:"imageID"`
+			ManifestDigest string   `json:"manifestDigest"`
+			RepoDigests    []string `json:"repoDigests"`
+		} `json:"metadata"`
+	} `json:"source"`
+	Descriptor *struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"descriptor"`
+}
+
+// VerifySBOM checks that a syft-json SBOM was produced by the pinned syft from
+// the expected image (same identity rules as ParseReport) and is not empty.
+// The SBOM is the input of the sbom-mode grype scan, so its own source identity
+// is verified independently of what grype copies into its report.
+func VerifySBOM(image string, b []byte, want Expect, syftVersion string) error {
+	fail := func(format string, a ...any) error {
+		return fmt.Errorf("%s: syft SBOM: %s", image, fmt.Sprintf(format, a...))
+	}
+	if (want.Digest == "") == (want.ImageID == "") {
+		return fail("exactly one of expected digest or expected image ID is required")
+	}
+	if syftVersion == "" {
+		return fail("expected syft version is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var s syftSBOM
+	if err := dec.Decode(&s); err != nil {
+		return fail("parse: %v", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fail("trailing data")
+	}
+	if s.Descriptor == nil || s.Descriptor.Name != "syft" {
+		return fail("not a syft report (descriptor.name)")
+	}
+	if s.Descriptor.Version != syftVersion {
+		return fail("syft version %q, want %q", s.Descriptor.Version, syftVersion)
+	}
+	if s.Source == nil || s.Source.Type != "image" || s.Source.Metadata == nil {
+		return fail("source is missing or not an image")
+	}
+	m := s.Source.Metadata
+	if _, err := matchIdentity(m.ImageID, m.ManifestDigest, m.RepoDigests, want); err != nil {
+		return fail("%v", err)
+	}
+	if s.Artifacts == nil || len(*s.Artifacts) == 0 {
+		return fail("no artifacts (null, missing or empty); refusing to scan an empty SBOM")
+	}
+	return nil
+}
+
+// ImageScan is both evaluated modes of one image: the direct image scan and
+// the scan of the syft SBOM of the same image.
+type ImageScan struct {
+	Image    string
+	Direct   *Report
+	SBOM     *Report
+	Findings []Finding // HIGH/CRITICAL after the union, deduplicated by (image, id, package, version)
+}
+
+// Combine builds the union of the direct and the SBOM-mode report. Both are
+// mandatory: a missing mode is an error, never a silent single-mode pass.
+// Findings present in both modes are counted once; if the modes disagree the
+// stricter view wins (maximum severity, union of fix versions and related ids).
+// Reports carry findings of every severity; the HIGH/CRITICAL filter is applied
+// to the merged result, so e.g. a HIGH unfixed direct match and a MEDIUM fixed
+// SBOM match of the same advisory/package/version fail as HIGH with a fix.
+func Combine(image string, direct, sbom *Report) (*ImageScan, error) {
+	if direct == nil {
+		return nil, fmt.Errorf("%s: direct image report is missing", image)
+	}
+	if sbom == nil {
+		return nil, fmt.Errorf("%s: SBOM-mode report is missing", image)
+	}
+	if direct.Image != image || sbom.Image != image || direct.Identity != sbom.Identity {
+		return nil, fmt.Errorf("%s: direct (%s %s) and SBOM-mode (%s %s) reports do not describe the same image",
+			image, direct.Image, direct.Identity, sbom.Image, sbom.Identity)
+	}
+	type key struct{ id, pkg, ver string }
+	idx := map[key]int{}
+	var merged []Finding
+	for _, f := range append(append([]Finding{}, direct.Findings...), sbom.Findings...) {
+		k := key{f.ID, f.Package, f.Version}
+		i, dup := idx[k]
+		if !dup {
+			f.Fixed = appendMissing(nil, f.Fixed)
+			f.Related = appendMissing(nil, f.Related)
+			idx[k] = len(merged)
+			merged = append(merged, f)
+			continue
+		}
+		e := &merged[i]
+		if severityRank[f.Severity] > severityRank[e.Severity] {
+			e.Severity = f.Severity
+		}
+		e.Fixed = appendMissing(e.Fixed, f.Fixed)
+		e.Related = appendMissing(e.Related, f.Related)
+	}
+	sc := &ImageScan{Image: image, Direct: direct, SBOM: sbom}
+	for _, f := range merged {
+		if isHigh(f.Severity) { // filter only after the union
+			sc.Findings = append(sc.Findings, f)
+		}
+	}
+	return sc, nil
+}
+
+func appendMissing(dst, src []string) []string {
+	for _, s := range src {
+		found := false
+		for _, d := range dst {
+			found = found || d == s
+		}
+		if !found {
+			dst = append(dst, s)
+		}
+	}
+	return dst
 }
 
 // Result is the outcome of Evaluate.
@@ -311,20 +481,25 @@ func Evaluate(findings []Finding, ign *IgnoreFile, now time.Time) Result {
 
 // ImageSummary counts findings of one image after policy evaluation.
 type ImageSummary struct {
-	Image      string
-	Matches    int // all matches, any severity
-	Fixable    int
-	Warnings   int
-	Suppressed int
+	Image         string
+	DirectMatches int // all matches of the direct image scan, any severity
+	SBOMMatches   int // all matches of the SBOM-mode scan, any severity
+	DirectHigh    int // HIGH/CRITICAL findings per mode, before deduplication
+	SBOMHigh      int
+	UnionHigh     int // distinct (id, package, version) HIGH/CRITICAL findings
+	Fixable       int
+	Warnings      int
+	Suppressed    int
 }
 
-// Summarize returns per-image counts (in report order) and the number of
+// Summarize returns per-image counts (in scan order) and the number of
 // distinct advisory ids among all HIGH/CRITICAL findings, ignored or not.
-func Summarize(reports []*Report, res Result) (perImage []ImageSummary, distinct int) {
+func Summarize(scans []*ImageScan, res Result) (perImage []ImageSummary, distinct int) {
 	idx := map[string]int{}
-	for _, r := range reports {
-		idx[r.Image] = len(perImage)
-		perImage = append(perImage, ImageSummary{Image: r.Image, Matches: r.Matches})
+	for _, sc := range scans {
+		idx[sc.Image] = len(perImage)
+		perImage = append(perImage, ImageSummary{Image: sc.Image, DirectMatches: sc.Direct.Matches, SBOMMatches: sc.SBOM.Matches,
+			DirectHigh: sc.Direct.HighCount(), SBOMHigh: sc.SBOM.HighCount(), UnionHigh: len(sc.Findings)})
 	}
 	ids := map[string]bool{}
 	count := func(fs []Finding, add func(*ImageSummary)) {
