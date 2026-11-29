@@ -20,14 +20,33 @@ import (
 // ReservedWord is a path segment of the API that a task id must not shadow (/api/v1/tasks/validate).
 const ReservedWord = "validate"
 
+// ReservedPrefixes is the namespace of the builtin tasks: a custom task id may not start with
+// any of them (CHECK on tasks, and refused early here). Every embedded builtin id must start with
+// one (unit test), so a release can never add a builtin that collides with a custom task.
+var ReservedPrefixes = []string{"linux-", "agent-", "sakura-", "builtin-"}
+
 var slugForm = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
 // Validation is the result of validating a source text.
 type Validation struct {
 	OK         bool
+	Reserved   bool // the id is in the reserved namespace (builtin id, prefix or API word)
 	Issues     []task.Issue
 	Definition *DefinitionView // set when OK
 	def        *task.Definition
+}
+
+// slugReserved: builtin ids, the reserved prefixes and the API word.
+func (s *Service) slugReserved(slug string) bool {
+	if _, taken := s.reserved[slug]; taken || slug == ReservedWord {
+		return true
+	}
+	for _, p := range ReservedPrefixes {
+		if strings.HasPrefix(slug, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func taskFormat(f string) (task.Format, bool) {
@@ -55,8 +74,8 @@ func (s *Service) Validate(format, source string) (Validation, error) {
 		}
 		return Validation{}, err
 	}
-	if _, taken := s.reserved[def.Task.Metadata.ID]; taken || def.Task.Metadata.ID == ReservedWord {
-		return Validation{Issues: []task.Issue{{Code: CodeReservedSlug, Path: "/metadata/id", Message: "this id belongs to a builtin task; builtin ids are reserved"}}}, nil
+	if s.slugReserved(def.Task.Metadata.ID) {
+		return Validation{Reserved: true, Issues: []task.Issue{{Code: CodeReservedSlug, Path: "/metadata/id", Message: "this id belongs to a builtin task; builtin ids are reserved"}}}, nil
 	}
 	view, err := previewOf(def)
 	if err != nil {
@@ -131,6 +150,9 @@ func (s *Service) ImportDraft(ctx context.Context, a admin.Actor, format, source
 	if err != nil {
 		return DraftView{}, err
 	}
+	if v.Reserved {
+		return DraftView{}, s.fail(ctx, a, ActionImport, nil, ErrSlugReserved)
+	}
 	if !v.OK {
 		return DraftView{}, &InvalidError{Issues: v.Issues}
 	}
@@ -148,6 +170,9 @@ func (s *Service) ReplaceDraft(ctx context.Context, a admin.Actor, id string, re
 	v, err := s.Validate(format, source)
 	if err != nil {
 		return DraftView{}, err
+	}
+	if v.Reserved {
+		return DraftView{}, s.fail(ctx, a, ActionDraftUpdate, map[string]string{"draft": id}, ErrSlugReserved)
 	}
 	if !v.OK {
 		return DraftView{}, &InvalidError{Issues: v.Issues}
@@ -279,6 +304,9 @@ func (s *Service) CopyAsCustom(ctx context.Context, a admin.Actor, slug string, 
 	}
 	if !slugForm.MatchString(newSlug) {
 		return DraftView{}, &InvalidError{Issues: []task.Issue{{Code: CodeInvalidSlug, Path: "/slug", Message: "must match ^[a-z][a-z0-9_-]{0,62}$"}}}
+	}
+	if s.slugReserved(newSlug) {
+		return DraftView{}, s.fail(ctx, a, ActionImport, map[string]string{"slug": newSlug}, ErrSlugReserved)
 	}
 	if !digestMatches(row.Canonical, row.Digest) {
 		return DraftView{}, ErrIntegrity

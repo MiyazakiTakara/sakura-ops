@@ -425,8 +425,10 @@ func TestDraftLifecycle(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM sakuraops.task_drafts`); n != 0 {
 		t.Fatalf("invalid import stored %d drafts", n)
 	}
-	if r := e.as(alice, "POST", "/api/v1/task-drafts", srcBody(echoDoc("linux-facts", 1, "x"))); r.code != 422 {
-		t.Errorf("builtin id import = %d", r.code)
+	for _, slug := range []string{"linux-facts", "linux-mine", "agent-x", "sakura-x", "builtin-x"} {
+		if r := e.as(alice, "POST", "/api/v1/task-drafts", srcBody(echoDoc(slug, 1, "x"))); r.code != 409 || r.errCode() != "slug_reserved" {
+			t.Errorf("%s import = %d %s", slug, r.code, r.body)
+		}
 	}
 
 	id, tag := e.importDraft(alice, echoDoc("my-draft", 1, "one"))
@@ -721,8 +723,9 @@ func TestCopyAsCustom(t *testing.T) {
 		path, slug string
 		code       int
 	}{
-		"builtin id":      {"/api/v1/tasks/linux-services-restart/versions/1/copy", "linux-facts", 422},
-		"validate word":   {"/api/v1/tasks/linux-services-restart/versions/1/copy", "validate", 422},
+		"builtin id":      {"/api/v1/tasks/linux-services-restart/versions/1/copy", "linux-facts", 409},
+		"prefix":          {"/api/v1/tasks/linux-services-restart/versions/1/copy", "linux-my-restart", 409},
+		"validate word":   {"/api/v1/tasks/linux-services-restart/versions/1/copy", "validate", 409},
 		"bad slug":        {"/api/v1/tasks/linux-services-restart/versions/1/copy", "Bad Slug", 422},
 		"missing source":  {"/api/v1/tasks/nope/versions/1/copy", "fine", 404},
 		"missing version": {"/api/v1/tasks/linux-services-restart/versions/9/copy", "fine", 404},
@@ -744,7 +747,8 @@ func TestCopyAsCustom(t *testing.T) {
 	if pv.Source != "custom" || pv.Definition.Availability.Runnable || pv.PublishedBy == nil {
 		t.Errorf("published copy = %+v", pv)
 	}
-	if rows := e.audit("task.import"); len(rows) != 1 || !strings.Contains(rows[0].Details, "linux-services-restart@1") {
+	rows := e.audit("task.import")
+	if len(rows) == 0 || rows[0].Result != "success" || !strings.Contains(rows[0].Details, "linux-services-restart@1") || !hasAudit(rows, "task.import", "failure", "slug_reserved") {
 		t.Errorf("copy audit = %+v", rows)
 	}
 }
@@ -842,8 +846,8 @@ func TestPublishedRowsAreImmutableInTheDatabase(t *testing.T) {
 		t.Error("duplicate version accepted")
 	}
 	// The slug "validate" and malformed slugs cannot exist at all.
-	for _, slug := range []string{"validate", "Bad", "a b", ""} {
-		if _, err := app.Exec(ctx, `INSERT INTO sakuraops.tasks (slug, source) VALUES ($1, 'builtin')`, slug); pgCode(err) != "23514" {
+	for _, slug := range []string{"validate", "Bad", "a b", "", "linux-x", "agent-x", "sakura-x", "builtin-x"} {
+		if _, err := app.Exec(ctx, `INSERT INTO sakuraops.tasks (slug, source, created_by) VALUES ($1, 'custom', (SELECT id FROM sakuraops.users LIMIT 1))`, slug); pgCode(err) != "23514" {
 			t.Errorf("slug %q accepted: %v", slug, err)
 		}
 	}

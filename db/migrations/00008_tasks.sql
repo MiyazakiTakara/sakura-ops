@@ -28,6 +28,9 @@ CREATE TABLE sakuraops.tasks (
     retired_by uuid        REFERENCES sakuraops.users (id),
     CONSTRAINT tasks_creator CHECK ((source = 'builtin') = (created_by IS NULL)),
     CONSTRAINT tasks_retire_pair CHECK ((retired_at IS NULL) = (retired_by IS NULL)),
+    -- The builtin namespace: a later release may add any builtin id under these prefixes without meeting a custom task.
+    -- Mirrors catalog.ReservedPrefixes (a unit test keeps every embedded builtin id inside it).
+    CONSTRAINT tasks_custom_not_in_builtin_namespace CHECK (source = 'builtin' OR slug !~ '^(linux|agent|sakura|builtin)-'),
     CONSTRAINT tasks_builtin_never_retired CHECK (source = 'custom' OR retired_at IS NULL)
 );
 

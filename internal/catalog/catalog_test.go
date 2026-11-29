@@ -145,6 +145,7 @@ func (f *fakeStore) CreateDraft(_ context.Context, _ admin.Check, d DraftWrite, 
 	f.written = &d
 	return Draft{ID: "d", Revision: 1, DraftWrite: d}, nil
 }
+func (f *fakeStore) RecordAudit(context.Context, auth.AuditEvent) error           { return nil }
 func (f *fakeStore) Preflight(context.Context, string, int, string) (bool, error) { return false, nil }
 
 func TestCopyReplacesOnlyTheIDOnTheModel(t *testing.T) {
@@ -188,10 +189,16 @@ func TestCopyReplacesOnlyTheIDOnTheModel(t *testing.T) {
 		t.Errorf("copy differs from the source beyond metadata.id:\n%s\n%s", x, y)
 	}
 
-	for name, slug := range map[string]string{"builtin id": "linux-facts", "validate": "validate", "bad": "Bad Slug", "empty": ""} {
+	for name, slug := range map[string]string{"builtin id": "linux-facts", "validate": "validate", "prefix": "sakura-mine", "bad": "Bad Slug", "empty": ""} {
 		fs.written = nil
 		_, err := svc.CopyAsCustom(context.Background(), a, src.Task.Metadata.ID, src.Task.Metadata.Version, slug)
 		var inv *InvalidError
+		if slug == "linux-facts" || slug == "validate" || slug == "sakura-mine" {
+			if !errors.Is(err, ErrSlugReserved) || fs.written != nil {
+				t.Errorf("%s: err=%v written=%v", name, err, fs.written != nil)
+			}
+			continue
+		}
 		if !errors.As(err, &inv) || fs.written != nil {
 			t.Errorf("%s: err=%v written=%v", name, err, fs.written != nil)
 		}
@@ -231,5 +238,35 @@ func TestPermanent(t *testing.T) {
 	t.Parallel()
 	if !Permanent(&BuiltinDriftError{}) || !Permanent(&BuiltinSlugTakenError{}) || !Permanent(ErrIntegrity) || Permanent(errors.New("x")) {
 		t.Error("classification")
+	}
+}
+
+func TestEveryBuiltinIDIsInsideTheReservedNamespace(t *testing.T) {
+	t.Parallel()
+	_, defs := builtinDefs(t)
+	for _, d := range defs {
+		ok := false
+		for _, p := range ReservedPrefixes {
+			ok = ok || strings.HasPrefix(d.Task.Metadata.ID, p)
+		}
+		if !ok {
+			t.Errorf("builtin %q is outside the reserved prefixes %v: a custom task could already own that id", d.Task.Metadata.ID, ReservedPrefixes)
+		}
+	}
+}
+
+func TestReservedPrefixesAreRefusedForCustomTasks(t *testing.T) {
+	t.Parallel()
+	comp, _ := builtinDefs(t)
+	svc := New(&fakeStore{}, comp, Config{}, nil)
+	for _, p := range ReservedPrefixes {
+		v, err := svc.Validate(FormatJSON, strings.Replace(customDoc, `"my-echo"`, `"`+p+`mine"`, 1))
+		if err != nil || v.OK || !v.Reserved || v.Issues[0].Code != CodeReservedSlug {
+			t.Errorf("%s: %+v %v", p, v, err)
+		}
+		_, err = svc.ImportDraft(context.Background(), admin.Actor{UserID: "u"}, FormatJSON, strings.Replace(customDoc, `"my-echo"`, `"`+p+`mine"`, 1))
+		if !errors.Is(err, ErrSlugReserved) {
+			t.Errorf("import %s: %v", p, err)
+		}
 	}
 }

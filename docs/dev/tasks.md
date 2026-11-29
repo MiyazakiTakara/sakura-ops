@@ -137,7 +137,8 @@ task  --retire (task.publish + reauth)--> no new versions, old ones stay readabl
   `version_conflict`, `version_not_greater`.
 - Publish compiles the stored source again on the server inside the transaction, whatever the client
   saw, and needs `If-Match` with the reviewed draft revision (428 / 412). The draft is kept (it holds
-  the author's text, which a version does not) so a lost response can be retried.
+  the author's text, which a version does not) so a lost response can be retried. Drafts left after a
+  publish are never purged automatically; the owner deletes them (cap 50).
 - Rules enforced in the service, the transaction and the database trigger: the id must not be a
   builtin id nor `validate` (the API word); a retired task takes no version; the version must be
   strictly greater than every published version; the same version with other content is 409
@@ -172,10 +173,19 @@ schema is verified to be the one the binary needs and before the hub listens. Ne
 
 - The sync is idempotent (a version stored with the same digest is left alone) and one transaction
   under an advisory lock, so two hubs starting together do not interleave.
+- **Reserved namespace.** Every builtin id starts with `linux-`, `agent-`, `sakura-` or `builtin-`, and a
+  custom id may not (CHECK `tasks_custom_not_in_builtin_namespace`, the service answers 409
+  `slug_reserved` at import, replace and copy; `validate` stays reserved too). A unit test fails CI when an embedded
+  builtin id is outside these prefixes, so a release cannot add a builtin that collides with an
+  existing custom task. Tasks can be neither renamed nor deleted, which is why this must hold by
+  construction.
 - Same id and version with a different digest is **drift**: the hub logs the task, version and both
   digests and refuses to start (exit 1), writing nothing. A release that changes a builtin must bump
-  `metadata.version`; old versions stay. A custom task that already uses the id of a builtin that
-  a release adds refuses the start the same way (rename or retire it before upgrading).
+  `metadata.version`; old versions stay. A custom task that already uses a builtin id can now only
+  exist through manual SQL; the start is refused the same way. Recovery: roll the release back, or
+  an operator with the migrator role, after a backup, disables the guard triggers and renames or
+  removes the offending `tasks` row in a maintenance window (no API or application grant can do it),
+  then restarts the hub.
 - If the database is down or not migrated at startup, the hub still starts (as before), logs a
   warning and retries every 15 s until the sync succeeds; a permanent failure found by a retry stops the hub.
 - Builtin loading is not audited per row (no actor); the result (`inserted`, `unchanged`) is logged.
