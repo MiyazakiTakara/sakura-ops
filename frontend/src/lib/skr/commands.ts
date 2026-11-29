@@ -6,6 +6,8 @@ import {
 	failure,
 	getGroup,
 	getGroupPage,
+	getHostPage,
+	getHostView,
 	getReady,
 	getSessionView,
 	getSettingsView,
@@ -17,11 +19,14 @@ import {
 import type { SkrContext } from './context';
 import {
 	Registry,
+	UUID,
 	usageLine,
 	type CommandOutput,
 	type CommandSpec,
 	type OutLine
 } from './registry';
+import type { Host } from '../api/hosts';
+import { ALIAS_RE, ENV_LABEL, REASON_LABEL, STATE_LABEL } from '../hosts/model';
 import { sanitizeLine } from './text';
 
 export const PLACES = {
@@ -41,6 +46,18 @@ const NEEDS_LOGIN: CommandOutput = {
 		}
 	],
 	summary: 'Polecenie wymaga zalogowania.'
+};
+
+const HOST_ROWS = 50;
+const BAD_ALIAS: CommandOutput = {
+	ok: false,
+	lines: [
+		{
+			text: 'Alias: litery ASCII, cyfry, kropka i myślnik (maks. 63 znaki), zaczyna się od litery lub cyfry.',
+			tone: 'error'
+		}
+	],
+	summary: 'Nieprawidłowy alias.'
 };
 
 const ok = (lines: OutLine[], summary: string): CommandOutput => ({ ok: true, lines, summary });
@@ -279,6 +296,124 @@ const specs: CommandSpec<SkrContext>[] = [
 				],
 				`Grupa ${sanitizeLine(g.name, 60)}, rewizja ${g.revision}.`
 			);
+		}
+	},
+	{
+		path: ['hosts'],
+		summary:
+			'Lista serwerów widocznych dla Ciebie, opcjonalnie od początku aliasu (GET /api/v1/hosts). Tylko odczyt; zmiany są w GUI.',
+		args: [
+			{
+				name: 'filtr',
+				help: 'początek aliasu: litery, cyfry, kropka, myślnik',
+				required: false,
+				kind: 'word'
+			}
+		],
+		permission: 'host.read',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const q = (a.filtr ?? '').toLowerCase();
+			if (q !== '' && !ALIAS_RE.test(q)) return BAD_ALIAS;
+			const r = await getHostPage(ctx, q, HOST_ROWS);
+			if (!r.ok) return failure('hosts', r);
+			const live = r.data.items.filter((h) => h.state !== 'retired');
+			const hidden = r.data.items.length - live.length;
+			if (live.length === 0) {
+				const lines: OutLine[] = [
+					{
+						text:
+							q === ''
+								? 'Brak serwerów widocznych dla tego konta.'
+								: 'Brak serwerów o takim początku aliasu.',
+						tone: 'muted'
+					}
+				];
+				if (hidden > 0) lines.push({ text: `Ukryto wycofane: ${hidden}.`, tone: 'muted' });
+				return ok(lines, 'Brak serwerów.');
+			}
+			const lines = table(
+				['ALIAS', 'ŚRODOWISKO', 'STAN', 'GRUPY', 'TAGI'],
+				live.map((h) => [
+					h.alias,
+					ENV_LABEL[h.env],
+					STATE_LABEL[h.state],
+					h.groups.map((g) => g.name).join(',') || '-',
+					h.tags.join(',') || '-'
+				])
+			);
+			if (hidden > 0) lines.push({ text: `Ukryto wycofane: ${hidden}.`, tone: 'muted' });
+			if (r.data.nextCursor !== undefined) {
+				lines.push({
+					text: `Lista skrócona do ${HOST_ROWS} pozycji; zawęź filtr albo użyj widoku Serwery.`,
+					tone: 'warn'
+				});
+			}
+			return ok(lines, `Serwery: ${live.length}.`);
+		}
+	},
+	{
+		path: ['host'],
+		summary:
+			'Karta jednego serwera po aliasie albo UUID (GET /api/v1/hosts). Tylko odczyt; zmiany są w GUI.',
+		args: [
+			{
+				name: 'alias',
+				help: 'alias serwera albo jego identyfikator UUID',
+				required: true,
+				kind: 'word'
+			}
+		],
+		permission: 'host.read',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const key = a.alias as string;
+			const byId = UUID.test(key);
+			if (!byId && !ALIAS_RE.test(key.toLowerCase())) return BAD_ALIAS;
+			let host: Host;
+			if (byId) {
+				const r = await getHostView(ctx, key);
+				if (!r.ok) return failure('host', r);
+				host = r.data;
+			} else {
+				// An exact alias sorts first among the aliases that start with it, so page one holds it.
+				const r = await getHostPage(ctx, key.toLowerCase(), HOST_ROWS);
+				if (!r.ok) return failure('host', r);
+				const found = r.data.items.find((h) => h.alias.toLowerCase() === key.toLowerCase());
+				if (!found) {
+					return {
+						ok: false,
+						lines: [
+							{
+								text: 'host: nie znaleziono serwera o takim aliasie (albo nie masz do niego dostępu).',
+								tone: 'error'
+							}
+						],
+						summary: 'host: nie znaleziono.'
+					};
+				}
+				host = found;
+			}
+			const lines: OutLine[] = [
+				kv('Alias:', host.alias),
+				kv('ID:', host.id),
+				kv('Opis:', host.description === '' ? '(brak opisu)' : host.description),
+				kv('Środowisko:', ENV_LABEL[host.env]),
+				kv(
+					'Stan:',
+					STATE_LABEL[host.state] +
+						(host.stateReason ? ` (powód: ${REASON_LABEL[host.stateReason]})` : '')
+				),
+				kv('Agent:', 'brak (rejestracja w P08)'),
+				kv('Grupy:', host.groups.map((g) => g.name).join(', ') || '(brak)'),
+				kv('Tagi:', host.tags.join(', ') || '(brak)'),
+				kv('Dodano:', host.createdAt),
+				kv('Zmieniono:', host.updatedAt)
+			];
+			if (host.retiredAt) lines.push(kv('Wycofano:', host.retiredAt));
+			return ok(lines, `Serwer ${sanitizeLine(host.alias, 63)}, ${STATE_LABEL[host.state]}.`);
 		}
 	},
 	{

@@ -17,7 +17,14 @@ export type Context =
 	| 'grant_add'
 	| 'grant_revoke'
 	| 'unlock'
-	| 'groups';
+	| 'groups'
+	| 'hosts'
+	| 'host'
+	| 'host_create'
+	| 'host_update'
+	| 'host_env'
+	| 'host_lifecycle'
+	| 'host_group';
 
 const WORK: Record<Context, string> = {
 	password: 'zmienić hasła',
@@ -33,7 +40,14 @@ const WORK: Record<Context, string> = {
 	grant_add: 'nadać roli',
 	grant_revoke: 'cofnąć roli',
 	unlock: 'odblokować konta',
-	groups: 'wczytać grup'
+	groups: 'wczytać grup',
+	hosts: 'wczytać listy serwerów',
+	host: 'wczytać serwera',
+	host_create: 'dodać serwera',
+	host_update: 'zapisać zmian serwera',
+	host_env: 'zmienić środowiska serwera',
+	host_lifecycle: 'zmienić stanu serwera',
+	host_group: 'zmienić grup serwera'
 };
 
 /** Text for a failed call. Specific codes first, then the status, then a generic line. */
@@ -68,6 +82,16 @@ export function failureMessage(f: ApiFailure, ctx: Context): string {
 			return 'Użytkownik ma już identyczną rolę w tym zakresie.';
 		case 'token_limit':
 			return 'Osiągnięto limit aktywnych tokenów (20). Unieważnij któryś i spróbuj ponownie.';
+		case 'alias_taken':
+			return 'Ten alias jest już zajęty. Aliasy są zajęte na stałe, także po wycofaniu serwera.';
+		case 'host_retired':
+			return 'Serwer jest wycofany i nie można go już zmieniać.';
+		case 'invalid_state':
+			return 'Ta operacja nie jest możliwa w obecnym stanie serwera. Odśwież kartę serwera.';
+		case 'precondition_failed':
+			return 'Ktoś zmienił ten serwer w międzyczasie. Odśwież kartę i sprawdź aktualne dane.';
+		case 'precondition_required':
+			return 'Brak wersji serwera w żądaniu. Odśwież kartę i spróbuj ponownie.';
 		case 'not_found':
 			return 'Nie znaleziono: obiekt mógł zostać usunięty lub nie masz do niego dostępu.';
 		case 'origin_forbidden':
@@ -94,6 +118,17 @@ export function fieldMessage(path: string, code: string): string | null {
 	if (path === 'current_password') return 'Podaj obecne hasło.';
 	if (path === 'username') return 'Nieprawidłowa nazwa użytkownika.';
 	if (path === 'name') return 'Nieprawidłowa nazwa.';
+	if (path === 'alias') {
+		return 'Alias: 1–63 znaków, litery ASCII, cyfry, kropka lub myślnik, zaczyna się od litery lub cyfry.';
+	}
+	if (path === 'description') {
+		return 'Opis: najwyżej 500 znaków, bez znaków sterujących.';
+	}
+	if (path === 'tags' || path.startsWith('tags')) {
+		return 'Tagi: najwyżej 16, każdy 1–32 znaków (małe litery, cyfry, kropka, myślnik, podkreślenie).';
+	}
+	if (path === 'env') return 'Środowisko musi być lab albo prod.';
+	if (path === 'reason') return 'Wybierz powód z listy.';
 	if (path === 'expires_in_days') return 'Ważność musi mieścić się w zakresie 1–90 dni.';
 	if (path === 'permissions' || path.startsWith('permissions')) {
 		return 'Wybrane uprawnienia nie są dozwolone dla tokenu albo ich nie posiadasz.';

@@ -8,6 +8,7 @@ import {
 	type InstanceSettings,
 	type ServiceStatus
 } from '../api/settings';
+import { toHost, toHostPage, type Host, type HostPage } from '../api/hosts';
 import type { components } from '../api/schema';
 import type { SkrContext } from './context';
 import type { CommandOutput, OutLine } from './registry';
@@ -169,6 +170,15 @@ export const getGroupPage = (ctx: SkrContext) =>
 	apiGet(ctx, '/api/v1/groups?limit=200', by(isGroupPage));
 export const getGroup = (ctx: SkrContext, id: string) =>
 	apiGet(ctx, `/api/v1/groups/${encodeURIComponent(id)}`, by(isHostGroup));
+/** First page of hosts (at most `limit` rows), optionally narrowed by a validated alias prefix. */
+export const getHostPage = (
+	ctx: SkrContext,
+	q: string,
+	limit: number
+): Promise<ApiResult<HostPage>> =>
+	apiGet(ctx, `/api/v1/hosts?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`, toHostPage);
+export const getHostView = (ctx: SkrContext, id: string): Promise<ApiResult<Host>> =>
+	apiGet(ctx, `/api/v1/hosts/${encodeURIComponent(id)}`, toHost);
 export const getUserPage = (ctx: SkrContext) =>
 	apiGet(ctx, '/api/v1/users?limit=200', by(isUserPage));
 export const getTokens = (ctx: SkrContext) => apiGet(ctx, '/api/v1/tokens', by(isTokenList));
