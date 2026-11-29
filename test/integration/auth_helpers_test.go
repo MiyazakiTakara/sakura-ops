@@ -24,9 +24,11 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
+	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 const (
@@ -58,6 +60,8 @@ type authOpts struct {
 	idle     time.Duration
 	abs      time.Duration
 	reauth   time.Duration
+	// planAvail replaces task.Availability in the plan service (construction-time test seam).
+	planAvail plans.AvailabilityFunc
 }
 
 // authEnv is one hub instance (store pool, service, handler, server) on a migrated database.
@@ -74,6 +78,7 @@ type authEnv struct {
 	st    *store.Store
 	cat   *catalog.Service
 	prof  *profiles.Service
+	plans *plans.Service
 }
 
 func fastParams() passwd.Params {
@@ -129,8 +134,14 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if _, err := prof.SyncBuiltins(context.Background()); err != nil {
 		t.Fatalf("sync builtin profiles: %v", err)
 	}
+	planComp, err := task.NewCompiler(task.BuiltinRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plansSvc := plans.New(st, planComp, plans.Config{Now: clock.Now, Availability: o.planAvail}, log)
 	handler := httpserver.New(web,
 		httpserver.WithAdmin(adm),
+		httpserver.WithPlans(plansSvc),
 		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),
 		httpserver.WithHosts(hostsSvc),
@@ -140,7 +151,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithAuth(svc, cfg, log))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, h: handler, logs: logs, opts: o, st: st, cat: cat, prof: prof}
+	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, h: handler, logs: logs, opts: o, st: st, cat: cat, prof: prof, plans: plansSvc}
 }
 
 func (e *authEnv) origin() string {

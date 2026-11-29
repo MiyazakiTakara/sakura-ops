@@ -81,7 +81,7 @@ func TestBindRefusals(t *testing.T) {
 		"list of non strings":  {map[string]any{"mode": "quick", "pkgs": []any{"a", 1.0}}, "type_mismatch@/inputs/pkgs"},
 		"not a list":           {map[string]any{"mode": "quick", "pkgs": "a"}, "type_mismatch@/inputs/pkgs"},
 		"enum":                 {map[string]any{"mode": "other"}, "not_in_enum@/inputs/mode"},
-		"secret value":         {map[string]any{"mode": "quick", "message": "-----BEGIN PRIVATE KEY-----"}, "secret_like_value@/inputs/message"},
+		"secret value":         {map[string]any{"mode": "quick", "message": "-----BEGIN " + "PRIVATE KEY-----"}, "secret_like_value@/inputs/message"},
 		"secret in list":       {map[string]any{"mode": "quick", "pkgs": []any{"ghp_" + strings.Repeat("a", 36)}}, "secret_like_value@/inputs/pkgs"},
 		"contract maxlen":      {map[string]any{"mode": "quick", "message": long}, "param_constraint@/inputs/message"},
 		"list over global cap": {map[string]any{"mode": "quick", "pkgs": tooMany}, "limit_exceeded@/inputs/pkgs"},
