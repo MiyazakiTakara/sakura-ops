@@ -13,6 +13,8 @@ export type WireSession = components['schemas']['AuthSession'];
 export interface SessionInfo {
 	user: { id: string; username: string };
 	csrfToken: string;
+	/** Permissions held globally. Only used to decide which controls to offer; the server decides. */
+	globalPermissions: string[];
 }
 
 export type SessionResult =
@@ -43,6 +45,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+function globalPermissions(user: Record<string, unknown>): string[] {
+	const perms = user.permissions;
+	if (!isRecord(perms) || !Array.isArray(perms.global)) return [];
+	return perms.global.filter((p): p is string => typeof p === 'string');
+}
+
 /** Tolerant of additional fields; strict about what the UI uses. */
 export function toSessionInfo(v: unknown): SessionInfo | null {
 	if (!isRecord(v) || !isRecord(v.user)) return null;
@@ -51,7 +59,7 @@ export function toSessionInfo(v: unknown): SessionInfo | null {
 	if (typeof id !== 'string' || id === '') return null;
 	if (typeof username !== 'string' || username === '') return null;
 	if (typeof csrf !== 'string' || csrf === '') return null;
-	return { user: { id, username }, csrfToken: csrf };
+	return { user: { id, username }, csrfToken: csrf, globalPermissions: globalPermissions(v.user) };
 }
 
 /**

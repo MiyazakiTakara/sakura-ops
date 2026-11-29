@@ -46,8 +46,21 @@ describe('toSessionInfo', () => {
 		const extra = { ...wire, roles: ['admin'], user: { ...wire.user, display_name: 'x' } };
 		expect(toSessionInfo(extra)).toEqual({
 			user: { id: 'u1', username: 'alice' },
-			csrfToken: 'tok'
+			csrfToken: 'tok',
+			globalPermissions: []
 		});
+	});
+	it('reads the global permissions and ignores anything that is not a string list', () => {
+		const withPerms = (permissions: unknown) => ({ ...wire, user: { ...wire.user, permissions } });
+		expect(
+			toSessionInfo(withPerms({ global: ['host.read', 'rbac.manage'], groups: [] }))
+				?.globalPermissions
+		).toEqual(['host.read', 'rbac.manage']);
+		expect(toSessionInfo(withPerms({ global: ['host.read', 3, null] }))?.globalPermissions).toEqual(
+			['host.read']
+		);
+		expect(toSessionInfo(withPerms('rbac.manage'))?.globalPermissions).toEqual([]);
+		expect(toSessionInfo(withPerms({ global: 'rbac.manage' }))?.globalPermissions).toEqual([]);
 	});
 	it('does not require is_admin (it may be removed)', () => {
 		const { is_admin: _drop, ...user } = wire.user;
@@ -69,7 +82,7 @@ describe('fetchSession', () => {
 	it('maps 200 to ok', async () => {
 		expect(await fetchSession(json(200, wire))).toEqual({
 			kind: 'ok',
-			session: { user: { id: 'u1', username: 'alice' }, csrfToken: 'tok' }
+			session: { user: { id: 'u1', username: 'alice' }, csrfToken: 'tok', globalPermissions: [] }
 		});
 	});
 	it('maps 401 to signed_out', async () => {
