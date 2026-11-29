@@ -139,7 +139,9 @@ export function toApiQuery(f: HostFilters): HostQuery {
 		...(f.env ? { env: f.env } : {}),
 		...(f.group ? { groupId: f.group } : {}),
 		...(f.tag ? { tag: f.tag } : {}),
-		...(f.q ? { q: f.q } : {})
+		...(f.q ? { q: f.q } : {}),
+		// Retired hosts are hidden by the server, so paging never meets an "empty" page of them.
+		...(showsRetired(f) ? {} : { excludeRetired: true })
 	};
 }
 
@@ -161,6 +163,7 @@ export function anyFilter(f: HostFilters): boolean {
 /** Text for the empty cells of the card: never a bare dash without a reason. */
 export const NO_DESCRIPTION = 'Brak opisu';
 export const NO_TAGS = 'Brak tagów';
+export const NO_PROFILE = 'brak profilu';
 export const NO_GROUPS = 'Brak grup';
 
 export { HOST_REASONS };

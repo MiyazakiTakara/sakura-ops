@@ -23,6 +23,14 @@ export interface HostGroupRef {
 	name: string;
 }
 
+export interface HostProfileRef {
+	versionId: string;
+	slug: string;
+	version: number;
+	/** The profile was retired after the assignment; the assignment stays. */
+	retired: boolean;
+}
+
 export interface Host {
 	id: string;
 	alias: string;
@@ -32,6 +40,8 @@ export interface Host {
 	stateReason?: HostReason;
 	tags: string[];
 	groups: HostGroupRef[];
+	/** Absent: the host has no profile. */
+	profile?: HostProfileRef;
 	createdAt: string;
 	updatedAt: string;
 	retiredAt?: string;
@@ -50,6 +60,8 @@ export interface HostQuery {
 	groupId?: string;
 	tag?: string;
 	q?: string;
+	/** Leave retired hosts out (server side, before paging). */
+	excludeRetired?: boolean;
 }
 
 function oneOf<T extends string>(list: readonly T[], v: unknown): v is T {
@@ -72,6 +84,19 @@ export function toHost(v: unknown): Host | null {
 	}
 	if (v.state_reason !== undefined && !oneOf(HOST_REASONS, v.state_reason)) return null;
 	if (v.retired_at !== undefined && typeof v.retired_at !== 'string') return null;
+	let profile: HostProfileRef | undefined;
+	if (v.profile !== undefined) {
+		const pr = v.profile;
+		if (
+			!isRecord(pr) ||
+			typeof pr.version_id !== 'string' ||
+			typeof pr.slug !== 'string' ||
+			typeof pr.version !== 'number' ||
+			typeof pr.retired !== 'boolean'
+		)
+			return null;
+		profile = { versionId: pr.version_id, slug: pr.slug, version: pr.version, retired: pr.retired };
+	}
 	return {
 		id,
 		alias,
@@ -80,6 +105,7 @@ export function toHost(v: unknown): Host | null {
 		state,
 		tags: tags as string[],
 		groups: refs,
+		...(profile ? { profile } : {}),
 		createdAt: created_at,
 		updatedAt: updated_at,
 		...(v.state_reason !== undefined ? { stateReason: v.state_reason as HostReason } : {}),
@@ -113,6 +139,7 @@ export function listHosts(r: Requester, q: HostQuery = {}): Promise<ApiResult<Ho
 	if (q.groupId) p.set('group_id', q.groupId);
 	if (q.tag) p.set('tag', q.tag);
 	if (q.q) p.set('q', q.q);
+	if (q.excludeRetired) p.set('exclude_retired', 'true');
 	return call(r, 'GET', `/api/v1/hosts?${p}`, { parse: toHostPage });
 }
 

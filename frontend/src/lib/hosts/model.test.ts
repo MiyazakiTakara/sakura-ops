@@ -91,7 +91,13 @@ describe('URL filters', () => {
 		expect(f).toEqual(NO_FILTERS);
 	});
 	it('maps to the API query without empty keys', () => {
-		expect(toApiQuery({ ...NO_FILTERS, q: 'a', group: GID })).toEqual({ q: 'a', groupId: GID });
+		expect(toApiQuery({ ...NO_FILTERS, q: 'a', group: GID })).toEqual({
+			q: 'a',
+			groupId: GID,
+			excludeRetired: true
+		});
+		expect(toApiQuery({ ...NO_FILTERS, retired: true })).toEqual({});
+		expect(toApiQuery({ ...NO_FILTERS, state: 'retired' })).toEqual({ state: 'retired' });
 	});
 });
 

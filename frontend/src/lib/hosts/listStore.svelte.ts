@@ -1,13 +1,11 @@
 // Reactive list of hosts for /servers and the skr-independent GUI. Loads are GET only, so a retry
-// never repeats a mutation. Filters are applied by the server; the only client-side filter is the
-// "retired hidden by default" rule, because the API has no "not retired" state filter. When that
-// rule hides a whole page while more pages exist, the next pages are fetched (bounded) so the user
-// is not shown an empty list that is not really empty.
+// never repeats a mutation. Every filter, "retired hidden by default" included (exclude_retired),
+// is applied by the server before paging, so a page is never empty while more pages exist.
 import { listHosts, type Host } from '../api/hosts';
 import type { Requester } from '../api/client';
 import { LOADING, reduceResource, type ResourceState } from '../api/resource';
 import { toCallResult } from './adapt';
-import { showsRetired, toApiQuery, visibleHosts, type HostFilters } from './model';
+import { toApiQuery, type HostFilters } from './model';
 
 export interface HostListData {
 	items: Host[];
@@ -15,7 +13,6 @@ export interface HostListData {
 }
 
 export const PAGE_SIZE = 50;
-const MAX_AUTO_PAGES = 5;
 
 export class HostList {
 	state = $state<ResourceState<HostListData>>(LOADING);
@@ -59,7 +56,6 @@ export class HostList {
 				),
 				Date.now()
 			);
-			await this.#fillHidden(gen);
 		} finally {
 			if (gen === this.#gen) this.refreshing = false;
 		}
@@ -74,7 +70,6 @@ export class HostList {
 		this.moreFailed = false;
 		try {
 			await this.#append(gen);
-			await this.#fillHidden(gen);
 		} finally {
 			this.loadingMore = false;
 		}
@@ -102,16 +97,5 @@ export class HostList {
 				next: res.data.nextCursor
 			}
 		};
-	}
-
-	async #fillHidden(gen: number): Promise<void> {
-		if (showsRetired(this.#filters)) return;
-		for (let i = 0; i < MAX_AUTO_PAGES; i++) {
-			const s = this.state;
-			if (gen !== this.#gen || s.kind !== 'ok' || !s.data.next) return;
-			if (visibleHosts(s.data.items, this.#filters).length > 0) return;
-			await this.#append(gen);
-			if (this.moreFailed) return;
-		}
 	}
 }
