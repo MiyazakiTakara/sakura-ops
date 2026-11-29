@@ -37,9 +37,15 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/users/{user_id}/grants/{grant_id}", ep(http.MethodDelete, rbac.WithReauth(), s.revokeGrant))
 
 	s.route(mux, "/api/v1/groups",
-		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope(), s.listGroups),
+		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().WithToken(), s.listGroups),
 		ep(http.MethodPost, rbac.WithReauth(), s.createGroup))
-	s.route(mux, "/api/v1/groups/{group_id}", ep(http.MethodGet, Needs(authz.HostRead).InGroupParam("group_id").Hidden(), s.getGroup))
+	s.route(mux, "/api/v1/groups/{group_id}", ep(http.MethodGet, Needs(authz.HostRead).InGroupParam("group_id").Hidden().WithToken(), s.getGroup))
+
+	tok := Self().NeedsTokenService()
+	s.route(mux, "/api/v1/tokens",
+		ep(http.MethodGet, tok, s.listTokens),
+		ep(http.MethodPost, tok.WithReauth(), s.createToken))
+	s.route(mux, "/api/v1/tokens/{token_id}", ep(http.MethodDelete, tok, s.revokeToken))
 }
 
 func toAuthUser(sess auth.Session) apitypes.AuthUser {

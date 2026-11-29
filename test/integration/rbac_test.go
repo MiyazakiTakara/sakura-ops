@@ -999,7 +999,8 @@ func TestEveryMutatingRouteIsGuarded(t *testing.T) {
 	if checked < 6 {
 		t.Fatalf("only %d permission-guarded mutating routes were exercised", checked)
 	}
-	want := map[string]bool{"POST /api/v1/auth/logout": true, "POST /api/v1/auth/reauth": true}
+	want := map[string]bool{"POST /api/v1/auth/logout": true, "POST /api/v1/auth/reauth": true,
+		"POST /api/v1/tokens": true, "DELETE /api/v1/tokens/{token_id}": true}
 	if fmt.Sprint(self) != fmt.Sprint(want) {
 		t.Fatalf("self-service mutating routes changed, review each one: %v", self)
 	}

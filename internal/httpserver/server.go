@@ -15,6 +15,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 )
 
@@ -32,6 +33,11 @@ func WithReadiness(r Readiness) Option {
 // WithAdmin enables the user, role and group administration (needs WithAuth).
 func WithAdmin(a *admin.Service) Option {
 	return func(s *server) { s.admin = a }
+}
+
+// WithTokens enables scoped API tokens (needs WithAuth).
+func WithTokens(t *apitoken.Service) Option {
+	return func(s *server) { s.tokens = t }
 }
 
 // New returns the hub handler serving webFS (index.html at its root).
@@ -66,6 +72,7 @@ type server struct {
 
 	auth    *auth.Service
 	admin   *admin.Service
+	tokens  *apitoken.Service
 	routes  []RouteInfo
 	authCfg AuthConfig
 	log     *slog.Logger

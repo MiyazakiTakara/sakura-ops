@@ -186,6 +186,13 @@ type CreateGroupRequest struct {
 	Name string `json:"name"`
 }
 
+// CreateTokenRequest defines model for CreateTokenRequest.
+type CreateTokenRequest struct {
+	ExpiresInDays int          `json:"expires_in_days"`
+	Name          string       `json:"name"`
+	Permissions   []Permission `json:"permissions"`
+}
+
 // CreateUserRequest defines model for CreateUserRequest.
 type CreateUserRequest struct {
 	Password string `json:"password"`
@@ -335,6 +342,34 @@ type Scope struct {
 // ScopeType defines model for Scope.Type.
 type ScopeType string
 
+// Token defines model for Token.
+type Token struct {
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// LastUsedAt Updated at most once a minute; absent if never used.
+	LastUsedAt  *time.Time   `json:"last_used_at,omitempty"`
+	Name        string       `json:"name"`
+	Permissions []Permission `json:"permissions"`
+	RevokedAt   *time.Time   `json:"revoked_at,omitempty"`
+}
+
+// TokenCreated defines model for TokenCreated.
+type TokenCreated struct {
+	Metadata Token `json:"metadata"`
+
+	// Token The token value. Shown once; store it like a password.
+	Token string `json:"token"`
+}
+
+// TokenList defines model for TokenList.
+type TokenList struct {
+	Items []Token `json:"items"`
+}
+
 // UUID UUID, lower-case canonical form.
 type UUID = string
 
@@ -436,6 +471,18 @@ type CreateGroupParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// CreateTokenParams defines parameters for CreateToken.
+type CreateTokenParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// RevokeTokenParams defines parameters for RevokeToken.
+type RevokeTokenParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
 	// Limit Page size, 1 to 200, default 50.
@@ -483,6 +530,9 @@ type ReauthJSONRequestBody = ReauthRequest
 
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = CreateGroupRequest
+
+// CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
+type CreateTokenJSONRequestBody = CreateTokenRequest
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest

@@ -26,6 +26,11 @@ tags:
       within the last minutes (`POST /api/v1/auth/reauth`), otherwise 403 `reauth_required`.
   - name: groups
     description: Host groups visible to the caller (scope-filtered, NEXT-008).
+  - name: tokens
+    description: |
+      Scoped API tokens for the CLI and scripts (NEXT-008). Managed with a browser session only
+      (a token cannot create or list tokens); used with `Authorization: Bearer` on the endpoints
+      that say so. Never in the query string.
 paths:
   /healthz:
     get:
@@ -464,6 +469,99 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/tokens:
+    get:
+      tags: [tokens]
+      operationId: listTokens
+      summary: List your own API tokens
+      description: Only the caller's tokens, newest first (at most 100); never the token values.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Own tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [tokens]
+      operationId: createToken
+      summary: Create an API token
+      description: |
+        Needs a browser session with a fresh password confirmation (403 `reauth_required`). The token
+        gets an explicit permission subset, which must be held by the caller in at least one scope now
+        (422 `exceeds_grants`), and an explicit expiry of 1 to 90 days. The value is returned once and
+        only its hash is stored. At most 20 active tokens per user (409 `token_limit`). At request time
+        the token's rights are the intersection of its permissions and the user's current grants; a
+        disabled user or any change of the user's roles ends the token.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTokenRequest"
+      responses:
+        "201":
+          description: Created. The only time the value is shown.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tokens/{token_id}:
+    parameters:
+      - name: token_id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [tokens]
+      operationId: revokeToken
+      summary: Revoke one of your own tokens
+      description: A token of another user, a missing and an already revoked token all answer 404 `not_found`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/groups:
     get:
       tags: [groups]
@@ -471,9 +569,11 @@ paths:
       summary: List the host groups visible to the caller
       description: |
         Needs `host.read` in at least one scope (otherwise 403). Only groups where the caller holds
-        `host.read` are returned; the filter is applied before ordering and paging.
+        `host.read` are returned; the filter is applied before ordering and paging. Also reachable with
+        a token that includes `host.read` (the rights are then intersected with the user's current grants).
       security:
         - sessionCookie: []
+        - bearerToken: []
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -592,6 +692,14 @@ components:
       description: |
         Opaque server-side session token. Named `sakuraops_session` (without the prefix and
         without `Secure`) only in the explicit loopback development mode.
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: |
+        Scoped API token (`sot_...`) in the `Authorization` header only; a token in the query string is
+        ignored. A request that carries both a session cookie and this header is refused (400
+        `ambiguous_credentials`). Requests with a token need no CSRF token and no `Origin`. Endpoints
+        that do not list this scheme answer 403 `token_not_allowed`.
   parameters:
     Limit:
       name: limit
@@ -637,14 +745,14 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     BadRequest:
-      description: Malformed request (`bad_request`, `bad_cursor`).
+      description: Malformed request (`bad_request`, `bad_cursor`, `ambiguous_credentials`).
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     Forbidden:
       description: |
-        `forbidden` (the policy refused; `message` never names hidden objects), `reauth_required`
+        `forbidden` (the policy refused; `message` never names hidden objects), `token_not_allowed`, `reauth_required`
         (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
       content:
         application/json:
@@ -659,7 +767,7 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: |
-        `last_admin`, `username_taken`, `group_exists` or `grant_exists`.
+        `last_admin`, `username_taken`, `group_exists`, `grant_exists` or `token_limit`.
       content:
         application/json:
           schema:
@@ -950,6 +1058,71 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+    CreateTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [name, permissions, expires_in_days]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Permission"
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+    Token:
+      type: object
+      additionalProperties: false
+      required: [id, name, permissions, created_at, expires_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Permission"
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          description: Updated at most once a minute; absent if never used.
+        revoked_at:
+          type: string
+          format: date-time
+    TokenCreated:
+      type: object
+      additionalProperties: false
+      required: [token, metadata]
+      properties:
+        token:
+          type: string
+          description: The token value. Shown once; store it like a password.
+        metadata:
+          $ref: "#/components/schemas/Token"
+    TokenList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Token"
     Health:
       type: object
       additionalProperties: false

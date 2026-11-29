@@ -3,8 +3,8 @@
 Local users, Argon2id passwords, server-side sessions, CSRF protection, a persistent login
 throttle, an audit trail and the first-administrator bootstrap (part A), the browser login and
 logout UI (part B, see "Browser UI" below), and (NEXT-008) roles, host-group scope, the
-administration API with password re-confirmation and the break-glass. Scoped API tokens are a
-second NEXT-008 change. Local login never
+administration API with password re-confirmation and the break-glass. Scoped API tokens
+(second NEXT-008 PR) are covered below. Local login never
 depends on Keycloak (AGENTS.md).
 
 ## Bootstrap the first administrator
@@ -303,6 +303,34 @@ empty installation), grants no other role, and so never bypasses the action poli
 root and not SSH. Exit codes: 0 done, 2 usage or unknown user, 3 confirmation mismatch or URL file
 refused, 1 failure.
 
+## Scoped API tokens
+
+For the CLI and scripts. Created and revoked in a browser session only (`POST/GET /api/v1/tokens`,
+`DELETE /api/v1/tokens/{id}`; a token cannot create, list or revoke tokens). Creation needs a fresh
+password confirmation like an administrative mutation.
+
+- Format `sot_` + 256 random bits (base64url), shown once. Only `SHA-256(token)` is stored
+  (`api_tokens.token_hash`); the audit trail records the token id and permissions, never the value.
+- Each token has a name, an explicit permission subset and an explicit expiry of 1 to 90 days (CHECK
+  in the database too). Every requested permission must be token-eligible (administration,
+  enrollment and policy permissions are not) and held by the creator in at least one scope now.
+  At most 20 active tokens per user.
+- A token is bound to `users.revision`. Disabling the owner, or any grant/revoke/disable/enable
+  (revision bump), ends it: tokens must be recreated after a role change. Expired and revoked tokens
+  end it as well; `last_used_at` is updated at most once a minute.
+- On every request the effective rights are the intersection of the token's permissions and the
+  owner's current grants and scopes (`authz.Subject.Limited`), so a token cannot exceed the owner,
+  and loses a right the moment the grant is gone.
+- Transport: `Authorization: Bearer sot_...` on `/api/` only; the query string is never read. A request
+  with both the session cookie and an Authorization header is 400 `ambiguous_credentials`. A bearer
+  request needs no CSRF token and no `Origin` (it is not cookie-based), so the origin guard skips
+  bearer-only requests, but only routes that declare `WithToken()` accept them; every other route
+  (login, session, administration, token management) answers 403 `token_not_allowed`. Today only
+  `GET /groups` and `GET /groups/{id}` accept tokens, and no mutating route may (a unit test
+  enforces it until the rule is reviewed).
+- A malformed, unknown, expired, revoked or owner-disabled token is 401 `unauthenticated` with
+  `WWW-Authenticate: Bearer` and no detail.
+
 ## Known limits
 
 - The login view has no "remember me", password reset or Keycloak button; the session is a
@@ -312,6 +340,5 @@ refused, 1 failure.
   the tests inject the prompt.
 - No password change or reset endpoint and no rehash-on-login yet; administrators create users and
   disable/enable them, and a forgotten password means disable plus a new account (follow-up).
-- Scoped API tokens are a follow-up PR of NEXT-008.
 - `authz.denied` rows are written for every refused mutation, so a signed-in user could grow the audit table.
 - No native TLS listener.

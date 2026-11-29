@@ -494,8 +494,8 @@ func (s *Service) Bootstrap(ctx context.Context, username, password string) (str
 // AuditDenied records a state-changing request that the policy engine refused (reads are
 // not audited). Best effort: the refusal is already the answer. The audit row carries the
 // permission name and the decision code, never the request body.
-func (s *Service) AuditDenied(ctx context.Context, sess Session, permission string, d authz.Decision, method, clientAddr, requestID string) {
-	s.audit(ctx, AuditEvent{OccurredAt: s.Now(), ActorUserID: sess.UserID, Action: "authz.denied", Result: ResultFailure,
+func (s *Service) AuditDenied(ctx context.Context, userID, permission string, d authz.Decision, method, clientAddr, requestID string) {
+	s.audit(ctx, AuditEvent{OccurredAt: s.Now(), ActorUserID: userID, Action: "authz.denied", Result: ResultFailure,
 		Code: d.Code, ClientAddr: clientAddr, RequestID: requestID,
 		Details: map[string]string{"permission": permission, "method": method}})
 }

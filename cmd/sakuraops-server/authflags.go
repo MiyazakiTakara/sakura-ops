@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -62,5 +63,6 @@ func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver
 	return []httpserver.Option{
 		httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log),
 		httpserver.WithAdmin(adm),
+		httpserver.WithTokens(apitoken.New(st, nil, log)),
 	}, nil
 }
