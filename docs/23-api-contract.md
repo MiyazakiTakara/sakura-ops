@@ -20,9 +20,9 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 | POST /enrollments; GET /enrollments/:id | intended host+diagnostic profile, token shown once, expiry |
 | POST /enrollments/:id/claim, /approve, /revoke | claim restricted token/CSR, approval user/fingerprint, revoke |
 | POST /enrollments/:id/renew | device authenticated; approved identity only |
-| GET /tasks; GET /tasks/:id/versions/:version | catalog/status/inputs/contract refs |
-| POST /tasks/validate; POST /tasks/drafts | YAML/JSON content, normalized draft errors, no run |
-| POST /tasks/:id/versions | publish authorized immutable version/digest |
+| GET /tasks; GET /tasks/:id/versions/:version | catalog/status/inputs/contract refs. Zaimplementowane (NEXT-014b): `GET /api/v1/tasks` (filtry source, risk, q, include_retired; kursor po slug), `GET /api/v1/tasks/{slug}`, `GET /api/v1/tasks/{slug}/versions/{version}` (kanoniczny model, digest, risk, capabilities, inputs, steps, `availability`; ETag = digest; bajty sprawdzane względem digestu przy każdym odczycie) |
+| POST /tasks/validate; POST /tasks/drafts | YAML/JSON content, normalized draft errors, no run. Zaimplementowane (NEXT-014b): `POST /api/v1/tasks/validate` (bezstanowo, 200 z `ok`/`issues`, body max 400 KiB, źródło max 64 KiB); szkice pod **`/api/v1/task-drafts`** (nie `/tasks/drafts`: `drafts` jest poprawnym slugiem, a wzorzec `/tasks/drafts/{id}` jest niejednoznaczny z `/tasks/{slug}/retire` w ServeMux): `GET/POST /task-drafts`, `GET/PUT/DELETE /task-drafts/{id}` (If-Match `"d<rev>"`: 428/412), 422 `invalid_task` z `issues` bez zapisu; `POST /api/v1/tasks/{slug}/versions/{version}/copy` |
+| POST /tasks/:id/versions | publish authorized immutable version/digest. Zaimplementowane (NEXT-014b) jako `POST /api/v1/task-drafts/{id}/publish` (`task.publish` + reauth, If-Match; 201 nowa wersja, 200 ta sama treść już opublikowana, 409 `slug_reserved`/`task_retired`/`version_conflict`/`version_not_greater`) oraz `POST /api/v1/tasks/{slug}/retire` |
 | POST /plans; GET /plans/:id | task ref, inputs, explicit hosts/group; resolved target snapshot, risk/blockers/expiry |
 | POST /plans/:id/approve | exact plan digest, reason, reauth, approval object |
 | POST /runs; GET /runs; GET /runs/:id | plan_id + idempotency, 202; history/detail |

@@ -670,6 +670,242 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Task catalog (latest published version per task)
+         * @description Needs `host.read` in at least one scope. Sorted by `id`. `q` is a case-insensitive substring of the
+         *     id or name (at most 64 characters, no control characters). Retired tasks are listed only with
+         *     `include_retired=true`. `availability.runnable` is false with reason `adapter_not_accepted` for every
+         *     task that uses an action without an accepted adapter; today that is every builtin task.
+         */
+        get: operations["listTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate a task source (stateless)
+         * @description Needs `task.write`. Compiles the text with the same parser, schema and registry as publishing and
+         *     writes nothing. The answer is 200 in both cases: `ok=true` with the definition, or `ok=false` with
+         *     up to 20 `issues` (stable `code`, JSON pointer `path`, 1-based `line` and `column`). The builtin ids
+         *     are reserved (`reserved_slug`); checks against published versions happen on the draft and on publish.
+         *     The request body is limited to 400 KiB (413 `payload_too_large`); the source itself to 64 KiB
+         *     (`input_too_large` issue).
+         */
+        post: operations["validateTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's drafts
+         * @description Needs `task.write`. Only the caller's own drafts, newest first, at most 50 (the per-user cap).
+         *     Other users' drafts are never listed, not even to administrators.
+         */
+        get: operations["listTaskDrafts"];
+        put?: never;
+        /**
+         * Import a task source as a draft
+         * @description Needs `task.write`. The source must compile: otherwise 422 `invalid_task` with `issues` and nothing
+         *     is stored. At most 50 drafts per user (409 `draft_limit`). Audited (`task.import`). The `ETag` is the
+         *     draft revision for `If-Match`. Body limit 400 KiB (413).
+         */
+        post: operations["importTaskDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a draft with a fresh validation
+         * @description Needs `task.write`. A draft of another user answers 404 exactly like a missing one. The validation
+         *     is recomputed now against the current registry, the reserved ids and the published versions
+         *     (`version_not_greater`, `version_conflict`, `task_retired`, `reserved_slug`); `published` is true
+         *     when exactly this content is already a published version.
+         */
+        get: operations["getTaskDraft"];
+        /**
+         * Replace the source of a draft
+         * @description Needs `task.write` and `If-Match` with the draft's ETag (428 when absent, 412 `precondition_failed`
+         *     when the draft changed). The new source must compile (422, nothing changes). Audited
+         *     (`task.draft_update`).
+         */
+        put: operations["replaceTaskDraft"];
+        post?: never;
+        /**
+         * Delete a draft
+         * @description Needs `task.write`. Removes the draft for good; published versions are not affected. Audited (`task.draft_delete`).
+         */
+        delete: operations["deleteTaskDraft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-drafts/{draft_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a draft as an immutable version
+         * @description Needs `task.publish` globally and a fresh password confirmation (403 `reauth_required`), both
+         *     rechecked inside the transaction that writes the version and the `task.publish` audit event.
+         *     `If-Match` must carry the ETag of the draft revision that was reviewed (428 / 412). The source is
+         *     compiled again on the server. Rules: the id must not be a builtin id (409 `slug_reserved`); the task
+         *     must not be retired (409 `task_retired`); the version must be greater than every published version
+         *     of the task (409 `version_not_greater`); the same version with different content is 409
+         *     `version_conflict`. Publishing content that is already published returns that version with 200
+         *     (idempotent, nothing written); a new version is 201. The draft is kept.
+         */
+        post: operations["publishTaskDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A task with all its published versions
+         * @description Needs `host.read` in some scope. Versions newest first, without the documents.
+         */
+        get: operations["getTask"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{slug}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One published version
+         * @description Needs `host.read` in some scope. The canonical model, its digest, risk, capabilities, the inputs
+         *     (for form generation) and the steps. The stored canonical bytes are checked against the stored digest
+         *     on every read; a mismatch is 503 `integrity_error` and nothing is served. Immutable: the response
+         *     carries a strong `ETag` equal to the digest.
+         */
+        get: operations["getTaskVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{slug}/versions/{version}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a published version as a new custom draft
+         * @description Needs `task.write`. Works for builtin and custom versions. Creates a draft of the caller under the
+         *     new `slug`: the JSON model is copied and only `metadata.id` is replaced; no approvals or grants are
+         *     inherited. The builtin ids and `validate` are refused (422). Audited (`task.import`).
+         */
+        post: operations["copyTaskVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{slug}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a custom task
+         * @description Needs `task.publish` globally and a fresh password confirmation, rechecked in the transaction.
+         *     Custom tasks only (a builtin is 409 `builtin_immutable`). A retired task keeps every version readable
+         *     and takes no new version. Retiring twice is a no-op. Audited (`task.retire`).
+         */
+        post: operations["retireTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -947,6 +1183,155 @@ export interface components {
                 configured: boolean;
             };
         };
+        /** @enum {string} */
+        TaskRisk: "D0" | "D1" | "Z1" | "Z2";
+        TaskIssue: {
+            /** @description Stable code (docs/dev/tasks.md); the UI translates it. */
+            code: string;
+            /** @description RFC 6901 JSON pointer into the document; empty for the root. */
+            path: string;
+            line?: number;
+            column?: number;
+            message: string;
+        };
+        TaskAvailability: {
+            /** @description Every action of the version has an accepted adapter. A catalog fact, not a promise of execution. */
+            runnable: boolean;
+            /**
+             * @description Present when `runnable` is false.
+             * @enum {string}
+             */
+            reason?: "adapter_not_accepted";
+        };
+        TaskInput: {
+            name: string;
+            /** @enum {string} */
+            type: "string" | "integer" | "boolean" | "string_list";
+            label: string;
+            /** @description True when the input has no default. */
+            required: boolean;
+            /** @description The default value (a string, integer, boolean or list of strings); absent for a required input. */
+            default?: unknown;
+            enum?: unknown[];
+        };
+        TaskStep: {
+            id: string;
+            action: string;
+            version: number;
+            /** @description The step has a `when` condition. */
+            conditional: boolean;
+        };
+        TaskDefinition: {
+            /** @description The task slug (`metadata.id`). */
+            id: string;
+            version: number;
+            name: string;
+            description?: string;
+            /** @description SHA-256 of the canonical (RFC 8785) bytes of `document`. */
+            digest: string;
+            risk: components["schemas"]["TaskRisk"];
+            capabilities: string[];
+            availability: components["schemas"]["TaskAvailability"];
+            inputs: components["schemas"]["TaskInput"][];
+            steps: components["schemas"]["TaskStep"][];
+            /** @description The canonical Sakura Task v1 model (inputs and step `with` always present, defaults not injected). */
+            document: {
+                [key: string]: unknown;
+            };
+        };
+        ValidateTaskRequest: {
+            /** @enum {string} */
+            format: "yaml" | "json";
+            source: string;
+        };
+        TaskValidation: {
+            ok: boolean;
+            issues: components["schemas"]["TaskIssue"][];
+            definition?: components["schemas"]["TaskDefinition"];
+        };
+        TaskInvalidError: {
+            /** @enum {string} */
+            code: "invalid_task" | "invalid_request";
+            message: string;
+            request_id: string;
+            issues: components["schemas"]["TaskIssue"][];
+        };
+        TaskDraftSummary: {
+            id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            format: "yaml" | "json";
+            /** Format: int64 */
+            revision: number;
+            slug: string;
+            version: number;
+            name: string;
+            digest: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TaskDraft: components["schemas"]["TaskDraftSummary"] & {
+            source: string;
+            /** @description Exactly this content is already a published version. */
+            published: boolean;
+            validation: components["schemas"]["TaskValidation"];
+        };
+        TaskDraftList: {
+            items: components["schemas"]["TaskDraftSummary"][];
+        };
+        CopyTaskRequest: {
+            slug: string;
+        };
+        TaskCatalogItem: {
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            name: string;
+            latest_version: number;
+            digest: string;
+            risk: components["schemas"]["TaskRisk"];
+            availability: components["schemas"]["TaskAvailability"];
+            retired: boolean;
+            /** Format: date-time */
+            published_at: string;
+        };
+        TaskCatalogPage: {
+            items: components["schemas"]["TaskCatalogItem"][];
+            next_cursor?: string;
+        };
+        TaskVersionSummary: {
+            version: number;
+            name: string;
+            digest: string;
+            risk: components["schemas"]["TaskRisk"];
+            capabilities: string[];
+            availability: components["schemas"]["TaskAvailability"];
+            /** Format: date-time */
+            published_at: string;
+            published_by?: components["schemas"]["UUID"];
+        };
+        Task: {
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            retired: boolean;
+            /** Format: date-time */
+            retired_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            versions: components["schemas"]["TaskVersionSummary"][];
+        };
+        TaskVersion: {
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            retired: boolean;
+            /** Format: date-time */
+            published_at: string;
+            published_by?: components["schemas"]["UUID"];
+            definition: components["schemas"]["TaskDefinition"];
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -1140,6 +1525,24 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Request body over the endpoint's limit (`payload_too_large`). */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The source does not compile (`invalid_task`, with `issues`), or the copy id is not acceptable. Nothing is stored. */
+        InvalidTask: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["TaskInvalidError"];
+            };
+        };
         /**
          * @description Cross-origin or missing origin evidence (`origin_forbidden`) or a missing or wrong
          *     CSRF token (`csrf_invalid`). The body never says which check failed beyond the code.
@@ -1181,10 +1584,12 @@ export interface components {
         /** @description Opaque `next_cursor` of the previous page. */
         Cursor: string;
         UserId: components["schemas"]["UUID"];
+        TaskSlug: string;
+        TaskVersionPath: number;
         /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
         CsrfToken: string;
         HostId: string;
-        /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+        /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
         IfMatch: string;
         HostStateFilter: components["schemas"]["HostState"];
         HostEnvFilter: components["schemas"]["HostEnv"];
@@ -2063,7 +2468,7 @@ export interface operations {
             header: {
                 /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
-                /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+                /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
@@ -2104,7 +2509,7 @@ export interface operations {
             header: {
                 /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
                 "X-CSRF-Token": components["parameters"]["CsrfToken"];
-                /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+                /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
@@ -2304,6 +2709,391 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listTasks: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                source?: "builtin" | "custom";
+                risk?: components["schemas"]["TaskRisk"];
+                q?: string;
+                include_retired?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCatalogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    validateTask: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description The validation result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskValidation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listTaskDrafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drafts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDraftList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    importTaskDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description The draft. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDraft"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["InvalidTask"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getTaskDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDraft"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    replaceTaskDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated draft. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDraft"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["InvalidTask"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    deleteTaskDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    publishTaskDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This content was already published; the existing version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskVersion"];
+                };
+            };
+            /** @description Published. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["InvalidTask"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getTaskVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskVersion"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    copyTaskVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description The draft. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDraft"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidTask"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retireTask: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                slug: components["parameters"]["TaskSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];

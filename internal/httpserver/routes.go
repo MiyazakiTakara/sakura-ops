@@ -46,6 +46,7 @@ type Requirement struct {
 	Tokens     bool // needs the token service
 	Settings   bool // needs the instance settings service
 	Hosts      bool // needs the host registry service
+	Tasks      bool // needs the task catalog service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -88,6 +89,9 @@ func (r Requirement) NeedsTokenService() Requirement { r.Tokens = true; return r
 // PendingPasswordChangeOK lets a session with must_change_password call the route (session,
 // logout and the password change itself).
 func (r Requirement) PendingPasswordChangeOK() Requirement { r.PendingPasswordChange = true; return r }
+
+// NeedsTaskService marks routes that use the task catalog service.
+func (r Requirement) NeedsTaskService() Requirement { r.Tasks, r.Admin = true, false; return r }
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
@@ -193,6 +197,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Hosts && s.hosts == nil {
 		writeError(w, http.StatusServiceUnavailable, "hosts_not_configured", "The host registry is not configured.")
+		return
+	}
+	if e.req.Tasks && s.tasks == nil {
+		writeError(w, http.StatusServiceUnavailable, "tasks_not_configured", "The task catalog is not configured.")
 		return
 	}
 	var p *principal

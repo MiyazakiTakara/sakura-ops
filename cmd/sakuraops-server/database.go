@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
@@ -18,9 +19,9 @@ var databaseURLFile = flag.String("database-url-file", "",
 	"file with the database URL for the DML-only sakuraops_app role (enables /readyz)")
 
 // databaseOptions opens the pool when -database-url-file is set and returns the
-// handler options plus a closer. The pool connects lazily, so an unreachable
+// handler options plus a closer (fatal receives a problem found by the background builtin sync). The pool connects lazily, so an unreachable
 // database does not stop the hub from starting; /readyz reports it instead.
-func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger) ([]httpserver.Option, func(), error) {
+func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger, fatal chan<- error) ([]httpserver.Option, func(), error) {
 	if path == "" {
 		return nil, func() {}, nil
 	}
@@ -33,13 +34,23 @@ func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger)
 	}
 	required := migrations.LatestVersion()
 	log.Info("database configured", "required_schema_version", required)
+	cat, err := newCatalog(st, log)
+	if err != nil {
+		st.Close()
+		return nil, nil, err
+	}
+	// Builtin tasks are loaded here, never in a request. Drift stops the start.
+	if err := startBuiltinSync(ctx, cat, st.SchemaVersion, required, log, fatal, 15*time.Second); err != nil {
+		st.Close()
+		return nil, nil, fmt.Errorf("builtin tasks: %w", err)
+	}
 	ready := httpserver.DBReadiness{Store: st, Required: required, Log: log}
 	opts := []httpserver.Option{httpserver.WithReadiness(ready)}
 	if *publicOrigin == "" {
 		log.Warn("local authentication is disabled: -public-origin is not set; /api/v1/auth/* answers 503")
 		return opts, st.Close, nil
 	}
-	authOpts, err := authOptions(st, listen, log)
+	authOpts, err := authOptions(st, cat, listen, log)
 	if err != nil {
 		st.Close()
 		return nil, nil, err

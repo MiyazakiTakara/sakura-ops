@@ -8,6 +8,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
+	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -42,7 +43,7 @@ func validateAuthFlags(listen string) error {
 	return nil
 }
 
-func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver.Option, error) {
+func authOptions(st *store.Store, cat *catalog.Service, listen string, log *slog.Logger) ([]httpserver.Option, error) {
 	if err := validateAuthFlags(listen); err != nil {
 		return nil, err
 	}
@@ -72,5 +73,6 @@ func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver
 		httpserver.WithTokens(apitoken.New(st, nil, log)),
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: *reauthWindow}, log)),
 		httpserver.WithHosts(hostsSvc),
+		httpserver.WithTasks(cat),
 	}, nil
 }

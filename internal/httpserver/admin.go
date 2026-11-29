@@ -44,6 +44,7 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/groups/{group_id}", ep(http.MethodGet, Needs(authz.HostRead).InGroupParam("group_id").Hidden().WithToken(), s.getGroup))
 
 	s.registerHosts(mux)
+	s.registerTasks(mux)
 
 	s.route(mux, "/api/v1/settings",
 		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().NeedsSettingsService(), s.getSettings),
