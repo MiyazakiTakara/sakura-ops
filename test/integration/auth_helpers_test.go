@@ -24,6 +24,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
+	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 )
@@ -72,6 +73,7 @@ type authEnv struct {
 	opts  authOpts
 	st    *store.Store
 	cat   *catalog.Service
+	prof  *profiles.Service
 }
 
 func fastParams() passwd.Params {
@@ -123,8 +125,13 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if _, err := cat.SyncBuiltins(context.Background()); err != nil {
 		t.Fatalf("sync builtin tasks: %v", err)
 	}
+	prof := newProfilesSvc(t, st, nil)
+	if _, err := prof.SyncBuiltins(context.Background()); err != nil {
+		t.Fatalf("sync builtin profiles: %v", err)
+	}
 	handler := httpserver.New(web,
 		httpserver.WithAdmin(adm),
+		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),
 		httpserver.WithHosts(hostsSvc),
 		httpserver.WithTokens(apitoken.New(st, clock.Now, log)),
@@ -133,7 +140,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithAuth(svc, cfg, log))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, h: handler, logs: logs, opts: o, st: st, cat: cat}
+	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, h: handler, logs: logs, opts: o, st: st, cat: cat, prof: prof}
 }
 
 func (e *authEnv) origin() string {
