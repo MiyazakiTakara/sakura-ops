@@ -90,15 +90,16 @@ type SakuraopsSession struct {
 
 // Local users. username_norm is lower(username); usernames are ASCII so there is no Unicode normalisation to get wrong.
 type SakuraopsUser struct {
-	ID                pgtype.UUID
-	Username          string
-	UsernameNorm      string
-	PasswordHash      pgtype.Text
-	Disabled          bool
-	Revision          int64
-	PasswordChangedAt pgtype.Timestamptz
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
+	ID                 pgtype.UUID
+	Username           string
+	UsernameNorm       string
+	PasswordHash       pgtype.Text
+	Disabled           bool
+	Revision           int64
+	PasswordChangedAt  pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	MustChangePassword bool
 }
 
 type SakuraopsUserRoleGrant struct {

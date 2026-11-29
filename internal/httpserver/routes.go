@@ -49,6 +49,9 @@ type Requirement struct {
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
 	Token bool
+	// PendingPasswordChange lets a session whose user must change a temporary password call the
+	// route. Every other session route answers 403 password_change_required until it is changed.
+	PendingPasswordChange bool
 }
 
 // Public declares an unauthenticated route.
@@ -80,6 +83,10 @@ func (r Requirement) WithToken() Requirement { r.Token = true; return r }
 
 // NeedsTokenService marks routes that use the token service.
 func (r Requirement) NeedsTokenService() Requirement { r.Tokens = true; return r }
+
+// PendingPasswordChangeOK lets a session with must_change_password call the route (session,
+// logout and the password change itself).
+func (r Requirement) PendingPasswordChangeOK() Requirement { r.PendingPasswordChange = true; return r }
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
@@ -201,6 +208,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 		if p, ok = s.authenticate(w, r); !ok {
 			return
 		}
+	}
+	if !p.token && p.sess.MustChange && !e.req.PendingPasswordChange {
+		writeError(w, http.StatusForbidden, "password_change_required", "Change the temporary password first.")
+		return
 	}
 	if e.req.Kind == KindPermission && !s.authorize(w, r, p, e.req) {
 		return

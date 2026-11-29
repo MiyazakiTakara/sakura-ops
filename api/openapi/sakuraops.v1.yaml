@@ -250,6 +250,60 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change the password of the signed-in user
+      description: |
+        Session only (an API token is refused with 403 `token_not_allowed`). Needs the CSRF token and
+        the origin rules of the login endpoint. Order of checks: JSON shape, the new password against
+        the policy and against the current one (422 `invalid_request`, `field_errors[].path` =
+        `new_password` with `code` `password` or `same_as_current`), then the login throttle (shared with
+        login and reauth, 429 `login_throttled`), then the current password (403 `invalid_credentials`,
+        the same for every wrong value). On success the password is replaced, `users.revision` is bumped,
+        EVERY session of the user (this one included) and EVERY API token is retired, and a NEW session
+        is returned together with a new cookie: the client stays signed in with the rotated session and
+        must use the new `csrf_token`. Audited as `auth.password_change` (success and failure, never the
+        password). Allowed while `must_change_password` is true.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Changed; the response replaces the previous session (`Set-Cookie` carries the new one).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "429":
+          description: Throttled (`login_throttled`).
+          headers:
+            Retry-After:
+              description: Seconds until another attempt is accepted.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/users:
     get:
       tags: [admin]
@@ -350,6 +404,50 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users/{user_id}/password:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [admin]
+      operationId: resetUserPassword
+      summary: Set a new password for another user (administrator reset)
+      description: |
+        Requires `rbac.manage` globally and a fresh password confirmation; rechecked and audited
+        (`user.password_reset`, never the password) in the same transaction. The target's revision is
+        bumped, so every session and API token of the target ends immediately. An administrator cannot
+        reset its own password this way (422 `invalid_request`, path `user_id`, code `self`): the
+        self-service change, which verifies the current password, is the only way. With
+        `must_change_password` (default true) the target may call only session, logout and
+        password-change endpoints (403 `password_change_required` elsewhere) until it chooses its own.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: The user after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/users/{user_id}/unlock:
@@ -845,7 +943,9 @@ components:
     Forbidden:
       description: |
         `forbidden` (the policy refused; `message` never names hidden objects), `token_not_allowed`, `reauth_required`
-        (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
+        (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `invalid_credentials` (wrong current
+        password on a password change), `password_change_required` (the user must change a temporary password
+        first), `origin_forbidden` or `csrf_invalid`.
       content:
         application/json:
           schema:
@@ -925,12 +1025,17 @@ components:
     AuthUser:
       type: object
       additionalProperties: false
-      required: [id, username, is_admin, grants, permissions]
+      required: [id, username, is_admin, must_change_password, grants, permissions]
       properties:
         id:
           $ref: "#/components/schemas/UUID"
         username:
           type: string
+        must_change_password:
+          type: boolean
+          description: |
+            True while the password is a temporary one set by an administrator. The session then
+            works only for session, logout and password-change calls (403 `password_change_required`).
         is_admin:
           type: boolean
           deprecated: true
@@ -1038,6 +1143,33 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+        new_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: At least 12 characters, at most 256 bytes, valid UTF-8, no NUL, not the username and not the current password.
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [new_password]
+      properties:
+        new_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+        must_change_password:
+          type: boolean
+          default: true
+          description: The user must replace this temporary password at the next sign-in (default true).
     ReauthResult:
       type: object
       additionalProperties: false
@@ -1049,13 +1181,15 @@ components:
     User:
       type: object
       additionalProperties: false
-      required: [id, username, disabled, revision, created_at]
+      required: [id, username, disabled, must_change_password, revision, created_at]
       properties:
         id:
           $ref: "#/components/schemas/UUID"
         username:
           type: string
         disabled:
+          type: boolean
+        must_change_password:
           type: boolean
         revision:
           type: integer
@@ -1088,6 +1222,10 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+        must_change_password:
+          type: boolean
+          default: false
+          description: Treat the initial password as temporary (see `AuthUser.must_change_password`).
     PatchUserRequest:
       type: object
       additionalProperties: false

@@ -67,25 +67,26 @@ func (q *Queries) EnsureThrottleRow(ctx context.Context, arg EnsureThrottleRowPa
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
 SELECT s.id, s.user_id, s.user_revision, s.created_at, s.last_seen_at, s.idle_expires_at,
        s.absolute_expires_at, s.revoked_at,
-       s.reauth_at, u.username, u.disabled, u.revision AS current_revision
+       s.reauth_at, u.username, u.disabled, u.must_change_password, u.revision AS current_revision
 FROM sakuraops.sessions s
 JOIN sakuraops.users u ON u.id = s.user_id
 WHERE s.token_hash = $1
 `
 
 type GetSessionByTokenHashRow struct {
-	ID                pgtype.UUID
-	UserID            pgtype.UUID
-	UserRevision      int64
-	CreatedAt         pgtype.Timestamptz
-	LastSeenAt        pgtype.Timestamptz
-	IdleExpiresAt     pgtype.Timestamptz
-	AbsoluteExpiresAt pgtype.Timestamptz
-	RevokedAt         pgtype.Timestamptz
-	ReauthAt          pgtype.Timestamptz
-	Username          string
-	Disabled          bool
-	CurrentRevision   int64
+	ID                 pgtype.UUID
+	UserID             pgtype.UUID
+	UserRevision       int64
+	CreatedAt          pgtype.Timestamptz
+	LastSeenAt         pgtype.Timestamptz
+	IdleExpiresAt      pgtype.Timestamptz
+	AbsoluteExpiresAt  pgtype.Timestamptz
+	RevokedAt          pgtype.Timestamptz
+	ReauthAt           pgtype.Timestamptz
+	Username           string
+	Disabled           bool
+	MustChangePassword bool
+	CurrentRevision    int64
 }
 
 func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (GetSessionByTokenHashRow, error) {
@@ -103,24 +104,26 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (
 		&i.ReauthAt,
 		&i.Username,
 		&i.Disabled,
+		&i.MustChangePassword,
 		&i.CurrentRevision,
 	)
 	return i, err
 }
 
 const getUserByNorm = `-- name: GetUserByNorm :one
-SELECT id, username, username_norm, password_hash, disabled, revision
+SELECT id, username, username_norm, password_hash, disabled, must_change_password, revision
 FROM sakuraops.users
 WHERE username_norm = $1
 `
 
 type GetUserByNormRow struct {
-	ID           pgtype.UUID
-	Username     string
-	UsernameNorm string
-	PasswordHash pgtype.Text
-	Disabled     bool
-	Revision     int64
+	ID                 pgtype.UUID
+	Username           string
+	UsernameNorm       string
+	PasswordHash       pgtype.Text
+	Disabled           bool
+	MustChangePassword bool
+	Revision           int64
 }
 
 func (q *Queries) GetUserByNorm(ctx context.Context, usernameNorm string) (GetUserByNormRow, error) {
@@ -132,6 +135,7 @@ func (q *Queries) GetUserByNorm(ctx context.Context, usernameNorm string) (GetUs
 		&i.UsernameNorm,
 		&i.PasswordHash,
 		&i.Disabled,
+		&i.MustChangePassword,
 		&i.Revision,
 	)
 	return i, err
@@ -201,19 +205,25 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (p
 }
 
 const insertUser = `-- name: InsertUser :one
-INSERT INTO sakuraops.users (username, username_norm, password_hash)
-VALUES ($1, $2, $3)
+INSERT INTO sakuraops.users (username, username_norm, password_hash, must_change_password)
+VALUES ($1, $2, $3, $4)
 RETURNING id
 `
 
 type InsertUserParams struct {
-	Username     string
-	UsernameNorm string
-	PasswordHash pgtype.Text
+	Username           string
+	UsernameNorm       string
+	PasswordHash       pgtype.Text
+	MustChangePassword bool
 }
 
 func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, insertUser, arg.Username, arg.UsernameNorm, arg.PasswordHash)
+	row := q.db.QueryRow(ctx, insertUser,
+		arg.Username,
+		arg.UsernameNorm,
+		arg.PasswordHash,
+		arg.MustChangePassword,
+	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

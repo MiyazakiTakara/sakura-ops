@@ -79,7 +79,7 @@ func runAdmin(args []string, env adminEnv) int {
 	}
 	if len(args) == 0 || args[0] != "bootstrap" {
 		fmt.Fprintln(env.stderr, "usage: sakuraops-server admin bootstrap -database-url-file PATH -username NAME [-password-file PATH]")
-		fmt.Fprintln(env.stderr, "       sakuraops-server admin restore-admin -database-url-file PATH -username NAME -confirm NAME")
+		fmt.Fprintln(env.stderr, "       sakuraops-server admin restore-admin -database-url-file PATH -username NAME -confirm NAME [-password-file PATH | -set-password]")
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)

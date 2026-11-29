@@ -43,12 +43,16 @@ export default defineConfig({
 	},
 	// Chromium only for now; Firefox and WebKit are a later task (docs/dev/e2e.md).
 	projects: [
-		{ name: 'chromium', testIgnore: /auth\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
+		{
+			name: 'chromium',
+			testIgnore: /(auth|account)\.spec\.ts/,
+			use: { ...devices['Desktop Chrome'] }
+		},
 		...(WITH_AUTH
 			? [
 					{
 						name: 'chromium-auth',
-						testMatch: /auth\.spec\.ts/,
+						testMatch: /(auth|account)\.spec\.ts/,
 						use: {
 							...devices['Desktop Chrome'],
 							baseURL: AUTH_BASE,

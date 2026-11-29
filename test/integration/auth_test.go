@@ -120,7 +120,7 @@ func TestLoginSessionAndCookie(t *testing.T) {
 				!strings.Contains(string(g.body), `"is_admin":true`) {
 				t.Fatalf("session: %d %s", g.code, g.body)
 			}
-			if strings.Contains(string(g.body), "password") {
+			if strings.Contains(credentialFree(g.body), "password") {
 				t.Fatal("session body mentions password")
 			}
 			bob := e.mustLogin("bob", "bob correct horse battery")
