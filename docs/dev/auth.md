@@ -1,9 +1,10 @@
 # Local authentication (NEXT-007, part A: backend)
 
 Local users, Argon2id passwords, server-side sessions, CSRF protection, a persistent login
-throttle, an audit trail, the first-administrator bootstrap, and (NEXT-008) roles, host-group
-scope, the administration API with password re-confirmation and the break-glass. Scoped API
-tokens (second NEXT-008 PR) and the login page (frontend) are separate changes. Local login never
+throttle, an audit trail and the first-administrator bootstrap (part A), the browser login and
+logout UI (part B, see "Browser UI" below), and (NEXT-008) roles, host-group scope, the
+administration API with password re-confirmation and the break-glass. Scoped API tokens
+(second NEXT-008 PR) are covered below. Local login never
 depends on Keycloak (AGENTS.md).
 
 ## Bootstrap the first administrator
@@ -166,7 +167,58 @@ token. A successful login writes the session and its audit row in one transactio
 write fails, no session is created (fail closed). Failed-login audit writes are best effort and
 logged on error. NEXT-008/019 extend actions, details and retention.
 
+## Browser UI (NEXT-007 part B)
+
+Code: `frontend/src/lib/api/auth.ts` (typed calls, tolerant of additional response fields),
+`frontend/src/lib/auth/store.svelte.ts` (session state and the shared API client),
+`AuthGate.svelte`, `LoginView.svelte`, `messages.ts`, and the account area in
+`frontend/src/lib/shell/Shell.svelte`. The GUI never authorises anything: it only decides what to
+render, and the server enforces every permission.
+
+States, decided on load by `GET /api/v1/auth/session`:
+
+| Result | State | What the user sees |
+| --- | --- | --- |
+| 200 | `signed_in` | the shell, the username and a Wyloguj button in the top bar |
+| 401 | `signed_out` | the login view (same URL, so the wanted page opens after login) |
+| 503 `auth_not_configured` | `auth_not_configured` | the existing prototype shell with the notice "Logowanie nie jest skonfigurowane (tryb deweloperski)"; no account controls |
+| anything else (network, 5xx, off-contract body) | `error` | "Nie można sprawdzić sesji" with the request ID and a retry button; never a signed-in shell |
+
+Login form: labelled fields (`autocomplete="username"` and `current-password`), Enter submits, the
+button is disabled while the request is pending and a double submit sends one request. The first
+field is focused when the view appears; after a failure the password is cleared and focus moves to
+the error summary (`role="alert"`). Messages: 401 "Nieprawidłowa nazwa użytkownika lub hasło."
+(identical for unknown users); 429 shows the wait time from `Retry-After` (seconds or HTTP date);
+503 `busy` and other 503 have their own texts; 403 explains that the request was rejected
+(wrong public origin). The password is only in the form field and the request body; it is not
+placed in the URL, storage or logs, and the form uses `method="post"` as a fallback.
+
+Session handling:
+
+- The session cookie is `HttpOnly`; scripts never see it. The CSRF token from the login or session
+  response is kept only in memory in `AuthStore` (no `localStorage`, `sessionStorage`, cookie or
+  URL; a unit test fails if storage or `document.cookie` is written).
+- `AuthStore.fetch()` is the shared client for later API calls. It accepts same-origin absolute
+  paths only (so the token cannot be sent elsewhere) and adds `X-CSRF-Token` to every method except
+  GET, HEAD and OPTIONS.
+- A 401 from any API call moves the app to signed-out with the message "Sesja wygasła...". The
+  URL is not changed, so after logging in the same page opens. State inside the page and the
+  floating terminal session are lost when the shell is replaced by the login view.
+- A 403 `csrf_invalid` re-reads the session once, repeats the request once (the server rejects it
+  before running anything) and, if it fails again, shows a visible alert instead of retrying.
+- Logout is a `POST` with the CSRF header. On success the login view appears with "Wylogowano."
+  and focus on the first field. If the server does not confirm (503, network), the session is
+  still active (the server keeps the cookie on failure) and the shell shows an alert; nothing
+  pretends the user is signed out.
+- The session is not polled; expiry is noticed on the next API call or reload. The shell's health
+  polling uses public endpoints only.
+
 ## Tests
+
+Frontend unit (`cd frontend && npm test`): `src/lib/api/auth.test.ts` (response narrowing,
+status mapping, `Retry-After` parsing), `src/lib/auth/store.test.ts` (CSRF header on unsafe methods
+only, 401, csrf_invalid flow, login, logout failure, no storage writes), `messages.test.ts`.
+Browser tests against the real hub and PostgreSQL: `frontend/e2e/auth.spec.ts`, see `docs/dev/e2e.md`.
 
 Unit: `go test -race ./internal/passwd ./internal/auth ./internal/httpserver ./cmd/sakuraops-server`
 (hashing, malformed PHC, fuzz `FuzzParse`, policy, throttle maths, CSRF, origin, flags, bootstrap
@@ -281,6 +333,8 @@ password confirmation like an administrative mutation.
 
 ## Known limits
 
+- The login view has no "remember me", password reset or Keycloak button; the session is a
+  browser-session cookie with the server-enforced idle and absolute limits.
 - No trusted-proxy handling: behind a reverse proxy the throttle sees the proxy address.
 - The real terminal path of `admin bootstrap` (`term.ReadPassword`) is covered by manual QA only;
   the tests inject the prompt.

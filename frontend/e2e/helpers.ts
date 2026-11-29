@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 
 /** Rendered terminal rows as text (xterm DOM renderer), trailing blanks trimmed. */
@@ -70,4 +71,17 @@ export async function watchPage(page: Page): Promise<string[]> {
 	});
 	page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 	return problems;
+}
+
+/**
+ * Credentials of the throwaway administrator that e2e/support/auth-server.mjs created for this
+ * run (fictional user, random password, 0600 files below bin/, removed when the server stops).
+ */
+export function authCreds(): { username: string; password: string } {
+	const port = process.env.SAKURAOPS_E2E_AUTH_PORT ?? '18182';
+	const dir = new URL(`../../bin/e2e-auth-${port}/`, import.meta.url);
+	return {
+		username: readFileSync(new URL('admin-username', dir), 'utf8').trim(),
+		password: readFileSync(new URL('admin-password', dir), 'utf8')
+	};
 }

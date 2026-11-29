@@ -5,7 +5,7 @@ must not be called one. All real data comes from the two endpoints that exist to
 
 ## What is in the prototype
 
-- Layout (`frontend/src/routes/(app)/+layout.svelte`): skip link, `banner` (product name), a floating
+- Layout (`frontend/src/lib/shell/Shell.svelte`, rendered inside the sign-in gate `frontend/src/lib/auth/AuthGate.svelte`, see `docs/dev/auth.md`): skip link, `banner` (product name), a floating
   navigation capsule (`nav`, labelled "Główna nawigacja") and `main`. The capsule is about 180 px wide and
   sticky at 1200 px and above, a horizontal capsule with visible labels at 768-1199 px, and sits behind a
   visible Menu button (`aria-expanded`, `aria-controls`, Escape closes and restores focus) below 768 px.

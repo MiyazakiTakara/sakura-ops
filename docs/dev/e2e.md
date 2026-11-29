@@ -17,6 +17,53 @@ Docker Compose on 8080. There is no Vite dev server and no mocked backend in the
 already running server on 18181 is reused (start it yourself after `make build` to skip the build);
 when `CI` is set the config refuses to reuse one. The binary must be built from the code under test.
 
+## Two servers: without and with login
+
+The default project (`chromium`) runs against the hub WITHOUT a database, where login is not
+configured (`auth_not_configured`): this covers the prototype mode and its notice
+(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts`) runs against a second REAL hub
+on port 18182 (`SAKURAOPS_E2E_AUTH_PORT`) that has login and a real PostgreSQL.
+`frontend/e2e/support/auth-server.mjs` starts it as a Playwright webServer, after the first
+server has built the binary:
+
+1. PostgreSQL: a throwaway container from the digest pinned in `deployment/docker/postgres.Dockerfile`
+   (random passwords through a 0600 env file, loopback port, tmpfs data; CI uses this), or, when
+   `SAKURAOPS_E2E_PG_BIN` names a PostgreSQL 18 `bin` directory, a private socket-only cluster in a
+   `mktemp` directory (no docker needed).
+2. `db/bootstrap/roles.sql`, `sakuraops-migrate up`, then the fictional administrator `alice` with
+   a random password through `sakuraops-server admin bootstrap -password-file` (0600 file).
+3. The hub with `-database-url-file`, `-public-origin http://127.0.0.1:18182` and
+   `-insecure-dev-cookies` (allowed only on loopback).
+
+Credentials live in `bin/e2e-auth-<port>/` (0700, git-ignored) and everything, including the
+container or cluster, is removed when the run ends. CI uploads reports from a public repository, so
+artifacts must never hold a password, even a throwaway one:
+
+- The `chromium-auth` project sets `trace: 'off'` and `video: 'off'` (traces record typed values);
+  only failure screenshots remain, and password inputs render masked. `auth-server.mjs` never prints
+  credentials, and tests keep the password out of titles and messages.
+- The generated password starts with the fixed marker `sakuraops-e2e-secret-`.
+  `e2e/support/check-no-secrets.mjs` runs after every `make e2e` (also when tests fail), scans every
+  file in `frontend/test-results/` and `frontend/playwright-report/` for the marker, and on a hit
+  deletes that directory (so the upload step cannot publish it) and fails the run. It prints file
+  names only. Verified with a deliberately failing auth test that its report and error context were
+  clean, and with a planted marker that the guard detects and deletes.
+
+```
+# local, no docker (needs Go on PATH):
+SAKURAOPS_E2E_PG_BIN=/path/to/postgresql/18/bin make e2e
+# local or CI with docker:
+make e2e
+# machine with neither docker nor PostgreSQL: skip only the auth project (never allowed in CI)
+SAKURAOPS_E2E_AUTH=0 make e2e
+# screenshots of the login view and the signed-in shell (fictional data):
+SAKURAOPS_E2E_SHOTS_DIR=$PWD/bin/shots make e2e
+```
+
+The auth tests use route interception only for failures that cannot be provoked safely (503, a
+429 with a chosen `Retry-After`, a failing logout). Throttling is also exercised for real, with
+an unknown username, so the administrator is never locked out.
+
 Two workers, no retries: a retry would hide flakiness. Traces and screenshots are kept only for
 failed tests (`frontend/test-results/`, HTML report in `frontend/playwright-report/` in CI). The
 workflow `.github/workflows/e2e.yml` (pull_request only, `contents: read`) uploads them only on
@@ -33,6 +80,8 @@ failure with 7 days retention. They show the fictional spike page only.
 | `layout.spec.ts` | 360/768/1280/1920 px: no global horizontal scroll, window fits, phone (< 768 px) uses the full area; viewport shrink pulls the window back; 200% zoom |
 | `keyboard.spec.ts` | Tab order (editor, title bar, Minimize, Close, terminal), Escape leaves the terminal and never closes the window, Enter/Space on controls |
 | `shell.spec.ts` | UX shell (docs/dev/ux-shell.md): landmarks, nav and `aria-current`, placeholders, skip link, keyboard-only terminal open/exit/close and focus restore, session survives routing, real and mocked `/readyz` states (ready, schema_ahead/outdated, db_unavailable, loading, stale after failure, off-contract body), GET only, 360/768/1280/1920 px, Menu button, touch targets, reduced motion, no console/CSP problems, axe on all shell routes |
+| `auth.spec.ts` | login view (focus, labels, autocomplete), wrong password generic error and focus on the alert, empty fields, pending state, 429 wait time (mocked and real throttle), 503 busy/unavailable, session-check failure with retry, successful login shows the username and keeps the wanted route, `HttpOnly` cookie not visible to `document.cookie` and no storage writes, reload keeps the session, keyboard-only login and logout, logout then 401 for the page and for a copy of the old cookie, failed logout shown, session ended elsewhere, terminal after login, 360 px, axe on login and signed-in shell |
+| `devmode.spec.ts` | no login configured: shell with the notice, no account controls, only a GET to the session endpoint, axe |
 | `a11y.spec.ts` | axe-core (WCAG 2.0/2.1/2.2 A and AA plus best-practice rules) on `/` and `/spike/terminal` |
 
 Terminal output is read from the rendered DOM rows. No test hooks exist in production code.
@@ -59,7 +108,7 @@ breakpoint, so the window is full-screen and has no resize handle in this test, 
 ## Not covered
 
 - Firefox and WebKit: Chromium only for now; add projects to the config in a later task.
-- Real API, authentication, RBAC, SSE: none exists yet. Tests must move to seeded fictional data
+- RBAC, other real APIs and SSE: none exist yet; authentication is covered by `auth.spec.ts`. Tests must move to seeded fictional data
   against the real API when it does (docs/17-testing.md).
 - Touch input, screen readers, high-contrast mode, real browser page zoom.
 - Visual regression screenshots; there are no baselines.
