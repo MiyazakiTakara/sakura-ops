@@ -12,9 +12,11 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
+	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 var (
@@ -66,6 +68,10 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 	if err != nil {
 		return nil, err
 	}
+	planComp, err := task.NewCompiler(task.BuiltinRegistry())
+	if err != nil {
+		return nil, fmt.Errorf("task compiler: %w", err)
+	}
 	log.Info("local authentication enabled", "origin", *publicOrigin, "secure_cookies", !*insecureCookies,
 		"idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
 	return []httpserver.Option{
@@ -76,5 +82,6 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithHosts(hostsSvc),
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
+		httpserver.WithPlans(plans.New(st, planComp, plans.Config{}, log)),
 	}, nil
 }
