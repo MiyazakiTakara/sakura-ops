@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
 
 /** Rendered terminal rows as text (xterm DOM renderer), trailing blanks trimmed. */
@@ -186,4 +187,37 @@ export async function adminApi(playwright: PlaywrightWorkerArgs['playwright'], b
 			await ctx.dispose();
 		}
 	};
+}
+
+/** WCAG 2.0/2.1/2.2 A and AA plus best-practice rules: what every accessibility test checks. */
+export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+
+/**
+ * Rules that crash the Firefox 159 content process (SIGSEGV, "Page crashed") now and then when
+ * axe-core runs them against this app under Playwright 1.65, locally and on GitHub's runners. Found
+ * by running every axe rule alone, four times each, against the dashboard (390 runs): 10 crashed,
+ * all in rules of this list; every other rule never did. A full-tag run crashed in roughly a third
+ * of the pages. The page itself is fine: Chromium and WebKit run the same rules with no crash.
+ * Firefox therefore runs every axe rule except these; Chromium and WebKit run all of them, so
+ * nothing is left unchecked overall. docs/dev/e2e.md has the follow-up (report upstream, retry on
+ * a newer Playwright/Firefox pair and delete this list).
+ */
+export const FIREFOX_AXE_CRASH_RULES = [
+	'aria-allowed-attr',
+	'aria-conditional-attr',
+	'aria-prohibited-attr',
+	'hidden-content',
+	'label-content-name-mismatch',
+	'landmark-unique',
+	'nested-interactive',
+	'target-size'
+];
+
+/** An axe-core analysis of the whole page with the project's tag set (see above for Firefox). */
+export function axeScan(page: Page): AxeBuilder {
+	const b = new AxeBuilder({ page }).withTags(AXE_TAGS);
+	if (page.context().browser()?.browserType().name() === 'firefox') {
+		b.disableRules(FIREFOX_AXE_CRASH_RULES);
+	}
+	return b;
 }

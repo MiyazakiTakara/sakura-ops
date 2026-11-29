@@ -2,11 +2,9 @@
 // Pixel 7 emulation at 360 px; phone-webkit: iPhone SE emulation, WebKit). Emulation, not a
 // physical device: real touch keyboards, OS zoom and browser chrome are manual QA (docs/dev/e2e.md).
 // Every interaction is a tap (`locator.tap()` dispatches touch events), never a mouse click.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { authCreds, outputText, run, termInput, watchPage, win } from './helpers';
+import { authCreds, axeScan, outputText, run, termInput, watchPage, win } from './helpers';
 
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const menu = (p: Page) => p.getByRole('button', { name: 'Menu' });
 const nav = (p: Page) => p.getByRole('navigation', { name: 'Główna nawigacja' });
 
@@ -31,7 +29,10 @@ async function tapLogin(page: Page): Promise<void> {
 test.describe('phone, touch only', () => {
 	test('the device is really a touch phone and the login view fits', async ({ page }) => {
 		await page.goto('/');
-		expect(await page.evaluate(() => navigator.maxTouchPoints)).toBeGreaterThan(0);
+		// WebKit reports maxTouchPoints 0 even with touch enabled, so accept touch events too.
+		expect(
+			await page.evaluate(() => navigator.maxTouchPoints > 0 || 'ontouchstart' in window)
+		).toBe(true);
 		expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
 		await expect(page.getByRole('heading', { level: 1, name: 'Logowanie' })).toBeVisible();
 		await noOverflow(page);
@@ -42,7 +43,7 @@ test.describe('phone, touch only', () => {
 		]) {
 			expect((await l.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		}
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations.map((v) => v.id)).toEqual([]);
 	});
 
@@ -90,7 +91,7 @@ test.describe('phone, touch only', () => {
 			await b.scrollIntoViewIfNeeded();
 			expect((await b.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		}
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations.map((v) => v.id)).toEqual([]);
 		await page.getByRole('button', { name: 'Anuluj' }).tap();
 		await expect(page.getByRole('button', { name: 'Edytuj' })).toBeVisible();
@@ -111,7 +112,7 @@ test.describe('phone, touch only', () => {
 		await page.getByRole('button', { name: /Zmień hasło/ }).tap();
 		await expect(page.getByRole('alert').first()).toBeVisible();
 		expect(posts).toEqual([]);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations.map((v) => v.id)).toEqual([]);
 	});
 
@@ -139,7 +140,7 @@ test.describe('phone, touch only', () => {
 		await expect.poll(() => outputText(page)).toContain('whoami');
 		await run(page, 'whoami');
 		await expect.poll(() => outputText(page)).toContain(authCreds().username);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations.map((v) => v.id)).toEqual([]);
 		await page.getByRole('button', { name: 'Zamknij' }).tap();
 		await expect(win(page)).toBeHidden();

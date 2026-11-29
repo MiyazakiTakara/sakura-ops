@@ -1,9 +1,9 @@
 // The production skr terminal in the hub WITHOUT accounts (development mode): everything that
 // does not need a session. Commands backed by the API are covered against the real hub with a
 // database in skr.spec.ts (project chromium-auth).
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import {
+	axeScan,
 	box,
 	cursorChar,
 	handle,
@@ -17,8 +17,6 @@ import {
 	watchPage,
 	win
 } from './helpers';
-
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
 test.describe('skr terminal input', () => {
 	test.beforeEach(async ({ page }) => {
@@ -108,6 +106,9 @@ test.describe('skr terminal input', () => {
 	test('Ctrl+R finds an older command; Enter accepts it without running it', async ({ page }) => {
 		await run(page, 'go serwery');
 		await run(page, 'help');
+		// Wait for the command to finish: keys typed while it runs are not part of the next line.
+		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => lastLine(page)).toBe('skr >');
 		await page.keyboard.press('Control+R');
 		await page.keyboard.type('serw');
 		await expect.poll(() => lastLine(page)).toBe('(szukaj: serw) go serwery');
@@ -414,13 +415,13 @@ test.describe('accessibility', () => {
 	test('axe on the open terminal and with the editor open', async ({ page }) => {
 		await openShellTerminal(page);
 		await run(page, 'help');
-		let r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		let r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);
 		await run(page, 'edit');
 		await page.getByRole('textbox', { name: 'Edytor szkicu (YAML lub tekst)' }).waitFor();
-		r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);
@@ -438,7 +439,7 @@ test.describe('accessibility', () => {
 			() => document.documentElement.scrollWidth > document.documentElement.clientWidth
 		);
 		expect(overflow).toBe(false);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 	});
 });

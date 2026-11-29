@@ -46,15 +46,28 @@ single `check-no-secrets.mjs` pass covers `test-results/` and `playwright-report
 
 Test helpers that exist because of browser behaviour (not hacks to pass):
 
+- **axe-core in Firefox.** `axeScan(page)` in `e2e/helpers.ts` runs the project's tag set (WCAG 2.0/2.1/2.2
+  A and AA plus best-practice). In Firefox it disables eight rules (`FIREFOX_AXE_CRASH_RULES`:
+  `aria-allowed-attr`, `aria-conditional-attr`, `aria-prohibited-attr`, `hidden-content`,
+  `label-content-name-mismatch`, `landmark-unique`, `nested-interactive`, `target-size`). With Playwright
+  1.65 and Firefox 159 those rules crash the content process (signal 11, "Page crashed") now and then,
+  locally and on GitHub runners; running each axe rule alone four times against the dashboard (390
+  runs) crashed 10 times, only in rules of that list, and a full-tag run crashed in about a third of
+  the pages. A static copy of the page without its scripts never crashed, so it is the combination
+  of the live page and those rules in this Firefox build, not an accessibility defect: Chromium and
+  WebKit run the very same rules without a crash, so every rule is still checked in at least two
+  browsers. This is the only Firefox-specific reduction and it is not a `skip`. Follow-up for the
+  owner/coordinator: file an issue (and an upstream report), retry when Playwright or Firefox is
+  bumped, then delete the list.
 - `win(page)` locates the floating window by `section[aria-label="skr"]`, not by
-  `getByRole('region', { name: 'skr' })`. In Playwright 1.65 with Firefox 159, computing that
-  accessible name and then running axe-core on the same document crashed the content process in
-  the maintainer's environment (reproduced with axe alone; signal 11). The role and name are
-  still asserted in `shell.spec.ts` without axe.
+  `getByRole('region', { name: 'skr' })` (the accessible-name lookup before axe made the same
+  Firefox crash deterministic). The role and name are still asserted in `shell.spec.ts`.
 - The paste test attaches `clipboardData` to a plain `paste` event, because Firefox ignores the
   `clipboardData` option of the `ClipboardEvent` constructor. The handler under test is the same.
 - Focus-ring checks reach the control by keyboard (Shift+Tab, Tab): Firefox applies
   `:focus-visible` to script focus only after keyboard use, exactly like a real user's Tab.
+- WebKit reports `navigator.maxTouchPoints` 0 on the iPhone emulation; the phone test also accepts
+  `ontouchstart`.
 
 Local note: WebKit needs system libraries (`make e2e-install` with `--with-deps`, uses apt/sudo).
 Where they are missing the WebKit projects cannot launch; that is "not run", never a pass.

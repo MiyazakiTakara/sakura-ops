@@ -3,12 +3,9 @@
 // administrator; every behaviour under test is driven through the browser UI. Users are fictional,
 // random per test and carry marked passwords (helpers.freshPassword), so tests run in parallel and
 // the check-no-secrets guard covers every artifact. The auth project records no traces or video.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { adminApi, authCreds, freshPassword } from './helpers';
-
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+import { adminApi, authCreds, axeScan, freshPassword } from './helpers';
 
 async function shot(page: Page, name: string): Promise<void> {
 	const dir = process.env.SAKURAOPS_E2E_SHOTS_DIR;
@@ -165,11 +162,11 @@ test.describe('password change', () => {
 		await signIn(page, u, '/account');
 		await expect(page.getByRole('heading', { name: 'Tokeny API' })).toBeVisible();
 		await expect(page.getByTestId('tokens-empty')).toBeVisible();
-		let r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		let r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		await changePasswordViaUi(page, 'definitely-not-the-password', freshPassword());
 		await expect(page.getByTestId('password-error')).toBeVisible();
-		r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 
 		await page.setViewportSize({ width: 360, height: 740 });
@@ -219,7 +216,7 @@ test.describe('own API tokens', () => {
 		expect(value).toMatch(/^sot_[A-Za-z0-9_-]{43}$/);
 		await expect(shown.getByTestId('token-value')).toHaveAttribute('readonly', '');
 		await shot(page, 'token-once');
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		// It works for the CLI right now.
 		const cli = await playwright.request.newContext({ baseURL });
@@ -405,7 +402,7 @@ test.describe('user administration', () => {
 		await expect(page.getByTestId('account-username')).toHaveText(u.username);
 		await expect(page.getByTestId('forbidden')).toContainText('Brak dostępu');
 		await expect(page.getByRole('button', { name: 'Dodaj użytkownika' })).toHaveCount(0);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		// The server, not the page, refuses.
 		expect((await page.request.get('/api/v1/users')).status()).toBe(403);
@@ -415,7 +412,7 @@ test.describe('user administration', () => {
 		const admin = adminCreds();
 		await signIn(page, admin, '/admin/users');
 		await expect(page.getByTestId('users-list')).toBeVisible();
-		let r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		let r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 
 		// Keyboard only: open the create dialog with Enter, focus lands inside, Tab stays inside,
@@ -426,7 +423,7 @@ test.describe('user administration', () => {
 		const dlg = page.getByRole('dialog', { name: 'Nowy użytkownik' });
 		await expect(dlg).toBeVisible();
 		await expect(dlg.getByLabel('Nazwa użytkownika')).toBeFocused();
-		r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		await dlg.getByLabel('Nazwa użytkownika').focus(); // the axe run may have moved page focus
 		for (let i = 0; i < 12; i++) {
@@ -447,7 +444,7 @@ test.describe('user administration', () => {
 		await page.keyboard.press('Enter');
 		const confirm = page.getByRole('dialog', { name: 'Wyłączyć konto?' });
 		await expect(confirm.getByRole('button', { name: 'Anuluj' })).toBeFocused();
-		r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		await page.keyboard.press('Escape');
 		await expect(confirm).toHaveCount(0);

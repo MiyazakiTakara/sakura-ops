@@ -1,12 +1,10 @@
 // Browser login, logout and session handling against the REAL hub with a real PostgreSQL
 // (e2e/support/auth-server.mjs). The only mocks are route interceptions for failure modes that
 // cannot be provoked safely (503, 429 with a chosen Retry-After); production code has no hooks.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { authCreds } from './helpers';
+import { authCreds, axeScan } from './helpers';
 
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const SESSION_COOKIE = 'sakuraops_session'; // -insecure-dev-cookies name
 const apiError = (code: string) => ({ code, message: 'fictional', request_id: 'req-e2e-1' });
 
@@ -196,11 +194,11 @@ test.describe('signed out', () => {
 	test('axe: no violations on the login view', async ({ page }) => {
 		await page.goto('/');
 		await expect(user(page)).toBeVisible();
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 		await login(page, 'alice', 'definitely-not-the-password');
 		await expect(page.getByRole('alert')).toBeVisible();
-		const r2 = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r2 = await axeScan(page).analyze();
 		expect(r2.violations).toEqual([]);
 	});
 });
@@ -371,7 +369,7 @@ test.describe('signed in', () => {
 		await page.goto('/');
 		await login(page);
 		await expect(username(page)).toBeVisible();
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 	});
 });

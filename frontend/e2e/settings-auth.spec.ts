@@ -4,13 +4,11 @@
 // through the administration API in each test (fictional names, random passwords that carry the
 // marker checked by e2e/support/check-no-secrets.mjs). The file name contains "auth.spec.ts", so
 // only the chromium-auth project runs it.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { authCreds } from './helpers';
+import { authCreds, axeScan } from './helpers';
 
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const ORIGIN = `http://127.0.0.1:${process.env.SAKURAOPS_E2E_AUTH_PORT ?? '18182'}`;
 const nav = (p: Page) => p.getByRole('navigation', { name: 'Główna nawigacja' });
 
@@ -29,7 +27,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function noViolations(page: Page): Promise<void> {
-	const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+	const r = await axeScan(page).analyze();
 	expect(
 		r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 	).toEqual([]);
