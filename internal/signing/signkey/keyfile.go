@@ -1,4 +1,4 @@
-package signing
+package signkey
 
 import (
 	"crypto/ed25519"

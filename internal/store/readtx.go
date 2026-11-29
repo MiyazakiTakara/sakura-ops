@@ -1,0 +1,69 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
+	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
+)
+
+// Tx is a repeatable-read read-write transaction handed to a stage-specific adapter that lives in its own package (the
+// signer's, internal/signer/sqlstore). It exposes the generated queries and the two shared plan reads, and nothing signer
+// specific: internal/store must not import the signer, so that the hub binary links no signing code (TestHubLinksNoSigningCode).
+type Tx struct {
+	s *Store
+	q *dbgen.Queries
+}
+
+// RepeatableRead runs fn in one repeatable-read read-write transaction (rollback on error, commit on success). Retry policy
+// is the caller's.
+func (s *Store) RepeatableRead(ctx context.Context, fn func(*Tx) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(&Tx{s: s, q: s.q.WithTx(tx)}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Queries returns the generated queries bound to the transaction.
+func (t *Tx) Queries() *dbgen.Queries { return t.q }
+
+// VerifiedPlan loads a plan and verifies its digest, canonical form, columns and inputs (plans.ErrNotFound, plans.ErrIntegrity).
+func (t *Tx) VerifiedPlan(ctx context.Context, planID string) (plans.Plan, error) {
+	id, err := parseUUID(planID)
+	if err != nil || !id.Valid {
+		return plans.Plan{}, plans.ErrNotFound
+	}
+	p, err := loadPlan(ctx, t.q, id)
+	if err != nil {
+		return plans.Plan{}, err
+	}
+	return finish(p)
+}
+
+// RecheckNoLock is the plan recheck of NEXT-015a in the transaction's snapshot, WITHOUT locking the host rows (FOR SHARE needs
+// UPDATE privilege, which the signer role must not have). Read-only semantics: the caller bounds the window by the validity of
+// what it produces.
+func (t *Tx) RecheckNoLock(ctx context.Context, p plans.Plan, now time.Time, avail plans.AvailabilityFunc) (plans.Result, error) {
+	return t.s.recheckPlan(ctx, t.q, p, now, avail, false)
+}
+
+// Ping checks that the connection and the role work, with a statement every role may run.
+func (s *Store) Ping(ctx context.Context) error {
+	var one int
+	return s.pool.QueryRow(ctx, "SELECT 1").Scan(&one)
+}
+
+// CurrentUser returns the database role of the connection.
+func (s *Store) CurrentUser(ctx context.Context) (string, error) {
+	var u string
+	err := s.pool.QueryRow(ctx, "SELECT current_user::text").Scan(&u)
+	return u, err
+}

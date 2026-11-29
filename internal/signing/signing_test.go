@@ -3,46 +3,27 @@ package signing
 import (
 	"bytes"
 	"crypto/ed25519"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
 
-func mustSign(t testing.TB, key ed25519.PrivateKey, c Command) Signed {
-	t.Helper()
-	s, err := NewSigner(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := s.SignCommand(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+// mustSign signs like the signer does (validate, canonicalize, Ed25519 over domain || bytes) without importing signkey.
+type signed struct {
+	Envelope, Signature []byte
+	KeyID               string
 }
 
-func TestSignVerifyRoundTrip(t *testing.T) {
-	c := goodCommand(keyA)
-	c.KeyID = "" // the signer sets it
-	sc := mustSign(t, keyA, c)
-	if sc.KeyID != KeyID(pubOf(keyA)) || !strings.HasPrefix(sc.KeyID, "ed25519:") || len(sc.KeyID) != len("ed25519:")+32 {
-		t.Fatalf("key id %q", sc.KeyID)
+func mustSign(t testing.TB, key ed25519.PrivateKey, c Command) signed {
+	t.Helper()
+	c.KeyID = KeyID(pubOf(key))
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
 	}
-	got, err := VerifyCommand(sc.Envelope, sc.Signature, trustAB(t), ts(fxIssued).Add(time.Second), Options{})
+	env, err := c.Canonical()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CommandID != c.CommandID || got.Params["message"] != "hello" || got.Params["count"] != int64(3) ||
-		got.Params["loud"] != false || len(got.Params["tags"].([]string)) != 2 || got.RunID != nil || got.AgentID != nil {
-		t.Fatalf("decoded %+v", got)
-	}
-	// Ed25519 is deterministic: the same envelope signs to the same bytes (the fixture relies on it).
-	again := mustSign(t, keyA, c)
-	if !bytes.Equal(again.Signature, sc.Signature) || !bytes.Equal(again.Envelope, sc.Envelope) {
-		t.Fatal("signing is not deterministic")
-	}
+	return signed{env, ed25519.Sign(key, signedBytes(DomainCommand, env)), c.KeyID}
 }
 
 func TestKeyIDForm(t *testing.T) {
@@ -55,50 +36,6 @@ func TestKeyIDForm(t *testing.T) {
 	}
 }
 
-func TestSignerRefusesInvalidCommands(t *testing.T) {
-	s, _ := NewSigner(keyA)
-	mod := func(f func(*Command)) Command { c := goodCommand(keyA); f(&c); return c }
-	for name, c := range map[string]Command{
-		"foreign key id":        mod(func(c *Command) { c.KeyID = KeyID(pubOf(keyB)) }),
-		"approval class":        mod(func(c *Command) { c.ApprovalClass = "D1" }),
-		"ttl 301":               mod(func(c *Command) { c.ExpiresAt = c.IssuedAt.Add(301 * time.Second) }),
-		"digest mismatch":       mod(func(c *Command) { c.Params = map[string]any{"message": "other"} }),
-		"bad nonce":             mod(func(c *Command) { c.Nonce = "short" }),
-		"one adapter field":     mod(func(c *Command) { c.AdapterID = sp("simulator") }),
-		"bad type in params":    mod(func(c *Command) { c.Params = map[string]any{"x": 1.5} }),
-		"zero timeout":          mod(func(c *Command) { c.TimeoutSeconds = 0 }),
-		"upper-case uuid":       mod(func(c *Command) { c.HostID = strings.ToUpper(c.HostID) }),
-		"sub-second issued_at":  mod(func(c *Command) { c.IssuedAt = c.IssuedAt.Add(time.Millisecond) }),
-		"policy revision zero":  mod(func(c *Command) { c.PolicyRevision = 0 }),
-		"unknown protocol":      mod(func(c *Command) { c.ProtocolVersion = 2 }),
-		"too many params":       mod(func(c *Command) { c.Params = manyParams(MaxParams + 1) }),
-		"long string param":     mod(func(c *Command) { c.Params = map[string]any{"m": strings.Repeat("x", MaxParamString+1)} }),
-		"bad param name":        mod(func(c *Command) { c.Params = map[string]any{"Bad-Name": "x"} }),
-		"action without dot":    mod(func(c *Command) { c.ActionID = "echo" }),
-		"digest of other plan":  mod(func(c *Command) { c.PlanDigest = "sha256:zz" }),
-		"timeout over an hour":  mod(func(c *Command) { c.TimeoutSeconds = MaxTimeout + 1 }),
-		"agent id not a uuid":   mod(func(c *Command) { c.AgentID = sp("agent") }),
-		"adapter version empty": mod(func(c *Command) { c.AdapterID, c.AdapterVersion = sp("simulator"), sp("") }),
-	} {
-		if c.Params != nil {
-			if d, err := ParamsDigestOf(c.Params); err == nil && name != "digest mismatch" && name != "bad type in params" {
-				c.ParamsDigest = d
-			}
-		}
-		if _, err := s.SignCommand(c); err == nil {
-			t.Errorf("%s: signed", name)
-		}
-	}
-}
-
-func manyParams(n int) map[string]any {
-	m := map[string]any{}
-	for i := 0; i < n; i++ {
-		m["p"+strings.Repeat("a", i%5)+string(rune('a'+i%26))+string(rune('a'+i/26))] = "x"
-	}
-	return m
-}
-
 func TestRotationTrustSet(t *testing.T) {
 	old, nw := goodCommand(keyA), goodCommand(keyB)
 	sa, sb := mustSign(t, keyA, old), mustSign(t, keyB, nw)
@@ -107,7 +44,7 @@ func TestRotationTrustSet(t *testing.T) {
 	onlyNew, _ := NewTrustSet(pubOf(keyB))
 	onlyOld, _ := NewTrustSet(pubOf(keyA))
 	for name, tc := range map[string]struct {
-		s     Signed
+		s     signed
 		trust TrustSet
 		want  Code
 	}{
@@ -152,7 +89,7 @@ func TestVerifyOptions(t *testing.T) {
 	plain := mustSign(t, keyA, c)
 	c.AgentID, c.RunID, c.AdapterID, c.AdapterVersion = sp("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"), sp("dddddddd-dddd-4ddd-8ddd-dddddddddddd"), sp("simulator"), sp("1")
 	full := mustSign(t, keyA, c)
-	v := func(s Signed, o Options) Code {
+	v := func(s signed, o Options) Code {
 		_, err := VerifyCommand(s.Envelope, s.Signature, trustAB(t), now, o)
 		return CodeOf(err)
 	}
@@ -185,106 +122,6 @@ func TestOversizeAndGarbage(t *testing.T) {
 		if _, err := VerifyCommand([]byte(in), make([]byte, 64), trustAB(t), time.Now(), Options{}); err == nil {
 			t.Errorf("%q accepted", in)
 		}
-	}
-}
-
-func TestCancelSignVerify(t *testing.T) {
-	s, _ := NewSigner(keyA)
-	c := goodCancel(keyA)
-	c.KeyID = ""
-	sc, err := s.SignCancel(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := ts(fxIssued).Add(time.Second)
-	got, err := VerifyCancel(sc.Envelope, sc.Signature, trustAB(t), now, Options{ExpectHostID: c.HostID})
-	if err != nil || got.ReasonCode != "plan_cancelled" {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCommand(sc.Envelope, sc.Signature, trustAB(t), now, Options{}); err == nil {
-		t.Fatal("a cancel verified as a command")
-	}
-	bad := c
-	bad.ReasonCode = "Not A Code"
-	if _, err := s.SignCancel(bad); err == nil {
-		t.Fatal("bad reason signed")
-	}
-	bad = c
-	bad.ExpiresAt = bad.IssuedAt.Add(time.Hour)
-	if _, err := s.SignCancel(bad); err == nil {
-		t.Fatal("long ttl cancel signed")
-	}
-}
-
-func TestKeyFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "signing.pem")
-	pub, err := GenerateKeyFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v %v", st, err)
-	}
-	priv, err := LoadKeyFile(path)
-	if err != nil || !bytes.Equal(pubOf(priv), pub) {
-		t.Fatalf("load: %v", err)
-	}
-	// No overwrite, and nothing left behind.
-	before, _ := os.ReadFile(path)
-	if _, err := GenerateKeyFile(path); err != ErrKeyFileExist {
-		t.Fatalf("overwrite: %v", err)
-	}
-	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
-		t.Fatal("the key changed")
-	}
-	if es, _ := os.ReadDir(dir); len(es) != 1 {
-		t.Fatalf("leftovers: %v", es)
-	}
-	// Permissions: group or world access refuses the load.
-	for _, mode := range []os.FileMode{0o640, 0o604, 0o644, 0o660, 0o666, 0o610} {
-		if err := os.Chmod(path, mode); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := LoadKeyFile(path); err != ErrKeyFileMode {
-			t.Errorf("mode %o accepted: %v", mode, err)
-		}
-	}
-	if err := os.Chmod(path, 0o400); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadKeyFile(path); err != nil {
-		t.Errorf("0400 refused: %v", err)
-	}
-	// A symbolic link is refused, so is garbage.
-	link := filepath.Join(dir, "link.pem")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadKeyFile(link); err == nil {
-		t.Error("symlink accepted")
-	}
-	junk := filepath.Join(dir, "junk.pem")
-	if err := os.WriteFile(junk, []byte("not a key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadKeyFile(junk); err != ErrKeyFormat {
-		t.Errorf("junk: %v", err)
-	}
-	// World-writable directory is refused for generation.
-	open := filepath.Join(t.TempDir(), "open")
-	if err := os.Mkdir(open, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(open, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := GenerateKeyFile(filepath.Join(open, "k.pem")); err == nil {
-		t.Error("world-writable directory accepted")
 	}
 }
 

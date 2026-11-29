@@ -10,6 +10,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
@@ -131,7 +132,7 @@ type Config struct {
 
 // Service signs commands and cancels. Safe for concurrent use.
 type Service struct {
-	sig   *signing.Signer
+	sig   *signkey.Signer
 	st    Store
 	comp  *task.Compiler
 	reg   task.Registry
@@ -141,7 +142,7 @@ type Service struct {
 
 // New builds a Service. The task compiler and the action registry are the compiled-in builtins unless Config.Registry says
 // otherwise (tests only).
-func New(sig *signing.Signer, st Store, cfg Config) (*Service, error) {
+func New(sig *signkey.Signer, st Store, cfg Config) (*Service, error) {
 	if sig == nil || st == nil {
 		return nil, errors.New("signer: key and store are required")
 	}

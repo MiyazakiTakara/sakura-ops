@@ -44,6 +44,7 @@ Nothing here connects to a real instance: tests start a throwaway container.
   If either role is a member (direct or inherited) of a privileged or `pg_*` role, or the two
   roles are members of each other, the script fails with an error and revokes nothing.
 
+- **UPGRADE STEP (NEXT-015b): existing deployments must re-run `db/bootstrap/roles.sql` with a signer password (`SAKURAOPS_SIGNER_PASSWORD_FILE` or `-v signer_password=...`) BEFORE applying migration 00011.** The bootstrap is idempotent. Without the role, 00011 fails with `role sakuraops_signer does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. The bootstrap now refuses to run without the signer password.
 - A third role, `sakuraops_signer` (NEXT-015b), is created by the same bootstrap (`SAKURAOPS_SIGNER_PASSWORD_FILE` / `-v signer_password=...`, required). It reads what the plan recheck reads (column-level) and inserts into the signer journal; grants in docs/dev/signing.md. Run the bootstrap before migration 00011.
 
 ## Transport security (TLS)

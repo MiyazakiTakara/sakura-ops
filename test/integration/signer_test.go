@@ -25,8 +25,10 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signer"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signer/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 )
 
@@ -87,19 +89,19 @@ func newSignerEnv(t *testing.T, w *planWorld, o signerOpts) *signerEnv {
 	t.Helper()
 	dir := shortDir(t)
 	keyPath := filepath.Join(dir, "k.pem")
-	if _, err := signing.GenerateKeyFile(keyPath); err != nil {
+	if _, err := signkey.GenerateKeyFile(keyPath); err != nil {
 		t.Fatal(err)
 	}
-	priv, err := signing.LoadKeyFile(keyPath)
+	priv, err := signkey.LoadKeyFile(keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := signing.NewSigner(priv)
+	sig, err := signkey.NewSigner(priv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st := openSigner(t, w.e.c, w.e.db)
-	svc, err := signer.New(sig, st, signer.Config{Now: w.e.clock.Now, Availability: o.avail, TTL: o.ttl})
+	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{Now: w.e.clock.Now, Availability: o.avail, TTL: o.ttl})
 	if err != nil {
 		t.Fatal(err)
 	}

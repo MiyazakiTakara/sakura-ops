@@ -52,3 +52,6 @@ func CodeOf(err error) Code {
 	}
 	return ""
 }
+
+// NewError builds an *Error (for the signing package, which lives apart from verification).
+func NewError(code Code, field string) *Error { return fail(code, field) }

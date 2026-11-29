@@ -62,3 +62,7 @@ func signedBytes(domain string, canonical []byte) []byte {
 	b = append(b, domain...)
 	return append(b, canonical...)
 }
+
+// SignedBytes is what Ed25519 signs: the domain separator followed by the canonical envelope bytes. It is exported for the
+// signing package (internal/signing/signkey); verification code uses it through VerifyCommand and VerifyCancel.
+func SignedBytes(domain string, canonical []byte) []byte { return signedBytes(domain, canonical) }

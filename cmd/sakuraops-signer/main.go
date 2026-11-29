@@ -31,7 +31,9 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/signer"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signer/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 )
 
@@ -84,7 +86,7 @@ func keygen(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return exitUsage
 	}
-	pub, err := signing.GenerateKeyFile(*out)
+	pub, err := signkey.GenerateKeyFile(*out)
 	if err != nil {
 		fmt.Fprintln(stderr, "keygen:", err)
 		return exitConfig
@@ -101,7 +103,7 @@ func pubkey(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return exitUsage
 	}
-	priv, err := signing.LoadKeyFile(*keyPath)
+	priv, err := signkey.LoadKeyFile(*keyPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "pubkey:", err)
 		return exitConfig
@@ -141,12 +143,12 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
-	priv, err := signing.LoadKeyFile(*keyPath)
+	priv, err := signkey.LoadKeyFile(*keyPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
 	}
-	sig, err := signing.NewSigner(priv)
+	sig, err := signkey.NewSigner(priv)
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
@@ -174,7 +176,7 @@ func serve(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "serve: the database role must be %s (refusing to run as another role)\n", signerRole)
 		return exitConfig
 	}
-	svc, err := signer.New(sig, st, signer.Config{TTL: *ttl})
+	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{TTL: *ttl})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig

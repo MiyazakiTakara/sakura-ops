@@ -1,8 +1,10 @@
 # Signed commands, the signer process and the nonce journal (NEXT-015b)
 
-Code: `internal/signing` (envelopes, verification library, key files), `internal/signer` (policy and socket server),
-`internal/signerclient` (client, tests only until P07), `cmd/sakuraops-signer` (the process), `internal/store/signer.go`
-(transactions), migration `00011_signer_journal.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
+Code: `internal/signing` (envelopes, **verification only**: what the hub and the agent may link), `internal/signing/signkey` (the Ed25519
+signer and private key files: signer process only), `internal/signer` (policy and socket server), `internal/signer/sqlstore` (the signer's
+PostgreSQL adapter, on the narrow `store.Tx` API of `internal/store/readtx.go`), `internal/signerclient` (client, tests only until P07;
+it imports `internal/signer`, so a binary that uses it links the signer logic: split the wire types before P07 wires it into a worker),
+`cmd/sakuraops-signer` (the process), migration `00011_signer_journal.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
 docs/20-threat-model.md. Golden fixtures: `api/fixtures/signing/`.
 
 **Nothing here executes anything.** There is no agent yet (P06), no run (P07) and no enrollment (P08). What exists is the format, the
@@ -163,6 +165,13 @@ message when the role is missing. `scripts/dev-secrets.sh` creates `signer_passw
    (`-key` of B, restart); keep A pinned for at least `MaxTTL + MaxSkew` (330 s) plus delivery time so that in-flight commands verify; remove A.
    A compromised key is removed from the trust set at once (commands signed with it stop verifying; the plan for the incident is docs/20).
 4. The signer holds one key at a time. There is no online rotation and no key in the database.
+
+## No signing code in the hub (mechanically enforced)
+
+`TestHubLinksNoSigningCode` (`internal/boundary`, run by `make test` in the CI "Go" job) runs `go list -deps` for `cmd/sakuraops-server` and
+`cmd/sakuraops-migrate` and fails if they link `internal/signer`, `internal/signer/sqlstore`, `internal/signing/signkey`,
+`internal/signerclient` or `cmd/sakuraops-signer`. It also checks that the signer binary does link them (the guard is not vacuous).
+`internal/signing` (verification, `TrustSet`, envelope types) is allowed: the agent and later the hub verify, they never sign.
 
 ## Residual risk and limitations
 
