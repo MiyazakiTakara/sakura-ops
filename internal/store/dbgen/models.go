@@ -42,6 +42,24 @@ type SakuraopsGooseDbVersion struct {
 	Tstamp    pgtype.Timestamp
 }
 
+type SakuraopsHost struct {
+	ID            pgtype.UUID
+	Alias         string
+	AliasNorm     string
+	Description   string
+	Env           string
+	State         string
+	StateReason   pgtype.Text
+	SuspendedFrom pgtype.Text
+	MetadataRev   int64
+	PolicyRev     int64
+	CreatedAt     pgtype.Timestamptz
+	CreatedBy     pgtype.UUID
+	UpdatedAt     pgtype.Timestamptz
+	RetiredAt     pgtype.Timestamptz
+	RetiredBy     pgtype.UUID
+}
+
 type SakuraopsHostGroup struct {
 	ID        pgtype.UUID
 	Name      string
@@ -49,6 +67,18 @@ type SakuraopsHostGroup struct {
 	Revision  int64
 	CreatedAt pgtype.Timestamptz
 	CreatedBy pgtype.UUID
+}
+
+type SakuraopsHostGroupMember struct {
+	HostID  pgtype.UUID
+	GroupID pgtype.UUID
+	AddedAt pgtype.Timestamptz
+	AddedBy pgtype.UUID
+}
+
+type SakuraopsHostTag struct {
+	HostID pgtype.UUID
+	Tag    string
 }
 
 // Singleton row (id is always true) with typed instance configuration; see docs/22-data-model.md.
