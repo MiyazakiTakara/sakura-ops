@@ -98,7 +98,10 @@ mkdirSync(credDir, { recursive: true, mode: 0o700 });
 const migPW = hex(16);
 const appPW = hex(16);
 const superPW = hex(16);
-const adminPW = randomBytes(18).toString('base64url'); // 24 characters, above the 12 minimum
+// The fixed prefix is a marker: e2e/support/check-no-secrets.mjs searches the reports for it,
+// so any artifact that contains the whole password is caught without keeping the password.
+const PASSWORD_MARKER = 'sakuraops-e2e-secret-';
+const adminPW = PASSWORD_MARKER + randomBytes(18).toString('base64url');
 /** @param {string} name @param {string} text */
 const write = (name, text) => {
 	const p = join(credDir, name);

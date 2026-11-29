@@ -36,8 +36,18 @@ server has built the binary:
    `-insecure-dev-cookies` (allowed only on loopback).
 
 Credentials live in `bin/e2e-auth-<port>/` (0700, git-ignored) and everything, including the
-container or cluster, is removed when the run ends. Playwright traces of a failing auth test can
-contain the typed throwaway password; the database is gone by then, and CI keeps traces 7 days.
+container or cluster, is removed when the run ends. CI uploads reports from a public repository, so
+artifacts must never hold a password, even a throwaway one:
+
+- The `chromium-auth` project sets `trace: 'off'` and `video: 'off'` (traces record typed values);
+  only failure screenshots remain, and password inputs render masked. `auth-server.mjs` never prints
+  credentials, and tests keep the password out of titles and messages.
+- The generated password starts with the fixed marker `sakuraops-e2e-secret-`.
+  `e2e/support/check-no-secrets.mjs` runs after every `make e2e` (also when tests fail), scans every
+  file in `frontend/test-results/` and `frontend/playwright-report/` for the marker, and on a hit
+  deletes that directory (so the upload step cannot publish it) and fails the run. It prints file
+  names only. Verified with a deliberately failing auth test that its report and error context were
+  clean, and with a planted marker that the guard detects and deletes.
 
 ```
 # local, no docker (needs Go on PATH):

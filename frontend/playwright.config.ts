@@ -49,7 +49,15 @@ export default defineConfig({
 					{
 						name: 'chromium-auth',
 						testMatch: /auth\.spec\.ts/,
-						use: { ...devices['Desktop Chrome'], baseURL: AUTH_BASE }
+						use: {
+							...devices['Desktop Chrome'],
+							baseURL: AUTH_BASE,
+							// CI uploads these artifacts from a public repo: record nothing that could
+							// hold the typed password. Screenshots are fine (the input is masked).
+							trace: 'off' as const,
+							video: 'off' as const,
+							screenshot: 'only-on-failure' as const
+						}
 					}
 				]
 			: [])
