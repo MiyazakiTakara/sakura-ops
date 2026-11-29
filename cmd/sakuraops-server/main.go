@@ -49,7 +49,10 @@ func run(addr string, log *slog.Logger) error {
 	if err := validateAuthFlags(addr); err != nil {
 		return err
 	}
-	dbOpts, closeDB, err := databaseOptions(context.Background(), *databaseURLFile, addr, log)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	errc := make(chan error, 2)
+	dbOpts, closeDB, err := databaseOptions(ctx, *databaseURLFile, addr, log, errc)
 	if err != nil {
 		return err
 	}
@@ -65,10 +68,6 @@ func run(addr string, log *slog.Logger) error {
 		MaxHeaderBytes:    16 << 10,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errc := make(chan error, 1)
 	go func() {
 		log.Info("listening", "addr", addr)
 		errc <- srv.ListenAndServe()

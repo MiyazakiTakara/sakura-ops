@@ -57,3 +57,12 @@ Bez nowych ról i uprawnień; mapowanie operacji na istniejący słownik (więce
 
 Każda mutacja ponownie sprawdza w transakcji: revision aktora, uprawnienie, reauth (gdzie wymagany) i **własną widoczność hosta** (aktor z deny na grupę hosta dostaje 404 jak dla nieistniejącego), a audyt zapisuje w tej samej transakcji (błąd audytu = brak zmiany). Wybory tam, gdzie dokumentacja nie rozstrzyga: tabela wyżej wiąże „Enrollment / revoke” z reauth, a rejestracja i edycja metadanych hosta nie jest enrollmentem ani revoke, więc nie wymagają reauth (decyzja koordynatora, do potwierdzenia przez właściciela), natomiast środowisko, cykl życia i członkostwo tak; brak członkostwa przy rejestracji (host bez grupy widzi tylko czytelnik globalny); powód suspend/retire to kod z zamkniętego słownika, nie wolny tekst.
 
+## Stan implementacji (NEXT-014b): katalog zadań
+
+| Operacja | Wymaganie | Uwagi |
+| --- | --- | --- |
+| Lista i odczyt katalogu (`GET /tasks`, `/tasks/{slug}`, `/tasks/{slug}/versions/{n}`) | `host.read` w dowolnym scope | katalog jest globalny, więc bramka jak dla ustawień; tokeny CLI z `host.read` mogą czytać |
+| Walidacja bez zapisu, szkice (lista, import, odczyt, zamiana, usunięcie), kopia | `task.write` globalnie | tylko sesja; własne szkice (cudze = 404, także dla admina); recheck i audyt w transakcji |
+| Publish wersji custom, retire zadania custom | `task.publish` globalnie + reauth | tylko sesja; recheck uprawnienia, rewizji i reauth w transakcji; retire nie dotyczy builtin |
+
+Viewer, Operator i Approver (bez osobnego `task.write`/`task.publish`, które nadal nie istnieje jako uprawnienie bez roli) przeglądają katalog, ale nie piszą. Builtin nigdy nie jest edytowalny: „Copy as custom” tworzy szkic pod nowym slugiem bez dziedziczenia czegokolwiek.

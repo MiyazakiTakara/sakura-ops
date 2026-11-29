@@ -18,6 +18,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
+	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 )
@@ -46,6 +47,11 @@ func WithTokens(t *apitoken.Service) Option {
 // WithSettings enables the instance settings API (needs WithAuth and WithAdmin).
 func WithSettings(svc *settings.Service) Option {
 	return func(s *server) { s.settings = svc }
+}
+
+// WithTasks enables the task catalog API (needs WithAuth).
+func WithTasks(t *catalog.Service) Option {
+	return func(s *server) { s.tasks = t }
 }
 
 // WithHosts enables the host registry API (needs WithAuth).
@@ -93,6 +99,7 @@ type server struct {
 	tokens   *apitoken.Service
 	settings *settings.Service
 	hosts    *hosts.Service
+	tasks    *catalog.Service
 	build    buildinfo.Info
 	routes   []RouteInfo
 	authCfg  AuthConfig

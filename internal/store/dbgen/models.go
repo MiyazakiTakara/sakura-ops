@@ -118,6 +118,44 @@ type SakuraopsSession struct {
 	ReauthAt          pgtype.Timestamptz
 }
 
+type SakuraopsTask struct {
+	ID        pgtype.UUID
+	Slug      string
+	Source    string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	RetiredAt pgtype.Timestamptz
+	RetiredBy pgtype.UUID
+}
+
+type SakuraopsTaskDraft struct {
+	ID        pgtype.UUID
+	OwnerID   pgtype.UUID
+	Format    string
+	Source    string
+	Revision  int64
+	Slug      string
+	Version   int32
+	Name      string
+	Digest    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SakuraopsTaskVersion struct {
+	ID           pgtype.UUID
+	TaskID       pgtype.UUID
+	Version      int32
+	Name         string
+	Digest       string
+	Canonical    []byte
+	Risk         string
+	Capabilities []string
+	Actions      []string
+	PublishedBy  pgtype.UUID
+	PublishedAt  pgtype.Timestamptz
+}
+
 // Local users. username_norm is lower(username); usernames are ASCII so there is no Unicode normalisation to get wrong.
 type SakuraopsUser struct {
 	ID                 pgtype.UUID
