@@ -140,7 +140,15 @@
 						? '. Są kolejne strony.'
 						: '.'}{hiddenRetired > 0 ? ` Ukryto wycofane: ${hiddenRetired}.` : ''}
 				</p>
-				{#if shown.length === 0}
+				{#if shown.length === 0 && data.next}
+					<section class="hs-card" aria-labelledby="hs-only-h" data-testid="hosts-only-hidden">
+						<h2 id="hs-only-h">Wczytane strony zawierają tylko wycofane serwery</h2>
+						<p class="acc-lead">
+							Kolejne strony mogą zawierać pozostałe serwery. Użyj „Pokaż więcej” albo włącz „Pokaż
+							wycofane”.
+						</p>
+					</section>
+				{:else if shown.length === 0}
 					<section class="hs-card" aria-labelledby="hs-empty-h" data-testid="hosts-empty">
 						{#if anyFilter(filters)}
 							<h2 id="hs-empty-h">Brak wyników</h2>

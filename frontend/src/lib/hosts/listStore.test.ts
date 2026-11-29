@@ -99,3 +99,14 @@ describe('HostList', () => {
 		expect(l.state.kind).toBe('refused');
 	});
 });
+
+describe('HostList auto-fetch stops cleanly', () => {
+	it('after 5 extra pages of only retired hosts it stops and keeps the cursor', async () => {
+		const { r, paths } = server([{ items: [mk('r1', 'retired')], next: 'c' }]);
+		const l = new HostList(r, NO_FILTERS);
+		await l.reset(NO_FILTERS);
+		expect(paths).toHaveLength(6);
+		expect(l.state.kind === 'ok' && l.state.data.next).toBe('c');
+		expect(l.moreFailed).toBe(false);
+	});
+});

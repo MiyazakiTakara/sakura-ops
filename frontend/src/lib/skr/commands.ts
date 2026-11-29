@@ -406,7 +406,7 @@ const specs: CommandSpec<SkrContext>[] = [
 					STATE_LABEL[host.state] +
 						(host.stateReason ? ` (powód: ${REASON_LABEL[host.stateReason]})` : '')
 				),
-				kv('Agent:', 'brak (rejestracja w P08)'),
+				kv('Agent:', 'niezarejestrowany (brak zarejestrowanego agenta)'),
 				kv('Grupy:', host.groups.map((g) => g.name).join(', ') || '(brak)'),
 				kv('Tagi:', host.tags.join(', ') || '(brak)'),
 				kv('Dodano:', host.createdAt),

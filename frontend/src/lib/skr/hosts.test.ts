@@ -104,7 +104,7 @@ describe('host', () => {
 		expect(o?.ok).toBe(true);
 		expect(text(o)).toContain('Alias:');
 		expect(text(o)).toContain('lab-web-01');
-		expect(text(o)).toContain('brak (rejestracja w P08)');
+		expect(text(o)).toContain('niezarejestrowany');
 		expect(text(o)).toContain('oczekuje na agenta');
 		expect(text(o)).not.toContain('lab-web-011');
 	});

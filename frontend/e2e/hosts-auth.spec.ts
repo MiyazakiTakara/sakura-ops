@@ -131,7 +131,7 @@ test.describe('admin: add, edit, conflict', () => {
 
 		await page.getByTestId('host-created').getByRole('link').click();
 		await expect(page.getByRole('heading', { level: 1, name: alias })).toBeVisible();
-		await expect(page.getByTestId('host-agent')).toHaveText('Agent: brak (rejestracja w P08)');
+		await expect(page.getByTestId('host-agent')).toContainText('Agent: niezarejestrowany');
 		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
 		await expect(page.getByRole('list', { name: 'Tagi serwera' })).toContainText('edge');
 		await shot(page, 'host-card');
@@ -519,7 +519,7 @@ test.describe('skr: hosts and host (read only)', () => {
 		await expect.poll(() => outputText(page)).toContain(alias);
 		expect(await outputText(page)).toContain('oczekuje na agenta');
 		await run(page, `host ${alias}`);
-		await expect.poll(() => outputText(page)).toContain('brak (rejestracja w P08)');
+		await expect.poll(() => outputText(page)).toContain('niezarejestrowany');
 		expect(await outputText(page)).toContain('Fictional skr host');
 		await run(page, 'host nie-ma-takiego-hosta');
 		await expect.poll(() => outputText(page)).toContain('nie znaleziono serwera');

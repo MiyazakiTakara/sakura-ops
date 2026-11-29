@@ -26,14 +26,14 @@ and `GET/PATCH /api/v1/settings` (see "Routes and states" below).
 
 ## Routes and states (NEXT-009)
 
-| Route | Content | Data source | States implemented |
-| --- | --- | --- | --- |
-| `/` Pulpit | status panel only | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below) |
-| `/servers` Serwery | host registry list (NEXT-013b, see "Host registry screens" below); without login or database: honest "Niedostępne" with no controls | `GET /api/v1/hosts`, `GET /api/v1/groups` | loading, ok, stale, forbidden, refused, unreachable, empty (no hosts / no match), "Pokaż więcej" error |
-| `/servers/[id]` Karta serwera | all fields, admin actions in dialogs; hidden host = missing host | `GET /api/v1/hosts/{id}` and the write endpoints | loading, ok, stale, forbidden, refused, unreachable, not found (404) |
-| `/tasks` Zadania | the same for the task catalogue and runs | none | honest empty |
-| `/settings` Ustawienia | read view and (administrators) edit form of the instance settings, then the status panel | `GET/PATCH /api/v1/settings`, status endpoints | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
-| any other path | 404 page inside the shell with a link to Pulpit, no current item in the navigation | none | not found |
+| Route                         | Content                                                                                                                             | Data source                                             | States implemented                                                                                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/` Pulpit                    | status panel only                                                                                                                   | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below)                                                                                                                 |
+| `/servers` Serwery            | host registry list (NEXT-013b, see "Host registry screens" below); without login or database: honest "Niedostępne" with no controls | `GET /api/v1/hosts`, `GET /api/v1/groups`               | loading, ok, stale, forbidden, refused, unreachable, empty (no hosts / no match), "Pokaż więcej" error                                                               |
+| `/servers/[id]` Karta serwera | all fields, admin actions in dialogs; hidden host = missing host                                                                    | `GET /api/v1/hosts/{id}` and the write endpoints        | loading, ok, stale, forbidden, refused, unreachable, not found (404)                                                                                                 |
+| `/tasks` Zadania              | the same for the task catalogue and runs                                                                                            | none                                                    | honest empty                                                                                                                                                         |
+| `/settings` Ustawienia        | read view and (administrators) edit form of the instance settings, then the status panel                                            | `GET/PATCH /api/v1/settings`, status endpoints          | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
+| any other path                | 404 page inside the shell with a link to Pulpit, no current item in the navigation                                                  | none                                                    | not found                                                                                                                                                            |
 
 There are no dead links: the test walks every route and asserts that every in-app link is one of the four
 routes. Servers and tasks do not fetch anything, so they have no loading or error state to fake; they say
@@ -43,14 +43,14 @@ that the API does not exist yet. The hub answers every non-asset, non-API path w
 Generic page-load rules (`frontend/src/lib/api/resource.ts`, `resourceStore.svelte.ts`, tested in
 `resource.test.ts`), used by every page that reads one resource:
 
-| State | Rule |
-| --- | --- |
-| loading | no result yet |
-| ok | a 2xx whose body matches the contract |
-| forbidden | any 403 on a read. Data read earlier is dropped, not kept as stale: the caller may no longer be allowed to see it. The page says it is a server decision and shows the request id |
-| refused | the server answered with an error envelope (not 403): cause, next step, code, request id and a retry button |
-| unreachable | network error, timeout or a body that does not match the contract (the body is never shown) |
-| stale | a refresh failed after an earlier success: the old values stay, under a banner "Dane nieaktualne" with the time of the last good read; editing is hidden until a refresh succeeds |
+| State       | Rule                                                                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| loading     | no result yet                                                                                                                                                                     |
+| ok          | a 2xx whose body matches the contract                                                                                                                                             |
+| forbidden   | any 403 on a read. Data read earlier is dropped, not kept as stale: the caller may no longer be allowed to see it. The page says it is a server decision and shows the request id |
+| refused     | the server answered with an error envelope (not 403): cause, next step, code, request id and a retry button                                                                       |
+| unreachable | network error, timeout or a body that does not match the contract (the body is never shown)                                                                                       |
+| stale       | a refresh failed after an earlier success: the old values stay, under a banner "Dane nieaktualne" with the time of the last good read; editing is hidden until a refresh succeeds |
 
 The forbidden state of #54 is therefore now applicable (it needs the session of #25). The settings page
 shows it for a signed-in user without any role (real, in `settings-auth.spec.ts`).
@@ -93,15 +93,15 @@ not exist (agents, SSH gateway, scheduler) are not listed, and the panel says so
 
 ## States shown
 
-| State | Where it comes from |
-| --- | --- |
-| Loading ("Sprawdzanie…") | first check not finished |
-| OK ("Działa" / "Gotowy", with schema version and check time) | 200 and a body matching the contract |
-| Refused ("Niegotowy") | `/readyz` 503 envelope: `db_not_configured`, `db_unavailable`, `schema_outdated`, `schema_ahead`, unknown code; shows cause, next step, code and request id |
-| Unavailable ("Brak odpowiedzi" / "Niedostępne") | network error, timeout (5 s), or a 200/5xx body that does not match the contract (the body is never displayed) |
-| Stale ("Nieaktualne") | a success older than 60 s with no newer check; after a failed refresh the last success is mentioned only as outdated, never shown as current |
-| Empty / not available | Zadania, Serwery without login/database and the not-yet-implemented parts of Ustawienia say "Niedostępne" and why; there are no buttons |
-| Forbidden | rendered for a 403 on a read (settings); see "Routes and states" |
+| State                                                        | Where it comes from                                                                                                                                         |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Loading ("Sprawdzanie…")                                     | first check not finished                                                                                                                                    |
+| OK ("Działa" / "Gotowy", with schema version and check time) | 200 and a body matching the contract                                                                                                                        |
+| Refused ("Niegotowy")                                        | `/readyz` 503 envelope: `db_not_configured`, `db_unavailable`, `schema_outdated`, `schema_ahead`, unknown code; shows cause, next step, code and request id |
+| Unavailable ("Brak odpowiedzi" / "Niedostępne")              | network error, timeout (5 s), or a 200/5xx body that does not match the contract (the body is never displayed)                                              |
+| Stale ("Nieaktualne")                                        | a success older than 60 s with no newer check; after a failed refresh the last success is mentioned only as outdated, never shown as current                |
+| Empty / not available                                        | Zadania, Serwery without login/database and the not-yet-implemented parts of Ustawienia say "Niedostępne" and why; there are no buttons                     |
+| Forbidden                                                    | rendered for a 403 on a read (settings); see "Routes and states"                                                                                            |
 
 Against the e2e server (no database) `/readyz` really answers 503 `db_not_configured`, so that is what
 the prototype shows there.
@@ -176,8 +176,8 @@ everything; the GUI only renders what it returns and hides controls the session 
   next pages are fetched (at most 5) so an empty list is never shown while visible hosts exist. The
   count line says how many retired hosts were hidden on the loaded pages.
 - **Card `/servers/[id]`.** Alias, description, environment, state with reason, groups, tags,
-  dates. Revisions are not shown. The agent row is the honest placeholder "Agent: brak (rejestracja w
-  P08)": there is no agent status to show yet. 404 (hidden or missing or malformed id) renders one
+  dates. Revisions are not shown. The agent row is the honest placeholder "Agent: niezarejestrowany" with a hint that no agent is enrolled yet: there is
+  no agent status to show. 404 (hidden or missing or malformed id) renders one
   not-found section that says nothing about which.
 - **Actions** (buttons appear from the session permissions: `enrollment.manage` for add, edit, environment,
   suspend/resume/retire; `rbac.manage` for groups; a hint only, a 403 is shown as such). Every write

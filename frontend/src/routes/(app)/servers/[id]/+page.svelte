@@ -212,7 +212,10 @@
 							</span>{/if}
 					</dd>
 					<dt>Agent</dt>
-					<dd data-testid="host-agent">Agent: brak (rejestracja w P08)</dd>
+					<dd data-testid="host-agent">
+						Agent: niezarejestrowany
+						<span class="hs-none">Ten serwer nie ma jeszcze zarejestrowanego agenta.</span>
+					</dd>
 					<dt>Grupy</dt>
 					<dd>
 						{#if h.groups.length === 0}<span class="hs-none">{NO_GROUPS}</span>{:else}
