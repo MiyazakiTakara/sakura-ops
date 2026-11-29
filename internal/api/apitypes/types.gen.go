@@ -148,6 +148,33 @@ func (e ScopeType) Valid() bool {
 	}
 }
 
+// Defines values for ServiceStatusDatabaseStatus.
+const (
+	ServiceStatusDatabaseStatusNotConfigured  ServiceStatusDatabaseStatus = "not_configured"
+	ServiceStatusDatabaseStatusReady          ServiceStatusDatabaseStatus = "ready"
+	ServiceStatusDatabaseStatusSchemaAhead    ServiceStatusDatabaseStatus = "schema_ahead"
+	ServiceStatusDatabaseStatusSchemaOutdated ServiceStatusDatabaseStatus = "schema_outdated"
+	ServiceStatusDatabaseStatusUnavailable    ServiceStatusDatabaseStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ServiceStatusDatabaseStatus enum.
+func (e ServiceStatusDatabaseStatus) Valid() bool {
+	switch e {
+	case ServiceStatusDatabaseStatusNotConfigured:
+		return true
+	case ServiceStatusDatabaseStatusReady:
+		return true
+	case ServiceStatusDatabaseStatusSchemaAhead:
+		return true
+	case ServiceStatusDatabaseStatusSchemaOutdated:
+		return true
+	case ServiceStatusDatabaseStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // AuthSession defines model for AuthSession.
 type AuthSession struct {
 	AbsoluteExpiresAt time.Time `json:"absolute_expires_at"`
@@ -280,11 +307,37 @@ type HostGroup struct {
 	Revision int64 `json:"revision"`
 }
 
+// InstanceSettings defines model for InstanceSettings.
+type InstanceSettings struct {
+	InstanceName string `json:"instance_name"`
+
+	// PublicUrl `https://` URL that users are told to open, or the empty string when not set. Display
+	// value only; it is not the origin the hub trusts (the `-public-origin` flag is).
+	PublicUrl string `json:"public_url"`
+	Revision  int64  `json:"revision"`
+
+	// Timezone IANA time zone name, e.g. `Europe/Warsaw` or `UTC`.
+	Timezone  string    `json:"timezone"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	// Password At most 256 bytes; longer input is rejected as invalid credentials without hashing.
 	Password string `json:"password"`
 	Username string `json:"username"`
+}
+
+// PatchSettingsRequest defines model for PatchSettingsRequest.
+type PatchSettingsRequest struct {
+	InstanceName *string `json:"instance_name,omitempty"`
+
+	// PublicUrl An `https://` URL without credentials, query or fragment; empty clears it.
+	PublicUrl *string `json:"public_url,omitempty"`
+
+	// Revision Revision of the settings the change is based on.
+	Revision int64   `json:"revision"`
+	Timezone *string `json:"timezone,omitempty"`
 }
 
 // PatchUserRequest defines model for PatchUserRequest.
@@ -341,6 +394,36 @@ type Scope struct {
 
 // ScopeType defines model for Scope.Type.
 type ScopeType string
+
+// ServiceStatus defines model for ServiceStatus.
+type ServiceStatus struct {
+	Auth struct {
+		// Configured Local login is configured (always true for a signed-in caller).
+		Configured bool `json:"configured"`
+	} `json:"auth"`
+	Database struct {
+		// SchemaVersion Applied schema version; omitted when it could not be read.
+		SchemaVersion *int64                      `json:"schema_version,omitempty"`
+		Status        ServiceStatusDatabaseStatus `json:"status"`
+	} `json:"database"`
+	Hub struct {
+		// Commit VCS revision recorded by the Go toolchain; omitted when the build had none.
+		Commit    *string `json:"commit,omitempty"`
+		GoVersion *string `json:"go_version,omitempty"`
+
+		// Modified The working tree was dirty at build time; omitted when unknown.
+		Modified *bool `json:"modified,omitempty"`
+
+		// Version Release version, `dev` for a build without one.
+		Version string `json:"version"`
+	} `json:"hub"`
+
+	// Time Server time when the status was read.
+	Time time.Time `json:"time"`
+}
+
+// ServiceStatusDatabaseStatus defines model for ServiceStatus.Database.Status.
+type ServiceStatusDatabaseStatus string
 
 // Token defines model for Token.
 type Token struct {
@@ -471,6 +554,12 @@ type CreateGroupParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// PatchSettingsParams defines parameters for PatchSettings.
+type PatchSettingsParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // CreateTokenParams defines parameters for CreateToken.
 type CreateTokenParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -530,6 +619,9 @@ type ReauthJSONRequestBody = ReauthRequest
 
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = CreateGroupRequest
+
+// PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
+type PatchSettingsJSONRequestBody = PatchSettingsRequest
 
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = CreateTokenRequest

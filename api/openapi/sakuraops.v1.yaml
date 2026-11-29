@@ -9,7 +9,8 @@ info:
     liveness (`GET /healthz`), readiness (`GET /readyz`) and the reserved `/api` namespace, which answers every
     request with the error envelope below, except `/api/v1/auth/*` (local authentication,
     NEXT-007; needs a database and a configured public origin, otherwise 503
-    `auth_not_configured`). Planned endpoints are intentionally absent;
+    `auth_not_configured`) and the endpoints listed under the tags below (administration, tokens,
+    settings, status). Planned endpoints are intentionally absent;
     they are added together with their implementation, never before.
 servers:
   - url: /
@@ -26,6 +27,10 @@ tags:
       within the last minutes (`POST /api/v1/auth/reauth`), otherwise 403 `reauth_required`.
   - name: groups
     description: Host groups visible to the caller (scope-filtered, NEXT-008).
+  - name: settings
+    description: |
+      Instance name, default time zone and public URL (NEXT-010). Read needs `host.read` in some
+      scope; a change needs `rbac.manage` globally, a password confirmation and the current revision.
   - name: tokens
     description: |
       Scoped API tokens for the CLI and scripts (NEXT-008). Managed with a browser session only
@@ -655,6 +660,93 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: Read the instance settings
+      description: |
+        Needs `host.read` in at least one scope (any role that may read hosts, any scope), otherwise
+        403 `forbidden`. The values are display and default configuration only: the public URL here
+        never changes the origin the hub trusts for CSRF and cookies (the `-public-origin` flag does).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The settings and their revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceSettings"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    patch:
+      tags: [settings]
+      operationId: patchSettings
+      summary: Change the instance settings
+      description: |
+        Needs the global administration permission (`rbac.manage`) and a fresh password confirmation
+        (403 `reauth_required`, then `POST /api/v1/auth/reauth`); both are rechecked inside the
+        transaction that writes the row and the `settings.update` audit event. `revision` must be the
+        revision that was read (409 `settings_conflict` otherwise, nothing is written). Only the
+        listed fields are changed; `public_url` set to the empty string clears it. A patch that
+        changes no value writes and audits nothing. Invalid values are 422 `invalid_request` with
+        `field_errors`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchSettingsRequest"
+      responses:
+        "200":
+          description: The stored settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/status:
+    get:
+      tags: [system]
+      operationId: getServiceStatus
+      summary: Status of the hub and its dependencies
+      description: |
+        Any signed-in user. Real values only: the build of this binary, the database check that
+        `/readyz` also uses, whether local login is configured, and the server time. Components that
+        do not exist yet (agents, SSH gateway, scheduler) are not listed. Never cached.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Current status. A database that is down is reported in the body, not as an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceStatus"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -767,7 +859,8 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: |
-        `last_admin`, `username_taken`, `group_exists`, `grant_exists` or `token_limit`.
+        `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit` or `settings_conflict`
+        (the settings changed since they were read).
       content:
         application/json:
           schema:
@@ -1123,6 +1216,100 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Token"
+    InstanceSettings:
+      type: object
+      additionalProperties: false
+      required: [instance_name, timezone, public_url, revision, updated_at]
+      properties:
+        instance_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: IANA time zone name, e.g. `Europe/Warsaw` or `UTC`.
+        public_url:
+          type: string
+          maxLength: 2048
+          description: |
+            `https://` URL that users are told to open, or the empty string when not set. Display
+            value only; it is not the origin the hub trusts (the `-public-origin` flag is).
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        updated_at:
+          type: string
+          format: date-time
+    PatchSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Revision of the settings the change is based on.
+        instance_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+        public_url:
+          type: string
+          maxLength: 2048
+          description: An `https://` URL without credentials, query or fragment; empty clears it.
+    ServiceStatus:
+      type: object
+      additionalProperties: false
+      required: [time, hub, database, auth]
+      properties:
+        time:
+          type: string
+          format: date-time
+          description: Server time when the status was read.
+        hub:
+          type: object
+          additionalProperties: false
+          required: [version]
+          properties:
+            version:
+              type: string
+              description: Release version, `dev` for a build without one.
+            commit:
+              type: string
+              description: VCS revision recorded by the Go toolchain; omitted when the build had none.
+            modified:
+              type: boolean
+              description: The working tree was dirty at build time; omitted when unknown.
+            go_version:
+              type: string
+        database:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [ready, not_configured, unavailable, schema_outdated, schema_ahead]
+            schema_version:
+              type: integer
+              format: int64
+              description: Applied schema version; omitted when it could not be read.
+        auth:
+          type: object
+          additionalProperties: false
+          required: [configured]
+          properties:
+            configured:
+              type: boolean
+              description: Local login is configured (always true for a signed-in caller).
     Health:
       type: object
       additionalProperties: false

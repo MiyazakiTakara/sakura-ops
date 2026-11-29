@@ -331,6 +331,49 @@ password confirmation like an administrative mutation.
 - A malformed, unknown, expired, revoked or owner-disabled token is 401 `unauthenticated` with
   `WWW-Authenticate: Bearer` and no detail.
 
+## Instance settings and service status (NEXT-010)
+
+`GET/PATCH /api/v1/settings` and `GET /api/v1/status` (OpenAPI file, tag `settings` and `system`).
+
+- Read: any signed-in user with `host.read` in at least one scope (the same gate as the group list).
+  A user without any role gets 403 `forbidden`; the page shows the forbidden state, not data.
+  Not available to API tokens.
+- Write: the global administration permission (`rbac.manage`, Admin role), a fresh password
+  confirmation (403 `reauth_required`), cookie, CSRF token and origin like every other
+  administrative mutation. The recheck of the actor (revision, permission, session, confirmation)
+  runs inside the transaction (`store.adminTx`, the same code path as the user administration), and
+  the audit row `settings.update` commits with the change. A refusal in the transaction is audited
+  as a failure (`reauth_required`, `settings_conflict`, `invalid_<field>`, a policy code); the first
+  check in the middleware, as for the other routes, only answers (denials are audited as
+  `authz.denied`). Audit details hold the names of the changed fields and the new revision, never
+  the values.
+- Optimistic concurrency: the body carries `revision`; a different stored revision is 409
+  `settings_conflict` and nothing is written. A patch that changes no value writes and audits
+  nothing. The advisory lock and `SELECT ... FOR UPDATE` make two writers from one revision
+  produce exactly one success (tested).
+- Fields: `instance_name` (1 to 100 characters, trimmed, no control characters), `timezone` (IANA
+  name, checked with `time.LoadLocation` against the embedded tz database, so the answer does not
+  depend on the host image; `Local` and path-like names are refused), `public_url` (`https://`
+  only, host required, no credentials, query or fragment, at most 2048 ASCII characters; scheme and
+  host are lower-cased and a bare trailing slash dropped; the empty string clears it). Invalid
+  values are 422 `invalid_request` with `field_errors` (docs/23 uses 422 for invalid, 400 for
+  malformed JSON or unknown fields). The database repeats the shape checks as CHECK constraints
+  (migration 00005).
+- **`public_url` is display data.** It is NOT the origin that the hub trusts. The Origin check, the
+  `__Host-` cookie and the CSRF binding keep using the `-public-origin` flag, read once at start,
+  and no setting can change them (tested: an `Origin` equal to a stored public URL is still
+  `origin_forbidden`). Aligning the two is an operator decision made at deployment.
+- `GET /api/v1/status` (any signed-in user, `Cache-Control: no-store`): hub version and build
+  (`dev` unless set with `-ldflags -X .../internal/buildinfo.Version`; commit and dirty flag come from
+  the Go build info), database state with the schema version (the same check as `/readyz`, reported
+  as a value: `ready`, `unavailable`, `schema_outdated`, `schema_ahead`, `not_configured`), whether
+  local login is configured and the server time. There is no list of agents, SSH gateway or
+  scheduler because none exists; they will be added to the contract with their implementation.
+- Browser: `Ustawienia` shows the read view and, for users whose session lists `rbac.manage` in the
+  global permissions, an edit form. That is only a hint; a forged request is refused by the server
+  (tested with a viewer). A write answered `reauth_required` opens a modal password dialog, calls
+  `POST /api/v1/auth/reauth`, and repeats the same change once.
+
 ## Known limits
 
 - The login view has no "remember me", password reset or Keycloak button; the session is a
@@ -340,5 +383,7 @@ password confirmation like an administrative mutation.
   the tests inject the prompt.
 - No password change or reset endpoint and no rehash-on-login yet; administrators create users and
   disable/enable them, and a forgotten password means disable plus a new account (follow-up).
+- A request refused by the first check (middleware) for a missing password confirmation is answered
+  but not audited; only the in-transaction recheck audits it.
 - `authz.denied` rows are written for every refused mutation, so a signed-in user could grow the audit table.
 - No native TLS listener.

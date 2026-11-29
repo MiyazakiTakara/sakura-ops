@@ -112,6 +112,7 @@ func (s *Store) SchemaVersion(ctx context.Context) (int64, error) {
 type InstanceSettings struct {
 	InstanceName string
 	Timezone     string
+	PublicURL    string // empty: not set
 	Revision     int64
 	UpdatedAt    time.Time
 }
@@ -125,6 +126,7 @@ func (s *Store) GetInstanceSettings(ctx context.Context) (InstanceSettings, erro
 	return InstanceSettings{
 		InstanceName: r.InstanceName,
 		Timezone:     r.Timezone,
+		PublicURL:    r.PublicUrl.String,
 		Revision:     r.Revision,
 		UpdatedAt:    r.UpdatedAt.Time,
 	}, nil

@@ -17,6 +17,8 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
+	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
+	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 )
 
 const immutablePrefix = "_app/immutable/"
@@ -40,9 +42,19 @@ func WithTokens(t *apitoken.Service) Option {
 	return func(s *server) { s.tokens = t }
 }
 
+// WithSettings enables the instance settings API (needs WithAuth and WithAdmin).
+func WithSettings(svc *settings.Service) Option {
+	return func(s *server) { s.settings = svc }
+}
+
+// WithBuildInfo overrides the build identity reported by GET /api/v1/status (tests).
+func WithBuildInfo(b buildinfo.Info) Option {
+	return func(s *server) { s.build = b }
+}
+
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
-	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler)}
+	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get()}
 	for _, o := range opts {
 		o(s)
 	}
@@ -70,12 +82,14 @@ type server struct {
 	csp   string
 	ready Readiness
 
-	auth    *auth.Service
-	admin   *admin.Service
-	tokens  *apitoken.Service
-	routes  []RouteInfo
-	authCfg AuthConfig
-	log     *slog.Logger
+	auth     *auth.Service
+	admin    *admin.Service
+	tokens   *apitoken.Service
+	settings *settings.Service
+	build    buildinfo.Info
+	routes   []RouteInfo
+	authCfg  AuthConfig
+	log      *slog.Logger
 }
 
 func (s *server) middleware(next http.Handler) http.Handler {
@@ -128,16 +142,15 @@ func (s *server) spa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.serveFile(w, r, name) {
+	if classify(name) == kindAsset {
+		// Static asset namespace: served when present, a real 404 otherwise, so a failed
+		// script or stylesheet request never receives HTML.
+		if !s.serveFile(w, r, name) {
+			writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		}
 		return
 	}
-	// Missing asset (static-asset extension, or lives under _app/): a real 404, so a
-	// failed script/style request never receives HTML.
-	if isMissingAsset(name) {
-		writeError(w, http.StatusNotFound, "not_found", "Not found.")
-		return
-	}
-	// Application route: SPA fallback.
+	// Application route (any last segment, including ones that look like file names): SPA shell.
 	if !s.serveFile(w, r, "index.html") {
 		writeError(w, http.StatusServiceUnavailable, "frontend_not_built",
 			"The web UI is not embedded in this binary.")

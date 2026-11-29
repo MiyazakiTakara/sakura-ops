@@ -100,7 +100,8 @@ func TestAPINeverFallsBack(t *testing.T) {
 
 func TestSPAFallback(t *testing.T) {
 	h := testHandler(t)
-	for _, target := range []string{"/", "/hosts", "/hosts/123/edit", "/spike/terminal", "/spike", "/tasks/linux.facts", "/tasks/agent.ping", "/hosts/lab-web-01.example"} {
+	for _, target := range []string{"/", "/hosts", "/hosts/123/edit", "/spike/terminal", "/spike", "/tasks/linux.facts", "/tasks/agent.ping", "/hosts/lab-web-01.example",
+		"/index.html", "/missing.js", "/x.CSS", "/spike/terminal/inner.txt", "/secret.txt"} {
 		rec := do(h, "GET", target)
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "INDEX") {
 			t.Errorf("GET %s = %d %q, want index.html", target, rec.Code, rec.Body.String())
@@ -119,13 +120,65 @@ func TestSPAFallback(t *testing.T) {
 
 func TestMissingAssetsAre404NotHTML(t *testing.T) {
 	h := testHandler(t)
-	for _, target := range []string{"/missing.js", "/_app/immutable/nope.js", "/_app/other", "/_app/", "/_app/x", "/favicon.png", "/favicon.ico", "/x.CSS"} {
+	for _, target := range []string{"/_app/immutable/nope.js", "/_app/other", "/_app/", "/_app", "/_app/x", "/favicon.png", "/favicon.ico", "/robots.txt", "/manifest.webmanifest"} {
 		rec := do(h, "GET", target)
 		if rec.Code != 404 || strings.Contains(rec.Body.String(), "INDEX") {
 			t.Errorf("GET %s = %d %q, want JSON 404", target, rec.Code, rec.Body.String())
 			continue
 		}
 		decodeErr(t, rec)
+	}
+}
+
+// Route identifiers may end in anything, including every extension that used to be treated as a
+// static asset (issue #26, follow-up of #44). Only _app/ and the allowlisted root files are assets.
+func TestRouteIDsWithStaticExtensionsFallBackToSPA(t *testing.T) {
+	h := testHandler(t)
+	exts := []string{".js", ".mjs", ".css", ".map", ".json", ".txt", ".ico", ".png", ".svg", ".webp",
+		".jpg", ".woff", ".woff2", ".webmanifest", ".wasm", ".html", ".JSON", ".Css"}
+	for _, ext := range exts {
+		for _, prefix := range []string{"/servers/web", "/tasks/linux.facts", "/web", "/hosts/a/b"} {
+			target := prefix + ext
+			rec := do(h, "GET", target)
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), "INDEX") {
+				t.Errorf("GET %s = %d %q, want the SPA shell", target, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	// An allowlisted root name is an asset only at the root; as the last segment of a route it is an identifier.
+	for _, target := range []string{"/servers/favicon.ico", "/tasks/robots.txt", "/servers/favicon.svg"} {
+		if rec := do(h, "GET", target); rec.Code != 200 || !strings.Contains(rec.Body.String(), "INDEX") {
+			t.Errorf("GET %s = %d, want the SPA shell", target, rec.Code)
+		}
+	}
+	// Files that exist in the embedded FS outside the asset namespace are not served by name.
+	if rec := do(h, "GET", "/spike/terminal/inner.txt"); strings.Contains(rec.Body.String(), "inner") {
+		t.Error("a file outside _app/ and the root allowlist was served by name")
+	}
+}
+
+func TestAssetNamespaceServesFiles(t *testing.T) {
+	h := testHandler(t)
+	for target, want := range map[string]string{
+		"/_app/immutable/app.abc.js": "console.log(1)",
+		"/_app/version.json":         `{"version":"1"}`,
+		"/favicon.svg":               "<svg/>",
+	} {
+		if rec := do(h, "GET", target); rec.Code != 200 || rec.Body.String() != want {
+			t.Errorf("GET %s = %d %q, want %q", target, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+func TestClassify(t *testing.T) {
+	for name, want := range map[string]assetKind{
+		"index.html": kindRoute, "servers": kindRoute, "servers/web.css": kindRoute, "web.css": kindRoute,
+		"_app": kindAsset, "_app/x.js": kindAsset, "_app/immutable/a/b.css": kindAsset,
+		"_apple/x": kindRoute, "favicon.ico": kindAsset, "robots.txt": kindAsset, "a/favicon.ico": kindRoute,
+	} {
+		if got := classify(name); got != want {
+			t.Errorf("classify(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -185,7 +238,7 @@ func decodeForTest(s string) string {
 
 func TestSecurityHeaders(t *testing.T) {
 	h := testHandler(t)
-	for _, target := range []string{"/", "/hosts", "/healthz", "/api/x", "/_app/immutable/app.abc.js", "/missing.js"} {
+	for _, target := range []string{"/", "/hosts", "/healthz", "/api/x", "/_app/immutable/app.abc.js", "/_app/missing.js"} {
 		rec := do(h, "GET", target)
 		want := map[string]string{
 			"X-Content-Type-Options": "nosniff",
