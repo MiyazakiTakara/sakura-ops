@@ -240,6 +240,16 @@ test.describe('admin: environment, lifecycle, groups', () => {
 		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
 	});
 
+	test('a new host shows its default profile on the card', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, (api) => makeHost(api));
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		await expect(page.getByTestId('host-profile')).toContainText('linux-basic@1');
+	});
+
 	test('retire needs the typed alias; afterwards nothing can change and the list hides it', async ({
 		page,
 		playwright,

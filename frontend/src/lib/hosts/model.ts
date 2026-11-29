@@ -139,7 +139,9 @@ export function toApiQuery(f: HostFilters): HostQuery {
 		...(f.env ? { env: f.env } : {}),
 		...(f.group ? { groupId: f.group } : {}),
 		...(f.tag ? { tag: f.tag } : {}),
-		...(f.q ? { q: f.q } : {})
+		...(f.q ? { q: f.q } : {}),
+		// Retired hosts are hidden by the server, so paging never meets an "empty" page of them.
+		...(showsRetired(f) ? {} : { excludeRetired: true })
 	};
 }
 
@@ -161,6 +163,39 @@ export function anyFilter(f: HostFilters): boolean {
 /** Text for the empty cells of the card: never a bare dash without a reason. */
 export const NO_DESCRIPTION = 'Brak opisu';
 export const NO_TAGS = 'Brak tagów';
+export const NO_PROFILE = 'brak profilu';
 export const NO_GROUPS = 'Brak grup';
 
 export { HOST_REASONS };
+
+export interface FilterText {
+	q: string;
+	tag: string;
+}
+
+export interface TextSync {
+	text: FilterText;
+	dirty: { q: boolean; tag: boolean };
+	/** Commits this component started that the URL has not reflected yet, oldest first. */
+	pending: FilterText[];
+}
+
+/**
+ * How the filter inputs follow a URL change. A change that answers one of the component's own
+ * commits (found in `pending`) never clobbers a field the user has typed into since; anything
+ * else (browser back, a reset from outside) replaces both fields and drops the pending commits.
+ */
+export function followUrl(
+	incoming: FilterText,
+	local: FilterText,
+	dirty: { q: boolean; tag: boolean },
+	pending: readonly FilterText[]
+): TextSync {
+	const i = pending.findIndex((p) => p.q === incoming.q && p.tag === incoming.tag);
+	if (i < 0) return { text: { ...incoming }, dirty: { q: false, tag: false }, pending: [] };
+	return {
+		text: { q: dirty.q ? local.q : incoming.q, tag: dirty.tag ? local.tag : incoming.tag },
+		dirty: { ...dirty },
+		pending: pending.slice(i + 1)
+	};
+}

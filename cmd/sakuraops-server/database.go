@@ -34,13 +34,13 @@ func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger,
 	}
 	required := migrations.LatestVersion()
 	log.Info("database configured", "required_schema_version", required)
-	cat, err := newCatalog(st, log)
+	cat, prof, err := newServices(st, log)
 	if err != nil {
 		st.Close()
 		return nil, nil, err
 	}
 	// Builtin tasks are loaded here, never in a request. Drift stops the start.
-	if err := startBuiltinSync(ctx, cat, st.SchemaVersion, required, log, fatal, 15*time.Second); err != nil {
+	if err := startBuiltinSync(ctx, builtinSet{cat: cat, prof: prof}, st.SchemaVersion, required, log, fatal, 15*time.Second); err != nil {
 		st.Close()
 		return nil, nil, fmt.Errorf("builtin tasks: %w", err)
 	}
@@ -50,7 +50,7 @@ func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger,
 		log.Warn("local authentication is disabled: -public-origin is not set; /api/v1/auth/* answers 503")
 		return opts, st.Close, nil
 	}
-	authOpts, err := authOptions(st, cat, listen, log)
+	authOpts, err := authOptions(st, cat, prof, listen, log)
 	if err != nil {
 		st.Close()
 		return nil, nil, err

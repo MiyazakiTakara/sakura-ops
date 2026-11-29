@@ -9,6 +9,8 @@
 		checkAliasPrefix,
 		ENV_LABEL,
 		STATE_LABEL,
+		followUrl,
+		type FilterText,
 		TAG_RE,
 		type HostFilters
 	} from './model';
@@ -30,18 +32,59 @@
 	let tagError = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	// The URL changed from outside (back, reset): the inputs follow it.
+	// Fields typed into since the last commit, and commits whose URL change has not arrived yet.
+	// The URL answering our own commit must not wipe what was typed meanwhile; a change from
+	// outside (back, reset) replaces the inputs.
+	let dirty = { q: false, tag: false };
+	let pending: FilterText[] = [];
+
 	$effect(() => {
-		q = filters.q;
-		tag = filters.tag;
-		qError = null;
-		tagError = null;
+		const incoming = { q: filters.q, tag: filters.tag };
+		untrack(() => {
+			const r = followUrl(incoming, { q, tag }, dirty, pending);
+			q = r.text.q;
+			tag = r.text.tag;
+			dirty = r.dirty;
+			pending = r.pending;
+			if (pending.length === 0 && !dirty.q && !dirty.tag) {
+				qError = null;
+				tagError = null;
+			}
+		});
 	});
 	onDestroy(() => clearTimeout(timer));
+
+	/** Every change goes through here so the URL change that answers it is recognised. */
+	function emit(f: HostFilters): void {
+		pending = [...pending, { q: f.q, tag: f.tag }];
+		if (q.trim().toLowerCase() === f.q) dirty.q = false;
+		if (tag.trim().toLowerCase() === f.tag) dirty.tag = false;
+		onchange(f);
+	}
+
+	function typedQ(): void {
+		dirty.q = true;
+		typed();
+	}
+
+	function typedTag(): void {
+		dirty.tag = true;
+		typed();
+	}
 
 	function typed(): void {
 		clearTimeout(timer);
 		timer = setTimeout(commitText, DEBOUNCE_MS);
+	}
+
+	function clear(): void {
+		clearTimeout(timer);
+		q = '';
+		tag = '';
+		dirty = { q: false, tag: false };
+		qError = null;
+		tagError = null;
+		emit({ state: '', env: '', group: '', tag: '', q: '', retired: false });
 	}
 
 	function commitText(): void {
@@ -54,7 +97,7 @@
 				? null
 				: 'Tag: małe litery, cyfry, kropka, myślnik lub podkreślenie.';
 		if (!c.ok || tagError) return;
-		if (c.value !== filters.q || t !== filters.tag) onchange({ ...filters, q: c.value, tag: t });
+		if (c.value !== filters.q || t !== filters.tag) emit({ ...filters, q: c.value, tag: t });
 	}
 
 	/** The filters with any typed (and valid) text folded in, so a select never drops it. */
@@ -70,7 +113,7 @@
 
 	function setSelect<K extends 'state' | 'env' | 'group'>(key: K, value: string): void {
 		clearTimeout(timer);
-		onchange({ ...base(), [key]: value } as HostFilters);
+		emit({ ...base(), [key]: value } as HostFilters);
 	}
 
 	const known = $derived(groups.some((g) => g.id === filters.group));
@@ -98,7 +141,7 @@
 			aria-describedby={qError ? 'hf-q-err' : undefined}
 			aria-invalid={qError ? 'true' : undefined}
 			bind:value={q}
-			oninput={typed}
+			oninput={typedQ}
 		/>
 		{#if qError}<p id="hf-q-err" class="acc-field-error">{qError}</p>{/if}
 	</div>
@@ -154,7 +197,7 @@
 			aria-describedby={tagError ? 'hf-tag-err' : undefined}
 			aria-invalid={tagError ? 'true' : undefined}
 			bind:value={tag}
-			oninput={typed}
+			oninput={typedTag}
 		/>
 		{#if tagError}<p id="hf-tag-err" class="acc-field-error">{tagError}</p>{/if}
 	</div>
@@ -165,20 +208,14 @@
 				type="checkbox"
 				checked={filters.retired}
 				disabled={filters.state === 'retired'}
-				onchange={(e) => onchange({ ...base(), retired: e.currentTarget.checked })}
+				onchange={(e) => emit({ ...base(), retired: e.currentTarget.checked })}
 			/>
 			<span>Pokaż wycofane</span>
 		</label>
 	</div>
 	{#if anyFilter(filters)}
 		<div class="hs-field">
-			<button
-				type="button"
-				class="acc-btn"
-				onclick={() => onchange({ state: '', env: '', group: '', tag: '', q: '', retired: false })}
-			>
-				Wyczyść filtry
-			</button>
+			<button type="button" class="acc-btn" onclick={clear}> Wyczyść filtry </button>
 		</div>
 	{/if}
 </form>

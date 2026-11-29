@@ -125,7 +125,7 @@ func (q *Queries) GetHostForUpdate(ctx context.Context, id pgtype.UUID) (GetHost
 
 const getVisibleHost = `-- name: GetVisibleHost :one
 SELECT h.id, h.alias, h.alias_norm, h.description, h.env, h.state, h.state_reason,
-       h.metadata_rev, h.policy_rev, h.created_at, h.updated_at, h.retired_at
+       h.metadata_rev, h.policy_rev, h.created_at, h.updated_at, h.retired_at, h.profile_version_id
 FROM sakuraops.hosts h
 WHERE h.id = $1::uuid
   AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
@@ -143,18 +143,19 @@ type GetVisibleHostParams struct {
 }
 
 type GetVisibleHostRow struct {
-	ID          pgtype.UUID
-	Alias       string
-	AliasNorm   string
-	Description string
-	Env         string
-	State       string
-	StateReason pgtype.Text
-	MetadataRev int64
-	PolicyRev   int64
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
-	RetiredAt   pgtype.Timestamptz
+	ID               pgtype.UUID
+	Alias            string
+	AliasNorm        string
+	Description      string
+	Env              string
+	State            string
+	StateReason      pgtype.Text
+	MetadataRev      int64
+	PolicyRev        int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	RetiredAt        pgtype.Timestamptz
+	ProfileVersionID pgtype.UUID
 }
 
 func (q *Queries) GetVisibleHost(ctx context.Context, arg GetVisibleHostParams) (GetVisibleHostRow, error) {
@@ -178,25 +179,31 @@ func (q *Queries) GetVisibleHost(ctx context.Context, arg GetVisibleHostParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RetiredAt,
+		&i.ProfileVersionID,
 	)
 	return i, err
 }
 
 const insertHost = `-- name: InsertHost :one
-INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $5, $6)
+INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by, profile_version_id)
+VALUES ($1, $2, $3, $4, $5, $5, $6,
+        (SELECT v.id FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id
+          WHERE p.slug = $7::text AND p.retired_at IS NULL ORDER BY v.version DESC LIMIT 1))
 RETURNING id
 `
 
 type InsertHostParams struct {
-	Alias       string
-	AliasNorm   string
-	Description string
-	Env         string
-	CreatedAt   pgtype.Timestamptz
-	CreatedBy   pgtype.UUID
+	Alias          string
+	AliasNorm      string
+	Description    string
+	Env            string
+	CreatedAt      pgtype.Timestamptz
+	CreatedBy      pgtype.UUID
+	DefaultProfile string
 }
 
+// A new host gets the latest published version of the default profile (NULL when it is not loaded yet
+// or retired: the host then has no profile until one is assigned).
 func (q *Queries) InsertHost(ctx context.Context, arg InsertHostParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, insertHost,
 		arg.Alias,
@@ -205,6 +212,7 @@ func (q *Queries) InsertHost(ctx context.Context, arg InsertHostParams) (pgtype.
 		arg.Env,
 		arg.CreatedAt,
 		arg.CreatedBy,
+		arg.DefaultProfile,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -382,28 +390,30 @@ WHERE NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
        OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
                   WHERE m.host_id = h.id AND m.group_id = ANY($3::uuid[])))
   AND ($4::text = '' OR h.state = $4::text)
-  AND ($5::text = '' OR h.env = $5::text)
-  AND ($6::text = '' OR h.alias_norm LIKE $6::text || '%')
-  AND ($7::text = '' OR EXISTS (SELECT 1 FROM sakuraops.host_tags t WHERE t.host_id = h.id AND t.tag = $7::text))
-  AND ($8::uuid = '00000000-0000-0000-0000-000000000000'::uuid
-       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = h.id AND m.group_id = $8::uuid))
-  AND (h.alias_norm > $9::text OR (h.alias_norm = $9::text AND h.id > $10::uuid))
+  AND (NOT $5::bool OR h.state <> 'retired')
+  AND ($6::text = '' OR h.env = $6::text)
+  AND ($7::text = '' OR h.alias_norm LIKE $7::text || '%')
+  AND ($8::text = '' OR EXISTS (SELECT 1 FROM sakuraops.host_tags t WHERE t.host_id = h.id AND t.tag = $8::text))
+  AND ($9::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = h.id AND m.group_id = $9::uuid))
+  AND (h.alias_norm > $10::text OR (h.alias_norm = $10::text AND h.id > $11::uuid))
 ORDER BY h.alias_norm, h.id
-LIMIT $11::int
+LIMIT $12::int
 `
 
 type ListVisibleHostsParams struct {
-	ExceptGroups  []pgtype.UUID
-	AllGroups     bool
-	AllowedGroups []pgtype.UUID
-	State         string
-	Env           string
-	AliasPrefix   string
-	Tag           string
-	FilterGroup   pgtype.UUID
-	AfterNorm     string
-	AfterID       pgtype.UUID
-	PageLimit     int32
+	ExceptGroups   []pgtype.UUID
+	AllGroups      bool
+	AllowedGroups  []pgtype.UUID
+	State          string
+	ExcludeRetired bool
+	Env            string
+	AliasPrefix    string
+	Tag            string
+	FilterGroup    pgtype.UUID
+	AfterNorm      string
+	AfterID        pgtype.UUID
+	PageLimit      int32
 }
 
 type ListVisibleHostsRow struct {
@@ -431,6 +441,7 @@ func (q *Queries) ListVisibleHosts(ctx context.Context, arg ListVisibleHostsPara
 		arg.AllGroups,
 		arg.AllowedGroups,
 		arg.State,
+		arg.ExcludeRetired,
 		arg.Env,
 		arg.AliasPrefix,
 		arg.Tag,

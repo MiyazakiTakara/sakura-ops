@@ -9,6 +9,7 @@ import {
 	NO_FILTERS,
 	parseFilters,
 	showsRetired,
+	followUrl,
 	toApiQuery,
 	toSearch,
 	visibleHosts
@@ -91,7 +92,13 @@ describe('URL filters', () => {
 		expect(f).toEqual(NO_FILTERS);
 	});
 	it('maps to the API query without empty keys', () => {
-		expect(toApiQuery({ ...NO_FILTERS, q: 'a', group: GID })).toEqual({ q: 'a', groupId: GID });
+		expect(toApiQuery({ ...NO_FILTERS, q: 'a', group: GID })).toEqual({
+			q: 'a',
+			groupId: GID,
+			excludeRetired: true
+		});
+		expect(toApiQuery({ ...NO_FILTERS, retired: true })).toEqual({});
+		expect(toApiQuery({ ...NO_FILTERS, state: 'retired' })).toEqual({ state: 'retired' });
 	});
 });
 
@@ -104,5 +111,40 @@ describe('retired hosts', () => {
 		expect(visibleHosts(list, { ...NO_FILTERS, retired: true })).toHaveLength(3);
 		expect(showsRetired({ ...NO_FILTERS, state: 'retired' })).toBe(true);
 		expect(showsRetired({ ...NO_FILTERS, state: 'active' })).toBe(false);
+	});
+});
+
+describe('followUrl', () => {
+	const none = { q: false, tag: false };
+	it('keeps text typed after an own commit when that commit arrives (clear, then type a tag)', () => {
+		const r = followUrl({ q: '', tag: '' }, { q: '', tag: 'edge' }, { q: false, tag: true }, [
+			{ q: '', tag: '' }
+		]);
+		expect(r.text).toEqual({ q: '', tag: 'edge' });
+		expect(r.pending).toEqual([]);
+	});
+	it('keeps a typed q while an earlier commit of the tag arrives', () => {
+		const r = followUrl({ q: 'a', tag: 'x' }, { q: 'ab', tag: 'x' }, { q: true, tag: false }, [
+			{ q: 'a', tag: 'x' }
+		]);
+		expect(r.text).toEqual({ q: 'ab', tag: 'x' });
+	});
+	it('follows an own commit for a field that is not dirty', () => {
+		const r = followUrl({ q: 'a', tag: '' }, { q: 'A ', tag: '' }, none, [{ q: 'a', tag: '' }]);
+		expect(r.text).toEqual({ q: 'a', tag: '' });
+	});
+	it('an older pending commit is consumed with the one that arrives', () => {
+		const r = followUrl({ q: 'b', tag: '' }, { q: 'b', tag: '' }, none, [
+			{ q: 'a', tag: '' },
+			{ q: 'b', tag: '' },
+			{ q: 'c', tag: '' }
+		]);
+		expect(r.pending).toEqual([{ q: 'c', tag: '' }]);
+	});
+	it('a change from outside (browser back) replaces typed text and drops pending commits', () => {
+		const r = followUrl({ q: 'old', tag: '' }, { q: 'new', tag: 'typed' }, { q: true, tag: true }, [
+			{ q: 'new', tag: 'typed' }
+		]);
+		expect(r).toEqual({ text: { q: 'old', tag: '' }, dirty: none, pending: [] });
 	});
 });

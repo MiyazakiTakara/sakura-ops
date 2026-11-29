@@ -43,21 +43,22 @@ type SakuraopsGooseDbVersion struct {
 }
 
 type SakuraopsHost struct {
-	ID            pgtype.UUID
-	Alias         string
-	AliasNorm     string
-	Description   string
-	Env           string
-	State         string
-	StateReason   pgtype.Text
-	SuspendedFrom pgtype.Text
-	MetadataRev   int64
-	PolicyRev     int64
-	CreatedAt     pgtype.Timestamptz
-	CreatedBy     pgtype.UUID
-	UpdatedAt     pgtype.Timestamptz
-	RetiredAt     pgtype.Timestamptz
-	RetiredBy     pgtype.UUID
+	ID               pgtype.UUID
+	Alias            string
+	AliasNorm        string
+	Description      string
+	Env              string
+	State            string
+	StateReason      pgtype.Text
+	SuspendedFrom    pgtype.Text
+	MetadataRev      int64
+	PolicyRev        int64
+	CreatedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	UpdatedAt        pgtype.Timestamptz
+	RetiredAt        pgtype.Timestamptz
+	RetiredBy        pgtype.UUID
+	ProfileVersionID pgtype.UUID
 }
 
 type SakuraopsHostGroup struct {
@@ -97,6 +98,27 @@ type SakuraopsLoginThrottle struct {
 	Failures      int32
 	LastFailureAt pgtype.Timestamptz
 	LockedUntil   pgtype.Timestamptz
+}
+
+type SakuraopsProfile struct {
+	ID        pgtype.UUID
+	Slug      string
+	Source    string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	RetiredAt pgtype.Timestamptz
+	RetiredBy pgtype.UUID
+}
+
+type SakuraopsProfileVersion struct {
+	ID          pgtype.UUID
+	ProfileID   pgtype.UUID
+	Version     int32
+	Name        string
+	Digest      string
+	Canonical   []byte
+	PublishedBy pgtype.UUID
+	PublishedAt pgtype.Timestamptz
 }
 
 type SakuraopsRole struct {

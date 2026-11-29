@@ -33,6 +33,7 @@ var (
 	ErrPreconditionFailed = errors.New("host changed since it was read")
 	ErrRetired            = errors.New("host is retired")
 	ErrInvalidState       = errors.New("operation not allowed in the current host state")
+	ErrProfileRetired     = errors.New("profile is retired")
 )
 
 // Limits.
@@ -40,6 +41,10 @@ const (
 	MaxTags        = 16
 	MaxDescription = 500
 )
+
+// DefaultProfileSlug is the profile a new host is assigned (its latest published version at
+// creation time), when it is loaded and not retired.
+const DefaultProfileSlug = "linux-basic"
 
 // Environments and states.
 const (
@@ -65,6 +70,14 @@ var (
 // GroupRef names a group a host belongs to (only groups the reader may see).
 type GroupRef struct{ ID, Name string }
 
+// ProfileRef names the profile version pinned to a host.
+type ProfileRef struct {
+	VersionID string
+	Slug      string
+	Version   int
+	Retired   bool // the profile was retired after the assignment; the assignment stays visible
+}
+
 // Host is the registry view of a host.
 type Host struct {
 	ID          string
@@ -75,8 +88,9 @@ type Host struct {
 	StateReason string // empty unless suspended or retired
 	Tags        []string
 	Groups      []GroupRef
-	MetadataRev int64 // alias, description, tags
-	PolicyRev   int64 // environment, state, group membership
+	Profile     *ProfileRef // nil: no profile assigned
+	MetadataRev int64       // alias, description, tags
+	PolicyRev   int64       // environment, state, group membership
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	RetiredAt   *time.Time
@@ -115,6 +129,7 @@ func ParseETag(v string) (Rev, bool) {
 // may read, otherwise the page is empty (a filter must not reveal membership of an unreadable group).
 type Filter struct {
 	State, Env, Tag, AliasPrefix, GroupID string
+	ExcludeRetired                        bool
 }
 
 // NewHost is a validated creation request.
@@ -149,6 +164,9 @@ type Store interface {
 	SetEnv(ctx context.Context, c admin.Check, id string, rev Rev, env string, ev auth.AuditEvent) (Host, error)
 	Transition(ctx context.Context, c admin.Check, id string, t Transition, reason string, ev auth.AuditEvent) (Host, error)
 	SetMembership(ctx context.Context, c admin.Check, id, groupID string, add bool, ev auth.AuditEvent) (Host, error)
+	// AssignProfile pins a published profile version to the host and bumps policy_rev, in one
+	// transaction with the audit row. An unknown version is a *admin.ValidationError.
+	AssignProfile(ctx context.Context, c admin.Check, id string, rev Rev, profileVersionID string, ev auth.AuditEvent) (Host, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 }
 
@@ -236,6 +254,8 @@ func failureCode(err error) string {
 		return "host_retired"
 	case errors.Is(err, ErrInvalidState):
 		return "invalid_state"
+	case errors.Is(err, ErrProfileRetired):
+		return "profile_retired"
 	case errors.Is(err, admin.ErrNotFound), errors.Is(err, admin.ErrGroupNotFound):
 		return "not_found"
 	}
@@ -470,6 +490,22 @@ func (s *Service) RemoveFromGroup(ctx context.Context, a admin.Actor, id, groupI
 	h, err := s.st.SetMembership(ctx, s.check(a), id, groupID, false, s.event(a, "host.group_remove", id, map[string]string{"group_id": strings.ToLower(groupID)}))
 	if err != nil {
 		return Host{}, s.fail(ctx, a, "host.group_remove", id, err)
+	}
+	return h, nil
+}
+
+// AssignProfile pins a published profile version to the host, if rev is still current. Needs
+// policy.manage globally and a fresh password confirmation; bumps policy_rev. A retired host and
+// a retired profile are refused. Publishing a newer profile version never moves a host: only this
+// call does. Assigning the version already pinned writes nothing.
+func (s *Service) AssignProfile(ctx context.Context, a admin.Actor, id string, rev Rev, profileVersionID string) (Host, error) {
+	if !isUUIDText(profileVersionID) {
+		return Host{}, s.fail(ctx, a, "host.profile_assign", id, invalid("profile_version_id", "profile_version", "must be the id of a published profile version"))
+	}
+	pv := strings.ToLower(profileVersionID)
+	h, err := s.st.AssignProfile(ctx, s.check(a), id, rev, pv, s.event(a, "host.profile_assign", id, nil))
+	if err != nil {
+		return Host{}, s.fail(ctx, a, "host.profile_assign", id, err)
 	}
 	return h, nil
 }

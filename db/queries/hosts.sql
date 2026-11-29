@@ -1,6 +1,10 @@
 -- name: InsertHost :one
-INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $5, $6)
+-- A new host gets the latest published version of the default profile (NULL when it is not loaded yet
+-- or retired: the host then has no profile until one is assigned).
+INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by, profile_version_id)
+VALUES (@alias, @alias_norm, @description, @env, @created_at, @created_at, @created_by,
+        (SELECT v.id FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id
+          WHERE p.slug = @default_profile::text AND p.retired_at IS NULL ORDER BY v.version DESC LIMIT 1))
 RETURNING id;
 
 -- name: InsertHostTag :exec
@@ -79,6 +83,7 @@ WHERE NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
        OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
                   WHERE m.host_id = h.id AND m.group_id = ANY(@allowed_groups::uuid[])))
   AND (@state::text = '' OR h.state = @state::text)
+  AND (NOT @exclude_retired::bool OR h.state <> 'retired')
   AND (@env::text = '' OR h.env = @env::text)
   AND (@alias_prefix::text = '' OR h.alias_norm LIKE @alias_prefix::text || '%')
   AND (@tag::text = '' OR EXISTS (SELECT 1 FROM sakuraops.host_tags t WHERE t.host_id = h.id AND t.tag = @tag::text))
@@ -90,7 +95,7 @@ LIMIT @page_limit::int;
 
 -- name: GetVisibleHost :one
 SELECT h.id, h.alias, h.alias_norm, h.description, h.env, h.state, h.state_reason,
-       h.metadata_rev, h.policy_rev, h.created_at, h.updated_at, h.retired_at
+       h.metadata_rev, h.policy_rev, h.created_at, h.updated_at, h.retired_at, h.profile_version_id
 FROM sakuraops.hosts h
 WHERE h.id = @id::uuid
   AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m

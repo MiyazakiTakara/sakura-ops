@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 )
 
 type fakeSyncer struct {
@@ -85,10 +86,21 @@ func TestLaterPermanentFailureIsFatal(t *testing.T) {
 	}
 }
 
+func TestProfileDriftRefusesToStart(t *testing.T) {
+	t.Parallel()
+	drift := &profiles.BuiltinDriftError{Slug: "linux-basic", Version: 1, Stored: "sha256:a", Embedded: "sha256:b"}
+	syn := &fakeSyncer{errs: []error{drift}}
+	err := startBuiltinSync(context.Background(), syn, schemaAt(9, nil), 9, quiet, make(chan error, 1), time.Millisecond)
+	var got *profiles.BuiltinDriftError
+	if !errors.As(err, &got) {
+		t.Fatalf("profile drift must stop the start, got %v", err)
+	}
+}
+
 func TestEmbeddedBuiltinsCompile(t *testing.T) {
 	t.Parallel()
-	// newCatalog needs a store only to hold it; compiling the manifests does not touch it.
-	if _, err := newCatalog(nil, quiet); err != nil {
+	// newServices needs a store only to hold it; compiling the manifests does not touch it.
+	if _, _, err := newServices(nil, quiet); err != nil {
 		t.Fatal(err)
 	}
 }

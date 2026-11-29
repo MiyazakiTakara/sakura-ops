@@ -1154,7 +1154,7 @@ func TestRouteTableHostsMutationsAreSessionOnly(t *testing.T) {
 			t.Errorf("%s %s: reads are meant to be available to host.read tokens", rt.Method, rt.Pattern)
 		}
 	}
-	if n != 10 {
+	if n != 12 {
 		t.Fatalf("host routes: %d", n)
 	}
 }
