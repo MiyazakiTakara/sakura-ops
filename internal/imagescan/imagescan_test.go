@@ -169,7 +169,7 @@ var (
 
 func TestParseReportAccepts(t *testing.T) {
 	r, err := ParseReport("pg", report(nil), extWant)
-	if err != nil || len(r.Findings) != 2 || r.Matches != 3 {
+	if err != nil || len(r.Findings) != 3 || r.HighCount() != 2 || r.Matches != 3 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if len(r.Findings[0].Fixed) == 0 || len(r.Findings[1].Fixed) != 0 || r.Findings[0].Digest != dg {
@@ -261,15 +261,145 @@ func TestParseReportRejects(t *testing.T) {
 }
 
 func TestSummarize(t *testing.T) {
-	a := &Report{Image: "a", Matches: 5}
-	b := &Report{Image: "b", Matches: 2}
+	scan := func(img string, dm, sm int) *ImageScan {
+		return &ImageScan{Image: img, Direct: &Report{Image: img, Matches: dm}, SBOM: &Report{Image: img, Matches: sm}}
+	}
 	res := Result{
 		Failures: []Finding{{Image: "a", ID: "CVE-1"}},
 		Warnings: []Finding{{Image: "a", ID: "CVE-1"}, {Image: "b", ID: "CVE-2"}},
 	}
-	per, distinct := Summarize([]*Report{a, b}, res)
-	if distinct != 2 || per[0].Fixable != 1 || per[0].Warnings != 1 || per[1].Warnings != 1 || per[0].Matches != 5 {
+	per, distinct := Summarize([]*ImageScan{scan("a", 5, 7), scan("b", 2, 2)}, res)
+	if distinct != 2 || per[0].Fixable != 1 || per[0].Warnings != 1 || per[1].Warnings != 1 || per[0].DirectMatches != 5 || per[0].SBOMMatches != 7 {
 		t.Fatalf("%+v %d", per, distinct)
+	}
+}
+
+func rpt(img string, fs ...Finding) *Report {
+	for i := range fs {
+		fs[i].Image, fs[i].Digest = img, dg
+	}
+	return &Report{Image: img, Identity: dg, Matches: len(fs), Findings: fs}
+}
+
+func TestCombineUnion(t *testing.T) {
+	a := Finding{ID: "CVE-A", Severity: "HIGH", Package: "stdlib", Version: "go1.24.6"}
+	b := Finding{ID: "CVE-B", Severity: "HIGH", Package: "libc", Version: "1"}
+	c := Finding{ID: "CVE-C", Severity: "CRITICAL", Package: "stdlib", Version: "go1.24.6", Fixed: []string{"1.24.8"}}
+	t.Run("adds findings present in one mode only", func(t *testing.T) {
+		sc, err := Combine("pg", rpt("pg", b), rpt("pg", a, c))
+		if err != nil || len(sc.Findings) != 3 {
+			t.Fatalf("%v %+v", err, sc)
+		}
+		res := Evaluate(sc.Findings, &IgnoreFile{}, now)
+		if res.OK() || len(res.Failures) != 1 || len(res.Warnings) != 2 {
+			t.Fatalf("sbom-only fixable finding must fail the gate: %+v", res)
+		}
+	})
+	t.Run("same finding in both modes counts once", func(t *testing.T) {
+		sc, err := Combine("pg", rpt("pg", a, b), rpt("pg", a, b))
+		if err != nil || len(sc.Findings) != 2 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+		per, _ := Summarize([]*ImageScan{sc}, Evaluate(sc.Findings, &IgnoreFile{}, now))
+		if per[0].DirectHigh != 2 || per[0].SBOMHigh != 2 || per[0].UnionHigh != 2 || per[0].Warnings != 2 {
+			t.Errorf("%+v", per[0])
+		}
+	})
+	t.Run("same advisory in another version or package stays separate", func(t *testing.T) {
+		a2 := a
+		a2.Version = "go1.25.0"
+		a3 := a
+		a3.Package = "other"
+		sc, err := Combine("pg", rpt("pg", a), rpt("pg", a2, a3))
+		if err != nil || len(sc.Findings) != 3 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+	})
+	t.Run("disagreement takes the stricter view", func(t *testing.T) {
+		unfixed := Finding{ID: "CVE-C", Severity: "HIGH", Package: "stdlib", Version: "go1.24.6", Related: []string{"GHSA-1"}}
+		sc, err := Combine("pg", rpt("pg", unfixed), rpt("pg", c))
+		if err != nil || len(sc.Findings) != 1 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+		f := sc.Findings[0]
+		if f.Severity != "CRITICAL" || len(f.Fixed) != 1 || len(f.Related) != 1 {
+			t.Errorf("%+v", f)
+		}
+	})
+	t.Run("missing mode is an error", func(t *testing.T) {
+		if _, err := Combine("pg", rpt("pg", a), nil); err == nil {
+			t.Error("missing sbom report accepted")
+		}
+		if _, err := Combine("pg", nil, rpt("pg", a)); err == nil {
+			t.Error("missing direct report accepted")
+		}
+	})
+	t.Run("different images are rejected", func(t *testing.T) {
+		other := rpt("pg", a)
+		other.Identity = "sha256:" + strings.Repeat("9", 64)
+		if _, err := Combine("pg", rpt("pg", a), other); err == nil {
+			t.Error("mismatching identities accepted")
+		}
+		if _, err := Combine("pg", rpt("pg", a), rpt("hub", a)); err == nil {
+			t.Error("mismatching labels accepted")
+		}
+	})
+}
+
+func syftDoc(mut func(m map[string]any)) []byte {
+	m := map[string]any{
+		"artifacts": []any{map[string]any{"name": "stdlib", "version": "go1.24.6"}},
+		"source": map[string]any{"type": "image", "metadata": map[string]any{
+			"imageID": "sha256:aaaa", "manifestDigest": other,
+			"repoDigests": []string{"index.docker.io/library/postgres@" + dg}}},
+		"descriptor": map[string]any{"name": "syft", "version": "1.57.2"},
+	}
+	if mut != nil {
+		mut(m)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func TestVerifySBOM(t *testing.T) {
+	if err := VerifySBOM("pg", syftDoc(nil), extWant, "1.57.2"); err != nil {
+		t.Fatalf("valid SBOM: %v", err)
+	}
+	if err := VerifySBOM("hub", syftDoc(nil), localWant, "1.57.2"); err != nil {
+		t.Fatalf("valid SBOM, local id: %v", err)
+	}
+	meta := func(f func(md map[string]any)) []byte {
+		return syftDoc(func(m map[string]any) { f(m["source"].(map[string]any)["metadata"].(map[string]any)) })
+	}
+	set := func(k string, v any) []byte { return syftDoc(func(m map[string]any) { m[k] = v }) }
+	cases := map[string]struct {
+		in   []byte
+		want Expect
+		ver  string
+	}{
+		"wrong digest":      {syftDoc(nil), Expect{GrypeVersion: "x", Digest: "sha256:" + strings.Repeat("7", 64)}, "1.57.2"},
+		"wrong image id":    {syftDoc(nil), Expect{GrypeVersion: "x", ImageID: "sha256:bbbb"}, "1.57.2"},
+		"wrong syft":        {syftDoc(nil), extWant, "1.0.0"},
+		"no syft version":   {syftDoc(nil), extWant, ""},
+		"not syft":          {set("descriptor", map[string]any{"name": "grype", "version": "1.57.2"}), extWant, "1.57.2"},
+		"no descriptor":     {set("descriptor", nil), extWant, "1.57.2"},
+		"source dir":        {set("source", map[string]any{"type": "directory"}), extWant, "1.57.2"},
+		"no metadata":       {set("source", map[string]any{"type": "image"}), extWant, "1.57.2"},
+		"empty artifacts":   {set("artifacts", []any{}), extWant, "1.57.2"},
+		"null artifacts":    {set("artifacts", nil), extWant, "1.57.2"},
+		"garbage":           {[]byte("nope"), extWant, "1.57.2"},
+		"trailing":          {append(syftDoc(nil), []byte(" {}")...), extWant, "1.57.2"},
+		"digest as prefix":  {meta(func(md map[string]any) { md["repoDigests"] = []string{"p@" + dg + "0"}; md["manifestDigest"] = other }), extWant, "1.57.2"},
+		"no expectation":    {syftDoc(nil), Expect{GrypeVersion: "x"}, "1.57.2"},
+		"both expectations": {syftDoc(nil), Expect{Digest: dg, ImageID: "sha256:aaaa"}, "1.57.2"},
+	}
+	for name, c := range cases {
+		if err := VerifySBOM("pg", c.in, c.want, c.ver); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
 	}
 }
 
@@ -279,7 +409,7 @@ func TestTrimmedRealFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := ParseReport("postgres", b, extWant)
-	if err != nil || r.Matches != 2 || len(r.Findings) != 1 {
+	if err != nil || r.Matches != 2 || len(r.Findings) != 2 || r.HighCount() != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
@@ -296,5 +426,107 @@ func TestParseReportAcceptsContainerdLocalID(t *testing.T) {
 	r, err := ParseReport("hub", in, Expect{GrypeVersion: "0.122.1", ImageID: id})
 	if err != nil || r.Identity != id {
 		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+func TestCombineCrossModeSeverityAndFix(t *testing.T) {
+	highUnfixed := Finding{ID: "CVE-X", Severity: "HIGH", Package: "stdlib", Version: "go1.24.6"}
+	medFixed := Finding{ID: "CVE-X", Severity: "MEDIUM", Package: "stdlib", Version: "go1.24.6", Fixed: []string{"1.24.8"}}
+	for name, c := range map[string][2]Finding{"direct HIGH unfixed, sbom MEDIUM fixed": {highUnfixed, medFixed},
+		"direct MEDIUM fixed, sbom HIGH unfixed": {medFixed, highUnfixed}} {
+		t.Run(name, func(t *testing.T) {
+			sc, err := Combine("pg", rpt("pg", c[0]), rpt("pg", c[1]))
+			if err != nil || len(sc.Findings) != 1 {
+				t.Fatalf("%v %+v", err, sc)
+			}
+			if sc.Findings[0].Severity != "HIGH" || len(sc.Findings[0].Fixed) != 1 {
+				t.Errorf("%+v", sc.Findings[0])
+			}
+			if res := Evaluate(sc.Findings, &IgnoreFile{}, now); res.OK() || len(res.Failures) != 1 || len(res.Warnings) != 0 {
+				t.Errorf("must fail, not warn: %+v", res)
+			}
+			per, _ := Summarize([]*ImageScan{sc}, Evaluate(sc.Findings, &IgnoreFile{}, now))
+			// per-mode counts: the MEDIUM side is a match but not a HIGH finding
+			if per[0].DirectMatches != 1 || per[0].SBOMMatches != 1 || per[0].UnionHigh != 1 {
+				t.Errorf("%+v", per[0])
+			}
+			if per[0].DirectHigh+per[0].SBOMHigh != 1 {
+				t.Errorf("per-mode HIGH counts wrong: %+v", per[0])
+			}
+		})
+	}
+	t.Run("below HIGH in both modes is dropped after the union", func(t *testing.T) {
+		m := medFixed
+		sc, err := Combine("pg", rpt("pg", m), rpt("pg", m))
+		if err != nil || len(sc.Findings) != 0 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+	})
+	t.Run("UNKNOWN never masks a higher severity", func(t *testing.T) {
+		u := highUnfixed
+		u.Severity = "UNKNOWN"
+		for _, order := range [][2]Finding{{u, highUnfixed}, {highUnfixed, u}} {
+			sc, err := Combine("pg", rpt("pg", order[0]), rpt("pg", order[1]))
+			if err != nil || len(sc.Findings) != 1 || sc.Findings[0].Severity != "HIGH" {
+				t.Fatalf("%v %+v", err, sc.Findings)
+			}
+		}
+	})
+	t.Run("MEDIUM sbom-only is not a finding", func(t *testing.T) {
+		sc, err := Combine("pg", rpt("pg"), rpt("pg", medFixed))
+		if err != nil || len(sc.Findings) != 0 {
+			t.Fatalf("%v %+v", err, sc.Findings)
+		}
+	})
+	t.Run("CRITICAL stays CRITICAL against HIGH", func(t *testing.T) {
+		cr := highUnfixed
+		cr.Severity = "CRITICAL"
+		sc, _ := Combine("pg", rpt("pg", cr), rpt("pg", highUnfixed))
+		if sc.Findings[0].Severity != "CRITICAL" {
+			t.Errorf("%+v", sc.Findings[0])
+		}
+	})
+}
+
+func TestParseReportSeverityAndFixMetadata(t *testing.T) {
+	one := func(sev, state string, versions []string) []byte {
+		return report(func(m map[string]any) {
+			m["matches"] = []any{map[string]any{"vulnerability": map[string]any{"id": "CVE-9", "severity": sev,
+				"fix": map[string]any{"versions": versions, "state": state}},
+				"artifact": map[string]any{"name": "a", "version": "1"}}}
+		})
+	}
+	for name, in := range map[string][]byte{
+		"unknown severity string": one("Catastrophic", "fixed", []string{"2"}),
+		"unknown fix state":       one("High", "maybe-fixed", nil),
+		"empty fix version":       one("High", "fixed", []string{""}),
+	} {
+		if _, err := ParseReport("pg", in, extWant); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+	for name, c := range map[string]struct {
+		in    []byte
+		fixed bool
+	}{
+		"fixed with versions":             {one("High", "fixed", []string{"2"}), true},
+		"fixed without versions":          {one("High", "fixed", nil), true},
+		"versions but not-fixed state":    {one("High", "not-fixed", []string{"2"}), true},
+		"versions but wont-fix state":     {one("High", "wont-fix", []string{"2"}), true},
+		"versions with empty state":       {one("High", "", []string{"2"}), true},
+		"not-fixed":                       {one("High", "not-fixed", nil), false},
+		"wont-fix":                        {one("High", "wont-fix", nil), false},
+		"unknown state":                   {one("High", "unknown", nil), false},
+		"Unknown severity and NEGLIGIBLE": {one("Unknown", "fixed", []string{"2"}), true},
+	} {
+		r, err := ParseReport("pg", c.in, extWant)
+		if err != nil || len(r.Findings) != 1 || (len(r.Findings[0].Fixed) > 0) != c.fixed {
+			t.Errorf("%s: %v %+v", name, err, r)
+		}
+	}
+	for _, sev := range []string{"Negligible", "Low", "Medium", "Unknown", "high", "CRITICAL"} {
+		if _, err := ParseReport("pg", one(sev, "not-fixed", nil), extWant); err != nil {
+			t.Errorf("severity %s: %v", sev, err)
+		}
 	}
 }
