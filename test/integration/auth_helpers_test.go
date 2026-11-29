@@ -18,6 +18,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agents"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
@@ -126,6 +127,10 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentsSvc, err := agents.New(st, agents.Config{ReauthWindow: o.reauth, Now: clock.Now}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cat := newCatalogSvc(t, st, o.reauth, clock.Now, log, nil)
 	if _, err := cat.SyncBuiltins(context.Background()); err != nil {
 		t.Fatalf("sync builtin tasks: %v", err)
@@ -145,6 +150,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),
 		httpserver.WithHosts(hostsSvc),
+		httpserver.WithAgents(agentsSvc),
 		httpserver.WithTokens(apitoken.New(st, clock.Now, log)),
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: o.reauth, Now: clock.Now}, log)),
 		httpserver.WithReadiness(httpserver.DBReadiness{Store: st, Required: migrations.LatestVersion(), Log: log}),
