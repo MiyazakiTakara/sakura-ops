@@ -370,11 +370,13 @@ func (s *Store) CompletePasswordChange(ctx context.Context, pc auth.PasswordChan
 			return err
 		}
 		id = nid.String()
-		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: pc.UserKey}); err != nil {
-			return err
-		}
+		// Same lock order as ReserveAttempt (address row, then user row): the reverse deadlocks
+		// with a concurrent attempt on the same subjects.
 		row, err := q.LockThrottleRow(ctx, dbgen.LockThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: pc.AddrKey})
 		if err != nil {
+			return err
+		}
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: pc.UserKey}); err != nil {
 			return err
 		}
 		st := auth.Refund(auth.ThrottleState{Failures: int(row.Failures), LastFailure: tsOut(row.LastFailureAt), LockedUntil: tsOut(row.LockedUntil)})
