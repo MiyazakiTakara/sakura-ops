@@ -146,3 +146,15 @@ func normalize(root map[string]any) {
 		}
 	}
 }
+
+// Canonicalize returns the RFC 8785 canonical bytes of a document built from map[string]any,
+// []any, string, int64, bool and nil, and their digest ("sha256:" + hex). It is the one
+// canonicalisation of the hub: other typed documents (profiles, NEXT-013c) reuse it instead of
+// duplicating it. Any other value type, or an integer outside the safe range, is an error.
+func Canonicalize(v any) (canonical []byte, digest string, err error) {
+	canonical, err = canonicalJSON(v)
+	if err != nil {
+		return nil, "", err
+	}
+	return canonical, digestOf(canonical), nil
+}

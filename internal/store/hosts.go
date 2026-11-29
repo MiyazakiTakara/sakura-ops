@@ -56,6 +56,14 @@ func hydrate(ctx context.Context, q *dbgen.Queries, vis authz.Visibility, hs []h
 	if err != nil {
 		return err
 	}
+	profs, err := q.ListProfilesForHosts(ctx, uids)
+	if err != nil {
+		return err
+	}
+	for _, p := range profs {
+		i := idx[p.HostID.String()]
+		hs[i].Profile = &hosts.ProfileRef{VersionID: p.VersionID.String(), Slug: p.Slug, Version: int(p.Version), Retired: p.RetiredAt.Valid}
+	}
 	groups, err := q.ListVisibleGroupsForHosts(ctx, dbgen.ListVisibleGroupsForHostsParams{Ids: uids, AllGroups: vis.All, ExceptGroups: except, AllowedGroups: allowed})
 	if err != nil {
 		return err
@@ -86,7 +94,7 @@ func (s *Store) ListHosts(ctx context.Context, v authz.Visibility, f hosts.Filte
 		}
 	}
 	rows, err := s.q.ListVisibleHosts(ctx, dbgen.ListVisibleHostsParams{ExceptGroups: except, AllGroups: v.All, AllowedGroups: allowed,
-		State: f.State, Env: f.Env, AliasPrefix: f.AliasPrefix, Tag: f.Tag, FilterGroup: filterGroup,
+		State: f.State, ExcludeRetired: f.ExcludeRetired, Env: f.Env, AliasPrefix: f.AliasPrefix, Tag: f.Tag, FilterGroup: filterGroup,
 		AfterNorm: norm, AfterID: id, PageLimit: int32(limit)})
 	if err != nil {
 		return nil, err
@@ -164,7 +172,7 @@ func (s *Store) CreateHost(ctx context.Context, c admin.Check, n hosts.NewHost, 
 	var out hosts.Host
 	err := s.permTx(ctx, c, authz.EnrollmentManage, false, func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject) error {
 		id, err := q.InsertHost(ctx, dbgen.InsertHostParams{Alias: n.Alias, AliasNorm: n.AliasNorm, Description: n.Description, Env: n.Env,
-			CreatedAt: ts(c.Now), CreatedBy: actor})
+			CreatedAt: ts(c.Now), CreatedBy: actor, DefaultProfile: hosts.DefaultProfileSlug})
 		if err != nil {
 			if isUnique(err) {
 				return hosts.ErrAliasTaken
@@ -183,6 +191,9 @@ func (s *Store) CreateHost(ctx context.Context, c admin.Check, n hosts.NewHost, 
 		ev.Details["alias"] = n.AliasNorm
 		ev.Details["env"] = n.Env
 		ev.Details["tags"] = itoa(int64(len(n.Tags)))
+		if out.Profile != nil {
+			ev.Details["profile"] = out.Profile.Slug + "@" + itoa(int64(out.Profile.Version))
+		}
 		return audit(ctx, q, ev)
 	})
 	return out, err
@@ -409,6 +420,65 @@ func (s *Store) SetMembership(ctx context.Context, c admin.Check, id, groupID st
 		}
 		ev.Details["host_id"] = out.ID
 		ev.Details["group_revision"] = itoa(grev)
+		ev.Details["policy_rev"] = itoa(prev)
+		return audit(ctx, q, ev)
+	})
+	return out, err
+}
+
+func (s *Store) AssignProfile(ctx context.Context, c admin.Check, id string, rev hosts.Rev, profileVersionID string, ev auth.AuditEvent) (hosts.Host, error) {
+	hid, err := hostID(id)
+	if err != nil {
+		return hosts.Host{}, err
+	}
+	var out hosts.Host
+	err = s.permTx(ctx, c, authz.PolicyManage, true, func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject) error {
+		cur, err := lockHost(ctx, q, sub, hid)
+		if err != nil {
+			return err
+		}
+		if cur.State == hosts.StateRetired {
+			return hosts.ErrRetired
+		}
+		if cur.MetadataRev != rev.Metadata || cur.PolicyRev != rev.Policy {
+			return hosts.ErrPreconditionFailed
+		}
+		pid, err := parseUUID(profileVersionID)
+		if err != nil || !pid.Valid {
+			return &admin.ValidationError{Path: "profile_version_id", Code: "profile_version", Message: "must be the id of a published profile version"}
+		}
+		pv, err := q.GetProfileVersionByID(ctx, pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &admin.ValidationError{Path: "profile_version_id", Code: "profile_version", Message: "must be the id of a published profile version"}
+		}
+		if err != nil {
+			return err
+		}
+		if pv.RetiredAt.Valid {
+			return hosts.ErrProfileRetired
+		}
+		before, err := reload(ctx, q, sub, hid)
+		if err != nil {
+			return err
+		}
+		if before.Profile != nil && before.Profile.VersionID == pid.String() {
+			out = before // idempotent: nothing changes, nothing to audit
+			return nil
+		}
+		prev, err := q.AssignHostProfile(ctx, dbgen.AssignHostProfileParams{ID: hid, ProfileVersionID: pid, UpdatedAt: ts(c.Now)})
+		if err != nil {
+			return err
+		}
+		if out, err = reload(ctx, q, sub, hid); err != nil {
+			return err
+		}
+		from := "none"
+		if before.Profile != nil {
+			from = before.Profile.Slug + "@" + itoa(int64(before.Profile.Version))
+		}
+		ev.Details["host_id"] = out.ID
+		ev.Details["from"] = from
+		ev.Details["to"] = pv.Slug + "@" + itoa(int64(pv.Version))
 		ev.Details["policy_rev"] = itoa(prev)
 		return audit(ctx, q, ev)
 	})

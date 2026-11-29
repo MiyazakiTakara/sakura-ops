@@ -10,7 +10,7 @@ import (
 	"sort"
 )
 
-//go:embed tasks/*.yaml
+//go:embed tasks/*.yaml profiles/*.json
 var files embed.FS
 
 // Doc is one embedded manifest.
@@ -28,6 +28,25 @@ func Docs() ([]Doc, error) {
 	out := make([]Doc, 0, len(entries))
 	for _, e := range entries {
 		b, err := files.ReadFile("tasks/" + e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("builtin: %w", err)
+		}
+		out = append(out, Doc{Name: e.Name(), Source: b})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// ProfileDocs returns the embedded builtin profile documents (profiles/*.json) sorted by file
+// name. A profile pins task versions by slug and version; the hub resolves the digests at sync.
+func ProfileDocs() ([]Doc, error) {
+	entries, err := fs.ReadDir(files, "profiles")
+	if err != nil {
+		return nil, fmt.Errorf("builtin: %w", err)
+	}
+	out := make([]Doc, 0, len(entries))
+	for _, e := range entries {
+		b, err := files.ReadFile("profiles/" + e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("builtin: %w", err)
 		}
