@@ -344,6 +344,10 @@ func (s *Store) Transition(ctx context.Context, c admin.Check, id string, t host
 			}
 			_, err = q.ResumeHost(ctx, dbgen.ResumeHostParams{ID: hid, At: ts(c.Now)})
 		case hosts.Retire:
+			// A retired host is terminal: its agent identity and certificates are revoked in the same transaction (NEXT-017a).
+			if err = revokeIdentityOfRetiredHost(ctx, q, hid, actor, reason, c.Now, ev); err != nil {
+				return err
+			}
 			_, err = q.RetireHost(ctx, dbgen.RetireHostParams{ID: hid, Reason: reason, At: ts(c.Now), By: actor})
 		default:
 			return hosts.ErrInvalidState

@@ -269,7 +269,7 @@ func TestHostCreateReadUpdateAndAudit(t *testing.T) {
 		t.Fatalf("create: %d %s", r.code, r.body)
 	}
 	h := decode[apitypes.Host](t, r)
-	if h.Alias != "Lab-Web-01" || h.State != apitypes.Pending || h.Env != apitypes.Lab || h.MetadataRev != 1 || h.PolicyRev != 1 ||
+	if h.Alias != "Lab-Web-01" || h.State != apitypes.HostStatePending || h.Env != apitypes.Lab || h.MetadataRev != 1 || h.PolicyRev != 1 ||
 		len(h.Groups) != 0 || strings.Join(h.Tags, ",") != "front,web" || h.RetiredAt != nil || h.StateReason != nil {
 		t.Fatalf("created host: %+v", h)
 	}
@@ -465,7 +465,7 @@ func TestHostLifecycleAndRetireIsTerminal(t *testing.T) {
 	}
 	r := e.as(s, "POST", url+"/suspend", map[string]string{"reason": "maintenance"})
 	sh := decode[apitypes.Host](t, r)
-	if r.code != 200 || sh.State != apitypes.Suspended || sh.StateReason == nil || *sh.StateReason != apitypes.Maintenance || sh.PolicyRev != 2 || sh.MetadataRev != 1 || etag(r) != `"m1-p2"` {
+	if r.code != 200 || sh.State != apitypes.HostStateSuspended || sh.StateReason == nil || *sh.StateReason != apitypes.HostReasonMaintenance || sh.PolicyRev != 2 || sh.MetadataRev != 1 || etag(r) != `"m1-p2"` {
 		t.Fatalf("suspend: %d %s", r.code, r.body)
 	}
 	if r := e.as(s, "POST", url+"/suspend", map[string]string{"reason": "other"}); r.code != 409 || r.errCode() != "invalid_state" {
@@ -477,7 +477,7 @@ func TestHostLifecycleAndRetireIsTerminal(t *testing.T) {
 	}
 	r = e.as(s, "POST", url+"/resume", nil)
 	rh := decode[apitypes.Host](t, r)
-	if r.code != 200 || rh.State != apitypes.Pending || rh.StateReason != nil || rh.PolicyRev != 3 {
+	if r.code != 200 || rh.State != apitypes.HostStatePending || rh.StateReason != nil || rh.PolicyRev != 3 {
 		t.Fatalf("resume: %d %s", r.code, r.body)
 	}
 	// Environment: prod to lab needs the tag, reauth and a real change; same value is a no-op.
@@ -511,7 +511,7 @@ func TestHostLifecycleAndRetireIsTerminal(t *testing.T) {
 	}
 	r = e.as(s, "POST", url+"/retire", map[string]string{"reason": "decommissioned"})
 	dead := decode[apitypes.Host](t, r)
-	if r.code != 200 || dead.State != apitypes.Retired || dead.RetiredAt == nil || dead.StateReason == nil || *dead.StateReason != apitypes.Decommissioned {
+	if r.code != 200 || dead.State != apitypes.HostStateRetired || dead.RetiredAt == nil || dead.StateReason == nil || *dead.StateReason != apitypes.HostReasonDecommissioned {
 		t.Fatalf("retire: %d %s", r.code, r.body)
 	}
 	_, _, m0, p0 := e.hostRow(h.Id)
@@ -541,7 +541,7 @@ func TestHostLifecycleAndRetireIsTerminal(t *testing.T) {
 	if r := e.as(s, "POST", "/api/v1/hosts", map[string]any{"alias": "LAB-APP-01", "env": "lab"}); r.code != 409 || r.errCode() != "alias_taken" {
 		t.Fatalf("alias of a retired host: %d %s", r.code, r.body)
 	}
-	if g := decode[apitypes.Host](t, e.getHost(s, h.Id)); g.State != apitypes.Retired || len(g.Groups) != 1 {
+	if g := decode[apitypes.Host](t, e.getHost(s, h.Id)); g.State != apitypes.HostStateRetired || len(g.Groups) != 1 {
 		t.Fatalf("retired card: %+v", g)
 	}
 	// Audit: each real change wrote one row with typed details; refusals wrote failure rows.
@@ -1154,7 +1154,7 @@ func TestRouteTableHostsMutationsAreSessionOnly(t *testing.T) {
 			t.Errorf("%s %s: reads are meant to be available to host.read tokens", rt.Method, rt.Pattern)
 		}
 	}
-	if n != 12 {
+	if n != 14 { // NEXT-017a added POST .../agent-identity and GET .../agent
 		t.Fatalf("host routes: %d", n)
 	}
 }

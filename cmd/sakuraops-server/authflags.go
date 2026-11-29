@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agents"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
@@ -68,6 +69,10 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 	if err != nil {
 		return nil, err
 	}
+	agentsSvc, err := agents.New(st, agents.Config{ReauthWindow: *reauthWindow}, log)
+	if err != nil {
+		return nil, err
+	}
 	planComp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("task compiler: %w", err)
@@ -80,6 +85,7 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithTokens(apitoken.New(st, nil, log)),
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: *reauthWindow}, log)),
 		httpserver.WithHosts(hostsSvc),
+		httpserver.WithAgents(agentsSvc),
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
 		httpserver.WithPlans(plans.New(st, planComp, plans.Config{}, log)),

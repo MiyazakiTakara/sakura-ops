@@ -7,6 +7,54 @@ import (
 	"time"
 )
 
+// Defines values for AgentIdentityState.
+const (
+	AgentIdentityStateActive  AgentIdentityState = "active"
+	AgentIdentityStateRevoked AgentIdentityState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the AgentIdentityState enum.
+func (e AgentIdentityState) Valid() bool {
+	switch e {
+	case AgentIdentityStateActive:
+		return true
+	case AgentIdentityStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentRevokeReason.
+const (
+	AgentRevokeReasonDecommissioned    AgentRevokeReason = "decommissioned"
+	AgentRevokeReasonHostCompromise    AgentRevokeReason = "host_compromise"
+	AgentRevokeReasonKeyCompromise     AgentRevokeReason = "key_compromise"
+	AgentRevokeReasonOther             AgentRevokeReason = "other"
+	AgentRevokeReasonRegisteredInError AgentRevokeReason = "registered_in_error"
+	AgentRevokeReasonReplaced          AgentRevokeReason = "replaced"
+)
+
+// Valid indicates whether the value is a known member of the AgentRevokeReason enum.
+func (e AgentRevokeReason) Valid() bool {
+	switch e {
+	case AgentRevokeReasonDecommissioned:
+		return true
+	case AgentRevokeReasonHostCompromise:
+		return true
+	case AgentRevokeReasonKeyCompromise:
+		return true
+	case AgentRevokeReasonOther:
+		return true
+	case AgentRevokeReasonRegisteredInError:
+		return true
+	case AgentRevokeReasonReplaced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Effect.
 const (
 	Allow Effect = "allow"
@@ -111,28 +159,28 @@ func (e HostEnv) Valid() bool {
 
 // Defines values for HostReason.
 const (
-	Decommissioned    HostReason = "decommissioned"
-	Investigation     HostReason = "investigation"
-	Maintenance       HostReason = "maintenance"
-	Other             HostReason = "other"
-	RegisteredInError HostReason = "registered_in_error"
-	Replaced          HostReason = "replaced"
+	HostReasonDecommissioned    HostReason = "decommissioned"
+	HostReasonInvestigation     HostReason = "investigation"
+	HostReasonMaintenance       HostReason = "maintenance"
+	HostReasonOther             HostReason = "other"
+	HostReasonRegisteredInError HostReason = "registered_in_error"
+	HostReasonReplaced          HostReason = "replaced"
 )
 
 // Valid indicates whether the value is a known member of the HostReason enum.
 func (e HostReason) Valid() bool {
 	switch e {
-	case Decommissioned:
+	case HostReasonDecommissioned:
 		return true
-	case Investigation:
+	case HostReasonInvestigation:
 		return true
-	case Maintenance:
+	case HostReasonMaintenance:
 		return true
-	case Other:
+	case HostReasonOther:
 		return true
-	case RegisteredInError:
+	case HostReasonRegisteredInError:
 		return true
-	case Replaced:
+	case HostReasonReplaced:
 		return true
 	default:
 		return false
@@ -141,22 +189,22 @@ func (e HostReason) Valid() bool {
 
 // Defines values for HostState.
 const (
-	Active    HostState = "active"
-	Pending   HostState = "pending"
-	Retired   HostState = "retired"
-	Suspended HostState = "suspended"
+	HostStateActive    HostState = "active"
+	HostStatePending   HostState = "pending"
+	HostStateRetired   HostState = "retired"
+	HostStateSuspended HostState = "suspended"
 )
 
 // Valid indicates whether the value is a known member of the HostState enum.
 func (e HostState) Valid() bool {
 	switch e {
-	case Active:
+	case HostStateActive:
 		return true
-	case Pending:
+	case HostStatePending:
 		return true
-	case Retired:
+	case HostStateRetired:
 		return true
-	case Suspended:
+	case HostStateSuspended:
 		return true
 	default:
 		return false
@@ -688,6 +736,51 @@ func (e ListTasksParamsSource) Valid() bool {
 	}
 }
 
+// AgentCertificate One issued certificate, without its bytes.
+type AgentCertificate struct {
+	IssuedAt time.Time `json:"issued_at"`
+
+	// IssuerKeyId SHA-256 of the issuing CA's public key (SubjectPublicKeyInfo).
+	IssuerKeyId string `json:"issuer_key_id"`
+
+	// KeyFingerprint SHA-256 of the agent's public key (SubjectPublicKeyInfo).
+	KeyFingerprint string     `json:"key_fingerprint"`
+	NotAfter       time.Time  `json:"not_after"`
+	NotBefore      time.Time  `json:"not_before"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+
+	// RevokedReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+	RevokedReason *AgentRevokeReason `json:"revoked_reason,omitempty"`
+	Serial        string             `json:"serial"`
+}
+
+// AgentIdentity defines model for AgentIdentity.
+type AgentIdentity struct {
+	// AgentId UUID, lower-case canonical form.
+	AgentId   UUID      `json:"agent_id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId    UUID       `json:"host_id"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+
+	// RevokedReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+	RevokedReason *AgentRevokeReason `json:"revoked_reason,omitempty"`
+	State         AgentIdentityState `json:"state"`
+}
+
+// AgentIdentityState defines model for AgentIdentity.State.
+type AgentIdentityState string
+
+// AgentIdentityDetail defines model for AgentIdentityDetail.
+type AgentIdentityDetail struct {
+	Certificates []AgentCertificate `json:"certificates"`
+	Identity     AgentIdentity      `json:"identity"`
+}
+
+// AgentRevokeReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+type AgentRevokeReason string
+
 // AssignHostProfileRequest defines model for AssignHostProfileRequest.
 type AssignHostProfileRequest struct {
 	// ProfileVersionId UUID, lower-case canonical form.
@@ -965,6 +1058,15 @@ type Host struct {
 	StateReason *HostReason `json:"state_reason,omitempty"`
 	Tags        []string    `json:"tags"`
 	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+// HostAgent defines model for HostAgent.
+type HostAgent struct {
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// Identities Newest first, at most 50.
+	Identities []AgentIdentityDetail `json:"identities"`
 }
 
 // HostEnv Security property of the host (docs/21); not derived from a profile.
@@ -1306,6 +1408,22 @@ type ResetPasswordRequest struct {
 	// MustChangePassword The user must replace this temporary password at the next sign-in (default true).
 	MustChangePassword *bool  `json:"must_change_password,omitempty"`
 	NewPassword        string `json:"new_password"`
+}
+
+// RevokeAgentRequest defines model for RevokeAgentRequest.
+type RevokeAgentRequest struct {
+	// Reason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+	Reason AgentRevokeReason `json:"reason"`
+}
+
+// RevokeAgentResult defines model for RevokeAgentResult.
+type RevokeAgentResult struct {
+	// CertificatesRevoked How many still-valid certificates this call revoked.
+	CertificatesRevoked int `json:"certificates_revoked"`
+
+	// HostPolicyRev The host's policy revision after the bump.
+	HostPolicyRev int           `json:"host_policy_rev"`
+	Identity      AgentIdentity `json:"identity"`
 }
 
 // Role Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
@@ -1740,6 +1858,12 @@ type Unauthenticated = Error
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Unavailable = Error
 
+// RevokeAgentParams defines parameters for RevokeAgent.
+type RevokeAgentParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // LogoutParams defines parameters for Logout.
 type LogoutParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -1805,6 +1929,12 @@ type UpdateHostParams struct {
 
 	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
 	IfMatch IfMatch `json:"If-Match"`
+}
+
+// CreateAgentIdentityParams defines parameters for CreateAgentIdentity.
+type CreateAgentIdentityParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
 // SetHostEnvParams defines parameters for SetHostEnv.
@@ -2012,6 +2142,9 @@ type UnlockUserParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
+
+// RevokeAgentJSONRequestBody defines body for RevokeAgent for application/json ContentType.
+type RevokeAgentJSONRequestBody = RevokeAgentRequest
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest

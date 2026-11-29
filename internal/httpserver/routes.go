@@ -49,6 +49,7 @@ type Requirement struct {
 	Tasks      bool // needs the task catalog service
 	Profiles   bool // needs the profile service
 	Plans      bool // needs the plan service
+	Agents     bool // needs the agent identity service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -100,6 +101,9 @@ func (r Requirement) NeedsProfileService() Requirement { r.Profiles, r.Admin = t
 
 // NeedsPlanService marks routes that use the plan service.
 func (r Requirement) NeedsPlanService() Requirement { r.Plans, r.Admin = true, false; return r }
+
+// NeedsAgentService marks routes that use the agent identity service.
+func (r Requirement) NeedsAgentService() Requirement { r.Agents, r.Admin = true, false; return r }
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
@@ -217,6 +221,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Plans && s.plans == nil {
 		writeError(w, http.StatusServiceUnavailable, "plans_not_configured", "Plans are not configured.")
+		return
+	}
+	if e.req.Agents && s.agents == nil {
+		writeError(w, http.StatusServiceUnavailable, "agents_not_configured", "Agent identities are not configured.")
 		return
 	}
 	var p *principal

@@ -1026,6 +1026,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts/{host_id}/agent-identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the agent identity of a host
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. Creates the identity (the agent
+         *     id) that the issuer will certify; it issues nothing by itself. Only for a `pending` or `active` host; a host has at most one
+         *     active identity (409 `identity_exists`). A retired or suspended host is refused (409 `host_retired`, `invalid_state`).
+         *     Audited `agent.identity_create`. No request body.
+         */
+        post: operations["createAgentIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The agent identities of a host and their certificates
+         * @description Needs `host.read` on the host (404 when absent or hidden); also reachable with a token that includes `host.read`.
+         *     Newest identity first, revoked ones included as history. Per certificate: issuer key id, serial, key fingerprint,
+         *     validity, revocation. Never the certificate bytes and never a key.
+         */
+        get: operations["getHostAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an agent identity and all its certificates
+         * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+         *     confirmation; session only. Takes a `reason` code from a closed vocabulary. In one transaction: the identity becomes
+         *     `revoked` (terminal), every certificate of it is revoked, the host's `policy_rev` is bumped, and `agent.revoke` is
+         *     audited. A second revoke is 409 `already_revoked`. The gateway stops accepting the certificates at the next lookup and
+         *     closes open streams (a later stage).
+         */
+        post: operations["revokeAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans": {
         parameters: {
             query?: never;
@@ -1647,6 +1722,58 @@ export interface components {
         HostReasonRequest: {
             reason: components["schemas"]["HostReason"];
         };
+        /**
+         * @description Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+         * @enum {string}
+         */
+        AgentRevokeReason: "key_compromise" | "host_compromise" | "decommissioned" | "replaced" | "registered_in_error" | "other";
+        AgentIdentity: {
+            agent_id: components["schemas"]["UUID"];
+            host_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            state: "active" | "revoked";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            revoked_reason?: components["schemas"]["AgentRevokeReason"];
+        };
+        /** @description One issued certificate, without its bytes. */
+        AgentCertificate: {
+            /** @description SHA-256 of the issuing CA's public key (SubjectPublicKeyInfo). */
+            issuer_key_id: string;
+            serial: string;
+            /** @description SHA-256 of the agent's public key (SubjectPublicKeyInfo). */
+            key_fingerprint: string;
+            /** Format: date-time */
+            not_before: string;
+            /** Format: date-time */
+            not_after: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            revoked_reason?: components["schemas"]["AgentRevokeReason"];
+        };
+        AgentIdentityDetail: {
+            identity: components["schemas"]["AgentIdentity"];
+            certificates: components["schemas"]["AgentCertificate"][];
+        };
+        HostAgent: {
+            host_id: components["schemas"]["UUID"];
+            /** @description Newest first, at most 50. */
+            identities: components["schemas"]["AgentIdentityDetail"][];
+        };
+        RevokeAgentRequest: {
+            reason: components["schemas"]["AgentRevokeReason"];
+        };
+        RevokeAgentResult: {
+            identity: components["schemas"]["AgentIdentity"];
+            /** @description How many still-valid certificates this call revoked. */
+            certificates_revoked: number;
+            /** @description The host's policy revision after the bump. */
+            host_policy_rev: number;
+        };
         /** @description The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded). */
         HostProfileRef: {
             version_id: components["schemas"]["UUID"];
@@ -1946,7 +2073,8 @@ export interface components {
          * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`,
          *     `task_retired`, `task_changed` and `plan_limit` (too many ready plans) for plans,
          *     (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
-         *     or `invalid_state` (the lifecycle change is not allowed from the host's current state).
+         *     or `invalid_state` (the lifecycle change is not allowed from the host's current state);
+         *     for agent identities `identity_exists` (the host already has an active identity) and `already_revoked`.
          */
         Conflict: {
             headers: {
@@ -3736,6 +3864,100 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createAgentIdentity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new identity. */
+            201: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentIdentity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHostAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The identities of the host (possibly none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostAgent"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeAgent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                agent_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The revoked identity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeAgentResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
             503: components["responses"]["Unavailable"];
         };
     };
