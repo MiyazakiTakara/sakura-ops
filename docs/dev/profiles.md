@@ -35,7 +35,7 @@ API in `api/openapi/sakuraops.v1.yaml` (tag `profiles`, hosts).
 
 Custom profile authoring (draft, validate, publish, retire, and the audit actions `profile.publish`/`profile.retire`), host overrides (only
 tightening would be allowed, so they are omitted entirely), group defaults, suggested schedules, Web/Database/Docker presets (inactive
-proposals), a profile UI beyond the read-only "Profil" row of the host card, plan pinning of the profile version (with plans).
+proposals), a profile UI beyond the read-only "Profil" row of the host card. (Plan pinning of the profile version is implemented with plans, NEXT-015a: docs/dev/plans.md.)
 
 ## Recovery
 
