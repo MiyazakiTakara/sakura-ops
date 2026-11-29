@@ -411,7 +411,7 @@ test.describe('signed-in routes and status', () => {
 		});
 	}
 
-	test('Serwery is the host registry and Zadania stays an honest empty page when signed in', async ({
+	test('Serwery is the host registry and Zadania is the task catalog when signed in', async ({
 		page
 	}) => {
 		await signIn(page, authCreds(), '/servers');
@@ -420,7 +420,11 @@ test.describe('signed-in routes and status', () => {
 		await expect(page.getByRole('search', { name: 'Filtry listy serwerów' })).toBeVisible();
 		await shot(page, 'servers');
 		await nav(page).getByRole('link', { name: 'Zadania' }).click();
-		await expect(page.getByRole('heading', { level: 2, name: 'Niedostępne' })).toBeVisible();
-		await expect(page.getByRole('main').getByRole('button')).toHaveCount(0);
+		await expect(page.getByRole('heading', { level: 1, name: 'Zadania' })).toBeVisible();
+		// Since NEXT-014c: a real catalog, and it says in words that nothing can be run yet.
+		await expect(page.getByRole('heading', { level: 2, name: 'Niedostępne' })).toHaveCount(0);
+		await expect(page.getByRole('search', { name: 'Filtry katalogu zadań' })).toBeVisible();
+		await expect(page.getByTestId('not-runnable-banner')).toBeVisible();
+		await expect(page.getByRole('button', { name: /uruchom|run/i })).toHaveCount(0);
 	});
 });

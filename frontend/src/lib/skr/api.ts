@@ -9,6 +9,14 @@ import {
 	type ServiceStatus
 } from '../api/settings';
 import { toHost, toHostPage, type Host, type HostPage } from '../api/hosts';
+import {
+	toCatalogPage,
+	toTask,
+	toTaskVersion,
+	type CatalogPage,
+	type Task,
+	type TaskVersion
+} from '../api/tasks';
 import type { components } from '../api/schema';
 import type { SkrContext } from './context';
 import type { CommandOutput, OutLine } from './registry';
@@ -179,6 +187,25 @@ export const getHostPage = (
 	apiGet(ctx, `/api/v1/hosts?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`, toHostPage);
 export const getHostView = (ctx: SkrContext, id: string): Promise<ApiResult<Host>> =>
 	apiGet(ctx, `/api/v1/hosts/${encodeURIComponent(id)}`, toHost);
+/** First page of the task catalog (retired tasks are not listed), narrowed by a validated text. */
+export const getTaskPage = (
+	ctx: SkrContext,
+	q: string,
+	limit: number
+): Promise<ApiResult<CatalogPage>> =>
+	apiGet(
+		ctx,
+		`/api/v1/tasks?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
+		toCatalogPage
+	);
+export const getTaskView = (ctx: SkrContext, slug: string): Promise<ApiResult<Task>> =>
+	apiGet(ctx, `/api/v1/tasks/${encodeURIComponent(slug)}`, toTask);
+export const getTaskVersionView = (
+	ctx: SkrContext,
+	slug: string,
+	version: number
+): Promise<ApiResult<TaskVersion>> =>
+	apiGet(ctx, `/api/v1/tasks/${encodeURIComponent(slug)}/versions/${version}`, toTaskVersion);
 export const getUserPage = (ctx: SkrContext) =>
 	apiGet(ctx, '/api/v1/users?limit=200', by(isUserPage));
 export const getTokens = (ctx: SkrContext) => apiGet(ctx, '/api/v1/tokens', by(isTokenList));
