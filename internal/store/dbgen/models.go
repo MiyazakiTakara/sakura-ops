@@ -8,6 +8,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type SakuraopsAuditEvent struct {
+	Seq         int64
+	OccurredAt  pgtype.Timestamptz
+	ActorUserID pgtype.UUID
+	Action      string
+	Result      string
+	Code        string
+	ClientAddr  string
+	RequestID   string
+}
+
 type SakuraopsGooseDbVersion struct {
 	ID        int32
 	VersionID int64
@@ -22,4 +33,39 @@ type SakuraopsInstanceSetting struct {
 	Timezone     string
 	Revision     int64
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type SakuraopsLoginThrottle struct {
+	Scope         string
+	KeyHash       []byte
+	Failures      int32
+	LastFailureAt pgtype.Timestamptz
+	LockedUntil   pgtype.Timestamptz
+}
+
+type SakuraopsSession struct {
+	ID                pgtype.UUID
+	TokenHash         []byte
+	UserID            pgtype.UUID
+	UserRevision      int64
+	CreatedAt         pgtype.Timestamptz
+	LastSeenAt        pgtype.Timestamptz
+	IdleExpiresAt     pgtype.Timestamptz
+	AbsoluteExpiresAt pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	RevokeReason      pgtype.Text
+}
+
+// Local users. username_norm is lower(username); usernames are ASCII so there is no Unicode normalisation to get wrong.
+type SakuraopsUser struct {
+	ID                pgtype.UUID
+	Username          string
+	UsernameNorm      string
+	PasswordHash      pgtype.Text
+	Disabled          bool
+	IsAdmin           bool
+	Revision          int64
+	PasswordChangedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
