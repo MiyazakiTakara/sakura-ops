@@ -4,6 +4,7 @@
 //	sakuraops-agent check       -config PATH
 //	sakuraops-agent run         -config PATH
 //	sakuraops-agent offer-file  -config PATH -envelope FILE -signature FILE   (lab test hook)
+//	sakuraops-agent keygen-csr  -config PATH                                  (new key in the state dir, CSR on stdout)
 //
 // It refuses to run as root (uid or euid 0); there is no override. It sets umask 077, requires the state directory to be
 // owned by the agent user, mode 0700 and not a symlink, and takes a lock on it. There is NO network code in this
@@ -30,6 +31,8 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/action"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/config"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/core"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/agentkey"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/secretfile"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
 )
 
@@ -44,6 +47,7 @@ const (
 type env struct {
 	euid, uid   func() int
 	clockSynced func() bool
+	now         func() time.Time // nil: time.Now
 	stdout      io.Writer
 	stderr      io.Writer
 }
@@ -54,7 +58,7 @@ func main() {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: sakuraops-agent version | check -config PATH | run -config PATH | offer-file -config PATH -envelope FILE -signature FILE")
+	fmt.Fprintln(w, "usage: sakuraops-agent version | check -config PATH | run -config PATH | offer-file -config PATH -envelope FILE -signature FILE | keygen-csr -config PATH")
 }
 
 func run(args []string, e env) int {
@@ -67,7 +71,7 @@ func run(args []string, e env) int {
 		i := buildinfo.Get()
 		fmt.Fprintf(e.stdout, "sakuraops-agent %s commit=%s %s\n", i.Version, i.Commit, i.GoVersion)
 		return exitOK
-	case "check", "run", "offer-file":
+	case "check", "run", "offer-file", "keygen-csr":
 	default:
 		usage(e.stderr)
 		return exitUsage
@@ -95,8 +99,22 @@ func run(args []string, e env) int {
 		fmt.Fprintln(e.stderr, "sakuraops-agent:", err)
 		return exitConfig
 	}
+	if args[0] == "keygen-csr" {
+		return keygenCSR(cfg, e)
+	}
+	now := time.Now
+	if e.now != nil {
+		now = e.now
+	}
+	// A configured certificate must be this agent's: chain to the pinned CA, the profile, agent_id and host_id of the
+	// configuration, the key in the state directory. Anything else refuses the start (also for check).
+	ident, err := config.LoadIdentity(cfg, now())
+	if err != nil {
+		fmt.Fprintln(e.stderr, "sakuraops-agent:", err)
+		return exitConfig
+	}
 	if args[0] == "check" {
-		return check(cfg, e)
+		return check(cfg, ident, e)
 	}
 	c, err := core.Open(cfg.StateDir, core.Config{
 		Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.Default(),
@@ -114,7 +132,7 @@ func run(args []string, e env) int {
 }
 
 // check validates and prints a summary without secrets.
-func check(cfg *config.Loaded, e env) int {
+func check(cfg *config.Loaded, ident *config.Identity, e env) int {
 	fmt.Fprintf(e.stdout, "config: ok\nstate_dir: %s (owner and mode 0700 verified)\nhost_id: %s\nenrolled: %t\n", cfg.StateDir, cfg.HostID, cfg.AgentID != "")
 	for _, id := range cfg.Trust.KeyIDs() {
 		fmt.Fprintf(e.stdout, "trusted_key: %s\n", id)
@@ -123,6 +141,11 @@ func check(cfg *config.Loaded, e env) int {
 		fmt.Fprintf(e.stdout, "allow: %s@%d\n", a.ID, a.Version)
 	}
 	fmt.Fprintf(e.stdout, "max_concurrent: %d\nmax_skew_seconds: %d\nclock_synchronised: %t\n", cfg.MaxConcurrent, cfg.MaxSkewSecs, e.clockSynced())
+	if ident != nil {
+		fmt.Fprintf(e.stdout, "identity: ok\ncert_serial: %s\ncert_issuer_key_id: %s\ncert_not_after: %s\n", ident.Serial, ident.IssuerKeyID, ident.NotAfter.Format(time.RFC3339))
+	} else {
+		fmt.Fprintln(e.stdout, "identity: no certificate configured (not enrolled)")
+	}
 	if cfg.AgentID == "" {
 		fmt.Fprintln(e.stdout, "note: no agent_id configured; every command will be refused (not_enrolled)")
 	}
@@ -196,4 +219,31 @@ func readBounded(path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s: too large", path)
 	}
 	return b, nil
+}
+
+// keygenCSR creates the agent's private key in the state directory (ECDSA P-256, 0600, never overwritten) and prints the
+// certificate request on stdout. The key never leaves the host; only the request (the public key and a proof of
+// possession) is printed. It needs the agent_id of an identity the operator created for this host (docs/dev/issuer.md).
+func keygenCSR(cfg *config.Loaded, e env) int {
+	if cfg.AgentID == "" {
+		fmt.Fprintln(e.stderr, "sakuraops-agent: keygen-csr needs agent_id in the configuration (create the agent identity first)")
+		return exitConfig
+	}
+	priv, err := agentkey.Generate(cfg.KeyPath())
+	if err != nil {
+		if errors.Is(err, secretfile.ErrExist) {
+			fmt.Fprintf(e.stderr, "sakuraops-agent: %s already exists: refusing to overwrite a key (remove it deliberately to start over)\n", cfg.KeyPath())
+		} else {
+			fmt.Fprintln(e.stderr, "sakuraops-agent: keygen-csr:", err)
+		}
+		return exitConfig
+	}
+	csr, err := agentkey.CSR(priv, cfg.AgentID)
+	if err != nil {
+		fmt.Fprintln(e.stderr, "sakuraops-agent: keygen-csr:", err)
+		return exitFail
+	}
+	fmt.Fprintf(e.stderr, "key written to %s (mode 0600); it never leaves this host. Send only the request below to the issuer.\n", cfg.KeyPath())
+	_, _ = e.stdout.Write(csr)
+	return exitOK
 }
