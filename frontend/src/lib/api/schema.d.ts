@@ -906,6 +906,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The profile catalog (latest published version of each profile)
+         * @description Needs `host.read` in some scope (the catalog is installation-wide, like the task catalog). Ordered by slug. MVP: only
+         *     the builtin `linux-basic` exists; there is no profile authoring yet (docs/21-profiles.md). Retired profiles are
+         *     hidden unless `include_retired` is true. Also reachable with a token that includes `host.read`.
+         */
+        get: operations["listProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProfileSlug"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A profile with all its published versions
+         * @description Needs `host.read` in some scope. Versions newest first, without their content.
+         */
+        get: operations["getProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/{slug}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProfileSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One published profile version
+         * @description Needs `host.read` in some scope. The typed defaults, the restrictive policy and the pinned task references. The stored
+         *     canonical bytes are checked against the stored digest on every read; a mismatch is 503 `integrity_error` and nothing is
+         *     served. Immutable: the response carries a strong `ETag` equal to the digest. `id` is the value a host assignment names.
+         */
+        get: operations["getProfileVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin a published profile version to the host
+         * @description Needs `policy.manage` globally and a fresh password confirmation; the host must be visible to the caller (404
+         *     otherwise). Requires `If-Match`. The assignment is explicit and pinned: publishing a newer profile version never moves a
+         *     host. Bumps `policy_rev` and is audited `host.profile_assign` (from and to as `slug@version`). Assigning the version
+         *     already pinned changes and audits nothing. A retired host (409 `host_retired`) and a retired profile (409
+         *     `profile_retired`) are refused; an unknown version is 422. Session only: API tokens are refused.
+         */
+        put: operations["assignHostProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/effective-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The effective configuration of a host with the source of every field
+         * @description Needs `host.read` on the host (404 when absent or hidden). Global defaults overlaid by the pinned profile version;
+         *     host overrides and group defaults do not exist in the MVP. `tasks` are the profile's pinned task versions; a task is
+         *     `runnable` only when every action has an accepted adapter and the host is `active`: a profile never makes anything
+         *     runnable. Also reachable with a token that includes `host.read`.
+         */
+        get: operations["getHostEffectiveConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -1376,6 +1496,7 @@ export interface components {
             tags: string[];
             /** @description Only the groups the caller may read. */
             groups: components["schemas"]["HostGroupRef"][];
+            profile?: components["schemas"]["HostProfileRef"];
             /**
              * Format: int64
              * @description Bumped by a change of alias, description or tags.
@@ -1383,7 +1504,7 @@ export interface components {
             metadata_rev: number;
             /**
              * Format: int64
-             * @description Bumped by a change of environment, lifecycle state or group membership.
+             * @description Bumped by a change of environment, lifecycle state, group membership or assigned profile version.
              */
             policy_rev: number;
             /** Format: date-time */
@@ -1413,6 +1534,134 @@ export interface components {
         };
         HostReasonRequest: {
             reason: components["schemas"]["HostReason"];
+        };
+        /** @description The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded). */
+        HostProfileRef: {
+            version_id: components["schemas"]["UUID"];
+            slug: string;
+            version: number;
+            /** @description The profile was retired after the assignment; the assignment stays and is flagged. */
+            retired: boolean;
+        };
+        AssignHostProfileRequest: {
+            profile_version_id: components["schemas"]["UUID"];
+        };
+        /** @description Typed, non-secret settings. A field that is absent is not set by the profile (the global default applies). */
+        ProfileDefaults: {
+            disk_warn_percent?: number;
+            /** @description Set together with `disk_warn_percent`, and above it. */
+            disk_crit_percent?: number;
+            load_warn_per_cpu?: number;
+            observation_ttl_minutes?: number;
+        };
+        ProfileTaskRef: {
+            slug: string;
+            version: number;
+            /** @description Digest of the pinned published task version. */
+            digest: string;
+        };
+        ProfileCatalogItem: {
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            name: string;
+            latest_version: number;
+            digest: string;
+            retired: boolean;
+            task_count: number;
+            /** Format: date-time */
+            published_at: string;
+        };
+        ProfileCatalogPage: {
+            items: components["schemas"]["ProfileCatalogItem"][];
+            next_cursor?: string;
+        };
+        ProfileVersionSummary: {
+            id: components["schemas"]["UUID"];
+            version: number;
+            name: string;
+            digest: string;
+            /** Format: date-time */
+            published_at: string;
+        };
+        Profile: {
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            retired: boolean;
+            /** Format: date-time */
+            retired_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            versions: components["schemas"]["ProfileVersionSummary"][];
+        };
+        ProfileVersion: {
+            id: components["schemas"]["UUID"];
+            slug: string;
+            /** @enum {string} */
+            source: "builtin" | "custom";
+            retired: boolean;
+            version: number;
+            name: string;
+            description: string;
+            digest: string;
+            defaults: components["schemas"]["ProfileDefaults"];
+            /**
+             * @description The restrictive policy of the MVP; a profile can only lower what is allowed.
+             * @enum {string}
+             */
+            max_risk: "D0";
+            tasks: components["schemas"]["ProfileTaskRef"][];
+            /** Format: date-time */
+            published_at: string;
+            published_by?: components["schemas"]["UUID"];
+        };
+        EffectiveSource: {
+            /** @enum {string} */
+            kind: "global_default" | "profile";
+            /** @description Present when `kind` is `profile`. */
+            profile_slug?: string;
+            /** @description Present when `kind` is `profile`. */
+            profile_version?: number;
+        };
+        EffectiveIntSetting: {
+            value: number;
+            source: components["schemas"]["EffectiveSource"];
+        };
+        EffectiveRiskSetting: {
+            /** @enum {string} */
+            value: "D0";
+            source: components["schemas"]["EffectiveSource"];
+        };
+        EffectiveSettings: {
+            disk_warn_percent: components["schemas"]["EffectiveIntSetting"];
+            disk_crit_percent: components["schemas"]["EffectiveIntSetting"];
+            load_warn_per_cpu: components["schemas"]["EffectiveIntSetting"];
+            observation_ttl_minutes: components["schemas"]["EffectiveIntSetting"];
+        };
+        EffectiveTask: {
+            slug: string;
+            version: number;
+            digest: string;
+            name: string;
+            risk: components["schemas"]["TaskRisk"];
+            runnable: boolean;
+            /**
+             * @description Present when `runnable` is false.
+             * @enum {string}
+             */
+            reason?: "adapter_not_accepted" | "host_not_active";
+        };
+        EffectiveConfig: {
+            host_id: components["schemas"]["UUID"];
+            host_state: components["schemas"]["HostState"];
+            /** Format: int64 */
+            policy_rev: number;
+            profile?: components["schemas"]["HostProfileRef"];
+            settings: components["schemas"]["EffectiveSettings"];
+            max_risk: components["schemas"]["EffectiveRiskSetting"];
+            /** @description The profile's pinned task versions (empty when the host has no profile). */
+            tasks: components["schemas"]["EffectiveTask"][];
         };
         /**
          * @description Error envelope (docs/23-api-contract.md). Carries no traceback and no
@@ -1597,6 +1846,9 @@ export interface components {
         HostTagFilter: string;
         /** @description Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`). */
         HostAliasPrefix: string;
+        ProfileSlug: string;
+        /** @description When true, retired hosts are left out. Default false (every visible host). */
+        HostExcludeRetired: boolean;
     };
     requestBodies: never;
     headers: {
@@ -2379,6 +2631,8 @@ export interface operations {
                 tag?: components["parameters"]["HostTagFilter"];
                 /** @description Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`). */
                 q?: components["parameters"]["HostAliasPrefix"];
+                /** @description When true, retired hosts are left out. Default false (every visible host). */
+                exclude_retired?: components["parameters"]["HostExcludeRetired"];
             };
             header?: never;
             path?: never;
@@ -3098,6 +3352,157 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listProfiles: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                include_retired?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileCatalogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProfileSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getProfileVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProfileSlug"];
+                version: components["parameters"]["TaskVersionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileVersion"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    assignHostProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignHostProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHostEffectiveConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The effective configuration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveConfig"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
             503: components["responses"]["Unavailable"];
         };
     };

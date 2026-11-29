@@ -33,6 +33,11 @@ tags:
       its members, deny wins, invisible is 404). Registering and editing need `enrollment.manage`; environment and
       lifecycle changes also a fresh password confirmation; group membership needs `rbac.manage` and a fresh
       password confirmation. Mutations are session only. Agent identity arrives with enrollment.
+  - name: profiles
+    description: |
+      Versioned profiles (NEXT-013c). MVP: the builtin `linux-basic` only, read-only. Reads need `host.read` in some
+      scope. A host's profile is assigned with `PUT /api/v1/hosts/{host_id}/profile` (`policy.manage`, password
+      confirmation); a profile grants nothing and never moves a host by itself.
   - name: settings
     description: |
       Instance name, default time zone and public URL (NEXT-010). Read needs `host.read` in some
@@ -882,6 +887,7 @@ paths:
         - $ref: "#/components/parameters/HostGroupFilter"
         - $ref: "#/components/parameters/HostTagFilter"
         - $ref: "#/components/parameters/HostAliasPrefix"
+        - $ref: "#/components/parameters/HostExcludeRetired"
       responses:
         "200":
           description: One page of visible hosts.
@@ -1721,6 +1727,184 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/profiles:
+    get:
+      tags: [profiles]
+      operationId: listProfiles
+      summary: The profile catalog (latest published version of each profile)
+      description: |
+        Needs `host.read` in some scope (the catalog is installation-wide, like the task catalog). Ordered by slug. MVP: only
+        the builtin `linux-basic` exists; there is no profile authoring yet (docs/21-profiles.md). Retired profiles are
+        hidden unless `include_retired` is true. Also reachable with a token that includes `host.read`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: include_retired
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: One page of the catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileCatalogPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/profiles/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/ProfileSlug"
+    get:
+      tags: [profiles]
+      operationId: getProfile
+      summary: A profile with all its published versions
+      description: Needs `host.read` in some scope. Versions newest first, without their content.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/profiles/{slug}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/ProfileSlug"
+      - $ref: "#/components/parameters/TaskVersionPath"
+    get:
+      tags: [profiles]
+      operationId: getProfileVersion
+      summary: One published profile version
+      description: |
+        Needs `host.read` in some scope. The typed defaults, the restrictive policy and the pinned task references. The stored
+        canonical bytes are checked against the stored digest on every read; a mismatch is 503 `integrity_error` and nothing is
+        served. Immutable: the response carries a strong `ETag` equal to the digest. `id` is the value a host assignment names.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The version.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileVersion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/profile:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    put:
+      tags: [hosts]
+      operationId: assignHostProfile
+      summary: Pin a published profile version to the host
+      description: |
+        Needs `policy.manage` globally and a fresh password confirmation; the host must be visible to the caller (404
+        otherwise). Requires `If-Match`. The assignment is explicit and pinned: publishing a newer profile version never moves a
+        host. Bumps `policy_rev` and is audited `host.profile_assign` (from and to as `slug@version`). Assigning the version
+        already pinned changes and audits nothing. A retired host (409 `host_retired`) and a retired profile (409
+        `profile_retired`) are refused; an unknown version is 422. Session only: API tokens are refused.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignHostProfileRequest"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/effective-config:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [hosts]
+      operationId: getHostEffectiveConfig
+      summary: The effective configuration of a host with the source of every field
+      description: |
+        Needs `host.read` on the host (404 when absent or hidden). Global defaults overlaid by the pinned profile version;
+        host overrides and group defaults do not exist in the MVP. `tasks` are the profile's pinned task versions; a task is
+        `runnable` only when every action has an accepted adapter and the host is `active`: a profile never makes anything
+        runnable. Also reachable with a token that includes `host.read`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The effective configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EffectiveConfig"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -1860,6 +2044,21 @@ components:
       schema:
         type: string
         maxLength: 63
+    ProfileSlug:
+      name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_-]{0,62}$"
+    HostExcludeRetired:
+      name: exclude_retired
+      in: query
+      required: false
+      description: When true, retired hosts are left out. Default false (every visible host).
+      schema:
+        type: boolean
+        default: false
   headers:
     HostETag:
       description: Strong entity tag of the host's revisions (`"m<metadata_rev>-p<policy_rev>"`); send it as `If-Match`.
@@ -2798,6 +2997,8 @@ components:
           description: Only the groups the caller may read.
           items:
             $ref: "#/components/schemas/HostGroupRef"
+        profile:
+          $ref: "#/components/schemas/HostProfileRef"
         metadata_rev:
           type: integer
           format: int64
@@ -2805,7 +3006,7 @@ components:
         policy_rev:
           type: integer
           format: int64
-          description: Bumped by a change of environment, lifecycle state or group membership.
+          description: Bumped by a change of environment, lifecycle state, group membership or assigned profile version.
         created_at:
           type: string
           format: date-time
@@ -2878,6 +3079,261 @@ components:
       properties:
         reason:
           $ref: "#/components/schemas/HostReason"
+    HostProfileRef:
+      type: object
+      additionalProperties: false
+      description: The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded).
+      required: [version_id, slug, version, retired]
+      properties:
+        version_id:
+          $ref: "#/components/schemas/UUID"
+        slug:
+          type: string
+        version:
+          type: integer
+        retired:
+          type: boolean
+          description: The profile was retired after the assignment; the assignment stays and is flagged.
+    AssignHostProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [profile_version_id]
+      properties:
+        profile_version_id:
+          $ref: "#/components/schemas/UUID"
+    ProfileDefaults:
+      type: object
+      additionalProperties: false
+      description: Typed, non-secret settings. A field that is absent is not set by the profile (the global default applies).
+      properties:
+        disk_warn_percent:
+          type: integer
+          minimum: 50
+          maximum: 99
+        disk_crit_percent:
+          type: integer
+          minimum: 51
+          maximum: 100
+          description: Set together with `disk_warn_percent`, and above it.
+        load_warn_per_cpu:
+          type: integer
+          minimum: 1
+          maximum: 64
+        observation_ttl_minutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+    ProfileTaskRef:
+      type: object
+      additionalProperties: false
+      required: [slug, version, digest]
+      properties:
+        slug:
+          type: string
+        version:
+          type: integer
+        digest:
+          type: string
+          description: Digest of the pinned published task version.
+    ProfileCatalogItem:
+      type: object
+      additionalProperties: false
+      required: [slug, source, name, latest_version, digest, retired, task_count, published_at]
+      properties:
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        name:
+          type: string
+        latest_version:
+          type: integer
+        digest:
+          type: string
+        retired:
+          type: boolean
+        task_count:
+          type: integer
+        published_at:
+          type: string
+          format: date-time
+    ProfileCatalogPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileCatalogItem"
+        next_cursor:
+          type: string
+    ProfileVersionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, version, name, digest, published_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        version:
+          type: integer
+        name:
+          type: string
+        digest:
+          type: string
+        published_at:
+          type: string
+          format: date-time
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [slug, source, retired, created_at, versions]
+      properties:
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        retired:
+          type: boolean
+        retired_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileVersionSummary"
+    ProfileVersion:
+      type: object
+      additionalProperties: false
+      required: [id, slug, source, retired, version, name, description, digest, defaults, max_risk, tasks, published_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        retired:
+          type: boolean
+        version:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+        digest:
+          type: string
+        defaults:
+          $ref: "#/components/schemas/ProfileDefaults"
+        max_risk:
+          type: string
+          enum: [D0]
+          description: The restrictive policy of the MVP; a profile can only lower what is allowed.
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileTaskRef"
+        published_at:
+          type: string
+          format: date-time
+        published_by:
+          $ref: "#/components/schemas/UUID"
+    EffectiveSource:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [global_default, profile]
+        profile_slug:
+          type: string
+          description: Present when `kind` is `profile`.
+        profile_version:
+          type: integer
+          description: Present when `kind` is `profile`.
+    EffectiveIntSetting:
+      type: object
+      additionalProperties: false
+      required: [value, source]
+      properties:
+        value:
+          type: integer
+        source:
+          $ref: "#/components/schemas/EffectiveSource"
+    EffectiveRiskSetting:
+      type: object
+      additionalProperties: false
+      required: [value, source]
+      properties:
+        value:
+          type: string
+          enum: [D0]
+        source:
+          $ref: "#/components/schemas/EffectiveSource"
+    EffectiveSettings:
+      type: object
+      additionalProperties: false
+      required: [disk_warn_percent, disk_crit_percent, load_warn_per_cpu, observation_ttl_minutes]
+      properties:
+        disk_warn_percent:
+          $ref: "#/components/schemas/EffectiveIntSetting"
+        disk_crit_percent:
+          $ref: "#/components/schemas/EffectiveIntSetting"
+        load_warn_per_cpu:
+          $ref: "#/components/schemas/EffectiveIntSetting"
+        observation_ttl_minutes:
+          $ref: "#/components/schemas/EffectiveIntSetting"
+    EffectiveTask:
+      type: object
+      additionalProperties: false
+      required: [slug, version, digest, name, risk, runnable]
+      properties:
+        slug:
+          type: string
+        version:
+          type: integer
+        digest:
+          type: string
+        name:
+          type: string
+        risk:
+          $ref: "#/components/schemas/TaskRisk"
+        runnable:
+          type: boolean
+        reason:
+          type: string
+          enum: [adapter_not_accepted, host_not_active]
+          description: Present when `runnable` is false.
+    EffectiveConfig:
+      type: object
+      additionalProperties: false
+      required: [host_id, host_state, policy_rev, settings, max_risk, tasks]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        host_state:
+          $ref: "#/components/schemas/HostState"
+        policy_rev:
+          type: integer
+          format: int64
+        profile:
+          $ref: "#/components/schemas/HostProfileRef"
+        settings:
+          $ref: "#/components/schemas/EffectiveSettings"
+        max_risk:
+          $ref: "#/components/schemas/EffectiveRiskSetting"
+        tasks:
+          type: array
+          description: The profile's pinned task versions (empty when the host has no profile).
+          items:
+            $ref: "#/components/schemas/EffectiveTask"
     Error:
       description: |
         Error envelope (docs/23-api-contract.md). Carries no traceback and no

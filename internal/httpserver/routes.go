@@ -47,6 +47,7 @@ type Requirement struct {
 	Settings   bool // needs the instance settings service
 	Hosts      bool // needs the host registry service
 	Tasks      bool // needs the task catalog service
+	Profiles   bool // needs the profile service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -92,6 +93,9 @@ func (r Requirement) PendingPasswordChangeOK() Requirement { r.PendingPasswordCh
 
 // NeedsTaskService marks routes that use the task catalog service.
 func (r Requirement) NeedsTaskService() Requirement { r.Tasks, r.Admin = true, false; return r }
+
+// NeedsProfileService marks routes that use the profile service.
+func (r Requirement) NeedsProfileService() Requirement { r.Profiles, r.Admin = true, false; return r }
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
@@ -201,6 +205,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Tasks && s.tasks == nil {
 		writeError(w, http.StatusServiceUnavailable, "tasks_not_configured", "The task catalog is not configured.")
+		return
+	}
+	if e.req.Profiles && s.profiles == nil {
+		writeError(w, http.StatusServiceUnavailable, "profiles_not_configured", "Profiles are not configured.")
 		return
 	}
 	var p *principal

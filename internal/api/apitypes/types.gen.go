@@ -25,6 +25,57 @@ func (e Effect) Valid() bool {
 	}
 }
 
+// Defines values for EffectiveRiskSettingValue.
+const (
+	EffectiveRiskSettingValueD0 EffectiveRiskSettingValue = "D0"
+)
+
+// Valid indicates whether the value is a known member of the EffectiveRiskSettingValue enum.
+func (e EffectiveRiskSettingValue) Valid() bool {
+	switch e {
+	case EffectiveRiskSettingValueD0:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EffectiveSourceKind.
+const (
+	EffectiveSourceKindGlobalDefault EffectiveSourceKind = "global_default"
+	EffectiveSourceKindProfile       EffectiveSourceKind = "profile"
+)
+
+// Valid indicates whether the value is a known member of the EffectiveSourceKind enum.
+func (e EffectiveSourceKind) Valid() bool {
+	switch e {
+	case EffectiveSourceKindGlobalDefault:
+		return true
+	case EffectiveSourceKindProfile:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EffectiveTaskReason.
+const (
+	EffectiveTaskReasonAdapterNotAccepted EffectiveTaskReason = "adapter_not_accepted"
+	EffectiveTaskReasonHostNotActive      EffectiveTaskReason = "host_not_active"
+)
+
+// Valid indicates whether the value is a known member of the EffectiveTaskReason enum.
+func (e EffectiveTaskReason) Valid() bool {
+	switch e {
+	case EffectiveTaskReasonAdapterNotAccepted:
+		return true
+	case EffectiveTaskReasonHostNotActive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	HealthStatusOK HealthStatus = "ok"
@@ -160,6 +211,75 @@ func (e Permission) Valid() bool {
 	}
 }
 
+// Defines values for ProfileSource.
+const (
+	ProfileSourceBuiltin ProfileSource = "builtin"
+	ProfileSourceCustom  ProfileSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the ProfileSource enum.
+func (e ProfileSource) Valid() bool {
+	switch e {
+	case ProfileSourceBuiltin:
+		return true
+	case ProfileSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileCatalogItemSource.
+const (
+	ProfileCatalogItemSourceBuiltin ProfileCatalogItemSource = "builtin"
+	ProfileCatalogItemSourceCustom  ProfileCatalogItemSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the ProfileCatalogItemSource enum.
+func (e ProfileCatalogItemSource) Valid() bool {
+	switch e {
+	case ProfileCatalogItemSourceBuiltin:
+		return true
+	case ProfileCatalogItemSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileVersionMaxRisk.
+const (
+	ProfileVersionMaxRiskD0 ProfileVersionMaxRisk = "D0"
+)
+
+// Valid indicates whether the value is a known member of the ProfileVersionMaxRisk enum.
+func (e ProfileVersionMaxRisk) Valid() bool {
+	switch e {
+	case ProfileVersionMaxRiskD0:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileVersionSource.
+const (
+	ProfileVersionSourceBuiltin ProfileVersionSource = "builtin"
+	ProfileVersionSourceCustom  ProfileVersionSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the ProfileVersionSource enum.
+func (e ProfileVersionSource) Valid() bool {
+	switch e {
+	case ProfileVersionSourceBuiltin:
+		return true
+	case ProfileVersionSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReadinessStatus.
 const (
 	ReadinessStatusReady ReadinessStatus = "ready"
@@ -267,13 +387,13 @@ func (e TaskSource) Valid() bool {
 
 // Defines values for TaskAvailabilityReason.
 const (
-	AdapterNotAccepted TaskAvailabilityReason = "adapter_not_accepted"
+	TaskAvailabilityReasonAdapterNotAccepted TaskAvailabilityReason = "adapter_not_accepted"
 )
 
 // Valid indicates whether the value is a known member of the TaskAvailabilityReason enum.
 func (e TaskAvailabilityReason) Valid() bool {
 	switch e {
-	case AdapterNotAccepted:
+	case TaskAvailabilityReasonAdapterNotAccepted:
 		return true
 	default:
 		return false
@@ -378,22 +498,22 @@ func (e TaskInvalidErrorCode) Valid() bool {
 
 // Defines values for TaskRisk.
 const (
-	D0 TaskRisk = "D0"
-	D1 TaskRisk = "D1"
-	Z1 TaskRisk = "Z1"
-	Z2 TaskRisk = "Z2"
+	TaskRiskD0 TaskRisk = "D0"
+	TaskRiskD1 TaskRisk = "D1"
+	TaskRiskZ1 TaskRisk = "Z1"
+	TaskRiskZ2 TaskRisk = "Z2"
 )
 
 // Valid indicates whether the value is a known member of the TaskRisk enum.
 func (e TaskRisk) Valid() bool {
 	switch e {
-	case D0:
+	case TaskRiskD0:
 		return true
-	case D1:
+	case TaskRiskD1:
 		return true
-	case Z1:
+	case TaskRiskZ1:
 		return true
-	case Z2:
+	case TaskRiskZ2:
 		return true
 	default:
 		return false
@@ -452,6 +572,12 @@ func (e ListTasksParamsSource) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AssignHostProfileRequest defines model for AssignHostProfileRequest.
+type AssignHostProfileRequest struct {
+	// ProfileVersionId UUID, lower-case canonical form.
+	ProfileVersionId UUID `json:"profile_version_id"`
 }
 
 // AuthSession defines model for AuthSession.
@@ -537,11 +663,83 @@ type CreateUserRequest struct {
 // Effect defines model for Effect.
 type Effect string
 
+// EffectiveConfig defines model for EffectiveConfig.
+type EffectiveConfig struct {
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// HostState `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+	// sets it). `suspended` is reversible. `retired` is terminal.
+	HostState HostState            `json:"host_state"`
+	MaxRisk   EffectiveRiskSetting `json:"max_risk"`
+	PolicyRev int64                `json:"policy_rev"`
+
+	// Profile The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded).
+	Profile  *HostProfileRef   `json:"profile,omitempty"`
+	Settings EffectiveSettings `json:"settings"`
+
+	// Tasks The profile's pinned task versions (empty when the host has no profile).
+	Tasks []EffectiveTask `json:"tasks"`
+}
+
+// EffectiveIntSetting defines model for EffectiveIntSetting.
+type EffectiveIntSetting struct {
+	Source EffectiveSource `json:"source"`
+	Value  int             `json:"value"`
+}
+
 // EffectivePermissions Computed by the same policy engine that enforces requests; the GUI only displays it.
 type EffectivePermissions struct {
 	Global []Permission       `json:"global"`
 	Groups []GroupPermissions `json:"groups"`
 }
+
+// EffectiveRiskSetting defines model for EffectiveRiskSetting.
+type EffectiveRiskSetting struct {
+	Source EffectiveSource           `json:"source"`
+	Value  EffectiveRiskSettingValue `json:"value"`
+}
+
+// EffectiveRiskSettingValue defines model for EffectiveRiskSetting.Value.
+type EffectiveRiskSettingValue string
+
+// EffectiveSettings defines model for EffectiveSettings.
+type EffectiveSettings struct {
+	DiskCritPercent       EffectiveIntSetting `json:"disk_crit_percent"`
+	DiskWarnPercent       EffectiveIntSetting `json:"disk_warn_percent"`
+	LoadWarnPerCpu        EffectiveIntSetting `json:"load_warn_per_cpu"`
+	ObservationTtlMinutes EffectiveIntSetting `json:"observation_ttl_minutes"`
+}
+
+// EffectiveSource defines model for EffectiveSource.
+type EffectiveSource struct {
+	Kind EffectiveSourceKind `json:"kind"`
+
+	// ProfileSlug Present when `kind` is `profile`.
+	ProfileSlug *string `json:"profile_slug,omitempty"`
+
+	// ProfileVersion Present when `kind` is `profile`.
+	ProfileVersion *int `json:"profile_version,omitempty"`
+}
+
+// EffectiveSourceKind defines model for EffectiveSource.Kind.
+type EffectiveSourceKind string
+
+// EffectiveTask defines model for EffectiveTask.
+type EffectiveTask struct {
+	Digest string `json:"digest"`
+	Name   string `json:"name"`
+
+	// Reason Present when `runnable` is false.
+	Reason   *EffectiveTaskReason `json:"reason,omitempty"`
+	Risk     TaskRisk             `json:"risk"`
+	Runnable bool                 `json:"runnable"`
+	Slug     string               `json:"slug"`
+	Version  int                  `json:"version"`
+}
+
+// EffectiveTaskReason Present when `runnable` is false.
+type EffectiveTaskReason string
 
 // Error Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -622,9 +820,12 @@ type Host struct {
 	// MetadataRev Bumped by a change of alias, description or tags.
 	MetadataRev int64 `json:"metadata_rev"`
 
-	// PolicyRev Bumped by a change of environment, lifecycle state or group membership.
-	PolicyRev int64      `json:"policy_rev"`
-	RetiredAt *time.Time `json:"retired_at,omitempty"`
+	// PolicyRev Bumped by a change of environment, lifecycle state, group membership or assigned profile version.
+	PolicyRev int64 `json:"policy_rev"`
+
+	// Profile The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded).
+	Profile   *HostProfileRef `json:"profile,omitempty"`
+	RetiredAt *time.Time      `json:"retired_at,omitempty"`
 
 	// State `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
 	// sets it). `suspended` is reversible. `retired` is terminal.
@@ -662,6 +863,17 @@ type HostGroupRef struct {
 type HostPage struct {
 	Items      []Host  `json:"items"`
 	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// HostProfileRef The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded).
+type HostProfileRef struct {
+	// Retired The profile was retired after the assignment; the assignment stays and is flagged.
+	Retired bool   `json:"retired"`
+	Slug    string `json:"slug"`
+	Version int    `json:"version"`
+
+	// VersionId UUID, lower-case canonical form.
+	VersionId UUID `json:"version_id"`
 }
 
 // HostReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
@@ -724,6 +936,98 @@ type PatchUserRequest struct {
 
 // Permission defines model for Permission.
 type Permission string
+
+// Profile defines model for Profile.
+type Profile struct {
+	CreatedAt time.Time               `json:"created_at"`
+	Retired   bool                    `json:"retired"`
+	RetiredAt *time.Time              `json:"retired_at,omitempty"`
+	Slug      string                  `json:"slug"`
+	Source    ProfileSource           `json:"source"`
+	Versions  []ProfileVersionSummary `json:"versions"`
+}
+
+// ProfileSource defines model for Profile.Source.
+type ProfileSource string
+
+// ProfileCatalogItem defines model for ProfileCatalogItem.
+type ProfileCatalogItem struct {
+	Digest        string                   `json:"digest"`
+	LatestVersion int                      `json:"latest_version"`
+	Name          string                   `json:"name"`
+	PublishedAt   time.Time                `json:"published_at"`
+	Retired       bool                     `json:"retired"`
+	Slug          string                   `json:"slug"`
+	Source        ProfileCatalogItemSource `json:"source"`
+	TaskCount     int                      `json:"task_count"`
+}
+
+// ProfileCatalogItemSource defines model for ProfileCatalogItem.Source.
+type ProfileCatalogItemSource string
+
+// ProfileCatalogPage defines model for ProfileCatalogPage.
+type ProfileCatalogPage struct {
+	Items      []ProfileCatalogItem `json:"items"`
+	NextCursor *string              `json:"next_cursor,omitempty"`
+}
+
+// ProfileDefaults Typed, non-secret settings. A field that is absent is not set by the profile (the global default applies).
+type ProfileDefaults struct {
+	// DiskCritPercent Set together with `disk_warn_percent`, and above it.
+	DiskCritPercent       *int `json:"disk_crit_percent,omitempty"`
+	DiskWarnPercent       *int `json:"disk_warn_percent,omitempty"`
+	LoadWarnPerCpu        *int `json:"load_warn_per_cpu,omitempty"`
+	ObservationTtlMinutes *int `json:"observation_ttl_minutes,omitempty"`
+}
+
+// ProfileTaskRef defines model for ProfileTaskRef.
+type ProfileTaskRef struct {
+	// Digest Digest of the pinned published task version.
+	Digest  string `json:"digest"`
+	Slug    string `json:"slug"`
+	Version int    `json:"version"`
+}
+
+// ProfileVersion defines model for ProfileVersion.
+type ProfileVersion struct {
+	// Defaults Typed, non-secret settings. A field that is absent is not set by the profile (the global default applies).
+	Defaults    ProfileDefaults `json:"defaults"`
+	Description string          `json:"description"`
+	Digest      string          `json:"digest"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// MaxRisk The restrictive policy of the MVP; a profile can only lower what is allowed.
+	MaxRisk     ProfileVersionMaxRisk `json:"max_risk"`
+	Name        string                `json:"name"`
+	PublishedAt time.Time             `json:"published_at"`
+
+	// PublishedBy UUID, lower-case canonical form.
+	PublishedBy *UUID                `json:"published_by,omitempty"`
+	Retired     bool                 `json:"retired"`
+	Slug        string               `json:"slug"`
+	Source      ProfileVersionSource `json:"source"`
+	Tasks       []ProfileTaskRef     `json:"tasks"`
+	Version     int                  `json:"version"`
+}
+
+// ProfileVersionMaxRisk The restrictive policy of the MVP; a profile can only lower what is allowed.
+type ProfileVersionMaxRisk string
+
+// ProfileVersionSource defines model for ProfileVersion.Source.
+type ProfileVersionSource string
+
+// ProfileVersionSummary defines model for ProfileVersionSummary.
+type ProfileVersionSummary struct {
+	Digest string `json:"digest"`
+
+	// Id UUID, lower-case canonical form.
+	Id          UUID      `json:"id"`
+	Name        string    `json:"name"`
+	PublishedAt time.Time `json:"published_at"`
+	Version     int       `json:"version"`
+}
 
 // Readiness defines model for Readiness.
 type Readiness struct {
@@ -1089,6 +1393,9 @@ type HostAliasPrefix = string
 // HostEnvFilter Security property of the host (docs/21); not derived from a profile.
 type HostEnvFilter = HostEnv
 
+// HostExcludeRetired defines model for HostExcludeRetired.
+type HostExcludeRetired = bool
+
 // HostGroupFilter UUID, lower-case canonical form.
 type HostGroupFilter = UUID
 
@@ -1107,6 +1414,9 @@ type IfMatch = string
 
 // Limit defines model for Limit.
 type Limit = int
+
+// ProfileSlug defines model for ProfileSlug.
+type ProfileSlug = string
 
 // TaskSlug defines model for TaskSlug.
 type TaskSlug = string
@@ -1219,6 +1529,9 @@ type ListHostsParams struct {
 
 	// Q Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`).
 	Q *HostAliasPrefix `form:"q,omitempty" json:"q,omitempty"`
+
+	// ExcludeRetired When true, retired hosts are left out. Default false (every visible host).
+	ExcludeRetired *HostExcludeRetired `form:"exclude_retired,omitempty" json:"exclude_retired,omitempty"`
 }
 
 // CreateHostParams defines parameters for CreateHost.
@@ -1257,6 +1570,15 @@ type AddHostToGroupParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// AssignHostProfileParams defines parameters for AssignHostProfile.
+type AssignHostProfileParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
 // ResumeHostParams defines parameters for ResumeHost.
 type ResumeHostParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -1273,6 +1595,16 @@ type RetireHostParams struct {
 type SuspendHostParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListProfilesParams defines parameters for ListProfiles.
+type ListProfilesParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor         *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	IncludeRetired *bool   `form:"include_retired,omitempty" json:"include_retired,omitempty"`
 }
 
 // PatchSettingsParams defines parameters for PatchSettings.
@@ -1422,6 +1754,9 @@ type UpdateHostJSONRequestBody = PatchHostRequest
 
 // SetHostEnvJSONRequestBody defines body for SetHostEnv for application/json ContentType.
 type SetHostEnvJSONRequestBody = SetHostEnvRequest
+
+// AssignHostProfileJSONRequestBody defines body for AssignHostProfile for application/json ContentType.
+type AssignHostProfileJSONRequestBody = AssignHostProfileRequest
 
 // RetireHostJSONRequestBody defines body for RetireHost for application/json ContentType.
 type RetireHostJSONRequestBody = HostReasonRequest

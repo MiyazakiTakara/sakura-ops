@@ -8,20 +8,41 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/builtin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
-// newCatalog compiles the embedded builtin manifests and builds the catalog service. A manifest
-// that does not compile is a build defect: the hub refuses to start.
-func newCatalog(st *store.Store, log *slog.Logger) (*catalog.Service, error) {
+// builtinSet syncs the builtin tasks and then the builtin profiles that pin them, in that order.
+type builtinSet struct {
+	cat  *catalog.Service
+	prof *profiles.Service
+}
+
+func (b builtinSet) SyncBuiltins(ctx context.Context) (catalog.SyncResult, error) {
+	res, err := b.cat.SyncBuiltins(ctx)
+	if err != nil {
+		return res, err
+	}
+	pr, err := b.prof.SyncBuiltins(ctx)
+	res.Inserted += pr.Inserted
+	res.Unchanged += pr.Unchanged
+	return res, err
+}
+
+// permanentSyncError reports whether a sync failure needs a human.
+func permanentSyncError(err error) bool { return catalog.Permanent(err) || profiles.Permanent(err) }
+
+// newServices compiles the embedded builtin tasks and profiles and builds the catalog and
+// profile services. A manifest that does not compile is a build defect: the hub refuses to start.
+func newServices(st *store.Store, log *slog.Logger) (*catalog.Service, *profiles.Service, error) {
 	comp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
-		return nil, fmt.Errorf("task compiler: %w", err)
+		return nil, nil, fmt.Errorf("task compiler: %w", err)
 	}
 	docs, err := builtin.Docs()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m := make(map[string][]byte, len(docs))
 	for _, d := range docs {
@@ -29,9 +50,22 @@ func newCatalog(st *store.Store, log *slog.Logger) (*catalog.Service, error) {
 	}
 	defs, err := catalog.LoadBuiltins(comp, m)
 	if err != nil {
-		return nil, fmt.Errorf("builtin tasks: %w", err)
+		return nil, nil, fmt.Errorf("builtin tasks: %w", err)
 	}
-	return catalog.New(st, comp, catalog.Config{ReauthWindow: *reauthWindow, Builtins: defs}, log), nil
+	pdocs, err := builtin.ProfileDocs()
+	if err != nil {
+		return nil, nil, err
+	}
+	pm := make(map[string][]byte, len(pdocs))
+	for _, d := range pdocs {
+		pm[d.Name] = d.Source
+	}
+	pdefs, err := profiles.LoadBuiltins(pm, defs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("builtin profiles: %w", err)
+	}
+	return catalog.New(st, comp, catalog.Config{ReauthWindow: *reauthWindow, Builtins: defs}, log),
+		profiles.New(st, profiles.Config{Builtins: pdefs}, log), nil
 }
 
 type builtinSyncer interface {
@@ -47,18 +81,18 @@ func syncBuiltinsOnce(ctx context.Context, syn builtinSyncer, schema func(contex
 	defer cancel()
 	v, err := schema(ctx)
 	if err != nil || v != required {
-		log.Warn("builtin tasks not loaded yet: database schema is not ready", "schema_version", v, "required_schema_version", required)
+		log.Warn("builtin tasks and profiles not loaded yet: database schema is not ready", "schema_version", v, "required_schema_version", required)
 		return false, nil
 	}
 	res, err := syn.SyncBuiltins(ctx)
 	switch {
 	case err == nil:
-		log.Info("builtin tasks loaded", "inserted", res.Inserted, "unchanged", res.Unchanged)
+		log.Info("builtin tasks and profiles loaded", "inserted", res.Inserted, "unchanged", res.Unchanged)
 		return true, nil
-	case catalog.Permanent(err):
+	case permanentSyncError(err):
 		return false, err
 	default:
-		log.Warn("builtin tasks not loaded yet", "err", store.Describe(err))
+		log.Warn("builtin tasks and profiles not loaded yet", "err", store.Describe(err))
 		return false, nil
 	}
 }
