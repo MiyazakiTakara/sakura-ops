@@ -76,3 +76,14 @@ Każda mutacja ponownie sprawdza w transakcji: revision aktora, uprawnienie, rea
 | Publish wersji custom, retire zadania custom | `task.publish` globalnie + reauth | tylko sesja; recheck uprawnienia, rewizji i reauth w transakcji; retire nie dotyczy builtin |
 
 Viewer, Operator i Approver (bez osobnego `task.write`/`task.publish`, które nadal nie istnieje jako uprawnienie bez roli) przeglądają katalog, ale nie piszą. Builtin nigdy nie jest edytowalny: „Copy as custom” tworzy szkic pod nowym slugiem bez dziedziczenia czegokolwiek.
+
+## Stan implementacji (NEXT-015a): plany
+
+| Operacja | Wymaganie | Uwagi |
+| --- | --- | --- |
+| `POST /plans` | `run.plan` **i** `host.read` na KAŻDYM celu, w transakcji; bramka trasy: `run.plan` w dowolnym scope | tylko sesja. Cel nieistniejący lub nieczytelny (brak `host.read`, deny dowolnej grupy hosta) = 404 `not_found` dla całego żądania, bez wskazania którego; widoczny cel bez `run.plan` = 403; zawsze wszystko albo nic. Viewer i Admin (bez roli Operator) odpadają na bramce. D0 nie wymaga reauth ani approvala. Limit 50 gotowych (niewygasłych) planów na użytkownika i 100 celów na plan |
+| `GET /plans` | `host.read` w dowolnym scope | tylko własne plany; plan jest widoczny dopóki twórca czyta KAŻDY cel (filtr w SQL przed paginacją) |
+| `GET /plans/{id}`, `GET /plans/{id}/check` | `host.read` na każdym celu **i** (twórca albo `run.cancel.any` na każdym celu) | w przeciwnym razie 404 jak dla nieistniejącego. Twórca, który utracił odczyt choćby jednego celu, przestaje widzieć plan (inaczej wyciekłby host). Recheck ocenia uprawnienia **twórcy planu teraz**, nie wywołującego |
+| `POST /plans/{id}/cancel` | widoczność jak wyżej, potem twórca: `run.cancel.own`, inny użytkownik: `run.cancel.any`, na każdym celu | tylko sesja; brak uprawnienia = 403 (po sprawdzeniu widoczności); idempotentne; audyt `plan.cancel` tylko przy realnej zmianie |
+
+Tokeny API nie mają dostępu do żadnej trasy planów (`token_not_allowed`), choć `run.plan` jest w słowniku tokenów: plan to krok przed wykonaniem, a podpis i run jeszcze nie istnieją (decyzja restrykcyjna do czasu NEXT-015b). Zmiana członkostwa, środowiska, stanu, profilu hosta, wycofanie zadania i utrata uprawnienia przez twórcę czynią plan stale (docs/dev/plans.md).
