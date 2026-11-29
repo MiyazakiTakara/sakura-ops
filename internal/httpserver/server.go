@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 )
 
 const immutablePrefix = "_app/immutable/"
@@ -28,13 +30,16 @@ func WithReadiness(r Readiness) Option {
 
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
-	s := &server{web: webFS, csp: contentSecurityPolicy(webFS)}
+	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler)}
 	for _, o := range opts {
 		o(s)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/readyz", s.readyz)
+	mux.HandleFunc("/api/v1/auth/login", s.login)
+	mux.HandleFunc("/api/v1/auth/logout", s.logout)
+	mux.HandleFunc("/api/v1/auth/session", s.session)
 	mux.HandleFunc("/api", s.apiNotFound)
 	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("/", s.spa)
@@ -45,6 +50,10 @@ type server struct {
 	web   fs.FS
 	csp   string
 	ready Readiness
+
+	auth    *auth.Service
+	authCfg AuthConfig
+	log     *slog.Logger
 }
 
 func (s *server) middleware(next http.Handler) http.Handler {
@@ -55,6 +64,9 @@ func (s *server) middleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
+		if !s.guard(w, r) {
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -1,0 +1,57 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log/slog"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
+	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
+	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
+	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+)
+
+var (
+	publicOrigin    = flag.String("public-origin", "", "exact browser origin, e.g. https://hub.example.test; enables local login (needs -database-url-file)")
+	insecureCookies = flag.Bool("insecure-dev-cookies", false, "development only: session cookie without Secure and __Host- (refused unless -listen is loopback)")
+	idleTTL         = flag.Duration("session-idle-ttl", auth.DefaultIdleTTL, "sliding idle timeout of a session")
+	absoluteTTL     = flag.Duration("session-absolute-ttl", auth.DefaultAbsoluteTTL, "hard lifetime of a session")
+	argonMemory     = flag.Uint("argon2-memory-kib", uint(passwd.DefaultParams().MemoryKiB), "Argon2id memory in KiB for new password hashes")
+	argonTime       = flag.Uint("argon2-time", uint(passwd.DefaultParams().Time), "Argon2id passes for new password hashes")
+	argonThreads    = flag.Uint("argon2-threads", uint(passwd.DefaultParams().Threads), "Argon2id parallelism for new password hashes")
+	hashConcurrency = flag.Int("argon2-concurrency", 4, "maximum concurrent password hash operations (each uses -argon2-memory-kib)")
+)
+
+// validateAuthFlags runs before anything listens: an insecure cookie configuration on
+// a non-loopback listener, or a bad public origin, stops the server.
+func validateAuthFlags(listen string) error {
+	if *publicOrigin == "" {
+		if *insecureCookies {
+			return fmt.Errorf("-insecure-dev-cookies needs -public-origin")
+		}
+		return nil
+	}
+	if err := httpserver.ValidateAuthConfig(listen, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}); err != nil {
+		return fmt.Errorf("auth configuration: %w", err)
+	}
+	return nil
+}
+
+func authOption(st *store.Store, listen string, log *slog.Logger) (httpserver.Option, error) {
+	if err := validateAuthFlags(listen); err != nil {
+		return nil, err
+	}
+	p := passwd.DefaultParams()
+	p.MemoryKiB, p.Time, p.Threads = uint32(*argonMemory), uint32(*argonTime), uint8(*argonThreads)
+	hasher, err := passwd.NewHasher(p, *hashConcurrency)
+	if err != nil {
+		return nil, fmt.Errorf("argon2 parameters: %w", err)
+	}
+	svc, err := auth.New(st, hasher, auth.Config{IdleTTL: *idleTTL, AbsoluteTTL: *absoluteTTL}, log)
+	if err != nil {
+		return nil, err
+	}
+	log.Info("local authentication enabled", "origin", *publicOrigin, "secure_cookies", !*insecureCookies,
+		"idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
+	return httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log), nil
+}

@@ -20,7 +20,7 @@ var databaseURLFile = flag.String("database-url-file", "",
 // databaseOptions opens the pool when -database-url-file is set and returns the
 // handler options plus a closer. The pool connects lazily, so an unreachable
 // database does not stop the hub from starting; /readyz reports it instead.
-func databaseOptions(ctx context.Context, path string, log *slog.Logger) ([]httpserver.Option, func(), error) {
+func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger) ([]httpserver.Option, func(), error) {
 	if path == "" {
 		return nil, func() {}, nil
 	}
@@ -34,5 +34,15 @@ func databaseOptions(ctx context.Context, path string, log *slog.Logger) ([]http
 	required := migrations.LatestVersion()
 	log.Info("database configured", "required_schema_version", required)
 	ready := httpserver.DBReadiness{Store: st, Required: required, Log: log}
-	return []httpserver.Option{httpserver.WithReadiness(ready)}, st.Close, nil
+	opts := []httpserver.Option{httpserver.WithReadiness(ready)}
+	if *publicOrigin == "" {
+		log.Warn("local authentication is disabled: -public-origin is not set; /api/v1/auth/* answers 503")
+		return opts, st.Close, nil
+	}
+	authOpt, err := authOption(st, listen, log)
+	if err != nil {
+		st.Close()
+		return nil, nil, err
+	}
+	return append(opts, authOpt), st.Close, nil
 }

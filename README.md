@@ -52,6 +52,7 @@ Go (hub, agent, worker, gateway, signer, opcjonalny CLI), Svelte 5 + TypeScript 
 | [25. Backlog](docs/25-backlog.md) | Pakiety PR i zależności |
 | [ADR](docs/adr/README.md) | Rejestr decyzji architektonicznych (ADR-0001, ADR-0002: Accepted) |
 | [Dev setup](docs/dev/README.md) | Środowisko deweloperskie, `make check`, spike P01 (po angielsku) |
+| [Lokalne logowanie](docs/dev/auth.md) | Bootstrap admina z TTY, sesje, CSRF, throttle, tryby cookie (po angielsku) |
 | [Schema v1](schemas/sakura-task-v1.schema.json) | Projekt walidacji struktury |
 | [Wbudowane zadania](builtin/tasks/) | Deklaracje projektowe wszystkich 18 pozycji katalogu |
 | [Przykładowy katalog](examples/task-catalog.yaml) | Makiety danych do projektowania, niewykonywalne |

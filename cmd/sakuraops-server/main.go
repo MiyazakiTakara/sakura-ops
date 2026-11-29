@@ -20,6 +20,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		os.Exit(runAdmin(os.Args[2:], defaultAdminEnv()))
+	}
 	listen := flag.String("listen", "127.0.0.1:8080", "address to listen on")
 	healthcheck := flag.Bool("healthcheck", false, "probe http://<listen>/healthz and exit 0 (healthy) or 1")
 	flag.Parse()
@@ -43,7 +46,10 @@ func main() {
 }
 
 func run(addr string, log *slog.Logger) error {
-	dbOpts, closeDB, err := databaseOptions(context.Background(), *databaseURLFile, log)
+	if err := validateAuthFlags(addr); err != nil {
+		return err
+	}
+	dbOpts, closeDB, err := databaseOptions(context.Background(), *databaseURLFile, addr, log)
 	if err != nil {
 		return err
 	}

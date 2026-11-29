@@ -53,6 +53,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a local username and password
+         * @description Creates a server-side session and sets the session cookie (`HttpOnly`, `SameSite=Strict`,
+         *     `Path=/`, `Secure` and named `__Host-sakuraops_session` unless the explicit loopback-only
+         *     insecure development mode is on, where it is `sakuraops_session`). A session cookie sent
+         *     with the request is revoked (rotation). The body also carries the CSRF token for later mutations.
+         *
+         *     Like every state-changing request under `/api/`, the request needs `Content-Type:
+         *     application/json` and an `Origin` header equal to the configured public origin (or, without
+         *     `Origin`, `Sec-Fetch-Site: same-origin`); otherwise 403 `origin_forbidden`. This is the
+         *     login-CSRF defence; there is no CSRF token before a session exists.
+         *
+         *     Unknown user, wrong password, disabled user and an unusable password all answer
+         *     401 `invalid_credentials` with the same body. After repeated failures per username
+         *     or per client address the answer is 429 `login_throttled` with `Retry-After`
+         *     (also identical for existing and unknown usernames).
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the current session
+         * @description Revokes the session on the server and clears the cookie. Needs the session cookie and the
+         *     `X-CSRF-Token` header; the origin rules of the login endpoint apply.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current user and CSRF token
+         * @description Returns the authenticated user and the CSRF token bound to this session.
+         */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -84,10 +158,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Reserved API namespace (no endpoints yet)
-         * @description Every method on `/api/...` (and on the bare `/api`, see above) currently answers 404 with the error
-         *     envelope and never falls back to the web UI. Real endpoints under `/api/v1`
-         *     are added with their implementation.
+         * Reserved API namespace
+         * @description Every method on `/api/...` (and on the bare `/api`, see above) that is not a documented
+         *     endpoint answers 404 with the error envelope and never falls back to the web UI.
+         *     Real endpoints under `/api/v1` are added with their implementation.
          */
         get: operations["reservedApiNamespace"];
         put?: never;
@@ -102,6 +176,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        LoginRequest: {
+            username: string;
+            /** @description At most 256 bytes; longer input is rejected as invalid credentials without hashing. */
+            password: string;
+        };
+        AuthUser: {
+            /** @description User UUID (lower-case canonical form). */
+            id: string;
+            username: string;
+            /** @description Placeholder until RBAC (docs/15) replaces it with role grants. */
+            is_admin: boolean;
+        };
+        AuthSession: {
+            user: components["schemas"]["AuthUser"];
+            /** @description Send as `X-CSRF-Token` on every POST/PUT/PATCH/DELETE under `/api/`. */
+            csrf_token: string;
+            /**
+             * Format: date-time
+             * @description Current idle deadline (slides with use, never past the absolute one).
+             */
+            idle_expires_at: string;
+            /** Format: date-time */
+            absolute_expires_at: string;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -136,6 +234,27 @@ export interface components {
         };
     };
     responses: {
+        /** @description No valid session (`unauthenticated`). */
+        Unauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description Cross-origin or missing origin evidence (`origin_forbidden`) or a missing or wrong
+         *     CSRF token (`csrf_invalid`). The body never says which check failed beyond the code.
+         */
+        OriginForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description No such API endpoint. */
         NotFound: {
             headers: {
@@ -159,7 +278,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+        CsrfToken: string;
+    };
     requestBodies: never;
     headers: {
         /** @description Correlation ID, equal to `request_id` in an error body. */
@@ -219,6 +341,127 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    /** @description The session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSession"];
+                };
+            };
+            /** @description Malformed body (`bad_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Credentials rejected (`invalid_credentials`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["OriginForbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            /** @description Content type is not `application/json` (`unsupported_media_type`). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Throttled (`login_throttled`). */
+            429: {
+                headers: {
+                    /** @description Seconds until another attempt is accepted. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Authentication unavailable (`auth_not_configured`, `busy`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["OriginForbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A valid session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSession"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            405: components["responses"]["MethodNotAllowed"];
         };
     };
     reservedApiRoot: {
