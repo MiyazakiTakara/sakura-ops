@@ -96,6 +96,7 @@ type User struct {
 	UsernameNorm string
 	PasswordHash string // empty when the user has no local password
 	Disabled     bool
+	MustChange   bool
 	Revision     int64
 }
 
@@ -113,6 +114,7 @@ type SessionRecord struct {
 	Disabled          bool
 	CurrentRevision   int64
 	ReauthAt          time.Time // zero when the password was never re-confirmed
+	MustChange        bool      // users.must_change_password
 }
 
 // NewSession is what Store.CreateSession persists.
@@ -131,6 +133,8 @@ const (
 	ActionLogout    = "auth.logout"
 	ActionBootstrap = "auth.bootstrap"
 	ActionReauth    = "auth.reauth"
+
+	ActionPasswordChange = "auth.password_change"
 
 	ResultSuccess = "success"
 	ResultFailure = "failure"
@@ -175,8 +179,28 @@ type Store interface {
 	// InsertBootstrapAdmin inserts the first user and its global admin grant under an advisory lock and fails with
 	// ErrUsersExist when any user exists, appending the audit event in the same transaction.
 	InsertBootstrapAdmin(ctx context.Context, username, norm, hash string, ev AuditEvent) (userID string, err error)
+	// CompletePasswordChange atomically (one transaction, rows locked): re-checks that the user
+	// is enabled, still at OldRevision with OldHash and that the current session is live; stores
+	// NewHash, clears must_change_password and bumps the revision; revokes every session and
+	// API token of the user; inserts the replacement session (bound to the new revision); clears
+	// the user throttle, refunds the address attempt and appends the audit event. ErrUnauthenticated
+	// when the recheck fails.
+	CompletePasswordChange(ctx context.Context, pc PasswordChange) (sessionID string, err error)
 	// Purge removes sessions expired before cutoff and stale throttle rows.
 	Purge(ctx context.Context, cutoff time.Time) error
+}
+
+// PasswordChange is what Store.CompletePasswordChange persists. NewSession.UserRevision is
+// filled in by the store (the revision after the bump).
+type PasswordChange struct {
+	UserID           string
+	OldRevision      int64
+	OldHash          string
+	NewHash          string
+	CurrentSessionID string
+	NewSession       NewSession
+	UserKey, AddrKey []byte
+	Event            AuditEvent
 }
 
 // Service implements login, session authentication and bootstrap.
@@ -256,6 +280,7 @@ type Session struct {
 	IdleExpiresAt     time.Time
 	AbsoluteExpiresAt time.Time
 	TokenHash         []byte
+	MustChange        bool // the user must change the password before anything else (users.must_change_password)
 }
 
 // Subject is the policy-engine view of the session's user.
@@ -366,7 +391,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		Token:     token,
 		CSRFToken: CSRFToken(token),
 		Session: Session{ID: id, UserID: user.ID, Username: user.Username, Revision: user.Revision, Grants: grants,
-			IdleExpiresAt: ns.IdleExpiresAt, AbsoluteExpiresAt: abs, TokenHash: hashBytes},
+			MustChange: user.MustChange, IdleExpiresAt: ns.IdleExpiresAt, AbsoluteExpiresAt: abs, TokenHash: hashBytes},
 	}, nil
 }
 
@@ -407,7 +432,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 		return Session{}, fmt.Errorf("auth: load grants: %w", err)
 	}
 	return Session{ID: rec.ID, UserID: rec.UserID, Username: rec.Username, Revision: rec.CurrentRevision, Grants: grants,
-		ReauthAt: rec.ReauthAt, IdleExpiresAt: idle, AbsoluteExpiresAt: rec.AbsoluteExpiresAt, TokenHash: hash}, nil
+		ReauthAt: rec.ReauthAt, IdleExpiresAt: idle, AbsoluteExpiresAt: rec.AbsoluteExpiresAt, TokenHash: hash,
+		MustChange: rec.MustChange}, nil
 }
 
 // ErrReauthFailed: the password given to Reauth is wrong (or unusable).
@@ -463,6 +489,132 @@ func (s *Service) Reauth(ctx context.Context, sess Session, password, clientAddr
 		return time.Time{}, fmt.Errorf("auth: complete reauth: %w", err)
 	}
 	return now, nil
+}
+
+// PasswordPolicyError is a refused new password. Code is stable (too_short, too_long, nul,
+// not_utf8, same_as_username, same_as_current); Message never contains the password.
+type PasswordPolicyError struct{ Code, Message string }
+
+func (e *PasswordPolicyError) Error() string { return "password policy: " + e.Code }
+
+// CheckNewPassword maps passwd.CheckPolicy to a PasswordPolicyError (nil when acceptable).
+// username may be empty; current, when not empty, must differ from the new password.
+func CheckNewPassword(newPassword, username, current string) error {
+	if err := passwd.CheckPolicy(newPassword, username); err != nil {
+		code := "invalid"
+		switch {
+		case errors.Is(err, passwd.ErrTooShort):
+			code = "too_short"
+		case errors.Is(err, passwd.ErrTooLong):
+			code = "too_long"
+		case errors.Is(err, passwd.ErrNUL):
+			code = "nul"
+		case errors.Is(err, passwd.ErrNotUTF8):
+			code = "not_utf8"
+		case errors.Is(err, passwd.ErrSameUser):
+			code = "same_as_username"
+		}
+		return &PasswordPolicyError{Code: code, Message: err.Error()}
+	}
+	if current != "" && newPassword == current {
+		return &PasswordPolicyError{Code: "same_as_current", Message: "the new password must differ from the current one"}
+	}
+	return nil
+}
+
+// ChangePasswordInput is a self-service password change by a signed-in user.
+type ChangePasswordInput struct {
+	Current, New string
+	ClientAddr   string
+	RequestID    string
+}
+
+// ChangePassword replaces the password of the session's user.
+//
+// Order: the new password is checked against the policy and against the current one first
+// (pure checks on caller-supplied text, no throttle cost); then the attempt is counted in the
+// login throttle (shared with login and reauth, so a stolen session is no guessing oracle) and
+// the current password is verified with Argon2id (a dummy hash when it cannot match, so a wrong
+// value always looks the same). Only then is the new password hashed. One transaction then stores
+// it, bumps the revision (every other session and every API token of the user ends), revokes the
+// existing sessions and tokens, creates the replacement session and audits. The returned
+// session carries a NEW cookie token: the old one is revoked, so a copy of it is useless.
+func (s *Service) ChangePassword(ctx context.Context, sess Session, in ChangePasswordInput) (LoginResult, error) {
+	now := s.Now()
+	ev := AuditEvent{OccurredAt: now, ActorUserID: sess.UserID, TargetUserID: sess.UserID, Action: ActionPasswordChange,
+		ClientAddr: in.ClientAddr, RequestID: in.RequestID}
+	if err := CheckNewPassword(in.New, sess.Username, in.Current); err != nil {
+		ev.Result, ev.Code = ResultFailure, "invalid_new_password"
+		var pe *PasswordPolicyError
+		if errors.As(err, &pe) {
+			ev.Details = map[string]string{"reason": pe.Code}
+		}
+		s.audit(ctx, ev)
+		return LoginResult{}, err
+	}
+	userKey := UserKey(strings.TrimSpace(sess.Username))
+	addrKey := AddrKey(in.ClientAddr)
+	retry, err := s.store.ReserveAttempt(ctx, userKey, addrKey, s.cfg.Throttle, now)
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("auth: reserve attempt: %w", err)
+	}
+	if retry > 0 {
+		s.log.Warn("password change throttled", "request_id", in.RequestID)
+		return LoginResult{}, &ThrottledError{RetryAfter: retry}
+	}
+	norm, _ := NormalizeUsername(sess.Username)
+	user, err := s.store.GetUserByNorm(ctx, norm)
+	hash := s.dummyHash
+	switch {
+	case err == nil && user.PasswordHash != "" && user.ID == sess.UserID:
+		hash = user.PasswordHash
+	case err == nil || errors.Is(err, ErrNotFound):
+		user = User{}
+	default:
+		return LoginResult{}, fmt.Errorf("auth: load user: %w", err)
+	}
+	ok := false
+	if passwd.Acceptable(in.Current) {
+		ok, err = s.hasher.Verify(ctx, in.Current, hash)
+		if err != nil {
+			if errors.Is(err, passwd.ErrBusy) {
+				return LoginResult{}, ErrBusy
+			}
+			s.log.Error("stored password hash unusable", "user_id", sess.UserID)
+			ok = false
+		}
+	}
+	if !ok || user.ID == "" || user.Disabled {
+		ev.Result, ev.Code = ResultFailure, "invalid_credentials"
+		s.audit(ctx, ev)
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	newHash, err := s.hasher.Hash(ctx, in.New)
+	if err != nil {
+		if errors.Is(err, passwd.ErrBusy) {
+			return LoginResult{}, ErrBusy
+		}
+		return LoginResult{}, fmt.Errorf("auth: hash new password: %w", err)
+	}
+	token := randomString(tokenBytes)
+	tokenHash := hashToken(token)
+	abs := now.Add(s.cfg.AbsoluteTTL)
+	ns := NewSession{TokenHash: tokenHash, UserID: user.ID, CreatedAt: now,
+		IdleExpiresAt: minTime(now.Add(s.cfg.IdleTTL), abs), AbsoluteExpiresAt: abs}
+	ev.Result, ev.Code = ResultSuccess, "ok"
+	id, err := s.store.CompletePasswordChange(ctx, PasswordChange{UserID: user.ID, OldRevision: sess.Revision, OldHash: user.PasswordHash,
+		NewHash: newHash, CurrentSessionID: sess.ID, NewSession: ns, UserKey: userKey, AddrKey: addrKey, Event: ev})
+	if err != nil {
+		// Includes an audit failure: no change, no new session (fail closed).
+		return LoginResult{}, err
+	}
+	grants, err := s.store.ActiveGrants(ctx, user.ID)
+	if err != nil {
+		s.log.Warn("load grants after password change failed", "user_id", user.ID)
+		grants = nil
+	}
+	return LoginResult{Token: token, CSRFToken: CSRFToken(token), Session: Session{ID: id, UserID: user.ID, Username: user.Username,
+		Revision: sess.Revision + 1, Grants: grants, IdleExpiresAt: ns.IdleExpiresAt, AbsoluteExpiresAt: abs, TokenHash: tokenHash}}, nil
 }
 
 // Logout revokes the session on the server and audits it in one transaction.

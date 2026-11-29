@@ -19,17 +19,17 @@ SELECT reauth_at, revoked_at FROM sakuraops.sessions WHERE id = $1;
 UPDATE sakuraops.sessions SET reauth_at = $2 WHERE id = $1 AND revoked_at IS NULL;
 
 -- name: ListUsersPage :many
-SELECT id, username, username_norm, disabled, revision, created_at
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at
 FROM sakuraops.users
 WHERE username_norm > @after_norm::text OR (username_norm = @after_norm::text AND id > @after_id::uuid)
 ORDER BY username_norm, id
 LIMIT @page_limit::int;
 
 -- name: GetUserByID :one
-SELECT id, username, username_norm, disabled, revision, created_at FROM sakuraops.users WHERE id = $1;
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at FROM sakuraops.users WHERE id = $1;
 
 -- name: GetUserForUpdate :one
-SELECT id, username, username_norm, disabled, revision, created_at FROM sakuraops.users WHERE id = $1 FOR UPDATE;
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at FROM sakuraops.users WHERE id = $1 FOR UPDATE;
 
 -- name: SetUserDisabled :one
 UPDATE sakuraops.users SET disabled = $2, revision = revision + 1, updated_at = $3 WHERE id = $1 RETURNING revision;
@@ -103,3 +103,20 @@ SELECT id, role, effect, group_id, created_at
 FROM sakuraops.user_role_grants
 WHERE user_id = $1 AND revoked_at IS NULL
 ORDER BY created_at, id;
+
+-- name: GetUserForPasswordChange :one
+-- Row-locked: a concurrent password change, disable or grant waits for this transaction.
+SELECT id, disabled, revision, password_hash FROM sakuraops.users WHERE id = $1 FOR UPDATE;
+
+-- name: SetUserPassword :one
+-- Bumps the revision: every session and API token of the user bound to the old one ends.
+UPDATE sakuraops.users
+SET password_hash = $2, password_changed_at = $3, updated_at = $3, must_change_password = $4, revision = revision + 1
+WHERE id = $1
+RETURNING revision;
+
+-- name: RevokeUserSessionsPassword :execrows
+UPDATE sakuraops.sessions SET revoked_at = $2, revoke_reason = 'password' WHERE user_id = $1 AND revoked_at IS NULL;
+
+-- name: RevokeUserTokens :execrows
+UPDATE sakuraops.api_tokens SET revoked_at = @revoked_at, revoke_reason = @reason::text WHERE user_id = @user_id AND revoked_at IS NULL;

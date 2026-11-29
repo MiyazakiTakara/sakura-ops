@@ -1,6 +1,8 @@
 <script lang="ts">
 	// Decides what the user sees from the session state. The server is the authority; this only
 	// avoids rendering a shell full of 401 errors. No state here is a security boundary.
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount, setContext, type Snippet } from 'svelte';
 	import LoginView from './LoginView.svelte';
 	import { AUTH_KEY, AuthStore } from './store.svelte';
@@ -9,6 +11,14 @@
 
 	const auth = new AuthStore();
 	setContext(AUTH_KEY, auth);
+
+	// A temporary password (set by an administrator) must be replaced first: the server refuses
+	// everything else, so the only useful page is the account page.
+	$effect(() => {
+		if (auth.state === 'signed_in' && auth.mustChangePassword && page.url.pathname !== '/account') {
+			void goto('/account', { replaceState: true });
+		}
+	});
 
 	onMount(() => {
 		const prev = document.documentElement.lang;

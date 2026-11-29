@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
 
 /** Rendered terminal rows as text (xterm DOM renderer), trailing blanks trimmed. */
 export async function termRows(page: Page): Promise<string[]> {
@@ -83,5 +84,71 @@ export function authCreds(): { username: string; password: string } {
 	return {
 		username: readFileSync(new URL('admin-username', dir), 'utf8').trim(),
 		password: readFileSync(new URL('admin-password', dir), 'utf8')
+	};
+}
+
+/** A fictional password that carries the marker, so e2e/support/check-no-secrets.mjs catches it in any artifact. */
+export function freshPassword(): string {
+	return `sakuraops-e2e-secret-${randomBytes(12).toString('base64url')}`;
+}
+
+export interface TestUser {
+	id: string;
+	username: string;
+	password: string;
+}
+
+/**
+ * The shared administrator `alice` talking to the real API (no browser): the setup path of the
+ * account tests, which then drive the UI as the users it creates. Every call is a normal
+ * same-origin request with the session cookie and the CSRF token.
+ */
+export async function adminApi(playwright: PlaywrightWorkerArgs['playwright'], baseURL: string) {
+	const creds = authCreds();
+	const ctx = await playwright.request.newContext({
+		baseURL,
+		extraHTTPHeaders: { Origin: baseURL }
+	});
+	const login = await ctx.post('/api/v1/auth/login', {
+		data: { username: creds.username, password: creds.password }
+	});
+	if (!login.ok()) throw new Error(`admin login failed: ${login.status()}`);
+	const csrf = ((await login.json()) as { csrf_token: string }).csrf_token;
+	const send = async (method: string, path: string, data?: unknown) => {
+		const r = await ctx.fetch(path, { method, data, headers: { 'X-CSRF-Token': csrf } });
+		return r;
+	};
+	const reauth = async () => {
+		const r = await send('POST', '/api/v1/auth/reauth', { password: creds.password });
+		if (!r.ok()) throw new Error(`admin reauth failed: ${r.status()}`);
+	};
+	return {
+		send,
+		reauth,
+		/** A user with a random fictional name and a marked password; optionally one global role. */
+		async makeUser(role?: string, mustChange = false): Promise<TestUser> {
+			await reauth();
+			const username = `e2e-${randomBytes(4).toString('hex')}`;
+			const password = freshPassword();
+			const r = await send('POST', '/api/v1/users', {
+				username,
+				password,
+				must_change_password: mustChange
+			});
+			if (r.status() !== 201) throw new Error(`create user failed: ${r.status()}`);
+			const id = ((await r.json()) as { id: string }).id;
+			if (role) {
+				const g = await send('POST', `/api/v1/users/${id}/grants`, {
+					role,
+					scope: { type: 'global' }
+				});
+				if (g.status() !== 201) throw new Error(`grant failed: ${g.status()}`);
+			}
+			return { id, username, password };
+		},
+		async dispose() {
+			await send('POST', '/api/v1/auth/logout');
+			await ctx.dispose();
+		}
 	};
 }

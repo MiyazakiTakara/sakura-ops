@@ -41,13 +41,44 @@ describe('parseRetryAfter', () => {
 	});
 });
 
+describe('toSessionInfo permissions', () => {
+	it('reads the effective permissions and the temporary-password flag', () => {
+		const s = toSessionInfo({
+			...wire,
+			user: {
+				...wire.user,
+				must_change_password: true,
+				permissions: {
+					global: ['rbac.manage', 7],
+					groups: [{ group_id: 'g1', permissions: ['host.read'] }, { nope: 1 }]
+				}
+			}
+		});
+		expect(s?.mustChangePassword).toBe(true);
+		expect(s?.permissions).toEqual({
+			global: ['rbac.manage'],
+			groups: [{ groupId: 'g1', permissions: ['host.read'] }]
+		});
+	});
+	it('treats malformed permissions as none, never as more', () => {
+		expect(
+			toSessionInfo({ ...wire, user: { ...wire.user, permissions: 'all' } })?.permissions
+		).toEqual({
+			global: [],
+			groups: []
+		});
+	});
+});
+
 describe('toSessionInfo', () => {
 	it('accepts the contract body and ignores additive fields', () => {
 		const extra = { ...wire, roles: ['admin'], user: { ...wire.user, display_name: 'x' } };
 		expect(toSessionInfo(extra)).toEqual({
 			user: { id: 'u1', username: 'alice' },
 			csrfToken: 'tok',
-			globalPermissions: []
+			globalPermissions: [],
+			permissions: { global: [], groups: [] },
+			mustChangePassword: false
 		});
 	});
 	it('reads the global permissions and ignores anything that is not a string list', () => {
@@ -82,7 +113,13 @@ describe('fetchSession', () => {
 	it('maps 200 to ok', async () => {
 		expect(await fetchSession(json(200, wire))).toEqual({
 			kind: 'ok',
-			session: { user: { id: 'u1', username: 'alice' }, csrfToken: 'tok', globalPermissions: [] }
+			session: {
+				user: { id: 'u1', username: 'alice' },
+				csrfToken: 'tok',
+				globalPermissions: [],
+				permissions: { global: [], groups: [] },
+				mustChangePassword: false
+			}
 		});
 	});
 	it('maps 401 to signed_out', async () => {

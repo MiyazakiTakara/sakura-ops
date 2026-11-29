@@ -150,6 +150,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the password of the signed-in user
+         * @description Session only (an API token is refused with 403 `token_not_allowed`). Needs the CSRF token and
+         *     the origin rules of the login endpoint. Order of checks: JSON shape, the new password against
+         *     the policy and against the current one (422 `invalid_request`, `field_errors[].path` =
+         *     `new_password` with `code` `password` or `same_as_current`), then the login throttle (shared with
+         *     login and reauth, 429 `login_throttled`), then the current password (403 `invalid_credentials`,
+         *     the same for every wrong value). On success the password is replaced, `users.revision` is bumped,
+         *     EVERY session of the user (this one included) and EVERY API token is retired, and a NEW session
+         *     is returned together with a new cookie: the client stays signed in with the rotated session and
+         *     must use the new `csrf_token`. Audited as `auth.password_change` (success and failure, never the
+         *     password). Allowed while `must_change_password` is true.
+         */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -197,6 +226,34 @@ export interface paths {
          *     disabled (409 `last_admin`). Idempotent.
          */
         patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a new password for another user (administrator reset)
+         * @description Requires `rbac.manage` globally and a fresh password confirmation; rechecked and audited
+         *     (`user.password_reset`, never the password) in the same transaction. The target's revision is
+         *     bumped, so every session and API token of the target ends immediately. An administrator cannot
+         *     reset its own password this way (422 `invalid_request`, path `user_id`, code `self`): the
+         *     self-service change, which verifies the current password, is the only way. With
+         *     `must_change_password` (default true) the target may call only session, logout and
+         *     password-change endpoints (403 `password_change_required` elsewhere) until it chooses its own.
+         */
+        post: operations["resetUserPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/users/{user_id}/unlock": {
@@ -487,6 +544,11 @@ export interface components {
             id: components["schemas"]["UUID"];
             username: string;
             /**
+             * @description True while the password is a temporary one set by an administrator. The session then
+             *     works only for session, logout and password-change calls (403 `password_change_required`).
+             */
+            must_change_password: boolean;
+            /**
              * @deprecated
              * @description Deprecated, kept for compatibility: true when the user holds an active global `admin`
              *     allow grant. Use `grants` and `permissions`; the field is removed after the frontend moves.
@@ -548,6 +610,19 @@ export interface components {
         ReauthRequest: {
             password: string;
         };
+        ChangePasswordRequest: {
+            current_password: string;
+            /** @description At least 12 characters, at most 256 bytes, valid UTF-8, no NUL, not the username and not the current password. */
+            new_password: string;
+        };
+        ResetPasswordRequest: {
+            new_password: string;
+            /**
+             * @description The user must replace this temporary password at the next sign-in (default true).
+             * @default true
+             */
+            must_change_password: boolean;
+        };
         ReauthResult: {
             /** Format: date-time */
             reauth_expires_at: string;
@@ -556,6 +631,7 @@ export interface components {
             id: components["schemas"]["UUID"];
             username: string;
             disabled: boolean;
+            must_change_password: boolean;
             /** Format: int64 */
             revision: number;
             /** Format: date-time */
@@ -569,6 +645,11 @@ export interface components {
         CreateUserRequest: {
             username: string;
             password: string;
+            /**
+             * @description Treat the initial password as temporary (see `AuthUser.must_change_password`).
+             * @default false
+             */
+            must_change_password: boolean;
         };
         PatchUserRequest: {
             disabled: boolean;
@@ -736,7 +817,9 @@ export interface components {
         };
         /**
          * @description `forbidden` (the policy refused; `message` never names hidden objects), `token_not_allowed`, `reauth_required`
-         *     (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
+         *     (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `invalid_credentials` (wrong current
+         *     password on a password change), `password_change_required` (the user must change a temporary password
+         *     first), `origin_forbidden` or `csrf_invalid`.
          */
         Forbidden: {
             headers: {
@@ -1053,6 +1136,49 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed; the response replaces the previous session (`Set-Cookie` carries the new one). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Invalid"];
+            /** @description Throttled (`login_throttled`). */
+            429: {
+                headers: {
+                    /** @description Seconds until another attempt is accepted. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
@@ -1147,6 +1273,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resetUserPassword: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The user after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            422: components["responses"]["Invalid"];
             503: components["responses"]["Unavailable"];
         };
     };

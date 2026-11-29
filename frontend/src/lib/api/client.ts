@@ -1,0 +1,88 @@
+// One call helper for the account and administration screens. It goes through the shared
+// AuthStore client (CSRF header, 401 handling) and turns every outcome into a typed result, so
+// the screens never look at raw responses and never show a server message verbatim.
+import { parseRetryAfter } from './auth';
+import { readApiError, type FieldError } from './errors';
+
+/** What the helper needs from AuthStore (the real one or a test double). */
+export interface Requester {
+	fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export interface ApiFailure {
+	ok: false;
+	/** HTTP status; 0 for a network failure or an answer that does not match the contract. */
+	status: number;
+	/** The server's stable error code, or `unreachable` / `bad_response` / `cancelled`. */
+	code: string;
+	requestId?: string;
+	fieldErrors: FieldError[];
+	retryAfterSec?: number;
+}
+
+export type ApiResult<T> = { ok: true; status: number; data: T } | ApiFailure;
+
+export const CALL_TIMEOUT_MS = 20_000;
+
+export function failure(code: string, status = 0): ApiFailure {
+	return { ok: false, status, code, fieldErrors: [] };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+	return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+export { isRecord };
+
+export interface CallOptions<T> {
+	body?: unknown;
+	/** Narrows the success body; return null when it does not match the contract. */
+	parse?: (v: unknown) => T | null;
+}
+
+export async function call<T = undefined>(
+	r: Requester,
+	method: string,
+	path: string,
+	opts: CallOptions<T> = {}
+): Promise<ApiResult<T>> {
+	const headers: Record<string, string> = { Accept: 'application/json' };
+	const init: RequestInit = {
+		method,
+		headers,
+		cache: 'no-store',
+		signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+	};
+	if (opts.body !== undefined) {
+		headers['Content-Type'] = 'application/json';
+		init.body = JSON.stringify(opts.body);
+	}
+	let res: Response;
+	try {
+		res = await r.fetch(path, init);
+	} catch {
+		return failure('unreachable');
+	}
+	if (res.ok) {
+		if (!opts.parse) return { ok: true, status: res.status, data: undefined as T };
+		let parsed: T | null = null;
+		try {
+			parsed = opts.parse(await res.json());
+		} catch {
+			parsed = null;
+		}
+		return parsed === null
+			? failure('bad_response', res.status)
+			: { ok: true, status: res.status, data: parsed };
+	}
+	const err = await readApiError(res);
+	const retry = parseRetryAfter(res.headers.get('Retry-After'));
+	return {
+		ok: false,
+		status: res.status,
+		code: err?.code ?? 'bad_response',
+		requestId: err?.request_id || undefined,
+		fieldErrors: err?.field_errors ?? [],
+		...(retry === null ? {} : { retryAfterSec: retry })
+	};
+}

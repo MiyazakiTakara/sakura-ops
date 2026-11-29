@@ -95,6 +95,22 @@
 					<span class="who-label">Zalogowano jako</span>
 					<strong data-testid="account-username">{auth.username}</strong>
 				</span>
+				<a
+					class="account-link"
+					href="/account"
+					aria-current={page.url.pathname === '/account' ? 'page' : undefined}
+				>
+					Konto
+				</a>
+				{#if auth.hasGlobal('rbac.manage')}
+					<a
+						class="account-link"
+						href="/admin/users"
+						aria-current={page.url.pathname === '/admin/users' ? 'page' : undefined}
+					>
+						Użytkownicy
+					</a>
+				{/if}
 				<button type="button" class="logout" disabled={auth.loggingOut} onclick={logout}>
 					{auth.loggingOut ? 'Wylogowywanie…' : 'Wyloguj'}
 				</button>
@@ -188,7 +204,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		flex-wrap: wrap;
+		gap: 0 var(--space-3);
 		min-height: 56px;
 		border-bottom: 1px solid var(--line);
 		margin: 0 calc(-1 * var(--space-5));
@@ -208,8 +225,9 @@
 	}
 	.account {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: 0 var(--space-3);
 		min-width: 0;
 		margin-left: auto;
 	}
@@ -226,6 +244,17 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		max-width: 16ch;
+	}
+	.account-link {
+		min-height: 44px;
+		display: inline-flex;
+		align-items: center;
+		padding: 0 var(--space-2);
+		color: var(--text);
+	}
+	.account-link[aria-current='page'] {
+		color: var(--accent);
+		font-weight: 700;
 	}
 	.logout {
 		min-height: 44px;

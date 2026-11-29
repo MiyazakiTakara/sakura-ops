@@ -9,6 +9,7 @@ import {
 	LOGOUT_PATH,
 	postLogin,
 	type LoginResult,
+	type PermissionView,
 	type SessionInfo,
 	type SessionResult
 } from '../api/auth';
@@ -56,6 +57,10 @@ export class AuthStore {
 	/** A visible problem while signed in (failed logout, rejected CSRF token). */
 	notice = $state<string | null>(null);
 	loggingOut = $state(false);
+	/** Effective permissions from the server; UI hints only (the server enforces everything). */
+	permissions = $state<PermissionView>({ global: [], groups: [] });
+	/** The password is temporary: the server allows only session, logout and password change. */
+	mustChangePassword = $state(false);
 
 	#csrf: string | null = null;
 	#fetcher: Fetcher;
@@ -83,8 +88,23 @@ export class AuthStore {
 		}
 	}
 
+	/** Whether the signed-in user holds a global permission. A hint for showing links only. */
+	hasGlobal(permission: string): boolean {
+		return this.state === 'signed_in' && this.globalPermissions.includes(permission);
+	}
+
+	/**
+	 * Takes over a session the server just issued (the password change rotates it): the new CSRF
+	 * token replaces the old one in memory. Only values from a successful server answer belong here.
+	 */
+	adoptSession(s: SessionInfo): void {
+		this.#setSession(s);
+	}
+
 	#setSession(s: SessionInfo): void {
 		this.#csrf = s.csrfToken;
+		this.permissions = s.permissions;
+		this.mustChangePassword = s.mustChangePassword;
 		this.username = s.user.username;
 		this.globalPermissions = s.globalPermissions;
 		this.signedOutReason = null;
@@ -94,6 +114,8 @@ export class AuthStore {
 
 	#clear(next: AuthState, reason: SignedOutReason): void {
 		this.#csrf = null;
+		this.permissions = { global: [], groups: [] };
+		this.mustChangePassword = false;
 		this.username = null;
 		this.globalPermissions = [];
 		this.signedOutReason = reason;

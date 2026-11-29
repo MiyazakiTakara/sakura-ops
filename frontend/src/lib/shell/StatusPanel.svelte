@@ -180,8 +180,8 @@
 		</button>
 	</div>
 	<p class="muted">
-		Dane z endpointów <code>/healthz</code>, <code>/readyz</code>{#if store.hub}
-			i <code>/api/v1/status</code>{/if}. Odświeżane co 30 s. Agenci, bramka SSH i harmonogramy
+		Dane z endpointów <code>/healthz</code>, <code>/readyz</code>{#if store.hub}{' '}i
+			<code>/api/v1/status</code>{/if}. Odświeżane co 30 s. Agenci, bramka SSH i harmonogramy
 		jeszcze nie istnieją w tej wersji, więc nie są tu wymienione.
 	</p>
 	<ul class="rows">

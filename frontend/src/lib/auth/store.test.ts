@@ -102,6 +102,47 @@ describe('bootstrap', () => {
 	});
 });
 
+describe('permissions and the temporary password flag', () => {
+	const withPerms = (csrf: string, perms: string[], must = false) => ({
+		...SESSION(csrf),
+		user: {
+			...SESSION(csrf).user,
+			must_change_password: must,
+			permissions: { global: perms, groups: [] }
+		}
+	});
+	it('keeps the server-computed permissions as a hint and clears them on sign-out', async () => {
+		const s = script(
+			reply(200, withPerms('c', ['rbac.manage', 'host.read'])),
+			reply(401, err('unauthenticated'))
+		);
+		const store = new AuthStore(s.f);
+		await store.bootstrap();
+		expect(store.hasGlobal('rbac.manage')).toBe(true);
+		expect(store.hasGlobal('task.publish')).toBe(false);
+		await store.bootstrap();
+		expect(store.hasGlobal('rbac.manage')).toBe(false);
+		expect(store.permissions).toEqual({ global: [], groups: [] });
+	});
+	it('exposes must_change_password', async () => {
+		const store = new AuthStore(script(reply(200, withPerms('c', [], true))).f);
+		await store.bootstrap();
+		expect(store.mustChangePassword).toBe(true);
+	});
+	it('adoptSession swaps the CSRF token (rotation after a password change)', async () => {
+		const { store, calls } = await signedIn(reply(204));
+		store.adoptSession({
+			user: { id: 'u1', username: 'alice' },
+			csrfToken: 'csrf-rotated',
+			globalPermissions: [],
+			permissions: { global: [], groups: [] },
+			mustChangePassword: false
+		});
+		await store.fetch('/api/v1/auth/logout', { method: 'POST' });
+		expect(calls[0]?.csrf).toBe('csrf-rotated');
+	});
+});
+
 describe('shared client', () => {
 	it('attaches X-CSRF-Token to unsafe methods only', async () => {
 		const { store, calls } = await signedIn(
