@@ -85,7 +85,7 @@ Example (fictional ids; this is the golden fixture of `TestPlanDocumentGolden`, 
 
 A command for host H, step S of plan P should carry `plan_digest` (P's digest) and `host_id`: together they bind it to this exact task
 digest, bound inputs, snapshot of H and expiry, and the signer can re-run the recheck below in the transaction that signs. The signed
-payload needs a domain prefix of its own (never sign the plan bytes as they are). Because `kind` is `Plan` and the apiVersion is part of
+payload needs a domain prefix of its own (never sign the plan bytes as they are); implemented in NEXT-015b, see docs/dev/signing.md. Because `kind` is `Plan` and the apiVersion is part of
 the bytes, a plan digest cannot be confused with a task or profile digest. Adding a field later changes digests of new plans only; stored
 plans verify against their own stored bytes.
 
@@ -125,7 +125,7 @@ checked by the secret heuristics and are never written to the audit log). Nothin
 
 ## Deferred (not implemented, not promised)
 
-Command signing, nonce journal and signer process (NEXT-015b); runs and run creation (P07; they will call the same recheck in their
+Runs and run creation (P07; they will call the same recheck in their
 transaction); approvals and D1/Z1/Z2 plans (post-MVP, need an owner decision); group targets (selector expanded and frozen at creation,
 the actor must see every expanded host); token access to plans; adapter selection from host facts (NEXT-018); listing other users' plans
 for administrators (own plans only for now); a plans UI.

@@ -1,0 +1,304 @@
+{
+  "comment": "TEST VECTORS ONLY - keys derived from published labels, never use. Regenerate: SAKURAOPS_UPDATE_FIXTURES=1 go test ./internal/signing",
+  "pinned": [
+    {
+      "label": "A",
+      "key_id": "ed25519:621ab1ad6862558769fbd61c82793803",
+      "pub_hex": "add6060d5e05b86b026079b79db2a7cb379e3a58d3aa08cb0d2b2a25b3785292"
+    },
+    {
+      "label": "B",
+      "key_id": "ed25519:760678c1dd3b18339a021d6372acc2fb",
+      "pub_hex": "1bac2f7b9758a67a9826417c46c50810bb0c269f1d834e329bdb6c6b28e7b933"
+    }
+  ],
+  "vectors": [
+    {
+      "name": "good",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ok",
+      "note": "null run_id, agent_id, adapter"
+    },
+    {
+      "name": "good-rotated-key",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:760678c1dd3b18339a021d6372acc2fb\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "c57d1722d330b3ba5fd1e66b7bff35e5649616bac5905ebbb179e7155b8f06cddf1a0d37d2a013325deecacc446da63538d6dbb319b304d7610f06dd37fd7106",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ok",
+      "note": "signed by the second pinned key"
+    },
+    {
+      "name": "good-all-fields-set",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":\"simulator\",\"adapter_version\":\"1.0.0\",\"agent_id\":\"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee\",\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":\"dddddddd-dddd-4ddd-8ddd-dddddddddddd\",\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "686c4ac994675c70ea5895f21b97da8be3ebe189d2b3ddc621ad04470e27b3ebca76c310fd83d6dc8f4e2348fda6e41c2012d5289199860fc5119307ccf8f304",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ok",
+      "note": "run, agent and adapter present"
+    },
+    {
+      "name": "tampered-param",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hellp\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature",
+      "note": "one character of a param changed; signature of the original"
+    },
+    {
+      "name": "tampered-host",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbc-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature"
+    },
+    {
+      "name": "non-canonical-key-order",
+      "kind": "command",
+      "envelope": "{\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "a4f0c4229f74a35d12b991a7f8a16ca0df9ae3463881ab2f64ca6dde3e0a16a0a43b6e45e2911f9817862cac1ef978916b71fc32fca5d20486dbdc1a5980140f",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "not_canonical",
+      "note": "validly signed, but the bytes are not the canonical form"
+    },
+    {
+      "name": "non-canonical-whitespace",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\", \"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "93f44acbd08d23050ec3ba60ae9ebe72f7d0b4eb21b7e0f86568f0ffd16e4dfc856a24459d213f133c70e1675f7a41434f9eba0d7c9eb9f4096b43a40dd3f60f",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "not_canonical",
+      "note": "validly signed, whitespace added"
+    },
+    {
+      "name": "wrong-domain",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "c295f37d6e76ceaf39b51d9d2b274824b1bf890075d571e726ae8d4b6be84e6ec5a75b6b4930e3eb50a4b9a0f7664dacc0a67f41a47f6d81844eb20b777da200",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature",
+      "note": "command bytes signed with the cancel separator"
+    },
+    {
+      "name": "no-domain",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "550e268c7594700b9c3525157553f3af1784d5a6b30dc0971a38144a150343db47aaa12bf0e03e0c45bae8f40938a9f0adbe6a9ed5902f4d4301bfa5372aba04",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature",
+      "note": "signature over the bare bytes"
+    },
+    {
+      "name": "cancel-as-command",
+      "kind": "command",
+      "envelope": "{\"agent_id\":null,\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"ffeeddccbbaa99887766554433221100\",\"protocol_version\":1,\"reason_code\":\"plan_cancelled\"}",
+      "signature": "02bc279716692e485311e91362cc9052c2e92a53eee9b9ddb22de3a938a853926ec70b5e03bfa3d06679b98f87dbda474ad1e4d3c455359d62837856bbe8c405",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "unknown_field",
+      "note": "a valid cancel fed to the command verifier"
+    },
+    {
+      "name": "command-as-cancel",
+      "kind": "cancel",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "unknown_field",
+      "note": "a valid command fed to the cancel verifier"
+    },
+    {
+      "name": "good-cancel",
+      "kind": "cancel",
+      "envelope": "{\"agent_id\":null,\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"ffeeddccbbaa99887766554433221100\",\"protocol_version\":1,\"reason_code\":\"plan_cancelled\"}",
+      "signature": "02bc279716692e485311e91362cc9052c2e92a53eee9b9ddb22de3a938a853926ec70b5e03bfa3d06679b98f87dbda474ad1e4d3c455359d62837856bbe8c405",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-signature-on-command",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "02bc279716692e485311e91362cc9052c2e92a53eee9b9ddb22de3a938a853926ec70b5e03bfa3d06679b98f87dbda474ad1e4d3c455359d62837856bbe8c405",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature"
+    },
+    {
+      "name": "command-signature-on-cancel",
+      "kind": "cancel",
+      "envelope": "{\"agent_id\":null,\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"ffeeddccbbaa99887766554433221100\",\"protocol_version\":1,\"reason_code\":\"plan_cancelled\"}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature"
+    },
+    {
+      "name": "expired",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:08:07Z",
+      "expect": "expired",
+      "note": "now == expires_at"
+    },
+    {
+      "name": "last-second-valid",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:08:06Z",
+      "expect": "ok",
+      "note": "now == expires_at - 1 s"
+    },
+    {
+      "name": "not-yet-valid",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:05:36Z",
+      "expect": "not_yet_valid",
+      "note": "now == issued_at - 31 s"
+    },
+    {
+      "name": "skew-boundary-valid",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "d1b4f41d05e49f22a5522834d300cbf4cc20dcdde864b3328823479341b982d65a3b9c81dcf9f37490bc31e380b5cf89b9c9b67c26bafd984867eaa6b2eae604",
+      "now": "2026-03-04T05:05:37Z",
+      "expect": "ok",
+      "note": "now == issued_at - 30 s"
+    },
+    {
+      "name": "ttl-too-long",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:11:08Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "580daf87617edee1bf058117c310b209cf89215e93c54a32ebbd941ea0aaf0cd524626c5712014a881bb0f90360209d16111f98e8856560aebb62660ef382707",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ttl_too_long",
+      "note": "TTL 301 s"
+    },
+    {
+      "name": "ttl-exactly-max",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:11:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "7dfa36a758b8f0fc0345b8220f45e0c355c915717a55d62e3e925f747d3d2c3855ada29d37b515f06ece4ec9090acd660bf13653287f5c7af6b5526e61f2f505",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ok",
+      "note": "TTL 300 s"
+    },
+    {
+      "name": "ttl-zero",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:06:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "929af84b63a8f8178a0a1d5c478722b57cbd77a1a5592ad761c9ca77b257d92ad15d1db27942299a2c00cb77b8feb4ea225d9deb4e1ccb2f5ff2f01d75082304",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "ttl_too_long"
+    },
+    {
+      "name": "unknown-key",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:16060bfe43004bb0e554f5ee523e11b5\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "c78820b4dd4196ecb5bad30220c71d2fda06f61a7a5e47ffc2353c66bb3c7caa0a85713916adc65ed16bfa76d9b24707059c66a6821f335a35ad67787eaab709",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "unknown_key",
+      "note": "key_id not pinned"
+    },
+    {
+      "name": "key-id-forged",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "fe0835994c603a377d9acf7ac982424e377bcde93892d4425d7d20b24df1c4835a5df3223c3373651397627523a6238911ce5546dc077f1fdc8aa5337b943201",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature",
+      "note": "names a pinned key, signed by another"
+    },
+    {
+      "name": "unknown-field",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"extra\":\"x\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "baa977832b5d6268130b3f936a7460920cea586c0f2cf67429ba1fbbb249b7803273b0466573b9387af3e1e63bd254d47b22f8b0568cbefd590f1391d9086701",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "unknown_field",
+      "note": "validly signed extra member"
+    },
+    {
+      "name": "missing-field",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "839e8f9760a443a8868059a1bd8f096958eb861c9955f74245cd0882d8125bab0e1611bcb076fa766db3feb0ee12e89ef61b69ec9d6d918b23e50cf6ef60bb03",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "missing_field",
+      "note": "no nonce"
+    },
+    {
+      "name": "duplicate-key",
+      "kind": "command",
+      "envelope": "{\"nonce\":\"00000000000000000000000000000000\",\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "3fab836d1f834b177830f617f1ca0e13dc5da27370ab4ce6ab8219809bf50aff7c014c294671ff425d9e2a7b98d1140323a5b24796f6a30f3c6083c6d20d7a03",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "duplicate_key",
+      "note": "nonce twice"
+    },
+    {
+      "name": "float",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2.0,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "12c02d7c503e277ba1c8455bfb414f5894c7fee5fa386fb9eb0c0a6a2008447efbf70c8c696c7aa879570904eec4990bcf03667a67517b1748fa6d7592c3a20e",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "float_not_allowed"
+    },
+    {
+      "name": "params-digest-mismatch",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"changed\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "594f591ce12ccfcb89551b5c3222e7be52833979e064f1de52a3191ef1a114a1fe28dbc542189cc5276786cd008f6b27f9a2f01450668f6462db9c032d6cb407",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "params_digest_mismatch",
+      "note": "param edited, digest not recomputed, validly signed"
+    },
+    {
+      "name": "approval-class-d1",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D1\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "9fa3f10ed4c6c3a0df19b50d5e80fdf92319c504bb689a5bb9bd1cc4bc78c61def35967444231bb36bff680c20e88ff0fb748110a2c0e97be58c318c331a3d0c",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "invalid_field"
+    },
+    {
+      "name": "protocol-version-2",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":2,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "2df5ee2ee8fceb8452b52da96db05ec74d4c9422aea4a8b54e23498e06982168f635c2af23ccb9ec790fb8ba3ea2611ed19d0363fc95a7c4aa81e3ea7145e90a",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "unsupported_version"
+    },
+    {
+      "name": "params-nested-object",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"nested\":{\"a\":\"b\"},\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "13871d75e7cbff41aa5c3b9787298705a4f2669e98e1ed99fd273448688096d84456e31bd4f37865e81e05e3ee58f0d2096bcaf12bc1f2d8b16892454358580f",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "invalid_field",
+      "note": "params hold scalars and string lists only"
+    },
+    {
+      "name": "not-json",
+      "kind": "command",
+      "envelope": "garbage",
+      "signature": "d0bf9295eb42ae73713c5f822101e2d559468053c1d62981127c676ae7867a452f39d93471a7b09d2de577a58664ca871e95aaecae7b4b65ea83550a4d3c4902",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "malformed"
+    },
+    {
+      "name": "short-signature",
+      "kind": "command",
+      "envelope": "{\"action_id\":\"sakura.simulator.echo\",\"action_version\":1,\"adapter_id\":null,\"adapter_version\":null,\"agent_id\":null,\"approval_class\":\"D0\",\"command_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"expires_at\":\"2026-03-04T05:08:07Z\",\"host_id\":\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\",\"issued_at\":\"2026-03-04T05:06:07Z\",\"key_id\":\"ed25519:621ab1ad6862558769fbd61c82793803\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"params\":{\"count\":3,\"loud\":false,\"message\":\"hello\",\"tags\":[\"a\",\"b\"]},\"params_digest\":\"sha256:19ee6e87e9b6c824b41054bb8af758adb33ae98d35b93bd2c41b3f1eba37dd34\",\"plan_digest\":\"sha256:abababababababababababababababababababababababababababababababab\",\"plan_id\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"policy_revision\":2,\"protocol_version\":1,\"run_id\":null,\"step_id\":\"one\",\"timeout_seconds\":10}",
+      "signature": "00ff",
+      "now": "2026-03-04T05:06:17Z",
+      "expect": "bad_signature"
+    }
+  ]
+}

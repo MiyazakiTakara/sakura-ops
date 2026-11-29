@@ -293,3 +293,16 @@ func (p *jsonParser) str(path string) (any, *Error) {
 		}
 	}
 }
+
+// DecodeStrictJSON is the strict JSON reader for other documents of the hub that must be byte-exact data
+// (signed envelopes, NEXT-015b). It applies exactly the rules of the task parser: UTF-8 without BOM, no
+// duplicate keys, no floats, fractions, exponents or NaN, integers within +/-(2^53-1), no lone surrogates,
+// one value only, nesting and size limits (MaxInputBytes, MaxDepth). The result consists of nil, bool,
+// int64, string, []any and map[string]any only. The error, when not nil, is an *Error with a stable Code.
+func DecodeStrictJSON(data []byte) (any, error) {
+	d, err := decode(data, FormatJSON)
+	if err != nil {
+		return nil, err
+	}
+	return d.root, nil
+}

@@ -31,12 +31,14 @@ const pgImage = "postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a
 const (
 	roleMigrator = "sakuraops_migrator"
 	roleApp      = "sakuraops_app"
+	roleSigner   = "sakuraops_signer"
 )
 
 var (
 	repoRoot     string // module root
 	migrateBin   string // built cmd/sakuraops-migrate
 	serverBin    string // built cmd/sakuraops-server
+	signerBin    string // built cmd/sakuraops-signer
 	sharedPG     *cluster
 	bootstrapSQL []byte
 )
@@ -47,6 +49,7 @@ type cluster struct {
 	superPW string
 	migPW   string
 	appPW   string
+	signPW  string
 	stopped bool
 	local   *localPG // non-nil: throwaway cluster from a local PostgreSQL binary set instead of docker
 }
@@ -77,7 +80,7 @@ func startCluster() (*cluster, error) {
 	if bin := os.Getenv("SAKURAOPS_IT_LOCAL_PG_BIN"); bin != "" {
 		return startLocalCluster(bin)
 	}
-	c := &cluster{name: "sakuraops-it-" + randHex(4), superPW: randHex(16), migPW: randHex(16), appPW: randHex(16)}
+	c := &cluster{name: "sakuraops-it-" + randHex(4), superPW: randHex(16), migPW: randHex(16), appPW: randHex(16), signPW: randHex(16)}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
@@ -158,6 +161,7 @@ func (c *cluster) dsn(user, db, password string) string {
 
 func (c *cluster) migratorDSN(db string) string { return c.dsn(roleMigrator, db, c.migPW) }
 func (c *cluster) appDSN(db string) string      { return c.dsn(roleApp, db, c.appPW) }
+func (c *cluster) signerDSN(db string) string   { return c.dsn(roleSigner, db, c.signPW) }
 
 // superConn connects as the container superuser.
 func (c *cluster) superConn(t testing.TB, db string) *pgx.Conn {
@@ -231,7 +235,7 @@ func (c *cluster) logTail() {
 // passwords as psql variables on stdin (never argv).
 func (c *cluster) bootstrap(t testing.TB, db string) {
 	t.Helper()
-	prelude := fmt.Sprintf("\\set migrator_password '%s'\n\\set app_password '%s'\n", c.migPW, c.appPW)
+	prelude := c.passwordPrelude()
 	if out, err := c.bootstrapRaw(db, prelude, nil); err != nil {
 		t.Fatalf("bootstrap: %v\n%s", err, out)
 	}
@@ -332,6 +336,10 @@ func testMain(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if signerBin, err = buildBinary(dir, "sakuraops-signer", "./cmd/sakuraops-signer"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	if sharedPG, err = startCluster(); err != nil {
 		fmt.Fprintln(os.Stderr, "start postgres:", err)
 		return 1
@@ -369,4 +377,9 @@ func runCmd(t testing.TB, timeout time.Duration, bin string, args ...string) (in
 func runMigrate(t testing.TB, urlFile string, verb string) (int, string) {
 	t.Helper()
 	return runCmd(t, 2*time.Minute, migrateBin, "-database-url-file", urlFile, verb)
+}
+
+// passwordPrelude is the psql variable prelude that hands the three role passwords to roles.sql on stdin.
+func (c *cluster) passwordPrelude() string {
+	return fmt.Sprintf("\\set migrator_password '%s'\n\\set app_password '%s'\n\\set signer_password '%s'\n", c.migPW, c.appPW, c.signPW)
 }

@@ -42,7 +42,7 @@ services:
       retries: 24
       start_period: 10s
 
-  # One-shot: creates the two login roles and the schema with the admin credential.
+  # One-shot: creates the three login roles and the schema with the admin credential.
   # Same derived image as postgres (it ships psql). Idempotent; resets role passwords.
   db-bootstrap:
     build:
@@ -65,12 +65,14 @@ services:
     environment:
       SAKURAOPS_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator_password
       SAKURAOPS_APP_PASSWORD_FILE: /run/secrets/app_password
+      SAKURAOPS_SIGNER_PASSWORD_FILE: /run/secrets/signer_password
     volumes:
       - ../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro
     secrets:
       - postgres_password
       - migrator_password
       - app_password
+      - signer_password
     networks:
       - backend
     cap_drop:
@@ -159,6 +161,8 @@ secrets:
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/migrator_password
   app_password: # plain password, db-bootstrap only
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/app_password
+  signer_password: # plain password, db-bootstrap only (the signer container itself is deferred to P06)
+    file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/signer_password
   migrator_database_url: # migrate only
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/migrator_database_url
   app_database_url: # hub only

@@ -82,7 +82,7 @@ check "hub /readyz is 200 at the latest schema version (${latest})" bash -c "cur
 secret_files() { docker cp "$1:/run/secrets" - 2>/dev/null | tar -t 2>/dev/null | grep -v '/$' | sed 's#.*/##' | sort | tr '\n' ' '; }
 check "hub holds only app_database_url" test "$(secret_files "${hub}")" = "app_database_url "
 check "migrate holds only migrator_database_url" test "$(secret_files "${mig}")" = "migrator_database_url "
-check "db-bootstrap holds only admin and the two role passwords" test "$(secret_files "${boot}")" = "app_password migrator_password postgres_password "
+check "db-bootstrap holds only admin and the three role passwords" test "$(secret_files "${boot}")" = "app_password migrator_password postgres_password signer_password "
 check "postgres holds only the admin password" test "$(secret_files "${pg}")" = "postgres_password "
 check "hub has no migrator or admin secret path" bash -c '! docker cp "$1:/run/secrets/migrator_database_url" - >/dev/null 2>&1 && ! docker cp "$1:/run/secrets/postgres_password" - >/dev/null 2>&1' _ "${hub}"
 dsn_user() { docker cp "$1:/run/secrets/$2" - 2>/dev/null | tar -xO 2>/dev/null | sed -n 's#^postgres://\([^:]*\):.*#\1#p'; }
@@ -94,7 +94,7 @@ check "hub DSN file is owned by the hub uid, mode 0600" bash -c 'docker cp "$1:/
 # No secret value in inspect output (env, args) or in any container log.
 leak=0
 logs="$(for c in "${hub}" "${mig}" "${boot}" "${pg}"; do docker logs "$c" 2>&1; done)"
-for f in postgres_password migrator_password app_password; do
+for f in postgres_password migrator_password app_password signer_password; do
   # grep -F -f takes the secret as the pattern; nothing is printed.
   if docker inspect "${hub}" "${mig}" "${boot}" "${pg}" | grep -qFf "${secdir}/${f}"; then leak=1; fi
   if grep -qFf "${secdir}/${f}" <<<"${logs}"; then leak=1; fi
@@ -114,11 +114,11 @@ denied() { # role password-file sql: must fail with a permission error
   grep -qiE 'permission denied|must be owner' <<<"${out}"
 }
 allowed() { as_role "$1" "$2" "$3" >/dev/null 2>&1; }
-app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"
+app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"; sig_pw="${secdir}/signer_password"
 
-check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
-check "both roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator')")" = 2
-check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator'))")" = 0
+check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
+check "all three roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer')")" = 3
+check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer'))")" = 0
 check "app role logs in with its DSN password and reads settings" allowed sakuraops_app "${app_pw}" "SELECT instance_name FROM sakuraops.instance_settings"
 check "app role reads the schema version through the function" allowed sakuraops_app "${app_pw}" "SELECT sakuraops.schema_version()"
 check "app role cannot CREATE in schema sakuraops" denied sakuraops_app "${app_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
@@ -140,6 +140,24 @@ check "migrator role can read the goose table" allowed sakuraops_migrator "${mig
 check "migrator role cannot CREATE in public" denied sakuraops_migrator "${mig_pw}" "CREATE TABLE public.smoke_x (i int)"
 check "migrator role cannot CREATE ROLE" denied sakuraops_migrator "${mig_pw}" "CREATE ROLE smoke_x"
 check "migrator role cannot CREATE DATABASE" denied sakuraops_migrator "${mig_pw}" "CREATE DATABASE smoke_x"
+# --- The signer role (NEXT-015b): read what the recheck reads, append to its journal, nothing else ---
+check "signer role reads plans" allowed sakuraops_signer "${sig_pw}" "SELECT count(*) FROM sakuraops.plans"
+check "signer role reads the grant columns it needs" allowed sakuraops_signer "${sig_pw}" "SELECT id, revision, disabled FROM sakuraops.users LIMIT 1"
+check "signer role cannot read password hashes" denied sakuraops_signer "${sig_pw}" "SELECT password_hash FROM sakuraops.users LIMIT 1"
+check "signer role cannot read sessions" denied sakuraops_signer "${sig_pw}" "SELECT count(*) FROM sakuraops.sessions"
+check "signer role cannot write hosts" denied sakuraops_signer "${sig_pw}" "UPDATE sakuraops.hosts SET state = 'active'"
+check "signer role cannot write plans" denied sakuraops_signer "${sig_pw}" "UPDATE sakuraops.plans SET status = 'cancelled'"
+check "signer role cannot write users" denied sakuraops_signer "${sig_pw}" "UPDATE sakuraops.users SET disabled = false"
+check "signer role cannot write audit events" denied sakuraops_signer "${sig_pw}" "INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'auth.login', 'success', 'ok')"
+check "signer role cannot UPDATE its journal" denied sakuraops_signer "${sig_pw}" "UPDATE sakuraops.signer_journal SET key_id = key_id"
+check "signer role cannot DELETE from its journal" denied sakuraops_signer "${sig_pw}" "DELETE FROM sakuraops.signer_journal"
+check "signer role cannot CREATE in schema sakuraops" denied sakuraops_signer "${sig_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
+check "signer role cannot CREATE ROLE" denied sakuraops_signer "${sig_pw}" "CREATE ROLE smoke_x"
+check "signer role cannot SET ROLE to migrator" denied sakuraops_signer "${sig_pw}" "SET ROLE sakuraops_migrator"
+check "app role reads the signer journal" allowed sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.signer_journal"
+check "app role cannot INSERT into the signer journal" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.signer_journal (command_id) VALUES (gen_random_uuid())"
+check "app role cannot INSERT into the signer cancels" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.signer_cancels (nonce) VALUES ('x')"
+
 check "hub holds no admin connection (only the app role)" test "$(admin_sql "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE application_name = 'sakuraops-hub'")" = sakuraops_app
 
 exit "${fail}"

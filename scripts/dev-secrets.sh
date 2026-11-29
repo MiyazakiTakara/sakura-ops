@@ -4,9 +4,11 @@
 #   postgres_password        admin (superuser) password: postgres and db-bootstrap
 #   migrator_password        sakuraops_migrator password: db-bootstrap
 #   app_password             sakuraops_app password: db-bootstrap
+#   signer_password          sakuraops_signer password: db-bootstrap
 #   migrator_database_url    DSN of sakuraops_migrator: the migrate job only
 #   app_database_url         DSN of sakuraops_app: the hub only
-# The two DSN files are rewritten from the password files on every run, so they cannot
+#   signer_database_url      DSN of sakuraops_signer: the signer only (no container uses it yet; P06)
+# The DSN files are rewritten from the password files on every run, so they cannot
 # drift from them. Passwords are hex: no characters that need URL quoting.
 set -euo pipefail
 umask 077
@@ -39,6 +41,8 @@ write_dsn() { # name role password-file
 ensure_password postgres_password
 ensure_password migrator_password
 ensure_password app_password
+ensure_password signer_password
 write_dsn migrator_database_url sakuraops_migrator migrator_password
 write_dsn app_database_url sakuraops_app app_password
+write_dsn signer_database_url sakuraops_signer signer_password
 echo "dev-secrets: database URL files written (values not shown)"

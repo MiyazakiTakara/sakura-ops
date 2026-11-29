@@ -25,7 +25,7 @@ Tożsamość użytkownika, cert agent, klucze CA/signer/release, plany/zgody, lo
 | Privileged operator misuse | separation of duties, second person Z2, maintenance, canary, audit and review |
 | Kompromitacja hosta/CA/signer | isolate/revoke, rotate trust, stop dispatch, incident review, restore gate |
 
-Resztkowe ryzyko: root na hoście może przejąć tożsamość i sfałszować wyniki; panel nie jest systemem attestation. Przejęcie signera może umożliwić podpisanie akcji, lokalna polityka ogranicza zakres, nie daje gwarancji. Gateway widzi SSH strumień w pamięci, nie zapisuje treści. DB admin może zmieniać lokalny audit; zewnętrzny eksport później. Odtworzenie DB wymaga niezależnej reconciliacji revoke. Wykonanie na OS nie jest exactly-once przy crash. Agent outbound nie jest zgodą na ominięcie segmentacji.
+Resztkowe ryzyko: root na hoście może przejąć tożsamość i sfałszować wyniki; panel nie jest systemem attestation. Przejęcie signera może umożliwić podpisanie akcji, lokalna polityka ogranicza zakres, nie daje gwarancji (bez zmian po NEXT-015b: signer ogranicza tylko to, co może uzyskać wywołujący; TOCTOU okna recheck ogranicza TTL <= 300 s, docs/dev/signing.md). Gateway widzi SSH strumień w pamięci, nie zapisuje treści. DB admin może zmieniać lokalny audit; zewnętrzny eksport później. Odtworzenie DB wymaga niezależnej reconciliacji revoke. Wykonanie na OS nie jest exactly-once przy crash. Agent outbound nie jest zgodą na ominięcie segmentacji.
 
 ## Reakcja i gate
 

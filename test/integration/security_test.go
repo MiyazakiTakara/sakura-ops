@@ -168,8 +168,8 @@ func TestBootstrapPasswordFiles(t *testing.T) {
 		}
 		return c.copyFile(t, p, name+"-"+randHex(3))
 	}
-	m, a := write("m", c.migPW+"\n"), write("a", c.appPW+"\n")
-	if out, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a}); err != nil {
+	m, a, sg := write("m", c.migPW+"\n"), write("a", c.appPW+"\n"), write("s", c.signPW+"\n")
+	if out, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg}); err != nil {
 		t.Fatalf("bootstrap from files: %v\n%s", err, out)
 	}
 	conn := mustConnect(t, c.migratorDSN(db))
@@ -180,8 +180,11 @@ func TestBootstrapPasswordFiles(t *testing.T) {
 	// Without any password source the script must refuse to run (not create a
 	// passwordless or empty-password role).
 	empty := write("empty", "")
-	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + empty, "SAKURAOPS_APP_PASSWORD_FILE=" + a}); err == nil {
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + empty, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg}); err == nil {
 		t.Fatal("bootstrap with an empty password must fail")
+	}
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + empty}); err == nil {
+		t.Fatal("bootstrap with an empty signer password must fail")
 	}
 	if _, err := c.bootstrapRaw(db, "", nil); err == nil {
 		t.Fatal("bootstrap without passwords must fail")
@@ -217,13 +220,13 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 	}
 
 	t.Run("pre-existing privileged roles are demoted", func(t *testing.T) {
-		for _, r := range []string{roleApp, roleMigrator} {
+		for _, r := range []string{roleApp, roleMigrator, roleSigner} {
 			if _, err := admin.Exec(ctx, "CREATE ROLE "+r+" LOGIN CREATEDB CREATEROLE REPLICATION BYPASSRLS"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		c.bootstrap(t, newEmptyDB())
-		for _, r := range []string{roleApp, roleMigrator} {
+		for _, r := range []string{roleApp, roleMigrator, roleSigner} {
 			super, createdb, createrole, repl, bypass, login := attrs(r)
 			if super || createdb || createrole || repl || bypass || !login {
 				t.Errorf("%s after bootstrap: super=%v createdb=%v createrole=%v repl=%v bypassrls=%v login=%v",
@@ -237,6 +240,9 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 			"app in migrator":         "GRANT " + roleMigrator + " TO " + roleApp,
 			"app in predefined role":  "GRANT pg_read_all_data TO " + roleApp,
 			"migrator in app":         "GRANT " + roleApp + " TO " + roleMigrator,
+			"signer in app":           "GRANT " + roleApp + " TO " + roleSigner,
+			"app in signer":           "GRANT " + roleSigner + " TO " + roleApp,
+			"signer in migrator":      "GRANT " + roleMigrator + " TO " + roleSigner,
 			"app in privileged group": "",
 		} {
 			if grant == "" {
@@ -248,11 +254,11 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 			if _, err := admin.Exec(ctx, grant); err != nil {
 				t.Fatalf("%s: %v", name, describe(err))
 			}
-			out, err := c.bootstrapRaw(newEmptyDB(), fmt.Sprintf("\\set migrator_password '%s'\n\\set app_password '%s'\n", c.migPW, c.appPW), nil)
+			out, err := c.bootstrapRaw(newEmptyDB(), c.passwordPrelude(), nil)
 			if err == nil || !strings.Contains(string(out)+err.Error(), "unexpected role membership") {
 				t.Errorf("%s: bootstrap must fail with a membership error, got err=%v", name, err)
 			}
-			for _, leak := range []string{c.migPW, c.appPW} {
+			for _, leak := range []string{c.migPW, c.appPW, c.signPW} {
 				if strings.Contains(string(out)+err.Error(), leak) {
 					t.Errorf("%s: bootstrap output leaks a password", name)
 				}
@@ -261,6 +267,9 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 				"REVOKE " + roleMigrator + " FROM " + roleApp,
 				"REVOKE pg_read_all_data FROM " + roleApp,
 				"REVOKE " + roleApp + " FROM " + roleMigrator,
+				"REVOKE " + roleApp + " FROM " + roleSigner,
+				"REVOKE " + roleSigner + " FROM " + roleApp,
+				"REVOKE " + roleMigrator + " FROM " + roleSigner,
 				"REVOKE it_priv_group FROM " + roleApp,
 			} {
 				_, _ = admin.Exec(ctx, rv)

@@ -169,6 +169,35 @@ type SakuraopsSession struct {
 	ReauthAt          pgtype.Timestamptz
 }
 
+type SakuraopsSignerCancel struct {
+	Nonce          string
+	CommandID      pgtype.UUID
+	HostID         pgtype.UUID
+	ReasonCode     string
+	Envelope       []byte
+	EnvelopeDigest string
+	Signature      []byte
+	KeyID          string
+	IssuedAt       pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+type SakuraopsSignerJournal struct {
+	CommandID      pgtype.UUID
+	Nonce          string
+	PlanID         pgtype.UUID
+	HostID         pgtype.UUID
+	StepID         string
+	Envelope       []byte
+	EnvelopeDigest string
+	Signature      []byte
+	KeyID          string
+	IssuedAt       pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
 type SakuraopsTask struct {
 	ID        pgtype.UUID
 	Slug      string

@@ -885,6 +885,10 @@ test.describe('keyboard', () => {
 		const copy = page.getByRole('button', { name: 'Kopiuj jako własne' });
 		// Reached by Tab from the back link: a visible focus ring (script focus is not keyboard focus
 		// in every browser, so the ring is asserted on real Tab navigation).
+		// The back link renders at once, the action buttons only after the task has loaded (and the session's
+		// permissions are known). Tabbing before that lands on whatever exists at that moment, so wait for the button.
+		await expect(copy).toBeVisible();
+		await expect(copy).toBeEnabled();
 		await page.getByRole('link', { name: '← Zadania' }).focus();
 		await page.keyboard.press('Tab');
 		await expect(copy).toBeFocused();
