@@ -100,6 +100,35 @@ type SakuraopsLoginThrottle struct {
 	LockedUntil   pgtype.Timestamptz
 }
 
+type SakuraopsPlan struct {
+	ID            pgtype.UUID
+	TaskVersionID pgtype.UUID
+	TaskDigest    string
+	Inputs        []byte
+	InputsDigest  string
+	Risk          string
+	CreatedBy     pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	Canonical     []byte
+	Digest        string
+	Status        string
+	CancelledBy   pgtype.UUID
+	CancelledAt   pgtype.Timestamptz
+}
+
+type SakuraopsPlanTarget struct {
+	PlanID           pgtype.UUID
+	HostID           pgtype.UUID
+	HostEnv          string
+	HostState        string
+	HostPolicyRev    int64
+	ProfileVersionID pgtype.UUID
+	ProfileDigest    pgtype.Text
+	MembershipDigest string
+	Adapter          pgtype.Text
+}
+
 type SakuraopsProfile struct {
 	ID        pgtype.UUID
 	Slug      string
