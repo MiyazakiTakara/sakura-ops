@@ -18,7 +18,14 @@ tags:
   - name: system
     description: Liveness and readiness.
   - name: auth
-    description: Local login, server-side session and CSRF token (NEXT-007).
+    description: Local login, server-side session, CSRF token (NEXT-007) and password re-confirmation (NEXT-008).
+  - name: admin
+    description: |
+      Users, role grants and host groups (NEXT-008). Users and grants need the `admin` role with a
+      global scope (`rbac.manage`); every mutation also needs a password confirmation on the session
+      within the last minutes (`POST /api/v1/auth/reauth`), otherwise 403 `reauth_required`.
+  - name: groups
+    description: Host groups visible to the caller (scope-filtered, NEXT-008).
 paths:
   /healthz:
     get:
@@ -187,6 +194,367 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /api/v1/auth/reauth:
+    post:
+      tags: [auth]
+      operationId: reauth
+      summary: Confirm the password of the signed-in user
+      description: |
+        Records a fresh password confirmation on the current session. Administrative mutations
+        are accepted only for a few minutes (default 5) after it. Shares the login throttle
+        (429 `login_throttled`); a wrong password is 403 `reauth_failed`. Needs the session cookie,
+        `X-CSRF-Token` and the origin rules of the login endpoint.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthRequest"
+      responses:
+        "200":
+          description: Confirmed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReauthResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          description: Throttled (`login_throttled`).
+          headers:
+            Retry-After:
+              description: Seconds until another attempt is accepted.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      summary: List users
+      description: Requires the `rbac.manage` permission (global admin). Ordered by lower-case username.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [admin]
+      operationId: createUser
+      summary: Create a local user with an initial password
+      description: |
+        Requires `rbac.manage` and a fresh password confirmation. The new user has no role.
+        Revalidated and audited (`user.create`) in the same transaction.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      summary: Disable or enable a user
+      description: |
+        Requires `rbac.manage` and a fresh password confirmation. Disabling revokes the user's sessions;
+        either change bumps the user's revision. The last enabled global administrator cannot be
+        disabled (409 `last_admin`). Idempotent.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchUserRequest"
+      responses:
+        "200":
+          description: The user after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users/{user_id}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [admin]
+      operationId: unlockUser
+      summary: Clear the login throttle of a user
+      description: |
+        Requires `rbac.manage` and a fresh password confirmation. Clears the per-username throttle
+        counter (not the per-address one). Audited (`auth.unlock`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Unlocked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users/{user_id}/grants:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [admin]
+      operationId: listUserGrants
+      summary: List the active role grants of a user
+      description: Requires `rbac.manage`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Active grants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrantList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [admin]
+      operationId: grantRole
+      summary: Grant a role to a user, globally or for one host group
+      description: |
+        Requires `rbac.manage` and a fresh password confirmation. Bumps the user's revision, which
+        invalidates the user's existing sessions. An identical active grant is 409 `grant_exists`.
+        An `effect` of `deny` wins over every allow; the `admin` role cannot be denied.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantRequest"
+      responses:
+        "201":
+          description: Granted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleGrant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/users/{user_id}/grants/{grant_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    delete:
+      tags: [admin]
+      operationId: revokeGrant
+      summary: Revoke a role grant
+      description: |
+        Requires `rbac.manage` and a fresh password confirmation. The grant is retired, not deleted;
+        the user's revision is bumped. Revoking the global admin grant of the last enabled
+        administrator is 409 `last_admin`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/groups:
+    get:
+      tags: [groups]
+      operationId: listGroups
+      summary: List the host groups visible to the caller
+      description: |
+        Needs `host.read` in at least one scope (otherwise 403). Only groups where the caller holds
+        `host.read` are returned; the filter is applied before ordering and paging.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of visible groups.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [admin]
+      operationId: createGroup
+      summary: Create a host group
+      description: Requires `rbac.manage` and a fresh password confirmation. Audited (`group.create`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGroupRequest"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostGroup"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/groups/{group_id}:
+    parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [groups]
+      operationId: getGroup
+      summary: Read one host group
+      description: |
+        A group the caller may not read answers 404 `not_found`, exactly like a group that does not
+        exist (no existence oracle); so does a malformed id.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostGroup"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -225,6 +593,30 @@ components:
         Opaque server-side session token. Named `sakuraops_session` (without the prefix and
         without `Secure`) only in the explicit loopback development mode.
   parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size, 1 to 200, default 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque `next_cursor` of the previous page.
+      schema:
+        type: string
+        maxLength: 256
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/UUID"
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -240,6 +632,46 @@ components:
   responses:
     Unauthenticated:
       description: No valid session (`unauthenticated`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BadRequest:
+      description: Malformed request (`bad_request`, `bad_cursor`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: |
+        `forbidden` (the policy refused; `message` never names hidden objects), `reauth_required`
+        (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ResourceNotFound:
+      description: |
+        `not_found`. Identical for a missing object and for one outside the caller's scope.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: |
+        `last_admin`, `username_taken`, `group_exists` or `grant_exists`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Invalid:
+      description: Valid JSON that fails validation (`invalid_request`, with `field_errors`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`).
       content:
         application/json:
           schema:
@@ -292,17 +724,25 @@ components:
     AuthUser:
       type: object
       additionalProperties: false
-      required: [id, username, is_admin]
+      required: [id, username, is_admin, grants, permissions]
       properties:
         id:
-          type: string
-          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-          description: User UUID (lower-case canonical form).
+          $ref: "#/components/schemas/UUID"
         username:
           type: string
         is_admin:
           type: boolean
-          description: Placeholder until RBAC (docs/15) replaces it with role grants.
+          deprecated: true
+          description: |
+            Deprecated, kept for compatibility: true when the user holds an active global `admin`
+            allow grant. Use `grants` and `permissions`; the field is removed after the frontend moves.
+        grants:
+          type: array
+          description: Active role grants of the user.
+          items:
+            $ref: "#/components/schemas/RoleGrant"
+        permissions:
+          $ref: "#/components/schemas/EffectivePermissions"
     AuthSession:
       type: object
       additionalProperties: false
@@ -320,6 +760,196 @@ components:
         absolute_expires_at:
           type: string
           format: date-time
+        reauth_expires_at:
+          type: string
+          format: date-time
+          description: Present while a password confirmation on this session is still fresh for administrative mutations.
+    UUID:
+      type: string
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      description: UUID, lower-case canonical form.
+    Role:
+      type: string
+      enum: [viewer, operator, approver, admin, remote_access]
+      description: Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
+    Permission:
+      type: string
+      enum: [host.read, run.plan, run.plan.change, run.approve, run.cancel.own, run.cancel.any, task.write, task.publish, enrollment.manage, policy.manage, rbac.manage, ssh.session]
+    Effect:
+      type: string
+      enum: [allow, deny]
+    Scope:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [global, group]
+          x-enum-varnames: [ScopeTypeGlobal, ScopeTypeGroup]
+        group_id:
+          $ref: "#/components/schemas/UUID"
+      description: "`group_id` is required for `group` and forbidden for `global`."
+    RoleGrant:
+      type: object
+      additionalProperties: false
+      required: [id, role, effect, scope]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        role:
+          $ref: "#/components/schemas/Role"
+        effect:
+          $ref: "#/components/schemas/Effect"
+        scope:
+          $ref: "#/components/schemas/Scope"
+    GroupPermissions:
+      type: object
+      additionalProperties: false
+      required: [group_id, permissions]
+      properties:
+        group_id:
+          $ref: "#/components/schemas/UUID"
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Permission"
+    EffectivePermissions:
+      type: object
+      additionalProperties: false
+      required: [global, groups]
+      description: Computed by the same policy engine that enforces requests; the GUI only displays it.
+      properties:
+        global:
+          type: array
+          items:
+            $ref: "#/components/schemas/Permission"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupPermissions"
+    ReauthRequest:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    ReauthResult:
+      type: object
+      additionalProperties: false
+      required: [reauth_expires_at]
+      properties:
+        reauth_expires_at:
+          type: string
+          format: date-time
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, username, disabled, revision, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        username:
+          type: string
+        disabled:
+          type: boolean
+        revision:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    PatchUserRequest:
+      type: object
+      additionalProperties: false
+      required: [disabled]
+      properties:
+        disabled:
+          type: boolean
+    GrantRequest:
+      type: object
+      additionalProperties: false
+      required: [role, scope]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+        scope:
+          $ref: "#/components/schemas/Scope"
+        effect:
+          $ref: "#/components/schemas/Effect"
+    GrantList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleGrant"
+    HostGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, revision, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        name:
+          type: string
+        revision:
+          type: integer
+          format: int64
+          description: Bumped by every membership or policy change of the group.
+        created_at:
+          type: string
+          format: date-time
+    GroupPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HostGroup"
+        next_cursor:
+          type: string
+    CreateGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
     Health:
       type: object
       additionalProperties: false

@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 )
@@ -46,7 +45,7 @@ func TestMigration00002UpgradeFromBaseline(t *testing.T) {
 	if _, err := app.Exec(ctx, `SELECT 1 FROM sakuraops.users`); pgCode(err) != "42P01" {
 		t.Fatalf("users must not exist before 00002, got %v", err)
 	}
-	applied, err := newRunner(t, c, db, migrations.FS()).Up(ctx)
+	applied, err := newRunner(t, c, db, migrationsUpTo(t, 2)).Up(ctx)
 	if err != nil || len(applied) != 1 || applied[0].Version != 2 {
 		t.Fatalf("upgrade must apply only 00002: %v %v", applied, err)
 	}
@@ -70,7 +69,7 @@ func TestAppRoleGrantsOnAuthTables(t *testing.T) {
 		"update audit":   `UPDATE sakuraops.audit_events SET code = 'x'`,
 		"delete audit":   `DELETE FROM sakuraops.audit_events`,
 		"truncate audit": `TRUNCATE sakuraops.audit_events`,
-		"update users":   `UPDATE sakuraops.users SET is_admin = true`,
+		"update users":   `UPDATE sakuraops.users SET username = 'x'`,
 		"delete users":   `DELETE FROM sakuraops.users`,
 		"create table":   `CREATE TABLE sakuraops.x (a int)`,
 	} {
@@ -736,7 +735,7 @@ func TestBootstrapCLI(t *testing.T) {
 	}
 	var admin bool
 	var hash string
-	if err := c.superConn(t, db).QueryRow(context.Background(), `SELECT is_admin, password_hash FROM sakuraops.users WHERE username_norm = 'alice'`).Scan(&admin, &hash); err != nil || !admin || strings.Contains(hash, good) {
+	if err := c.superConn(t, db).QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM sakuraops.user_role_grants g WHERE g.user_id = u.id AND g.role = 'admin' AND g.effect = 'allow' AND g.group_id IS NULL AND g.revoked_at IS NULL), password_hash FROM sakuraops.users u WHERE username_norm = 'alice'`).Scan(&admin, &hash); err != nil || !admin || strings.Contains(hash, good) {
 		t.Fatalf("admin row: %v %v", admin, err)
 	}
 	// Second run refuses, whatever the name, and leaves the first user untouched.

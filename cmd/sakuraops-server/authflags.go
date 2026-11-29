@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -19,6 +20,7 @@ var (
 	argonMemory     = flag.Uint("argon2-memory-kib", uint(passwd.DefaultParams().MemoryKiB), "Argon2id memory in KiB for new password hashes")
 	argonTime       = flag.Uint("argon2-time", uint(passwd.DefaultParams().Time), "Argon2id passes for new password hashes")
 	argonThreads    = flag.Uint("argon2-threads", uint(passwd.DefaultParams().Threads), "Argon2id parallelism for new password hashes")
+	reauthWindow    = flag.Duration("reauth-window", admin.DefaultReauthWindow, "how long a password confirmation unlocks administrative mutations (1m to 15m)")
 	hashConcurrency = flag.Int("argon2-concurrency", 4, "maximum concurrent password hash operations (each uses -argon2-memory-kib)")
 )
 
@@ -37,7 +39,7 @@ func validateAuthFlags(listen string) error {
 	return nil
 }
 
-func authOption(st *store.Store, listen string, log *slog.Logger) (httpserver.Option, error) {
+func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver.Option, error) {
 	if err := validateAuthFlags(listen); err != nil {
 		return nil, err
 	}
@@ -51,7 +53,14 @@ func authOption(st *store.Store, listen string, log *slog.Logger) (httpserver.Op
 	if err != nil {
 		return nil, err
 	}
+	adm, err := admin.New(st, hasher, admin.Config{ReauthWindow: *reauthWindow}, log)
+	if err != nil {
+		return nil, err
+	}
 	log.Info("local authentication enabled", "origin", *publicOrigin, "secure_cookies", !*insecureCookies,
 		"idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
-	return httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log), nil
+	return []httpserver.Option{
+		httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log),
+		httpserver.WithAdmin(adm),
+	}, nil
 }

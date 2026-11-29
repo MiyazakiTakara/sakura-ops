@@ -9,14 +9,16 @@ import (
 )
 
 type SakuraopsAuditEvent struct {
-	Seq         int64
-	OccurredAt  pgtype.Timestamptz
-	ActorUserID pgtype.UUID
-	Action      string
-	Result      string
-	Code        string
-	ClientAddr  string
-	RequestID   string
+	Seq          int64
+	OccurredAt   pgtype.Timestamptz
+	ActorUserID  pgtype.UUID
+	Action       string
+	Result       string
+	Code         string
+	ClientAddr   string
+	RequestID    string
+	TargetUserID pgtype.UUID
+	Details      []byte
 }
 
 type SakuraopsGooseDbVersion struct {
@@ -24,6 +26,15 @@ type SakuraopsGooseDbVersion struct {
 	VersionID int64
 	IsApplied bool
 	Tstamp    pgtype.Timestamp
+}
+
+type SakuraopsHostGroup struct {
+	ID        pgtype.UUID
+	Name      string
+	NameNorm  string
+	Revision  int64
+	CreatedAt pgtype.Timestamptz
+	CreatedBy pgtype.UUID
 }
 
 // Singleton row (id is always true) with typed instance configuration; see docs/22-data-model.md.
@@ -43,6 +54,11 @@ type SakuraopsLoginThrottle struct {
 	LockedUntil   pgtype.Timestamptz
 }
 
+type SakuraopsRole struct {
+	Name        string
+	Description string
+}
+
 type SakuraopsSession struct {
 	ID                pgtype.UUID
 	TokenHash         []byte
@@ -54,6 +70,7 @@ type SakuraopsSession struct {
 	AbsoluteExpiresAt pgtype.Timestamptz
 	RevokedAt         pgtype.Timestamptz
 	RevokeReason      pgtype.Text
+	ReauthAt          pgtype.Timestamptz
 }
 
 // Local users. username_norm is lower(username); usernames are ASCII so there is no Unicode normalisation to get wrong.
@@ -63,9 +80,20 @@ type SakuraopsUser struct {
 	UsernameNorm      string
 	PasswordHash      pgtype.Text
 	Disabled          bool
-	IsAdmin           bool
 	Revision          int64
 	PasswordChangedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type SakuraopsUserRoleGrant struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Role      string
+	Effect    string
+	GroupID   pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	CreatedBy pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+	RevokedBy pgtype.UUID
 }

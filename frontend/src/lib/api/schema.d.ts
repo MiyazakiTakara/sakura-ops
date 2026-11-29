@@ -127,6 +127,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/reauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the password of the signed-in user
+         * @description Records a fresh password confirmation on the current session. Administrative mutations
+         *     are accepted only for a few minutes (default 5) after it. Shares the login throttle
+         *     (429 `login_throttled`); a wrong password is 403 `reauth_failed`. Needs the session cookie,
+         *     `X-CSRF-Token` and the origin rules of the login endpoint.
+         */
+        post: operations["reauth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List users
+         * @description Requires the `rbac.manage` permission (global admin). Ordered by lower-case username.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        /**
+         * Create a local user with an initial password
+         * @description Requires `rbac.manage` and a fresh password confirmation. The new user has no role.
+         *     Revalidated and audited (`user.create`) in the same transaction.
+         */
+        post: operations["createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Disable or enable a user
+         * @description Requires `rbac.manage` and a fresh password confirmation. Disabling revokes the user's sessions;
+         *     either change bumps the user's revision. The last enabled global administrator cannot be
+         *     disabled (409 `last_admin`). Idempotent.
+         */
+        patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the login throttle of a user
+         * @description Requires `rbac.manage` and a fresh password confirmation. Clears the per-username throttle
+         *     counter (not the per-address one). Audited (`auth.unlock`).
+         */
+        post: operations["unlockUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the active role grants of a user
+         * @description Requires `rbac.manage`.
+         */
+        get: operations["listUserGrants"];
+        put?: never;
+        /**
+         * Grant a role to a user, globally or for one host group
+         * @description Requires `rbac.manage` and a fresh password confirmation. Bumps the user's revision, which
+         *     invalidates the user's existing sessions. An identical active grant is 409 `grant_exists`.
+         *     An `effect` of `deny` wins over every allow; the `admin` role cannot be denied.
+         */
+        post: operations["grantRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+                grant_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a role grant
+         * @description Requires `rbac.manage` and a fresh password confirmation. The grant is retired, not deleted;
+         *     the user's revision is bumped. Revoking the global admin grant of the last enabled
+         *     administrator is 409 `last_admin`.
+         */
+        delete: operations["revokeGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the host groups visible to the caller
+         * @description Needs `host.read` in at least one scope (otherwise 403). Only groups where the caller holds
+         *     `host.read` are returned; the filter is applied before ordering and paging.
+         */
+        get: operations["listGroups"];
+        put?: never;
+        /**
+         * Create a host group
+         * @description Requires `rbac.manage` and a fresh password confirmation. Audited (`group.create`).
+         */
+        post: operations["createGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one host group
+         * @description A group the caller may not read answers 404 `not_found`, exactly like a group that does not
+         *     exist (no existence oracle); so does a malformed id.
+         */
+        get: operations["getGroup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -182,11 +378,17 @@ export interface components {
             password: string;
         };
         AuthUser: {
-            /** @description User UUID (lower-case canonical form). */
-            id: string;
+            id: components["schemas"]["UUID"];
             username: string;
-            /** @description Placeholder until RBAC (docs/15) replaces it with role grants. */
+            /**
+             * @deprecated
+             * @description Deprecated, kept for compatibility: true when the user holds an active global `admin`
+             *     allow grant. Use `grants` and `permissions`; the field is removed after the frontend moves.
+             */
             is_admin: boolean;
+            /** @description Active role grants of the user. */
+            grants: components["schemas"]["RoleGrant"][];
+            permissions: components["schemas"]["EffectivePermissions"];
         };
         AuthSession: {
             user: components["schemas"]["AuthUser"];
@@ -199,6 +401,97 @@ export interface components {
             idle_expires_at: string;
             /** Format: date-time */
             absolute_expires_at: string;
+            /**
+             * Format: date-time
+             * @description Present while a password confirmation on this session is still fresh for administrative mutations.
+             */
+            reauth_expires_at?: string;
+        };
+        /** @description UUID, lower-case canonical form. */
+        UUID: string;
+        /**
+         * @description Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
+         * @enum {string}
+         */
+        Role: "viewer" | "operator" | "approver" | "admin" | "remote_access";
+        /** @enum {string} */
+        Permission: "host.read" | "run.plan" | "run.plan.change" | "run.approve" | "run.cancel.own" | "run.cancel.any" | "task.write" | "task.publish" | "enrollment.manage" | "policy.manage" | "rbac.manage" | "ssh.session";
+        /** @enum {string} */
+        Effect: "allow" | "deny";
+        /** @description `group_id` is required for `group` and forbidden for `global`. */
+        Scope: {
+            /** @enum {string} */
+            type: "global" | "group";
+            group_id?: components["schemas"]["UUID"];
+        };
+        RoleGrant: {
+            id: components["schemas"]["UUID"];
+            role: components["schemas"]["Role"];
+            effect: components["schemas"]["Effect"];
+            scope: components["schemas"]["Scope"];
+        };
+        GroupPermissions: {
+            group_id: components["schemas"]["UUID"];
+            permissions: components["schemas"]["Permission"][];
+        };
+        /** @description Computed by the same policy engine that enforces requests; the GUI only displays it. */
+        EffectivePermissions: {
+            global: components["schemas"]["Permission"][];
+            groups: components["schemas"]["GroupPermissions"][];
+        };
+        ReauthRequest: {
+            password: string;
+        };
+        ReauthResult: {
+            /** Format: date-time */
+            reauth_expires_at: string;
+        };
+        User: {
+            id: components["schemas"]["UUID"];
+            username: string;
+            disabled: boolean;
+            /** Format: int64 */
+            revision: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        UserPage: {
+            items: components["schemas"]["User"][];
+            /** @description Absent on the last page. */
+            next_cursor?: string;
+        };
+        CreateUserRequest: {
+            username: string;
+            password: string;
+        };
+        PatchUserRequest: {
+            disabled: boolean;
+        };
+        GrantRequest: {
+            role: components["schemas"]["Role"];
+            scope: components["schemas"]["Scope"];
+            effect?: components["schemas"]["Effect"];
+        };
+        GrantList: {
+            items: components["schemas"]["RoleGrant"][];
+        };
+        HostGroup: {
+            id: components["schemas"]["UUID"];
+            name: string;
+            /**
+             * Format: int64
+             * @description Bumped by every membership or policy change of the group.
+             */
+            revision: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        GroupPage: {
+            items: components["schemas"]["HostGroup"][];
+            next_cursor?: string;
+        };
+        CreateGroupRequest: {
+            name: string;
         };
         Health: {
             /** @enum {string} */
@@ -243,6 +536,63 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Malformed request (`bad_request`, `bad_cursor`). */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `forbidden` (the policy refused; `message` never names hidden objects), `reauth_required`
+         *     (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
+         */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `not_found`. Identical for a missing object and for one outside the caller's scope. */
+        ResourceNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `last_admin`, `username_taken`, `group_exists` or `grant_exists`. */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Valid JSON that fails validation (`invalid_request`, with `field_errors`). */
+        Invalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`). */
+        Unavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /**
          * @description Cross-origin or missing origin evidence (`origin_forbidden`) or a missing or wrong
          *     CSRF token (`csrf_invalid`). The body never says which check failed beyond the code.
@@ -279,6 +629,11 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Page size, 1 to 200, default 50. */
+        Limit: number;
+        /** @description Opaque `next_cursor` of the previous page. */
+        Cursor: string;
+        UserId: components["schemas"]["UUID"];
         /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
         CsrfToken: string;
     };
@@ -462,6 +817,350 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             405: components["responses"]["MethodNotAllowed"];
+        };
+    };
+    reauth: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReauthRequest"];
+            };
+        };
+        responses: {
+            /** @description Confirmed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReauthResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description Throttled (`login_throttled`). */
+            429: {
+                headers: {
+                    /** @description Seconds until another attempt is accepted. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchUserRequest"];
+            };
+        };
+        responses: {
+            /** @description The user after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    unlockUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlocked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listUserGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active grants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    grantRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Granted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                user_id: components["parameters"]["UserId"];
+                grant_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listGroups: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of visible groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostGroup"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostGroup"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
         };
     };
     reservedApiRoot: {

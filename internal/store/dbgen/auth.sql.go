@@ -67,7 +67,7 @@ func (q *Queries) EnsureThrottleRow(ctx context.Context, arg EnsureThrottleRowPa
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
 SELECT s.id, s.user_id, s.user_revision, s.created_at, s.last_seen_at, s.idle_expires_at,
        s.absolute_expires_at, s.revoked_at,
-       u.username, u.disabled, u.is_admin, u.revision AS current_revision
+       s.reauth_at, u.username, u.disabled, u.revision AS current_revision
 FROM sakuraops.sessions s
 JOIN sakuraops.users u ON u.id = s.user_id
 WHERE s.token_hash = $1
@@ -82,9 +82,9 @@ type GetSessionByTokenHashRow struct {
 	IdleExpiresAt     pgtype.Timestamptz
 	AbsoluteExpiresAt pgtype.Timestamptz
 	RevokedAt         pgtype.Timestamptz
+	ReauthAt          pgtype.Timestamptz
 	Username          string
 	Disabled          bool
-	IsAdmin           bool
 	CurrentRevision   int64
 }
 
@@ -100,16 +100,16 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (
 		&i.IdleExpiresAt,
 		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
+		&i.ReauthAt,
 		&i.Username,
 		&i.Disabled,
-		&i.IsAdmin,
 		&i.CurrentRevision,
 	)
 	return i, err
 }
 
 const getUserByNorm = `-- name: GetUserByNorm :one
-SELECT id, username, username_norm, password_hash, disabled, is_admin, revision
+SELECT id, username, username_norm, password_hash, disabled, revision
 FROM sakuraops.users
 WHERE username_norm = $1
 `
@@ -120,7 +120,6 @@ type GetUserByNormRow struct {
 	UsernameNorm string
 	PasswordHash pgtype.Text
 	Disabled     bool
-	IsAdmin      bool
 	Revision     int64
 }
 
@@ -133,25 +132,27 @@ func (q *Queries) GetUserByNorm(ctx context.Context, usernameNorm string) (GetUs
 		&i.UsernameNorm,
 		&i.PasswordHash,
 		&i.Disabled,
-		&i.IsAdmin,
 		&i.Revision,
 	)
 	return i, err
 }
 
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
-INSERT INTO sakuraops.audit_events (occurred_at, actor_user_id, action, result, code, client_addr, request_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO sakuraops.audit_events
+    (occurred_at, actor_user_id, action, result, code, client_addr, request_id, target_user_id, details)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertAuditEventParams struct {
-	OccurredAt  pgtype.Timestamptz
-	ActorUserID pgtype.UUID
-	Action      string
-	Result      string
-	Code        string
-	ClientAddr  string
-	RequestID   string
+	OccurredAt   pgtype.Timestamptz
+	ActorUserID  pgtype.UUID
+	Action       string
+	Result       string
+	Code         string
+	ClientAddr   string
+	RequestID    string
+	TargetUserID pgtype.UUID
+	Details      []byte
 }
 
 func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) error {
@@ -163,6 +164,8 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 		arg.Code,
 		arg.ClientAddr,
 		arg.RequestID,
+		arg.TargetUserID,
+		arg.Details,
 	)
 	return err
 }
@@ -198,8 +201,8 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (p
 }
 
 const insertUser = `-- name: InsertUser :one
-INSERT INTO sakuraops.users (username, username_norm, password_hash, is_admin)
-VALUES ($1, $2, $3, $4)
+INSERT INTO sakuraops.users (username, username_norm, password_hash)
+VALUES ($1, $2, $3)
 RETURNING id
 `
 
@@ -207,16 +210,10 @@ type InsertUserParams struct {
 	Username     string
 	UsernameNorm string
 	PasswordHash pgtype.Text
-	IsAdmin      bool
 }
 
 func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, insertUser,
-		arg.Username,
-		arg.UsernameNorm,
-		arg.PasswordHash,
-		arg.IsAdmin,
-	)
+	row := q.db.QueryRow(ctx, insertUser, arg.Username, arg.UsernameNorm, arg.PasswordHash)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

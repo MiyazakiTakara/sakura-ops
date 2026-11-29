@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 )
 
@@ -95,7 +96,6 @@ type User struct {
 	UsernameNorm string
 	PasswordHash string // empty when the user has no local password
 	Disabled     bool
-	IsAdmin      bool
 	Revision     int64
 }
 
@@ -111,8 +111,8 @@ type SessionRecord struct {
 	RevokedAt         time.Time // zero when active
 	Username          string
 	Disabled          bool
-	IsAdmin           bool
 	CurrentRevision   int64
+	ReauthAt          time.Time // zero when the password was never re-confirmed
 }
 
 // NewSession is what Store.CreateSession persists.
@@ -130,6 +130,7 @@ const (
 	ActionLogin     = "auth.login"
 	ActionLogout    = "auth.logout"
 	ActionBootstrap = "auth.bootstrap"
+	ActionReauth    = "auth.reauth"
 
 	ResultSuccess = "success"
 	ResultFailure = "failure"
@@ -137,14 +138,18 @@ const (
 
 // AuditEvent is one append-only audit row. It never carries a password, a token or
 // the username typed into a failed login. ActorUserID is empty when unknown.
+// TargetUserID and Details (a small JSON object built from typed fields: role, scope,
+// effect; never a secret) are used by the administration actions.
 type AuditEvent struct {
-	OccurredAt  time.Time
-	ActorUserID string
-	Action      string
-	Result      string
-	Code        string
-	ClientAddr  string
-	RequestID   string
+	OccurredAt   time.Time
+	ActorUserID  string
+	Action       string
+	Result       string
+	Code         string
+	ClientAddr   string
+	RequestID    string
+	TargetUserID string
+	Details      map[string]string
 }
 
 // Store is the persistence the service needs; internal/store implements it on PostgreSQL.
@@ -159,10 +164,15 @@ type Store interface {
 	CompleteLogin(ctx context.Context, s NewSession, replaceTokenHash, userKey, addrKey []byte, ev AuditEvent) (sessionID string, err error)
 	RecordAudit(ctx context.Context, ev AuditEvent) error
 	GetSession(ctx context.Context, tokenHash []byte) (SessionRecord, error) // ErrNotFound
+	// ActiveGrants returns the user's active (not revoked) role grants.
+	ActiveGrants(ctx context.Context, userID string) ([]authz.Grant, error)
+	// CompleteReauth atomically records reauth_at on the session, clears the user
+	// throttle, refunds the address attempt and appends the audit event.
+	CompleteReauth(ctx context.Context, sessionID string, at time.Time, userKey, addrKey []byte, ev AuditEvent) error
 	TouchSession(ctx context.Context, id string, seen, idleExpires time.Time) error
 	// RevokeSession revokes by token hash and appends the audit event in one transaction.
 	RevokeSession(ctx context.Context, tokenHash []byte, at time.Time, reason string, ev AuditEvent) error
-	// InsertBootstrapAdmin inserts the first user under an advisory lock and fails with
+	// InsertBootstrapAdmin inserts the first user and its global admin grant under an advisory lock and fails with
 	// ErrUsersExist when any user exists, appending the audit event in the same transaction.
 	InsertBootstrapAdmin(ctx context.Context, username, norm, hash string, ev AuditEvent) (userID string, err error)
 	// Purge removes sessions expired before cutoff and stale throttle rows.
@@ -240,10 +250,22 @@ type Session struct {
 	ID                string
 	UserID            string
 	Username          string
-	IsAdmin           bool
+	Revision          int64 // users.revision the grants were read under
+	Grants            []authz.Grant
+	ReauthAt          time.Time // last password confirmation on this session, zero if none
 	IdleExpiresAt     time.Time
 	AbsoluteExpiresAt time.Time
 	TokenHash         []byte
+}
+
+// Subject is the policy-engine view of the session's user.
+func (s Session) Subject() authz.Subject {
+	return authz.Subject{UserID: s.UserID, Revision: s.Revision, Grants: s.Grants}
+}
+
+// ReauthFresh reports whether the password was confirmed on this session within window of now.
+func (s Session) ReauthFresh(now time.Time, window time.Duration) bool {
+	return !s.ReauthAt.IsZero() && !s.ReauthAt.After(now) && now.Sub(s.ReauthAt) <= window
 }
 
 // Login authenticates and creates a session. Unknown user, wrong password,
@@ -334,10 +356,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		return LoginResult{}, fmt.Errorf("auth: complete login: %w", err)
 	}
 	s.maybePurge(ctx, now)
+	grants, err := s.store.ActiveGrants(ctx, user.ID)
+	if err != nil {
+		// The session exists; without grants the caller sees an unprivileged user and the next request loads them.
+		s.log.Warn("load grants after login failed", "user_id", user.ID)
+		grants = nil
+	}
 	return LoginResult{
 		Token:     token,
 		CSRFToken: CSRFToken(token),
-		Session: Session{ID: id, UserID: user.ID, Username: user.Username, IsAdmin: user.IsAdmin,
+		Session: Session{ID: id, UserID: user.ID, Username: user.Username, Revision: user.Revision, Grants: grants,
 			IdleExpiresAt: ns.IdleExpiresAt, AbsoluteExpiresAt: abs, TokenHash: hashBytes},
 	}, nil
 }
@@ -374,8 +402,67 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 			idle = rec.IdleExpiresAt
 		}
 	}
-	return Session{ID: rec.ID, UserID: rec.UserID, Username: rec.Username, IsAdmin: rec.IsAdmin,
-		IdleExpiresAt: idle, AbsoluteExpiresAt: rec.AbsoluteExpiresAt, TokenHash: hash}, nil
+	grants, err := s.store.ActiveGrants(ctx, rec.UserID)
+	if err != nil {
+		return Session{}, fmt.Errorf("auth: load grants: %w", err)
+	}
+	return Session{ID: rec.ID, UserID: rec.UserID, Username: rec.Username, Revision: rec.CurrentRevision, Grants: grants,
+		ReauthAt: rec.ReauthAt, IdleExpiresAt: idle, AbsoluteExpiresAt: rec.AbsoluteExpiresAt, TokenHash: hash}, nil
+}
+
+// ErrReauthFailed: the password given to Reauth is wrong (or unusable).
+var ErrReauthFailed = errors.New("password confirmation failed")
+
+// Reauth confirms the password of the signed-in user and records it on the session,
+// which unlocks administrative mutations for a short window. It shares the login
+// throttle (a stolen session must not become a password-guessing oracle), runs an
+// Argon2id verification for every acceptable input and audits the outcome.
+func (s *Service) Reauth(ctx context.Context, sess Session, password, clientAddr, requestID string) (time.Time, error) {
+	now := s.Now()
+	userKey := UserKey(strings.TrimSpace(sess.Username))
+	addrKey := AddrKey(clientAddr)
+	retry, err := s.store.ReserveAttempt(ctx, userKey, addrKey, s.cfg.Throttle, now)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("auth: reserve attempt: %w", err)
+	}
+	if retry > 0 {
+		s.log.Warn("reauth throttled", "request_id", requestID)
+		return time.Time{}, &ThrottledError{RetryAfter: retry}
+	}
+	norm, _ := NormalizeUsername(sess.Username)
+	user, err := s.store.GetUserByNorm(ctx, norm)
+	hash := s.dummyHash
+	switch {
+	case err == nil && user.PasswordHash != "" && user.ID == sess.UserID:
+		hash = user.PasswordHash
+	case err == nil || errors.Is(err, ErrNotFound):
+		user = User{}
+	default:
+		return time.Time{}, fmt.Errorf("auth: load user: %w", err)
+	}
+	ok := false
+	if passwd.Acceptable(password) {
+		ok, err = s.hasher.Verify(ctx, password, hash)
+		if err != nil {
+			if errors.Is(err, passwd.ErrBusy) {
+				return time.Time{}, ErrBusy
+			}
+			s.log.Error("stored password hash unusable", "user_id", sess.UserID)
+			ok = false
+		}
+	}
+	ok = ok && user.ID != "" && !user.Disabled
+	ev := AuditEvent{OccurredAt: now, ActorUserID: sess.UserID, Action: ActionReauth, ClientAddr: clientAddr, RequestID: requestID}
+	if !ok {
+		ev.Result, ev.Code = ResultFailure, "invalid_credentials"
+		s.audit(ctx, ev)
+		return time.Time{}, ErrReauthFailed
+	}
+	ev.Result, ev.Code = ResultSuccess, "ok"
+	if err := s.store.CompleteReauth(ctx, sess.ID, now, userKey, addrKey, ev); err != nil {
+		return time.Time{}, fmt.Errorf("auth: complete reauth: %w", err)
+	}
+	return now, nil
 }
 
 // Logout revokes the session on the server and audits it in one transaction.
@@ -402,6 +489,15 @@ func (s *Service) Bootstrap(ctx context.Context, username, password string) (str
 	}
 	return s.store.InsertBootstrapAdmin(ctx, username, norm, hash, AuditEvent{
 		OccurredAt: s.Now(), Action: ActionBootstrap, Result: ResultSuccess, Code: "ok", ClientAddr: "local"})
+}
+
+// AuditDenied records a state-changing request that the policy engine refused (reads are
+// not audited). Best effort: the refusal is already the answer. The audit row carries the
+// permission name and the decision code, never the request body.
+func (s *Service) AuditDenied(ctx context.Context, sess Session, permission string, d authz.Decision, method, clientAddr, requestID string) {
+	s.audit(ctx, AuditEvent{OccurredAt: s.Now(), ActorUserID: sess.UserID, Action: "authz.denied", Result: ResultFailure,
+		Code: d.Code, ClientAddr: clientAddr, RequestID: requestID,
+		Details: map[string]string{"permission": permission, "method": method}})
 }
 
 func (s *Service) audit(ctx context.Context, ev AuditEvent) {

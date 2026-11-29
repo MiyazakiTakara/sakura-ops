@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -50,6 +51,7 @@ type authOpts struct {
 	throttle auth.ThrottleConfig
 	idle     time.Duration
 	abs      time.Duration
+	reauth   time.Duration
 }
 
 // authEnv is one hub instance (store pool, service, handler, server) on a migrated database.
@@ -60,6 +62,7 @@ type authEnv struct {
 	clock *fakeClock
 	svc   *auth.Service
 	srv   *httptest.Server
+	h     http.Handler
 	logs  *syncBuffer
 	opts  authOpts
 }
@@ -101,12 +104,17 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if o.insecure {
 		cfg.PublicOrigin = "http://127.0.0.1:8080"
 	}
+	adm, err := admin.New(st, h, admin.Config{ReauthWindow: o.reauth, Now: clock.Now}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler := httpserver.New(web,
+		httpserver.WithAdmin(adm),
 		httpserver.WithReadiness(httpserver.DBReadiness{Store: st, Required: migrations.LatestVersion(), Log: log}),
 		httpserver.WithAuth(svc, cfg, log))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, logs: logs, opts: o}
+	return &authEnv{t: t, c: c, db: db, clock: clock, svc: svc, srv: srv, h: handler, logs: logs, opts: o}
 }
 
 func (e *authEnv) origin() string {

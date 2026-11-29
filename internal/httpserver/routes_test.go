@@ -1,0 +1,137 @@
+package httpserver
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
+)
+
+func routeTable(t *testing.T) []RouteInfo {
+	t.Helper()
+	rs := Routes(New(fstest.MapFS{"index.html": {Data: []byte("x")}}))
+	if len(rs) == 0 {
+		t.Fatal("Routes returned nothing for a handler built by New")
+	}
+	return rs
+}
+
+// TestRouteTableIsDeclared is a golden list on purpose: adding a route fails this test
+// until its authorisation is written down here and reviewed with it.
+func TestRouteTableIsDeclared(t *testing.T) {
+	var got []string
+	for _, r := range routeTable(t) {
+		if r.Requirement.Kind == KindNone {
+			t.Errorf("%s %s has no authorisation declaration", r.Method, r.Pattern)
+		}
+		if r.Requirement.Kind == KindPermission && !r.Requirement.Permission.Valid() {
+			t.Errorf("%s %s declares an unknown permission", r.Method, r.Pattern)
+		}
+		if r.Requirement.Reauth && !r.Mutating() {
+			t.Errorf("%s %s: reauth on a read is a mistake", r.Method, r.Pattern)
+		}
+		switch r.Requirement.Kind {
+		case KindPublic:
+			got = append(got, r.Method+" "+r.Pattern+" public")
+		case KindSelf:
+			got = append(got, r.Method+" "+r.Pattern+" self")
+		default:
+			s := r.Method + " " + r.Pattern + " " + string(r.Requirement.Permission)
+			if r.Requirement.AnyScope {
+				s += " any-scope"
+			}
+			if r.Requirement.Reauth {
+				s += " reauth"
+			}
+			if r.Requirement.HideDenied {
+				s += " hidden"
+			}
+			got = append(got, s)
+		}
+	}
+	sort.Strings(got)
+	want := []string{
+		"DELETE /api/v1/users/{user_id}/grants/{grant_id} rbac.manage reauth",
+		"GET /api/v1/auth/session self",
+		"GET /api/v1/groups host.read any-scope",
+		"GET /api/v1/groups/{group_id} host.read hidden",
+		"GET /api/v1/users rbac.manage",
+		"GET /api/v1/users/{user_id}/grants rbac.manage",
+		"PATCH /api/v1/users/{user_id} rbac.manage reauth",
+		"POST /api/v1/auth/login public",
+		"POST /api/v1/auth/logout self",
+		"POST /api/v1/auth/reauth self",
+		"POST /api/v1/groups rbac.manage reauth",
+		"POST /api/v1/users rbac.manage reauth",
+		"POST /api/v1/users/{user_id}/grants rbac.manage reauth",
+		"POST /api/v1/users/{user_id}/unlock rbac.manage reauth",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("route table changed:\n%s\n--- want ---\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestRouteWithoutDeclarationPanics(t *testing.T) {
+	s := &server{}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("registering a route without an authorisation declaration must panic")
+		}
+	}()
+	s.route(http.NewServeMux(), "/api/v1/x", ep(http.MethodPost, Requirement{}, nil))
+}
+
+func TestRouteRejectsUnknownPermissionAndDuplicates(t *testing.T) {
+	for name, eps := range map[string][]endpoint{
+		"unknown permission": {ep("GET", Requirement{Kind: KindPermission, Permission: "made.up"}, nil)},
+		"duplicate method":   {ep("GET", Self(), nil), ep("GET", Self(), nil)},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s must panic", name)
+				}
+			}()
+			(&server{}).route(http.NewServeMux(), "/api/v1/x", eps...)
+		}()
+	}
+}
+
+// TestNoUndeclaredAPIRegistration: /api/v1 paths may only be registered through route().
+func TestNoUndeclaredAPIRegistration(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := regexp.MustCompile(`\.Handle(Func)?\(\s*"[^"]*/api/v1`)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw.Match(b) {
+			t.Errorf("%s registers an /api/v1 path directly; use s.route with a Requirement", f)
+		}
+	}
+}
+
+func TestRequirementBuilders(t *testing.T) {
+	r := Needs(authz.HostRead).InGroupParam("gid")
+	req, _ := http.NewRequest("GET", "/x", nil)
+	req.SetPathValue("gid", "g1")
+	if d := authz.Decide(authz.Subject{UserID: "u", Grants: []authz.Grant{{Role: authz.Viewer, Effect: authz.Allow, GroupID: "g1"}}}, r.Permission, r.Resource(req)); !d.Allow {
+		t.Fatalf("group param scope: %+v", d)
+	}
+	if d := authz.Decide(authz.Subject{UserID: "u", Grants: []authz.Grant{{Role: authz.Viewer, Effect: authz.Allow, GroupID: "g2"}}}, r.Permission, r.Resource(req)); d.Allow {
+		t.Fatalf("foreign group: %+v", d)
+	}
+}
