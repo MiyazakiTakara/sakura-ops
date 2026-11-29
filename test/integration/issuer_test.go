@@ -435,6 +435,7 @@ func TestRevokeRevokesTheCertificatesBumpsPolicyAndAudits(t *testing.T) {
 	if _, _, err := ie.issueFor(w.id.AgentId); !refusedWith(err, issuerwire.CodeIdentityRevoked) {
 		t.Fatalf("%v", err)
 	}
+	e.advance(time.Second) // the hub clock of this environment is a fake one: distinct creation times make "newest first" decidable
 	id2 := e.identityOf(w.a, w.host.Id)
 	if id2.AgentId == w.id.AgentId {
 		t.Fatal("the new identity reuses the agent id")
