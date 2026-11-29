@@ -67,3 +67,19 @@ func (s *Store) CurrentUser(ctx context.Context) (string, error) {
 	err := s.pool.QueryRow(ctx, "SELECT current_user::text").Scan(&u)
 	return u, err
 }
+
+// ReadCommitted runs fn in one read-committed read-write transaction (rollback on error, commit on success). The issuer's
+// adapter uses it: the certificate insert trigger (migration 00012) takes FOR SHARE locks on the host and identity and relies on
+// read-committed re-evaluation after waiting for a concurrent revocation, which a repeatable-read snapshot would turn into
+// a serialization failure instead.
+func (s *Store) ReadCommitted(ctx context.Context, fn func(*Tx) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(&Tx{s: s, q: s.q.WithTx(tx)}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
