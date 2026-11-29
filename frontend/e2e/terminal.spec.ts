@@ -106,6 +106,10 @@ test.describe('skr terminal input', () => {
 
 	test('Ctrl+R finds an older command; Enter accepts it without running it', async ({ page }) => {
 		await run(page, 'go serwery');
+		// Routing moves focus to the page and the shell then returns it to the terminal; type only
+		// after the new page is there, or the keys can land on the page instead of the terminal.
+		await expect(page).toHaveURL(/\/servers$/);
+		await expect(page.getByRole('heading', { level: 1, name: 'Serwery' })).toBeVisible();
 		await run(page, 'help');
 		// Wait for the command to finish: keys typed while it runs are not part of the next line.
 		await expect.poll(() => termText(page)).toContain('Skróty:');
