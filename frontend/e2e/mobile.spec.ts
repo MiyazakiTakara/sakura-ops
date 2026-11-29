@@ -188,7 +188,8 @@ test.describe('phone, touch only', () => {
 		await page.locator('.xterm-screen').tap();
 		await expect(termInput(page)).toBeFocused();
 		await run(page, 'help');
-		await expect.poll(() => outputText(page)).toContain('whoami');
+		// The help list is longer than a phone screen, so its end is what stays visible.
+		await expect.poll(() => outputText(page)).toContain('Skróty:');
 		await run(page, 'whoami');
 		await expect.poll(() => outputText(page)).toContain(authCreds().username);
 		const r = await axeScan(page).analyze();
