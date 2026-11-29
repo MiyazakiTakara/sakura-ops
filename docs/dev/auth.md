@@ -265,7 +265,7 @@ Policy: docs/15-permissions.md (implementation notes there), engine `internal/au
 - Host groups (`host_groups`) are the unit of scope. `GET /api/v1/groups` lists only groups where
   the caller holds `host.read`, with the filter inside the SQL query (before order, page and
   cursor); `GET /api/v1/groups/{id}` answers 404 `not_found` for a foreign, denied, missing or
-  malformed id alike. Hosts join groups with the hosts registry (NEXT-013); they plug into
+  malformed id alike. Hosts join groups through the host registry (NEXT-013a, "Host registry" below); they plug into
   `authz.InGroups(groupIDs...)`.
 
 ### Administration and re-confirmation
@@ -510,6 +510,55 @@ password confirmation like an administrative mutation.
   global permissions, an edit form. That is only a hint; a forged request is refused by the server
   (tested with a viewer). A write answered `reauth_required` opens a modal password dialog, calls
   `POST /api/v1/auth/reauth`, and repeats the same change once.
+
+## Host registry (NEXT-013a)
+
+Backend and API only (UI: NEXT-013b, profiles: NEXT-013c, agent identity: with enrollment). Migration
+00007; design in docs/22-data-model.md and docs/21-profiles.md; permission mapping in docs/15.
+
+- **Model.** A host has an ASCII alias (`^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$`, case-insensitively unique
+  for all time, even after retirement), a description (at most 500 characters, no control characters),
+  an environment (`lab` or `prod`, chosen explicitly), up to 16 tags (`^[a-z0-9][a-z0-9_.-]{0,31}$`,
+  lower-cased on input) and zero or more groups. It is registered `pending` (no agent) and in **no
+  group**, so only global readers see it until an administrator adds it to a group. `active` exists in
+  the schema but no endpoint sets it; enrollment will. `retired` is terminal (database trigger plus
+  service check): no edit, rename, resume or re-grouping, ever.
+- **Revisions and ETag.** `metadata_rev` moves with alias, description and tags; `policy_rev` with
+  environment, lifecycle state and group membership (docs/21: a change of description or tag need not
+  invalidate a plan, a change of policy does). Every host response carries `ETag: "m<meta>-p<policy>"`.
+  `PATCH /hosts/{id}` and `PUT /hosts/{id}/env` require it as `If-Match` (one strong tag; missing 428
+  `precondition_required`, stale 412 `precondition_failed`, malformed 400). The comparison runs in the
+  transaction under the row lock, so racing writers see exactly one winner. A request that changes
+  nothing writes nothing and is not audited. Suspend, resume, retire and membership are idempotent by
+  state (409 `invalid_state` / `host_retired`, or no-op) rather than by tag.
+- **Who can do what.** See docs/15 (table "Rejestr hostów"). Reads: `host.read` scoped per host;
+  list and card use one SQL predicate (`ListVisibleHosts`, `GetVisibleHost`) that mirrors `authz.Decide`:
+  a deny of any group of the host hides it, a global allow covers hosts in no group, a group allow covers
+  members of that group. A hidden host is `404 not_found`, identical to a missing one; a `group_id`
+  filter for a group the caller cannot read yields an empty page; the `groups` of a card lists only
+  groups the caller may read; there is no total count. Mutations are session only: a bearer token on any
+  mutating host route is 403 `token_not_allowed`, and CSRF/Origin apply as everywhere.
+- **Recheck.** Mutations run in `permTx` (the generalisation of `adminTx`): advisory lock, actor
+  revision, the permission on the installation, session still live, password confirmation within the
+  window where the route needs it, and the actor's own `host.read` on the target (an actor denied a
+  group of the host gets 404). The audit row is written in the same transaction; if it cannot be
+  written nothing commits (503).
+- **Audit.** `host.create`, `host.update`, `host.env_change`, `host.retire`, `host.suspend`,
+  `host.resume`, `host.group_add`, `host.group_remove`. Details are typed (`host_id`, `group_id`,
+  `from`, `to`, `reason`, `fields`, revisions, the normalised alias on create); never the description,
+  the tag text or other request values. Refusals (denied, stale, retired, invalid state, not found,
+  validation) are recorded best effort as `result=failure` with a fixed code.
+- **Reasons.** Suspend and retire take `reason` from a closed vocabulary (`maintenance`,
+  `investigation`, `decommissioned`, `replaced`, `registered_in_error`, `other`), not free text, so an
+  audit row cannot carry pasted secrets.
+- **Environment.** `PUT /hosts/{id}/env` works in both directions (prod to lab included), needs a fresh
+  password confirmation and `If-Match`, and bumps `policy_rev`. Choosing a profile never changes it.
+- **Not yet.** Effects of suspension/retirement on plans, grants and agent certificates (none exist
+  yet; `policy_rev` is the hook), profile assignment, host observations, group PATCH and membership
+  preview, an audit read endpoint, a UI.
+- **Recovery.** The migration is forward-only like the others: roll back by restoring the pre-upgrade
+  backup. A host registered by mistake is retired with reason `registered_in_error` (its alias stays
+  taken by design); hosts are never deleted through the application role.
 
 ## Known limits
 

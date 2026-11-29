@@ -45,6 +45,7 @@ type Requirement struct {
 	Admin      bool // needs the administration service
 	Tokens     bool // needs the token service
 	Settings   bool // needs the instance settings service
+	Hosts      bool // needs the host registry service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -90,6 +91,9 @@ func (r Requirement) PendingPasswordChangeOK() Requirement { r.PendingPasswordCh
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
+
+// NeedsHostService marks routes that use the host registry service (not the administration one).
+func (r Requirement) NeedsHostService() Requirement { r.Hosts, r.Admin = true, false; return r }
 
 // Hidden makes a denial look like a missing object.
 func (r Requirement) Hidden() Requirement { r.HideDenied = true; return r }
@@ -185,6 +189,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Settings && s.settings == nil {
 		writeError(w, http.StatusServiceUnavailable, "settings_not_configured", "Instance settings are not configured.")
+		return
+	}
+	if e.req.Hosts && s.hosts == nil {
+		writeError(w, http.StatusServiceUnavailable, "hosts_not_configured", "The host registry is not configured.")
 		return
 	}
 	var p *principal

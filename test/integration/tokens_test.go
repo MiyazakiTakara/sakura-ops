@@ -409,7 +409,7 @@ func TestTokensOnAllMutatingRoutes(t *testing.T) {
 		if !rt.Mutating() || rt.Requirement.Token {
 			continue
 		}
-		path := strings.NewReplacer("{user_id}", uuid0, "{grant_id}", uuid0, "{group_id}", uuid0, "{token_id}", uuid0).Replace(rt.Pattern)
+		path := strings.NewReplacer("{user_id}", uuid0, "{grant_id}", uuid0, "{group_id}", uuid0, "{token_id}", uuid0, "{host_id}", uuid0).Replace(rt.Pattern)
 		if r := e.cli(tok, rt.Method, path, map[string]any{}); r.code != 403 || r.errCode() != "token_not_allowed" {
 			t.Errorf("%s %s with a token: %d %s", rt.Method, rt.Pattern, r.code, r.body)
 		}

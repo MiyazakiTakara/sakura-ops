@@ -43,3 +43,17 @@ Szczegóły operacyjne w docs/dev/auth.md. Silnik: `internal/authz` (czysty, tes
 - **Lock-out**: ostatniego aktywnego globalnego admina nie można wyłączyć ani pozbawić grantu (409 `last_admin`, serializacja advisory lock). Odzyskanie: `sakuraops-server admin restore-admin` z dostępem do hosta, audytowane, nie nadaje żadnej innej roli.
 - **Ustawienia instancji (NEXT-010)**: odczyt `GET /api/v1/settings` wymaga `host.read` w dowolnym scope (jak lista grup), zapis `PATCH` wymaga `rbac.manage` globalnie i reauth, recheck i audit w transakcji; tokeny CLI ich nie obejmują. Status `GET /api/v1/status` dla każdego zalogowanego. Szczegóły: docs/dev/auth.md.
 - **Tokeny CLI**: hash, uprawnienia ⊆ własne w chwili utworzenia, wygaśnięcie 1-90 dni, `last_used_at`, revoke; skuteczne prawa = przecięcie uprawnień tokenu z bieżącymi grantami przy każdym żądaniu; wyłączenie użytkownika lub zmiana `revision` unieważnia token. Tylko nagłówek `Authorization: Bearer`, nigdy query string; cookie + bearer w jednym żądaniu = 400. Administracja i zarządzanie tokenami tylko sesją.
+
+## Rejestr hostów (NEXT-013a)
+
+Bez nowych ról i uprawnień; mapowanie operacji na istniejący słownik (więcej w docs/dev/auth.md, „Host registry”):
+
+| Operacja | Uprawnienie i scope | Reauth | Token CLI |
+| --- | --- | --- | --- |
+| Lista i karta hosta (`GET /hosts`, `GET /hosts/{id}`) | `host.read`, scope per host: globalny widzi wszystkie (także host bez grupy), grant grupowy tylko członków tej grupy; deny którejkolwiek grupy hosta ukrywa go (zgodnie z `authz.Decide`); filtr w SQL przed sortowaniem, paginacją i kursorem, brak sumy; ukryty = 404 | nie | tak (przecięcie z grantami) |
+| Rejestracja, edycja aliasu/opisu/tagów (`POST /hosts`, `PATCH /hosts/{id}`) | `enrollment.manage`, tylko globalnie; PATCH wymaga `If-Match` | nie | nie |
+| Zmiana środowiska (`PUT /hosts/{id}/env`), suspend, resume, retire | `enrollment.manage`, tylko globalnie; PUT env wymaga `If-Match` | tak | nie |
+| Dodanie/usunięcie z grupy (`PUT/DELETE /hosts/{id}/groups/{group_id}`) | `rbac.manage`, tylko globalnie (zmienia widoczność) | tak | nie |
+
+Każda mutacja ponownie sprawdza w transakcji: revision aktora, uprawnienie, reauth (gdzie wymagany) i **własną widoczność hosta** (aktor z deny na grupę hosta dostaje 404 jak dla nieistniejącego), a audyt zapisuje w tej samej transakcji (błąd audytu = brak zmiany). Wybory tam, gdzie dokumentacja nie rozstrzyga: tabela wyżej wiąże „Enrollment / revoke” z reauth, a rejestracja i edycja metadanych hosta nie jest enrollmentem ani revoke, więc nie wymagają reauth (decyzja koordynatora, do potwierdzenia przez właściciela), natomiast środowisko, cykl życia i członkostwo tak; brak członkostwa przy rejestracji (host bez grupy widzi tylko czytelnik globalny); powód suspend/retire to kod z zamkniętego słownika, nie wolny tekst.
+

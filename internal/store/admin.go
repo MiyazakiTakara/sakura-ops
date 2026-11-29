@@ -48,8 +48,18 @@ func uuidList(ids []string) ([]pgtype.UUID, error) {
 // adminTx runs fn in a transaction after the serialising advisory lock and the recheck
 // of the actor: still the same revision, still enabled, rbac.manage on the installation
 // and a password confirmation on the session within the window. All administrative
-// mutations go through it (docs/15: "recheck w transakcji i audit").
+// mutations go through it (docs/15: "recheck w transakcji i audyt").
 func (s *Store) adminTx(ctx context.Context, c admin.Check, fn func(q *dbgen.Queries, actor pgtype.UUID) error) error {
+	return s.permTx(ctx, c, authz.RBACManage, true, func(q *dbgen.Queries, actor pgtype.UUID, _ authz.Subject) error {
+		return fn(q, actor)
+	})
+}
+
+// permTx is adminTx for any global-only permission, with or without the fresh password
+// confirmation. fn also receives the actor's subject as rechecked under the lock, so a mutation can
+// apply further decisions (e.g. host visibility) on the same grants.
+func (s *Store) permTx(ctx context.Context, c admin.Check, perm authz.Permission, needReauth bool,
+	fn func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject) error) error {
 	actor, err := parseUUID(c.Actor.UserID)
 	if err != nil || !actor.Valid {
 		return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeSubjectInvalid, Reason: "invalid actor"}}
@@ -77,7 +87,7 @@ func (s *Store) adminTx(ctx context.Context, c admin.Check, fn func(q *dbgen.Que
 		if st.Revision != c.Actor.Revision {
 			return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeStaleRevision, Reason: "the actor's grants changed since authentication", Revision: st.Revision}}
 		}
-		if d := authz.Decide(sub, authz.RBACManage, authz.Global()); !d.Allow {
+		if d := authz.Decide(sub, perm, authz.Global()); !d.Allow {
 			return &admin.DeniedError{Decision: d}
 		}
 		ss, err := q.GetSessionReauth(ctx, sid)
@@ -90,10 +100,10 @@ func (s *Store) adminTx(ctx context.Context, c admin.Check, fn func(q *dbgen.Que
 		if ss.RevokedAt.Valid {
 			return &admin.DeniedError{Decision: authz.Decision{Code: authz.CodeSubjectInvalid, Reason: "session revoked", Revision: st.Revision}}
 		}
-		if !ss.ReauthAt.Valid || c.Now.Sub(ss.ReauthAt.Time) > c.ReauthWindow || ss.ReauthAt.Time.After(c.Now.Add(time.Second)) {
+		if needReauth && (!ss.ReauthAt.Valid || c.Now.Sub(ss.ReauthAt.Time) > c.ReauthWindow || ss.ReauthAt.Time.After(c.Now.Add(time.Second))) {
 			return admin.ErrReauthRequired
 		}
-		return fn(q, actor)
+		return fn(q, actor, sub)
 	})
 }
 

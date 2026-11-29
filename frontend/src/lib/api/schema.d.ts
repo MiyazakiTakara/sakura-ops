@@ -486,6 +486,190 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the hosts visible to the caller
+         * @description Needs `host.read` in at least one scope (otherwise 403). Only hosts the caller may read are returned: a global
+         *     grant sees every host (also one in no group), a group grant only the members of that group, and a deny of any group
+         *     of a host hides it. The filter is applied in the query before ordering and paging; no total is returned, so
+         *     the count cannot disclose hidden hosts. Ordered by lower-cased alias, then id. `group_id` narrows to one group the
+         *     caller can read (a group the caller cannot read yields an empty page). `q` is a case-insensitive alias prefix.
+         *     Also reachable with a token that includes `host.read`.
+         */
+        get: operations["listHosts"];
+        put?: never;
+        /**
+         * Register a host (pending, in no group)
+         * @description Needs `enrollment.manage` globally (session only; a token is refused). Creates the host in the `pending` state
+         *     (registered, no agent yet) and in no group, so only global readers see it until membership is granted. Alias
+         *     uniqueness is case-insensitive and permanent (a retired host keeps its alias). Audited `host.create`.
+         */
+        post: operations["createHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one host
+         * @description A host the caller may not read answers 404 `not_found`, exactly like a host that does not exist; so does a
+         *     malformed id. `groups` lists only the groups the caller may read. The `ETag` is the value for `If-Match`.
+         */
+        get: operations["getHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change alias, description or tags
+         * @description Needs `enrollment.manage` globally. Requires `If-Match` with the host's current `ETag` (428 `precondition_required`
+         *     without it, 412 `precondition_failed` when the host changed). `tags`, when present, replaces the whole set (at most
+         *     16, lower-case). A request that changes nothing succeeds without a write or an audit row. A retired host cannot be
+         *     changed (409 `host_retired`). Bumps `metadata_rev` once. Audited `host.update`.
+         */
+        patch: operations["updateHost"];
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/env": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the environment (lab or prod)
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation. Either direction is allowed, prod to lab
+         *     included, because the environment is a security property (docs/21). Requires `If-Match`. Bumps `policy_rev`. Audited
+         *     `host.env_change` with the old and the new value.
+         */
+        put: operations["setHostEnv"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend a host
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. Needs a `reason` code. Allowed from `pending` and `active`; a suspended host returns to the state it came from on resume. Audited `host.suspend`. Bumps `policy_rev`; plans and grants
+         *     bound to the earlier revision are no longer valid.
+         */
+        post: operations["suspendHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a suspended host
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. No body. Allowed only from `suspended`. Audited `host.resume`. Bumps `policy_rev`; plans and grants
+         *     bound to the earlier revision are no longer valid.
+         */
+        post: operations["resumeHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a host (terminal)
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. Needs a `reason` code. A retired host can never be resumed, changed, renamed, re-grouped or re-registered; its alias stays taken. Audited `host.retire`. Bumps `policy_rev`; plans and grants
+         *     bound to the earlier revision are no longer valid.
+         */
+        post: operations["retireHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{host_id}/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a host to a group
+         * @description Needs `rbac.manage` globally and a fresh password confirmation, because membership decides who can see and act
+         *     on the host. Session only. Bumps the group's `revision` and the host's `policy_rev` in the same transaction.
+         *     Adding an existing member succeeds without a change. An unknown group is 404 `not_found`; a retired host is 409
+         *     `host_retired`. Audited `host.group_add`.
+         */
+        put: operations["addHostToGroup"];
+        post?: never;
+        /**
+         * Remove a host from a group
+         * @description As adding. Removing a host that is not a member is 404 `not_found`. Audited `host.group_remove`.
+         */
+        delete: operations["removeHostFromGroup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -777,6 +961,75 @@ export interface components {
             schema_version: number;
         };
         /**
+         * @description Security property of the host (docs/21); not derived from a profile.
+         * @enum {string}
+         */
+        HostEnv: "lab" | "prod";
+        /**
+         * @description `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+         *     sets it). `suspended` is reversible. `retired` is terminal.
+         * @enum {string}
+         */
+        HostState: "pending" | "active" | "suspended" | "retired";
+        /**
+         * @description Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+         * @enum {string}
+         */
+        HostReason: "maintenance" | "investigation" | "decommissioned" | "replaced" | "registered_in_error" | "other";
+        HostGroupRef: {
+            id: components["schemas"]["UUID"];
+            name: string;
+        };
+        Host: {
+            id: components["schemas"]["UUID"];
+            /** @description ASCII display name; unique case-insensitively for all time. */
+            alias: string;
+            description: string;
+            env: components["schemas"]["HostEnv"];
+            state: components["schemas"]["HostState"];
+            state_reason?: components["schemas"]["HostReason"];
+            tags: string[];
+            /** @description Only the groups the caller may read. */
+            groups: components["schemas"]["HostGroupRef"][];
+            /**
+             * Format: int64
+             * @description Bumped by a change of alias, description or tags.
+             */
+            metadata_rev: number;
+            /**
+             * Format: int64
+             * @description Bumped by a change of environment, lifecycle state or group membership.
+             */
+            policy_rev: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            retired_at?: string;
+        };
+        HostPage: {
+            items: components["schemas"]["Host"][];
+            next_cursor?: string;
+        };
+        CreateHostRequest: {
+            alias: string;
+            description?: string;
+            env: components["schemas"]["HostEnv"];
+            tags?: string[];
+        };
+        PatchHostRequest: {
+            alias?: string;
+            description?: string;
+            tags?: string[];
+        };
+        SetHostEnvRequest: {
+            env: components["schemas"]["HostEnv"];
+        };
+        HostReasonRequest: {
+            reason: components["schemas"]["HostReason"];
+        };
+        /**
          * @description Error envelope (docs/23-api-contract.md). Carries no traceback and no
          *     cross-scope data. `field_errors` is omitted when no field-level error exists.
          */
@@ -839,10 +1092,29 @@ export interface components {
             };
         };
         /**
-         * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit` or `settings_conflict`
-         *     (the settings changed since they were read).
+         * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`
+         *     (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
+         *     or `invalid_state` (the lifecycle change is not allowed from the host's current state).
          */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The resource changed since it was read (`precondition_failed`); read it again and retry. */
+        PreconditionFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The `If-Match` header is required (`precondition_required`). */
+        PreconditionRequired: {
             headers: {
                 [name: string]: unknown;
             };
@@ -911,9 +1183,20 @@ export interface components {
         UserId: components["schemas"]["UUID"];
         /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
         CsrfToken: string;
+        HostId: string;
+        /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+        IfMatch: string;
+        HostStateFilter: components["schemas"]["HostState"];
+        HostEnvFilter: components["schemas"]["HostEnv"];
+        HostGroupFilter: components["schemas"]["UUID"];
+        HostTagFilter: string;
+        /** @description Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`). */
+        HostAliasPrefix: string;
     };
     requestBodies: never;
     headers: {
+        /** @description Strong entity tag of the host's revisions (`"m<metadata_rev>-p<policy_rev>"`); send it as `If-Match`. */
+        HostETag: string;
         /** @description Correlation ID, equal to `request_id` in an error body. */
         XRequestID: string;
     };
@@ -1675,6 +1958,356 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listHosts: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                state?: components["parameters"]["HostStateFilter"];
+                env?: components["parameters"]["HostEnvFilter"];
+                group_id?: components["parameters"]["HostGroupFilter"];
+                tag?: components["parameters"]["HostTagFilter"];
+                /** @description Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`). */
+                q?: components["parameters"]["HostAliasPrefix"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of visible hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHostRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. `Location` names the new host. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchHostRequest"];
+            };
+        };
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    setHostEnv: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHostEnvRequest"];
+            };
+        };
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    suspendHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resumeHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retireHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    addHostToGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removeHostFromGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                host_id: components["parameters"]["HostId"];
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host after the change. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["HostETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["Unavailable"];
         };
     };
