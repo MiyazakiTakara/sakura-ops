@@ -143,7 +143,7 @@ test.describe('floating skr window', () => {
 		await expect(win(page)).toBeVisible();
 		// Closing destroys the terminal, so reopening starts clean.
 		await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
-		expect(await termText(page)).not.toContain('Polecenia skr');
+		expect(await termText(page)).not.toContain('Skróty:');
 	});
 
 	test('keyboard focus is visible on the window controls', async ({ page }) => {

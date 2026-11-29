@@ -88,10 +88,10 @@ CodeMirror edytuje Sakura Task v1 (YAML/JSON). Docelowo task validate FILE, task
 
 Zaimplementowano pierwszą działającą wersję pływającego okna skr: parser z ostrą gramatyką, rejestr
 typowanych poleceń, polecenia tylko do odczytu oparte na istniejących API (`help`, `clear`, `history`,
-`whoami`, `status`, `settings show`, `groups list|show`, `users list`, `tokens list`, `go`, `logout`,
+`whoami`, `status`, `settings show`, `groups list|show`, `hosts [filtr]`, `host <alias|UUID>` (NEXT-013b, tylko odczyt, to samo API co widok Serwery), `users list`, `tokens list`, `go`, `logout`,
 `edit`, `draft show`), historia, Ctrl+R, Tab (w tym id grup z API), tryb edytora CodeMirror ładowany na
 żądanie, maksymalizacja, zapamiętana pozycja i rozmiar, klawisz wyjścia Ctrl+] (Escape wychodzi tylko w
 karcie skr; w przyszłej karcie SSH trafia do PTY). Nie ma jeszcze trybów `configure terminal`/`config`,
-komend `show servers/tasks/jobs`, `task *`, plików i Git: brak odpowiednich API; nie są udawane.
+komend `show tasks/jobs` i mutacji hostów (`hosts`/`host` tylko czytają; zmiany wymagają reauth i są w GUI), `task *`, plików i Git: brak odpowiednich API; nie są udawane.
 Mutacje z skr ograniczono do `logout`, bo pozostałe wymagają ponownego potwierdzenia hasła i sekretów.
 Gramatyka, limity, bezpieczeństwo wyjścia, historia i znane ograniczenia: `docs/dev/terminal.md`.

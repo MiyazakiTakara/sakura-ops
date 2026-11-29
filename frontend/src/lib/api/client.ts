@@ -20,7 +20,15 @@ export interface ApiFailure {
 	retryAfterSec?: number;
 }
 
-export type ApiResult<T> = { ok: true; status: number; data: T } | ApiFailure;
+export type ApiResult<T> =
+	| {
+			ok: true;
+			status: number;
+			data: T;
+			/** The response's ETag header, when the endpoint sends one (hosts: the If-Match value). */
+			etag?: string;
+	  }
+	| ApiFailure;
 
 export const CALL_TIMEOUT_MS = 20_000;
 
@@ -36,6 +44,8 @@ export { isRecord };
 
 export interface CallOptions<T> {
 	body?: unknown;
+	/** Extra request headers (e.g. If-Match). Never used for CSRF; the auth store adds that. */
+	headers?: Record<string, string>;
 	/** Narrows the success body; return null when it does not match the contract. */
 	parse?: (v: unknown) => T | null;
 }
@@ -46,7 +56,7 @@ export async function call<T = undefined>(
 	path: string,
 	opts: CallOptions<T> = {}
 ): Promise<ApiResult<T>> {
-	const headers: Record<string, string> = { Accept: 'application/json' };
+	const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
 	const init: RequestInit = {
 		method,
 		headers,
@@ -73,7 +83,12 @@ export async function call<T = undefined>(
 		}
 		return parsed === null
 			? failure('bad_response', res.status)
-			: { ok: true, status: res.status, data: parsed };
+			: {
+					ok: true,
+					status: res.status,
+					data: parsed,
+					...(res.headers.get('ETag') ? { etag: res.headers.get('ETag') as string } : {})
+				};
 	}
 	const err = await readApiError(res);
 	const retry = parseRetryAfter(res.headers.get('Retry-After'));

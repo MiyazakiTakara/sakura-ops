@@ -1,0 +1,232 @@
+/* Host registry screens. Builds on account.css (acc-*) and DESIGN.md tokens only. */
+.hs-page {
+	max-width: 70rem;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+.hs-page h1 {
+	font-size: 1.375rem;
+	margin: 0;
+}
+.hs-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.hs-head .acc-actions {
+	margin-top: 0;
+}
+.hs-filters {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+	gap: var(--space-3);
+	align-items: end;
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-4);
+}
+.hs-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.hs-field > label {
+	font-weight: 600;
+}
+.hs-field-wide {
+	grid-column: 1 / -1;
+}
+.hs-count {
+	margin: 0;
+	color: var(--muted);
+}
+.hs-table-wrap {
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-2) var(--space-4) var(--space-4);
+	min-width: 0;
+}
+.hs-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+.hs-table caption {
+	text-align: left;
+	color: var(--muted);
+	padding: var(--space-3) 0;
+	font-size: 0.875rem;
+}
+.hs-table th,
+.hs-table td {
+	text-align: left;
+	vertical-align: top;
+	padding: var(--space-3) var(--space-3) var(--space-3) 0;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+.hs-table thead th {
+	border-top: none;
+	color: var(--muted);
+	font-weight: 600;
+	font-size: 0.875rem;
+}
+.hs-table tbody th {
+	font-weight: 600;
+}
+.hs-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+}
+@media (pointer: coarse) {
+	.hs-link {
+		min-height: 44px;
+	}
+}
+.hs-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.hs-chips .acc-badge {
+	margin-left: 0;
+}
+.hs-none {
+	color: var(--muted);
+}
+.hs-badge {
+	display: inline-block;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--control-border);
+	border-radius: 999px;
+	font-size: 0.8125rem;
+	white-space: nowrap;
+}
+.hs-env-prod {
+	border-color: var(--accent);
+	color: var(--accent);
+	font-weight: 600;
+}
+.hs-env-lab {
+	color: var(--muted);
+}
+.hs-state-pending {
+	color: var(--muted);
+}
+.hs-state-active {
+	border-color: var(--success);
+	color: var(--success);
+}
+.hs-state-suspended {
+	border-color: var(--warning);
+	color: var(--warning);
+}
+.hs-state-retired {
+	color: var(--muted);
+	border-style: dashed;
+}
+.hs-card {
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-4);
+	min-width: 0;
+}
+.hs-card h2 {
+	font-size: 1.125rem;
+	margin: 0 0 var(--space-3);
+}
+.hs-dl {
+	display: grid;
+	grid-template-columns: minmax(8rem, 12rem) 1fr;
+	gap: var(--space-2) var(--space-4);
+	margin: 0;
+}
+.hs-dl dt {
+	color: var(--muted);
+}
+.hs-dl dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.hs-more {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+}
+.hs-radio {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: 44px;
+	font-weight: 400;
+}
+.hs-group-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.hs-group-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	flex-wrap: wrap;
+}
+.hs-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Narrow screens: the table becomes a stacked list, one block per host (DESIGN.md, 360 px). */
+@media (max-width: 40rem) {
+	.hs-table,
+	.hs-table tbody,
+	.hs-table tr,
+	.hs-table th,
+	.hs-table td {
+		display: block;
+	}
+	.hs-table thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	.hs-table tr {
+		border-top: 1px solid var(--line);
+		padding: var(--space-3) 0;
+	}
+	.hs-table th,
+	.hs-table td {
+		border-top: none;
+		padding: var(--space-1) 0;
+	}
+	.hs-table td[data-label]::before {
+		content: attr(data-label) ': ';
+		color: var(--muted);
+	}
+	.hs-dl {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+	.hs-dl dd {
+		margin-bottom: var(--space-3);
+	}
+}

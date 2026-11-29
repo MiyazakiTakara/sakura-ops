@@ -513,7 +513,7 @@ password confirmation like an administrative mutation.
 
 ## Host registry (NEXT-013a)
 
-Backend and API only (UI: NEXT-013b, profiles: NEXT-013c, agent identity: with enrollment). Migration
+Backend and API (UI: NEXT-013b, see docs/dev/ux-shell.md "Host registry screens"; profiles: NEXT-013c; agent identity: with enrollment). Migration
 00007; design in docs/22-data-model.md and docs/21-profiles.md; permission mapping in docs/15.
 
 - **Model.** A host has an ASCII alias (`^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$`, case-insensitively unique
@@ -555,7 +555,7 @@ Backend and API only (UI: NEXT-013b, profiles: NEXT-013c, agent identity: with e
   password confirmation and `If-Match`, and bumps `policy_rev`. Choosing a profile never changes it.
 - **Not yet.** Effects of suspension/retirement on plans, grants and agent certificates (none exist
   yet; `policy_rev` is the hook), profile assignment, host observations, group PATCH and membership
-  preview, an audit read endpoint, a UI.
+  preview, an audit read endpoint.
 - **Recovery.** The migration is forward-only like the others: roll back by restoring the pre-upgrade
   backup. A host registered by mistake is retired with reason `registered_in_error` (its alias stays
   taken by design); hosts are never deleted through the application role.
