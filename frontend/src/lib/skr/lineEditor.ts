@@ -1,14 +1,18 @@
-// Pure line-editing state machine for the technical spike terminal.
-// No DOM, no xterm, no network: it turns raw terminal input into effects.
+// Pure line-editing state machine of the skr terminal. No DOM, no xterm, no network: it turns
+// raw terminal input into effects. History lives in History (history.ts); completion is requested
+// with an effect and applied by the caller once the (possibly asynchronous) answer is known.
+import type { History } from './history';
+import { graphemes } from './text';
 
 export const MAX_LINE_LENGTH = 512;
-export const MAX_HISTORY = 100;
 export const PROMPT = 'skr > ';
 
 export type Effect =
 	| { type: 'redraw' }
 	| { type: 'submit'; line: string }
 	| { type: 'clear' }
+	| { type: 'complete' }
+	| { type: 'interrupt' }
 	| { type: 'print'; lines: string[] }
 	| { type: 'bell' };
 
@@ -18,11 +22,12 @@ const NON_PRINTABLE = /\p{C}/u;
 export class LineEditor {
 	private chars: string[] = [];
 	private pos = 0;
-	private history: string[] = [];
 	private historyIndex: number | null = null;
 	private draft = '';
+	// Ctrl+R reverse search: query and the index of the current match in the history.
+	private search: { query: string; match: number; saved: string } | null = null;
 
-	constructor(private readonly commands: readonly string[]) {}
+	constructor(private readonly history: History) {}
 
 	get line(): string {
 		return this.chars.join('');
@@ -32,14 +37,20 @@ export class LineEditor {
 		return this.pos;
 	}
 
-	get historyEntries(): readonly string[] {
-		return this.history;
+	/** Non-null while Ctrl+R search is active. `found` is false when nothing matches the query. */
+	get searching(): { query: string; found: boolean } | null {
+		return this.search
+			? { query: this.search.query, found: this.search.query === '' || this.search.match >= 0 }
+			: null;
 	}
 
-	/** Feed one chunk of terminal input (a key, an escape sequence or pasted text). */
+	/** Feed one chunk of terminal input (a key, an escape sequence or typed text). */
 	feed(data: string): Effect[] {
 		const effects: Effect[] = [];
 		const cps = Array.from(data);
+		// A chunk of several characters is typed text (IME, fast typing), never a command stream:
+		// newlines and tabs inside it are spaces, so one chunk can never submit or complete.
+		const single = cps.length === 1;
 		let i = 0;
 		while (i < cps.length) {
 			const ch = cps[i] as string;
@@ -48,29 +59,64 @@ export class LineEditor {
 				continue;
 			}
 			i++;
-			this.handleChar(ch, effects);
+			this.handleChar(ch, effects, single);
 		}
 		return effects;
 	}
 
-	private handleChar(ch: string, out: Effect[]): void {
+	/** Inserts pasted text: control sequences are dropped, line breaks and tabs become spaces. */
+	paste(text: string): Effect[] {
+		this.leaveSearch();
+		const out: Effect[] = [];
+		const cleaned = text
+			.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]?|\x1b[ -/]*[0-~]?/g, '')
+			.replace(/[\r\n\t]+/g, ' ');
+		let changed = false;
+		for (const ch of cleaned) {
+			if (NON_PRINTABLE.test(ch)) continue;
+			if (this.codePoints() + Array.from(ch).length > MAX_LINE_LENGTH) {
+				out.push({ type: 'bell' });
+				break;
+			}
+			this.insertText(ch);
+			changed = true;
+		}
+		if (changed) {
+			this.historyIndex = null;
+			out.push({ type: 'redraw' });
+		}
+		return out;
+	}
+
+	private handleChar(ch: string, out: Effect[], single: boolean): void {
+		if (this.search && this.handleSearchChar(ch, out)) return;
 		switch (ch) {
 			case '\r':
 			case '\n':
-				return this.submit(out);
+				if (single) return this.submit(out);
+				return this.insert(' ', out);
 			case '\x7f':
 			case '\b':
 				return this.backspace(out);
 			case '\t':
-				return this.complete(out);
+				if (!single) return this.insert(' ', out);
+				if (this.pos !== this.chars.length) {
+					out.push({ type: 'bell' });
+					return;
+				}
+				out.push({ type: 'complete' });
+				return;
 			case '\x0c':
 				out.push({ type: 'clear' });
 				return;
-			case '\x03': // Ctrl+C: abandon the current line
+			case '\x12': // Ctrl+R
+				this.startSearch(out);
+				return;
+			case '\x03': // Ctrl+C: abandon the current line (or interrupt a running command)
 				this.chars = [];
 				this.pos = 0;
 				this.historyIndex = null;
-				out.push({ type: 'print', lines: ['^C'] });
+				out.push({ type: 'interrupt' });
 				return;
 			case '\x01':
 				this.pos = 0;
@@ -89,14 +135,92 @@ export class LineEditor {
 		if (NON_PRINTABLE.test(ch)) {
 			return; // other control/format characters are dropped, never echoed
 		}
-		if (this.chars.length >= MAX_LINE_LENGTH) {
+		this.insert(ch, out);
+	}
+
+	private insert(ch: string, out: Effect[]): void {
+		if (this.codePoints() + Array.from(ch).length > MAX_LINE_LENGTH) {
 			out.push({ type: 'bell' });
 			return;
 		}
-		this.chars.splice(this.pos, 0, ch);
-		this.pos++;
+		this.insertText(ch);
 		this.historyIndex = null;
 		out.push({ type: 'redraw' });
+	}
+
+	// Edits work on user-perceived characters, so a combining mark joins its base letter, an emoji
+	// sequence moves as one unit and Backspace removes the whole unit.
+	private insertText(text: string): void {
+		const before = this.chars.slice(0, this.pos).join('') + text;
+		const after = this.chars.slice(this.pos).join('');
+		this.chars = graphemes(before + after);
+		this.pos = graphemes(before).length;
+	}
+
+	private codePoints(): number {
+		return Array.from(this.line).length;
+	}
+
+	/** Returns true when the character was consumed by the search mode. */
+	private handleSearchChar(ch: string, out: Effect[]): boolean {
+		const s = this.search as NonNullable<typeof this.search>;
+		switch (ch) {
+			case '\x12': // next older match
+				this.searchFrom(s.match >= 0 ? s.match - 1 : this.history.entries.length - 1, out);
+				return true;
+			case '\x07': // Ctrl+G
+			case '\x03': // Ctrl+C
+				this.cancelSearch(out);
+				return true;
+			case '\r':
+			case '\n':
+			case '\t':
+				this.leaveSearch(); // accept the match into the line, do not run it
+				out.push({ type: 'redraw' });
+				return true;
+			case '\x7f':
+			case '\b':
+				s.query = Array.from(s.query).slice(0, -1).join('');
+				this.searchFrom(this.history.entries.length - 1, out);
+				return true;
+		}
+		if (NON_PRINTABLE.test(ch)) return true;
+		if (Array.from(s.query).length >= 64) {
+			out.push({ type: 'bell' });
+			return true;
+		}
+		s.query += ch;
+		this.searchFrom(this.history.entries.length - 1, out);
+		return true;
+	}
+
+	private startSearch(out: Effect[]): void {
+		if (this.history.entries.length === 0) {
+			out.push({ type: 'bell' });
+			return;
+		}
+		this.search = { query: '', match: -1, saved: this.line };
+		out.push({ type: 'redraw' });
+	}
+
+	private searchFrom(from: number, out: Effect[]): void {
+		const s = this.search as NonNullable<typeof this.search>;
+		const idx = s.query === '' ? -1 : this.history.search(s.query, from);
+		s.match = idx;
+		if (idx >= 0) this.setLine(this.history.entries[idx] as string);
+		else if (s.query === '') this.setLine(s.saved);
+		out.push({ type: 'redraw' });
+	}
+
+	private cancelSearch(out: Effect[]): void {
+		if (!this.search) return;
+		this.setLine(this.search.saved);
+		this.search = null;
+		out.push({ type: 'redraw' });
+	}
+
+	private leaveSearch(): void {
+		this.search = null;
 	}
 
 	/** Consumes an escape sequence starting at cps[start]; returns the next index. */
@@ -121,6 +245,7 @@ export class LineEditor {
 		}
 		i++;
 		const key = params + final;
+		if (this.search) this.leaveSearch(); // any navigation key accepts the found line
 		switch (key) {
 			case 'A':
 				this.historyMove(-1, out);
@@ -153,6 +278,7 @@ export class LineEditor {
 				}
 				break;
 			default:
+				out.push({ type: 'redraw' }); // leaving search mode changes the prompt
 				break; // unknown sequences are consumed and ignored
 		}
 		return i;
@@ -172,23 +298,19 @@ export class LineEditor {
 		this.pos = 0;
 		this.historyIndex = null;
 		this.draft = '';
-		const trimmed = line.trim();
-		if (trimmed !== '' && this.history[this.history.length - 1] !== line) {
-			this.history.push(line);
-			if (this.history.length > MAX_HISTORY) this.history.shift();
-		}
 		out.push({ type: 'submit', line });
 	}
 
 	private historyMove(dir: -1 | 1, out: Effect[]): void {
-		if (this.history.length === 0) {
+		const h = this.history.entries;
+		if (h.length === 0) {
 			out.push({ type: 'bell' });
 			return;
 		}
 		if (dir === -1) {
 			if (this.historyIndex === null) {
 				this.draft = this.line;
-				this.historyIndex = this.history.length - 1;
+				this.historyIndex = h.length - 1;
 			} else if (this.historyIndex > 0) {
 				this.historyIndex--;
 			} else {
@@ -200,7 +322,7 @@ export class LineEditor {
 				out.push({ type: 'bell' });
 				return;
 			}
-			if (this.historyIndex < this.history.length - 1) {
+			if (this.historyIndex < h.length - 1) {
 				this.historyIndex++;
 			} else {
 				this.historyIndex = null;
@@ -209,42 +331,22 @@ export class LineEditor {
 				return;
 			}
 		}
-		this.setLine(this.history[this.historyIndex as number] as string);
+		this.setLine(h[this.historyIndex as number] as string);
 		out.push({ type: 'redraw' });
 	}
 
 	private setLine(text: string): void {
-		this.chars = Array.from(text).slice(0, MAX_LINE_LENGTH);
+		this.chars = graphemes(Array.from(text).slice(0, MAX_LINE_LENGTH).join(''));
 		this.pos = this.chars.length;
 	}
 
-	private complete(out: Effect[]): void {
-		if (this.pos !== this.chars.length) {
-			out.push({ type: 'bell' });
-			return;
-		}
-		const prefix = this.line;
-		const matches = this.commands.filter((c) => c.startsWith(prefix));
-		if (matches.length === 0) {
-			out.push({ type: 'bell' });
-			return;
-		}
-		const common = longestCommonPrefix(matches);
-		if (matches.length === 1 || common.length > prefix.length) {
-			this.setLine(common);
-			this.historyIndex = null;
-			out.push({ type: 'redraw' });
-			return;
-		}
-		out.push({ type: 'print', lines: [matches.join('  ')] });
+	/**
+	 * Replaces the text from UTF-16 index `start` to the end of the line by `text` (a completed
+	 * word). The caller adds a trailing space itself when the word is complete.
+	 */
+	applyCompletion(start: number, text: string): void {
+		const line = this.line;
+		this.setLine(line.slice(0, start) + text);
+		this.historyIndex = null;
 	}
-}
-
-export function longestCommonPrefix(words: readonly string[]): string {
-	if (words.length === 0) return '';
-	let prefix = words[0] as string;
-	for (const w of words) {
-		while (!w.startsWith(prefix)) prefix = prefix.slice(0, -1);
-	}
-	return prefix;
 }

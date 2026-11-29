@@ -18,11 +18,11 @@ and `GET/PATCH /api/v1/settings` (see "Routes and states" below).
   generated `schema.d.ts` and narrowed at runtime with the guards in `errors.ts`. The status panel
   (Pulpit and Ustawienia) is checked on load, every 30 s, when the tab becomes visible again and on
   "Sprawdź teraz" (GET only, so retry never repeats a mutation).
-- Floating skr terminal: opened from the "Terminal" capsule action, hosted in the layout so routing
-  never destroys the session. Open, close, minimize/restore, drag, resize and keyboard move/resize are the
-  existing `FloatingWindow.svelte` and `TerminalPane.svelte` behaviour. It is still the local-echo spike
-  interpreter (`help`, `clear`, `show version`): no backend, no command execution path. The shell
-  does not add one.
+- Floating skr terminal: opened from the "Terminal" capsule action, hosted in the layout
+  (`TerminalHost.svelte`) so routing never destroys the session. It is the production terminal of NEXT-011
+  (interpreter, real read-only commands, history, completion, editor, maximize, persisted geometry); see
+  `docs/dev/terminal.md`. xterm.js and CodeMirror are loaded when the window or the editor opens, not with
+  the shell.
 
 ## Routes and states (NEXT-009)
 
@@ -121,19 +121,19 @@ line is decorative only (2.0 on bg).
 
 ### Terminal keyboard exit and focus
 
-xterm consumes Tab, so Tab cannot leave the terminal (WCAG 2.1.2). Two exits move focus to the window
-title bar: **Escape** (existing behaviour, kept and tested) and **Ctrl+]**, the telnet/SSH escape
-character. When a PTY-backed SSH tab arrives (issue #26) Escape must be forwarded to the remote program;
-Ctrl+] is then the only exit and the Escape path is to be removed in that change. Opening the terminal from
-the capsule focuses its input; Close returns focus to the "Terminal" action; the action restores a
-minimized window. The window opens at the right (and below the capsule on narrower screens) so it does
-not cover the navigation. Below 768 px it uses the whole area.
+xterm consumes Tab, so Tab cannot leave the terminal (WCAG 2.1.2). **Ctrl+]** (the telnet/SSH escape
+character) moves focus to the window title bar in every terminal tab and is never forwarded; **Escape**
+does the same in the skr tab only and will be handed to the PTY in the SSH tab (#35, `escapeLeaves`).
+Neither closes or minimizes the window. Opening the terminal from the capsule focuses its input; Close
+returns focus to the "Terminal" action; the action restores a minimized window. The window opens at the
+right (and below the capsule on narrower screens) unless a stored position exists. Below 768 px it uses
+the whole area. Command results are announced in a polite live region as one summary sentence.
 
 ## Deviations from DESIGN.md
 
 - Nav labels and shell text are Polish as in DESIGN.md; `document.documentElement.lang` is set to `pl`
-  while the shell is mounted and the terminal host is `lang="en"` because the window chrome and skr output
-  are English (the window labels are asserted by existing tests). Localisation is not done.
+  while the shell is mounted; the terminal window and its output are Polish too (`lang="pl"`, no English
+  banner). Further localisation is not done.
 - Topbar has only the product name: "stan instancji w ustawieniach" is honoured (details live in Ustawienia,
   the same panel is on Pulpit as the only real content); notifications and account do not exist yet and are
   absent, not faked. Harmonogramy is absent until it exists.
@@ -144,21 +144,15 @@ not cover the navigation. Below 768 px it uses the whole area.
 
 ## Known limitations (to track in #26)
 
-1. The terminal is still the spike: local echo only, no modes, parser, Tab for real commands or API. The
-   in-terminal banner is English inside the `lang="en"` terminal host; the accessible name of the terminal
-   group is Polish and carried by a hidden `lang="pl"` element (NEXT-009), so the mixed language is scoped.
-2. No maximize/restore, and window position and size are not persisted across a page reload.
-3. Escape/Ctrl+] decision for the SSH PTY (above) must be finalised with the SSH gateway.
-4. No component tests: Vitest runs in the `node` environment and covers state logic only (`status.ts`,
-   `nav.ts`, `system.ts`, `errors.ts`). Component behaviour is covered by Playwright. A DOM environment
-   would need a new dev dependency (jsdom or happy-dom) and was not justified.
-5. A real 503 from `/readyz` shows up as a browser console error (resource load), so "no console errors"
+1. Terminal limits and what is not done (real browser zoom, screen reader, touch, Firefox/WebKit):
+   `docs/dev/terminal.md`, "Not done / limits".
+2. No component tests: Vitest runs in the `node` environment and covers state logic only. Component
+   behaviour is covered by Playwright. A DOM environment would need a new dev dependency.
+3. A real 503 from `/readyz` shows up as a browser console error (resource load), so "no console errors"
    cannot hold while the hub is genuinely not ready. Tests mock a ready hub for that assertion.
-6. Status polling stops while the tab is hidden and resumes on visibility; a hidden tab can therefore
+4. Status polling stops while the tab is hidden and resumes on visibility; a hidden tab can therefore
    show a stale row until it is focused again.
-7. The shell does not yet link or reach the technical spike or the YAML editor; the CodeMirror editor
-   has no home in the shell until Task v1 work (NEXT-014).
-8. Contrast was computed for tokens and checked by axe on rendered pages; manual review in a real
-   browser at 200% zoom for the shell routes, a screen reader pass and Firefox/WebKit are not done.
-9. Bundle size was not split or measured (issue #26, gate for NEXT-011); the xterm/CodeMirror chunks are
-   still loaded with the shell layout.
+5. The CodeMirror editor has a home in the terminal (`edit`, scratch buffer) but no workspace API; Task v1
+   editing arrives with NEXT-014.
+6. Contrast was computed for tokens and checked by axe on rendered pages; a screen reader pass and
+   Firefox/WebKit are not done.

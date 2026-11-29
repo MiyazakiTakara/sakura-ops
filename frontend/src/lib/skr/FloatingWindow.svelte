@@ -1,33 +1,47 @@
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
+	import { MIN_H, MIN_W, type Geometry } from './windowState';
 
 	interface Props {
 		title: string;
 		onclose: () => void;
 		children: Snippet;
-		/** Initial position; defaults suit a bare page. The shell opens it clear of the navigation. */
-		initialX?: number;
-		initialY?: number;
+		/** Initial geometry; the shell passes the persisted one or a default clear of the navigation. */
+		initial?: Partial<Geometry>;
+		/** Called after every completed move, resize, minimize or maximize (not on every pointer move). */
+		onchange?: (g: Geometry) => void;
+		/**
+		 * Escape moves focus to the title bar (the skr tab). A tab that forwards Escape to a program
+		 * (the later SSH tab, issue #35) sets this to false; Ctrl+] always leaves the terminal.
+		 */
+		escapeLeaves?: boolean;
 	}
 
-	let { title, onclose, children, initialX = 32, initialY = 96 }: Props = $props();
+	let { title, onclose, children, initial = {}, onchange, escapeLeaves = true }: Props = $props();
 
 	const STEP = 16;
-	const MIN_W = 280;
-	const MIN_H = 160;
 	// DESIGN.md: below 768 px (phone, or a 200% zoom of a laptop) the terminal uses the whole
 	// available area; moving and resizing are then neither possible nor needed.
 	const COMPACT_QUERY = '(max-width: 767.98px)';
 
 	// svelte-ignore state_referenced_locally
-	let x = $state(initialX);
+	let x = $state(initial.x ?? 32);
 	// svelte-ignore state_referenced_locally
-	let y = $state(initialY);
-	let w = $state(640);
-	let h = $state(380);
-	let minimized = $state(false);
+	let y = $state(initial.y ?? 96);
+	// svelte-ignore state_referenced_locally
+	let w = $state(initial.w ?? 640);
+	// svelte-ignore state_referenced_locally
+	let h = $state(initial.h ?? 480);
+	// svelte-ignore state_referenced_locally
+	let minimized = $state(initial.minimized ?? false);
+	// svelte-ignore state_referenced_locally
+	let maximized = $state(initial.maximized ?? false);
 	let compact = $state(false);
 	let root: HTMLElement;
+
+	function emit(): void {
+		onchange?.({ x, y, w, h, minimized, maximized });
+	}
 
 	function boxHeight(): number {
 		return minimized && root ? root.offsetHeight : h;
@@ -43,12 +57,13 @@
 
 	let titlebar: HTMLElement;
 
-	// xterm consumes Tab for completion, so Tab cannot leave the terminal. Escape and Ctrl+]
-	// (the telnet/SSH escape character) are the keyboard exits (WCAG 2.1.2): focus moves to the
-	// title bar, from where Tab and Shift+Tab continue. Neither closes or minimizes the window.
-	// Escape is expected to be forwarded to a future SSH PTY (issue #26); Ctrl+] stays the exit.
+	// xterm consumes Tab for completion, so Tab cannot leave the terminal. Ctrl+] (the telnet/SSH
+	// escape character) is the documented exit chord of every terminal tab; Escape does the same in
+	// the skr tab only (escapeLeaves). Focus moves to the title bar, from where Tab and Shift+Tab
+	// continue (WCAG 2.1.2). Neither closes or minimizes the window.
 	function escapeKey(e: KeyboardEvent): void {
-		const exit = e.key === 'Escape' || (e.ctrlKey && !e.altKey && !e.metaKey && e.key === ']');
+		const chord = e.ctrlKey && !e.altKey && !e.metaKey && e.key === ']';
+		const exit = chord || (escapeLeaves && e.key === 'Escape');
 		if (exit && e.target !== titlebar) {
 			e.preventDefault();
 			titlebar.focus();
@@ -64,6 +79,13 @@
 		minimized = !minimized;
 		await tick();
 		clampPosition();
+		emit();
+	}
+
+	function toggleMaximized(): void {
+		maximized = !maximized;
+		if (!maximized) clampPosition();
+		emit();
 	}
 
 	function setSize(nw: number, nh: number): void {
@@ -85,7 +107,7 @@
 	let drag: { px: number; py: number; ox: number; oy: number } | null = null;
 
 	function dragStart(e: PointerEvent): void {
-		if (compact) return;
+		if (compact || maximized) return;
 		if ((e.target as HTMLElement).closest('button')) return;
 		drag = { px: e.clientX, py: e.clientY, ox: x, oy: y };
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -97,6 +119,7 @@
 		clampPosition();
 	}
 	function dragEnd(): void {
+		if (drag) emit();
 		drag = null;
 	}
 
@@ -112,6 +135,7 @@
 		setSize(resize.ow + e.clientX - resize.px, resize.oh + e.clientY - resize.py);
 	}
 	function resizeEnd(): void {
+		if (resize) emit();
 		resize = null;
 	}
 
@@ -134,10 +158,11 @@
 		const d = arrowDelta(e);
 		if (!d) return;
 		e.preventDefault();
-		if (compact) return;
+		if (compact || maximized) return;
 		x += d[0];
 		y += d[1];
 		clampPosition();
+		emit();
 	}
 
 	function resizeKey(e: KeyboardEvent): void {
@@ -145,7 +170,11 @@
 		if (!d) return;
 		e.preventDefault();
 		setSize(w + d[0], h + d[1]);
+		emit();
 	}
+
+	// Maximized and compact windows fill the viewport; the stored size stays for "restore".
+	const full = $derived(compact || maximized);
 </script>
 
 <svelte:window onresize={clampPosition} />
@@ -153,13 +182,14 @@
 <section
 	class="window"
 	class:minimized
-	class:compact
+	class:compact={full}
 	bind:this={root}
+	lang="pl"
 	onkeydowncapture={escapeKey}
-	style:left={compact ? '0' : `${x}px`}
-	style:top={compact ? '0' : `${y}px`}
-	style:width={compact ? '100vw' : `${w}px`}
-	style:height={minimized ? 'auto' : compact ? '100dvh' : `${h}px`}
+	style:left={full ? '0' : `${x}px`}
+	style:top={full ? '0' : `${y}px`}
+	style:width={full ? '100vw' : `${w}px`}
+	style:height={minimized ? 'auto' : full ? '100dvh' : `${h}px`}
 	aria-label={title}
 >
 	<div
@@ -167,7 +197,7 @@
 		bind:this={titlebar}
 		class="titlebar"
 		tabindex="0"
-		aria-label="{title}: window title bar. Arrow keys move the window."
+		aria-label="{title}: pasek tytułu okna. Strzałki przesuwają okno. Ctrl+] wraca tu z terminala."
 		onpointerdown={dragStart}
 		onpointermove={dragMove}
 		onpointerup={dragEnd}
@@ -176,23 +206,28 @@
 	>
 		<h2>{title}</h2>
 		<button type="button" onclick={toggleMinimized} aria-pressed={minimized}>
-			{minimized ? 'Restore' : 'Minimize'}
+			{minimized ? 'Rozwiń' : 'Minimalizuj'}
 		</button>
-		<button type="button" onclick={onclose}>Close</button>
+		{#if !compact}
+			<button type="button" onclick={toggleMaximized} aria-pressed={maximized}>
+				{maximized ? 'Przywróć rozmiar' : 'Maksymalizuj'}
+			</button>
+		{/if}
+		<button type="button" onclick={onclose}>Zamknij</button>
 	</div>
 	<div class="body" hidden={minimized}>
 		{@render children()}
 	</div>
-	{#if !minimized && !compact}
+	{#if !minimized && !full}
 		<div
 			class="handle"
 			role="slider"
 			tabindex="0"
-			aria-label="Resize window. Arrow keys change size."
+			aria-label="Zmień rozmiar okna. Strzałki zmieniają rozmiar."
 			aria-orientation="horizontal"
 			aria-valuemin={MIN_W}
 			aria-valuenow={w}
-			aria-valuetext="{w} by {h} pixels"
+			aria-valuetext="{w} na {h} pikseli"
 			onpointerdown={resizeStart}
 			onpointermove={resizeMove}
 			onpointerup={resizeEnd}

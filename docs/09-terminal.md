@@ -83,3 +83,15 @@ Parser i rejestr poleceń w Go, współdzielone DTO i usługi z REST API; CLI Co
 ## Jednolity format zadań
 
 CodeMirror edytuje Sakura Task v1 (YAML/JSON). Docelowo task validate FILE, task import FILE, show task ID, task plan ID --host ALIAS. Publikacja wymaga uprawnienia; import nie uruchamia zadania. GUI i skr operują na tych samych wersjach i inputach, wbudowane można skopiować jako nowy draft z nowym ID. Nie modyfikować oryginału release. Szczegóły 14-workflow-engine.md.
+
+## Stan implementacji (NEXT-011)
+
+Zaimplementowano pierwszą działającą wersję pływającego okna skr: parser z ostrą gramatyką, rejestr
+typowanych poleceń, polecenia tylko do odczytu oparte na istniejących API (`help`, `clear`, `history`,
+`whoami`, `status`, `settings show`, `groups list|show`, `users list`, `tokens list`, `go`, `logout`,
+`edit`, `draft show`), historia, Ctrl+R, Tab (w tym id grup z API), tryb edytora CodeMirror ładowany na
+żądanie, maksymalizacja, zapamiętana pozycja i rozmiar, klawisz wyjścia Ctrl+] (Escape wychodzi tylko w
+karcie skr; w przyszłej karcie SSH trafia do PTY). Nie ma jeszcze trybów `configure terminal`/`config`,
+komend `show servers/tasks/jobs`, `task *`, plików i Git: brak odpowiednich API; nie są udawane.
+Mutacje z skr ograniczono do `logout`, bo pozostałe wymagają ponownego potwierdzenia hasła i sekretów.
+Gramatyka, limity, bezpieczeństwo wyjścia, historia i znane ograniczenia: `docs/dev/terminal.md`.

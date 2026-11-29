@@ -16,9 +16,11 @@ test.describe('keyboard only', () => {
 		await page.keyboard.press('Tab');
 		await expect(titlebar(page)).toBeFocused();
 		await page.keyboard.press('Tab');
-		await expect(page.getByRole('button', { name: 'Minimize' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Minimalizuj' })).toBeFocused();
 		await page.keyboard.press('Tab');
-		await expect(page.getByRole('button', { name: 'Close' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Maksymalizuj' })).toBeFocused();
+		await page.keyboard.press('Tab');
+		await expect(page.getByRole('button', { name: 'Zamknij' })).toBeFocused();
 		await page.keyboard.press('Tab');
 		await expect(termInput(page)).toBeFocused();
 	});
@@ -32,9 +34,7 @@ test.describe('keyboard only', () => {
 		await page.keyboard.press('Shift+Tab');
 		await expect(page.getByRole('textbox', { name: 'Spike task YAML editor' })).toBeFocused();
 		await titlebar(page).focus();
-		await page.keyboard.press('Tab');
-		await page.keyboard.press('Tab');
-		await page.keyboard.press('Tab');
+		for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
 		await expect(termInput(page)).toBeFocused();
 	});
 
@@ -49,11 +49,11 @@ test.describe('keyboard only', () => {
 	});
 
 	test('window controls work with Enter and Space', async ({ page }) => {
-		await page.getByRole('button', { name: 'Minimize' }).focus();
+		await page.getByRole('button', { name: 'Minimalizuj' }).focus();
 		await page.keyboard.press('Enter');
-		await expect(page.getByRole('button', { name: 'Restore' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Rozwiń' })).toBeFocused();
 		await page.keyboard.press('Space');
-		await expect(page.getByRole('button', { name: 'Minimize' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Minimalizuj' })).toBeFocused();
 		await expect(handle(page)).toBeVisible();
 	});
 });

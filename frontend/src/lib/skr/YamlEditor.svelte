@@ -2,7 +2,7 @@
 	import { yaml } from '@codemirror/lang-yaml';
 	import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 	import { EditorState } from '@codemirror/state';
-	import { EditorView } from '@codemirror/view';
+	import { EditorView, keymap } from '@codemirror/view';
 	import { tags as t } from '@lezer/highlight';
 	import { basicSetup } from 'codemirror';
 	import { onMount } from 'svelte';
@@ -10,10 +10,21 @@
 	interface Props {
 		value: string;
 		label: string;
+		/** Called with the whole text after every edit. */
+		onchange?: (text: string) => void;
+		/** Ctrl+S / Cmd+S. The browser's own "save page" is suppressed; nothing leaves the page. */
+		onsave?: (text: string) => void;
+		/** Fill the parent's height instead of the fixed 18rem of the spike page. */
+		fill?: boolean;
 	}
 
-	let { value, label }: Props = $props();
+	let { value, label, onchange, onsave, fill = false }: Props = $props();
 	let host: HTMLDivElement;
+	let view: EditorView | undefined;
+
+	export function focus(): void {
+		view?.focus();
+	}
 
 	const theme = EditorView.theme(
 		{
@@ -42,7 +53,7 @@
 	]);
 
 	onMount(() => {
-		const view = new EditorView({
+		view = new EditorView({
 			parent: host,
 			state: EditorState.create({
 				doc: value,
@@ -51,15 +62,31 @@
 					yaml(),
 					theme,
 					syntaxHighlighting(highlight),
-					EditorView.contentAttributes.of({ 'aria-label': label })
+					EditorView.contentAttributes.of({ 'aria-label': label }),
+					keymap.of([
+						{
+							key: 'Mod-s',
+							preventDefault: true,
+							run: (v) => {
+								onsave?.(v.state.doc.toString());
+								return true;
+							}
+						}
+					]),
+					EditorView.updateListener.of((u) => {
+						if (u.docChanged) onchange?.(u.state.doc.toString());
+					})
 				]
 			})
 		});
-		return () => view.destroy();
+		return () => {
+			view?.destroy();
+			view = undefined;
+		};
 	});
 </script>
 
-<div class="editor" bind:this={host}></div>
+<div class="editor" class:fill bind:this={host}></div>
 
 <style>
 	.editor {
@@ -67,5 +94,12 @@
 		border: 1px solid var(--control-border);
 		border-radius: var(--radius-control);
 		overflow: hidden;
+	}
+	.editor.fill {
+		height: 100%;
+		min-height: 0;
+		border: none;
+		border-radius: 0;
+		flex: 1;
 	}
 </style>

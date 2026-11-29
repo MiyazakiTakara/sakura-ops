@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { runLocalCommand, SPIKE_COMMANDS } from './commands';
-import { LineEditor, MAX_HISTORY, MAX_LINE_LENGTH } from './lineEditor';
+import { History, MAX_HISTORY } from './history';
+import { LineEditor, MAX_LINE_LENGTH } from './lineEditor';
 
 const UP = '\x1b[A';
 const DOWN = '\x1b[B';
 const LEFT = '\x1b[D';
 
-function editor(): LineEditor {
-	return new LineEditor(SPIKE_COMMANDS);
+function setup(lines: string[] = []): { e: LineEditor; h: History } {
+	const h = new History(null);
+	for (const l of lines) h.add(l);
+	return { e: new LineEditor(h), h };
 }
-
-function submit(e: LineEditor, text: string) {
-	return e.feed(text + '\r');
-}
+const editor = (): LineEditor => setup().e;
 
 describe('editing', () => {
 	it('inserts, moves the cursor and deletes', () => {
@@ -29,11 +28,12 @@ describe('editing', () => {
 		expect(e.line).toBe('elo');
 	});
 
-	it('submits and resets the buffer', () => {
-		const e = editor();
-		const fx = submit(e, 'help');
-		expect(fx).toContainEqual({ type: 'submit', line: 'help' });
+	it('submits and resets the buffer; the editor itself never records history', () => {
+		const { e, h } = setup();
+		e.feed('help');
+		expect(e.feed('\r')).toContainEqual({ type: 'submit', line: 'help' });
 		expect(e.line).toBe('');
+		expect(h.entries).toEqual([]);
 	});
 
 	it('Ctrl+L requests a clear without touching the buffer', () => {
@@ -42,40 +42,44 @@ describe('editing', () => {
 		expect(e.feed('\x0c')).toEqual([{ type: 'clear' }]);
 		expect(e.line).toBe('abc');
 	});
+
+	it('edits by user-perceived character: a base letter with its mark moves and deletes as one', () => {
+		const e = editor();
+		e.feed('xe');
+		e.feed('\u0301'); // combining acute joins the e
+		e.feed('y');
+		expect(e.cursor).toBe(3);
+		e.feed(LEFT);
+		e.feed(LEFT);
+		expect(e.cursor).toBe(1);
+		e.feed('\x1b[3~'); // Delete removes e + mark together
+		expect(e.line).toBe('xy');
+	});
+
+	it('wide characters count once each', () => {
+		const e = editor();
+		e.feed('日本');
+		e.feed('\x7f');
+		expect(e.line).toBe('日');
+		expect(e.cursor).toBe(1);
+	});
 });
 
-describe('history', () => {
+describe('history navigation', () => {
 	it('navigates up and down and restores the draft', () => {
-		const e = editor();
-		submit(e, 'help');
-		submit(e, 'show version');
+		const { e } = setup(['help', 'status']);
 		e.feed('dra');
 		e.feed(UP);
-		expect(e.line).toBe('show version');
+		expect(e.line).toBe('status');
 		e.feed(UP);
 		expect(e.line).toBe('help');
-		e.feed(UP); // already at oldest
+		e.feed(UP);
 		expect(e.line).toBe('help');
 		e.feed(DOWN);
-		expect(e.line).toBe('show version');
+		expect(e.line).toBe('status');
 		e.feed(DOWN);
 		expect(e.line).toBe('dra');
 		expect(e.feed(DOWN)).toEqual([{ type: 'bell' }]);
-	});
-
-	it('ignores blank lines and consecutive duplicates', () => {
-		const e = editor();
-		submit(e, '   ');
-		submit(e, 'help');
-		submit(e, 'help');
-		expect(e.historyEntries).toEqual(['help']);
-	});
-
-	it('is bounded', () => {
-		const e = editor();
-		for (let i = 0; i < MAX_HISTORY + 20; i++) submit(e, `cmd${i}`);
-		expect(e.historyEntries.length).toBe(MAX_HISTORY);
-		expect(e.historyEntries[0]).toBe('cmd20');
 	});
 
 	it('Up with empty history only rings the bell', () => {
@@ -83,34 +87,65 @@ describe('history', () => {
 	});
 });
 
-describe('tab completion', () => {
-	it('completes a unique match', () => {
-		const e = editor();
-		e.feed('he\t');
-		expect(e.line).toBe('help');
-		const e2 = editor();
-		e2.feed('sh\t');
-		expect(e2.line).toBe('show version');
+describe('Ctrl+R reverse search', () => {
+	it('finds the newest match, then older ones, and Enter accepts without running', () => {
+		const { e } = setup(['groups list', 'status', 'groups show x']);
+		e.feed('\x12');
+		expect(e.searching).toEqual({ query: '', found: true });
+		e.feed('g');
+		e.feed('r');
+		expect(e.line).toBe('groups show x');
+		e.feed('\x12');
+		expect(e.line).toBe('groups list');
+		const fx = e.feed('\r');
+		expect(fx.some((f) => f.type === 'submit')).toBe(false);
+		expect(e.searching).toBeNull();
+		expect(e.line).toBe('groups list');
 	});
 
-	it('lists candidates when ambiguous and nothing can be extended', () => {
-		const e = editor();
-		const fx = e.feed('\t');
-		expect(e.line).toBe('');
-		expect(fx).toEqual([{ type: 'print', lines: ['help  clear  show version'] }]);
+	it('Ctrl+G cancels and restores the draft; no match is reported', () => {
+		const { e } = setup(['status']);
+		e.feed('dr');
+		e.feed('\x12');
+		e.feed('z');
+		expect(e.searching).toEqual({ query: 'z', found: false });
+		e.feed('\x07');
+		expect(e.searching).toBeNull();
+		expect(e.line).toBe('dr');
 	});
 
-	it('extends to the longest common prefix when ambiguous', () => {
-		const e = new LineEditor(['deploy', 'deposit']);
-		e.feed('d\t');
-		expect(e.line).toBe('dep');
+	it('is a bell with an empty history', () => {
+		expect(editor().feed('\x12')).toEqual([{ type: 'bell' }]);
 	});
+});
 
-	it('does nothing on no match', () => {
+describe('tab and paste', () => {
+	it('a lone Tab at the end asks for completion; elsewhere it rings', () => {
 		const e = editor();
-		e.feed('zzz');
+		e.feed('he');
+		expect(e.feed('\t')).toEqual([{ type: 'complete' }]);
+		e.feed(LEFT);
 		expect(e.feed('\t')).toEqual([{ type: 'bell' }]);
-		expect(e.line).toBe('zzz');
+	});
+
+	it('a multi-character chunk can neither submit nor complete: line breaks and tabs are spaces', () => {
+		const { e } = setup();
+		const fx = e.feed('help\nlogout\tx');
+		expect(fx.some((f) => f.type === 'submit' || f.type === 'complete')).toBe(false);
+		expect(e.line).toBe('help logout x');
+	});
+
+	it('paste strips control sequences and turns line breaks into spaces', () => {
+		const e = editor();
+		e.paste('\x1b[31mRED\x1b[0m\x1b[2J\nnext\x1b]0;title\x07');
+		expect(e.line).toBe('RED next');
+	});
+
+	it('applyCompletion replaces from the given index', () => {
+		const e = editor();
+		e.feed('groups sh');
+		e.applyCompletion(7, 'show ');
+		expect(e.line).toBe('groups show ');
 	});
 });
 
@@ -124,17 +159,14 @@ describe('input hardening', () => {
 	it('drops control characters and unknown escape sequences', () => {
 		const e = editor();
 		e.feed('a\x00\x07\x1b\x1b[31mb\x1b]0;title\x07c‮​d');
-		expect(e.line.includes('\x1b')).toBe(false);
-		expect(e.line.includes('‮')).toBe(false);
-		expect(e.line.includes('​')).toBe(false);
 		expect(e.line).not.toMatch(/\p{C}/u);
 	});
 
 	it('never produces a submitted line containing control characters', () => {
 		const e = editor();
-		const fx = e.feed('x\x1b[2Jy\x9bz\r');
-		const sub = fx.find((f) => f.type === 'submit');
-		expect(sub && sub.type === 'submit' && sub.line).not.toMatch(/\p{C}/u);
+		const fx = e.feed('x\x1b[2Jy\x9bz');
+		expect(e.line).not.toMatch(/\p{C}/u);
+		expect(fx.every((f) => f.type !== 'submit')).toBe(true);
 	});
 
 	it('survives a truncated escape sequence', () => {
@@ -142,21 +174,11 @@ describe('input hardening', () => {
 		e.feed('ab\x1b[');
 		expect(e.line).toBe('ab');
 	});
-});
 
-describe('local commands', () => {
-	it('help lists the commands', () => {
-		const r = runLocalCommand('help');
-		expect(r.kind).toBe('output');
-		expect(r.kind === 'output' && r.lines.join('\n')).toContain('show version');
-	});
-
-	it('clear is a clear request', () => {
-		expect(runLocalCommand('clear')).toEqual({ kind: 'clear' });
-	});
-
-	it('unknown input gives a fixed message and is not echoed', () => {
-		const r = runLocalCommand('rm -rf /');
-		expect(r).toEqual({ kind: 'output', lines: ['Unknown command (spike: no backend)'] });
+	it('history is bounded', () => {
+		const h = new History(null);
+		for (let i = 0; i < MAX_HISTORY + 20; i++) h.add(`cmd${i}`);
+		expect(h.entries.length).toBe(MAX_HISTORY);
+		expect(h.entries[0]).toBe('cmd20');
 	});
 });

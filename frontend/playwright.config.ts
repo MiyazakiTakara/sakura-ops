@@ -45,14 +45,14 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			testIgnore: /(auth|account)\.spec\.ts/,
+			testIgnore: /(auth|account|skr)\.spec\.ts/,
 			use: { ...devices['Desktop Chrome'] }
 		},
 		...(WITH_AUTH
 			? [
 					{
 						name: 'chromium-auth',
-						testMatch: /(auth|account)\.spec\.ts/,
+						testMatch: /(auth|account|skr)\.spec\.ts/,
 						use: {
 							...devices['Desktop Chrome'],
 							baseURL: AUTH_BASE,

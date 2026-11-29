@@ -32,8 +32,8 @@ test.describe('viewports', () => {
 			await openSpike(page);
 			await noGlobalHScroll(page);
 			await fitsViewport(page);
-			await expect(page.getByRole('button', { name: 'Minimize' })).toBeInViewport();
-			await expect(page.getByRole('button', { name: 'Close' })).toBeInViewport();
+			await expect(page.getByRole('button', { name: 'Minimalizuj' })).toBeInViewport();
+			await expect(page.getByRole('button', { name: 'Zamknij' })).toBeInViewport();
 			// Below 768 px the window is full-screen and has no resize handle.
 			if (vp.width < 768) await expect(handle(page)).toHaveCount(0);
 			else await expect(handle(page)).toBeInViewport();
@@ -73,14 +73,14 @@ test.describe('200% zoom (emulated)', () => {
 		await fitsViewport(page);
 		for (const l of [
 			titlebar(page),
-			page.getByRole('button', { name: 'Minimize' }),
-			page.getByRole('button', { name: 'Close' })
+			page.getByRole('button', { name: 'Minimalizuj' }),
+			page.getByRole('button', { name: 'Zamknij' })
 		]) {
 			await expect(l).toBeInViewport({ ratio: 1 });
 		}
 		// Reachable means usable: operate them.
-		await page.getByRole('button', { name: 'Minimize' }).click();
-		await page.getByRole('button', { name: 'Restore' }).click();
+		await page.getByRole('button', { name: 'Minimalizuj' }).click();
+		await page.getByRole('button', { name: 'Rozwiń' }).click();
 		// 640 CSS px is below the 768 px phone breakpoint: full-screen window, no handle.
 		await expect(handle(page)).toHaveCount(0);
 		await fitsViewport(page);

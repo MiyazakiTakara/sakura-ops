@@ -25,20 +25,48 @@ export function termInput(page: Page): Locator {
 /** Opens the spike page and waits until the terminal shows the first prompt. */
 export async function openSpike(page: Page): Promise<void> {
 	await page.goto('/spike/terminal');
-	await page.getByRole('region', { name: 'skr (spike)' }).waitFor();
+	await page.getByRole('region', { name: 'skr' }).waitFor();
 	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 }
 
+/** Opens the shell at `path`, then the floating terminal from the capsule, and waits for the prompt. */
+export async function openShellTerminal(page: Page, path = '/'): Promise<void> {
+	await page.goto(path);
+	await page.getByRole('heading', { level: 1 }).waitFor();
+	const menu = page.getByRole('button', { name: 'Menu' });
+	if (await menu.isVisible()) await menu.click(); // phone width: the capsule sits behind Menu
+	await page.getByRole('button', { name: 'Terminal' }).click();
+	await page.getByRole('region', { name: 'skr' }).waitFor();
+	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
+	await termInput(page).focus();
+}
+
+/** Rows that are not the prompt line, as text: what the commands printed. */
+export async function outputText(page: Page): Promise<string> {
+	return (await termRows(page)).filter((r) => !r.startsWith('skr >')).join('\n');
+}
+
+/**
+ * The character under the xterm cursor, read from the rendered row (the DOM renderer wraps the
+ * cursor cell in its own element). A space means the cursor is after the last character. This
+ * checks where the terminal really put the cursor, in terminal cells, not where we think it is.
+ * Needs `reducedMotion: 'reduce'` (no blinking) so the element is always rendered.
+ */
+export async function cursorChar(page: Page): Promise<string> {
+	const t = await page.locator('.xterm-rows .xterm-cursor').first().textContent();
+	return (t ?? '').replace(/\u00a0/g, ' ');
+}
+
 export function win(page: Page): Locator {
-	return page.getByRole('region', { name: 'skr (spike)' });
+	return page.getByRole('region', { name: 'skr' });
 }
 
 export function titlebar(page: Page): Locator {
-	return page.getByRole('toolbar', { name: /window title bar/ });
+	return page.getByRole('toolbar', { name: /pasek tytułu/ });
 }
 
 export function handle(page: Page): Locator {
-	return page.getByRole('slider', { name: /Resize window/ });
+	return page.getByRole('slider', { name: /Zmień rozmiar/ });
 }
 
 export async function box(

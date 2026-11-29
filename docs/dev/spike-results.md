@@ -34,7 +34,7 @@ Gzip (`gzip -9`) of the frontend files that matter:
 | `chunks/l_hLmMfT.js` + `chunks/DNuZpNz0.js` (shared Svelte/Kit runtime) | 47 908 + 37 390 | 18 289 + 13 762 |
 | all `.js` and `.css` files (sum of per-file gzip) | 869 707 | 261 710 |
 
-The spike route's 767 kB chunk triggers Vite's 500 kB chunk warning. It is only loaded by
+(Measured again after NEXT-011: xterm.js and CodeMirror are loaded on demand; numbers in `docs/dev/terminal.md`.) The spike route's 767 kB chunk triggers Vite's 500 kB chunk warning. It is only loaded by
 `/spike/terminal`; the root route's own node chunk is 327 bytes. Splitting xterm.js and
 CodeMirror per route is a later concern.
 
@@ -180,7 +180,7 @@ done, NOT RUN means nothing done. "Owner" is where the remainder belongs.
 | --- | --- | --- | --- |
 | 1a. Go HTTP health, static Svelte build served by Go without Node at runtime | `/healthz`, embedded SPA, fallback rules, security headers, CSP without script `unsafe-inline`; handler tests, fuzz; smoke test in CI workflow | PASS | |
 | 1b. "Authorisation for tests" in the minimal server | no authentication exists in P01 | NOT RUN | NEXT-007 / NEXT-008 (#25) |
-| 1c. Floating skr window with Tab, history, resize, CodeMirror, Svelte reactivity in a browser | line editing, history, Tab and escape filtering unit tested (18 Vitest tests); headless Chrome renders the route (xterm and CodeMirror present); interactive behaviour in a real browser not exercised | PARTIAL | NEXT-006 / NEXT-011 (#24 / #26) |
+| 1c. Floating skr window with Tab, history, resize, CodeMirror, Svelte reactivity in a browser | line editing, history, Tab and escape filtering unit tested (18 Vitest tests); headless Chrome renders the route (xterm and CodeMirror present); interactive behaviour in a real browser not exercised | PARTIAL: production window and terminal now exercised in Chromium by `terminal.spec.ts` / `skr.spec.ts` (NEXT-011, `docs/dev/terminal.md`); real zoom, screen reader, Firefox/WebKit remain | NEXT-011 / NEXT-012 (#24 / #26) |
 | 2a. Proto generation with pinned generator and drift check | `buf` + protoc-gen-go(-grpc) pinned, `make proto-check` fails on drift | PASS (spike schema only) | |
 | 2b. OpenAPI generation and request/response parity | not started | NOT RUN | NEXT-004 / NEXT-006 (#24) |
 | 2c. sqlc queries, Goose migrations on fresh PostgreSQL and upgrade test | sqlc and goose pinned and version-checked only; no schema, no PostgreSQL | NOT RUN | NEXT-004 / NEXT-006 (#24) |

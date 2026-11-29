@@ -1,6 +1,7 @@
 <script lang="ts">
-	import FloatingWindow from '../../../lib/skr/FloatingWindow.svelte';
-	import TerminalPane from '../../../lib/skr/TerminalPane.svelte';
+	import { onMount } from 'svelte';
+	import type { SkrHost } from '../../../lib/skr/context';
+	import TerminalHost from '../../../lib/skr/TerminalHost.svelte';
 	import YamlEditor from '../../../lib/skr/YamlEditor.svelte';
 
 	// Fictional task, not a real or runnable definition.
@@ -16,7 +17,19 @@ steps:
     version: 1
 `;
 
-	let terminalOpen = $state(true);
+	// This page has no sign-in gate: the terminal runs in the same mode as a hub without accounts.
+	const host: SkrHost = {
+		mode: 'dev',
+		username: null,
+		globalPermissions: [],
+		fetch: (path, init) => fetch(path, init),
+		navigate: async () => {},
+		logout: async () => false
+	};
+	let terminal = $state<TerminalHost>();
+	let closed = $state(false);
+
+	onMount(() => void terminal?.openTerminal({ focus: false }));
 </script>
 
 <svelte:head>
@@ -26,23 +39,27 @@ steps:
 <main class="page">
 	<h1>Technical spike — not a product feature</h1>
 	<p class="note">
-		Checks Svelte, xterm.js and CodeMirror integration. The terminal is local echo only and never
-		contacts a backend or executes anything.
+		Technical page: the same skr window as in the application, here without a sign-in gate (API
+		commands say that login is needed), next to a standalone CodeMirror panel.
 	</p>
 
-	{#if !terminalOpen}
-		<button type="button" onclick={() => (terminalOpen = true)}>Reopen spike terminal</button>
+	{#if closed}
+		<button
+			type="button"
+			onclick={() => {
+				closed = false;
+				void terminal?.openTerminal();
+			}}
+		>
+			Otwórz terminal ponownie
+		</button>
 	{/if}
 
 	<h2>Editor (YAML, fictional task)</h2>
 	<YamlEditor value={sampleTask} label="Spike task YAML editor" />
 </main>
 
-{#if terminalOpen}
-	<FloatingWindow title="skr (spike)" onclose={() => (terminalOpen = false)}>
-		<TerminalPane />
-	</FloatingWindow>
-{/if}
+<TerminalHost bind:this={terminal} {host} onclosed={() => (closed = true)} />
 
 <style>
 	.page {
