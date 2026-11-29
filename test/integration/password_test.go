@@ -5,11 +5,15 @@ package integration
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 )
 
 const (
@@ -415,12 +419,12 @@ func TestCreateUserWithTemporaryPassword(t *testing.T) {
 	}
 }
 
-func TestMigration00005UpgradeKeepsData(t *testing.T) {
+func TestMigration00006UpgradeKeepsData(t *testing.T) {
 	c := sharedPG
 	db := c.newDB(t)
 	ctx := context.Background()
-	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 4)).Up(ctx); err != nil || len(applied) != 4 {
-		t.Fatalf("up to 4: %v %v", applied, err)
+	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 5)).Up(ctx); err != nil || len(applied) != 5 {
+		t.Fatalf("up to 5: %v %v", applied, err)
 	}
 	su := c.superConn(t, db)
 	if _, err := su.Exec(ctx, `INSERT INTO sakuraops.users (username, username_norm, password_hash) VALUES ('Zed', 'zed', '$argon2id$x')`); err != nil {
@@ -430,9 +434,9 @@ func TestMigration00005UpgradeKeepsData(t *testing.T) {
 		SELECT sha256('kept'), id, 1, now(), now(), now() + interval '1 hour', now() + interval '2 hours' FROM sakuraops.users`); err != nil {
 		t.Fatal(describe(err))
 	}
-	applied, err := newRunner(t, c, db, migrationsUpTo(t, 5)).Up(ctx)
-	if err != nil || len(applied) != 1 || applied[0].Version != 5 {
-		t.Fatalf("upgrade must apply only 00005: %v %v", applied, err)
+	applied, err := newRunner(t, c, db, migrationsUpTo(t, 6)).Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Version != 6 {
+		t.Fatalf("upgrade must apply only 00006: %v %v", applied, err)
 	}
 	if n := 0; su.QueryRow(ctx, `SELECT count(*) FROM sakuraops.sessions WHERE revoked_at IS NULL`).Scan(&n) != nil || n != 1 {
 		t.Fatalf("the existing session was lost: %d", n)
@@ -449,7 +453,7 @@ func TestMigration00005UpgradeKeepsData(t *testing.T) {
 	ok := []string{
 		`INSERT INTO sakuraops.sessions (token_hash, user_id, user_revision, created_at, last_seen_at, idle_expires_at, absolute_expires_at, revoked_at, revoke_reason)
 		   VALUES (sha256('a'), '` + uid + `', 1, now(), now(), now() + interval '1 hour', now() + interval '2 hours', now(), 'password')`,
-		`INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'auth.password_change', 'success', 'ok'), (now(), 'user.password_reset', 'success', 'ok')`,
+		`INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'auth.password_change', 'success', 'ok'), (now(), 'user.password_reset', 'success', 'ok'), (now(), 'settings.update', 'success', 'ok')`,
 	}
 	for _, q := range ok {
 		if _, err := su.Exec(ctx, q); err != nil {
@@ -468,5 +472,112 @@ func TestMigration00005UpgradeKeepsData(t *testing.T) {
 	app := mustConnect(t, c.appDSN(db))
 	if _, err := app.Exec(ctx, `UPDATE sakuraops.users SET must_change_password = true WHERE username_norm = 'zed'`); err != nil {
 		t.Errorf("app role cannot set the flag: %s", describe(err))
+	}
+}
+
+func TestBreakGlassSetsTemporaryPassword(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	e.give("bob", "viewer", "allow", "")
+	urlFile := writeDSNFile(t, e.c.appDSN(e.db))
+	bobSess := e.mustLogin("bob", bobPWbase)
+	tok, _ := e.mkToken(bobSess, bobPWbase, "ci", 7, "host.read")
+	run := func(args ...string) (int, string) {
+		return runCmd(t, time.Minute, serverBin, append([]string{"admin", "restore-admin", "-database-url-file", urlFile, "-username", "bob", "-confirm", "bob"}, args...)...)
+	}
+	dir := t.TempDir()
+	write := func(name, content string, mode os.FileMode) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content+"\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Refusals change nothing: open file mode, weak password, no terminal for the prompt, both options.
+	for name, c := range map[string]struct {
+		args []string
+		code int
+	}{
+		"open mode":     {[]string{"-password-file", write("open", tempPW, 0o644)}, 3},
+		"weak":          {[]string{"-password-file", write("weak", "short", 0o600)}, 3},
+		"prompt no tty": {[]string{"-set-password"}, 3},
+		"both":          {[]string{"-set-password", "-password-file", write("both", tempPW, 0o600)}, 2},
+	} {
+		if code, out := run(c.args...); code != c.code || strings.Contains(out, tempPW) {
+			t.Errorf("%s: %d %s", name, code, out)
+		}
+	}
+	if e.revision("bob") != 2 || e.sessionGET(bobSess).code != 200 {
+		t.Fatal("a refused run changed the user")
+	}
+	// The real run: temporary password, sessions and tokens end, audited with its own code.
+	if code, out := run("-password-file", write("ok", tempPW, 0o600)); code != 0 || strings.Contains(out, tempPW) {
+		t.Fatalf("restore with a password: %d %s", code, out)
+	}
+	if e.sessionGET(bobSess).code != 401 || e.cli(tok, "GET", "/api/v1/groups", nil).code != 401 {
+		t.Fatal("sessions and tokens must end")
+	}
+	if r, _ := e.login("bob", bobPWbase); r.code != 401 {
+		t.Fatalf("old password: %d", r.code)
+	}
+	b := e.mustLogin("bob", tempPW)
+	if r := e.as(b, "GET", "/api/v1/tokens", nil); r.code != 403 || r.errCode() != "password_change_required" {
+		t.Fatalf("temporary password must force a change: %d %s", r.code, r.body)
+	}
+	rows := e.audit("auth.break_glass")
+	if len(rows) != 1 || rows[0].Code != "restore_admin_password_reset" || rows[0].Actor != "" || strings.Contains(rows[0].Details, "staple") {
+		t.Fatalf("audit: %+v", rows)
+	}
+	if e.count(`SELECT count(*) FROM sakuraops.user_role_grants WHERE role = 'admin' AND revoked_at IS NULL AND user_id = $1`, e.userID("bob")) != 1 {
+		t.Fatal("restore-admin must grant admin")
+	}
+}
+
+// TestThrottleLockOrderNoDeadlock: successful and failed logins and reauths of one user from one
+// address, in parallel. Every attempt locks the address row and the user row; with the completion
+// steps taking them in the opposite order to ReserveAttempt, PostgreSQL reports a deadlock (40P01)
+// and the request becomes a 503. Thresholds are raised so nothing is throttled.
+func TestThrottleLockOrderNoDeadlock(t *testing.T) {
+	e := newAliceEnv(t, authOpts{throttle: auth.ThrottleConfig{UserThreshold: 100000, AddrThreshold: 100000, Base: time.Second, Max: time.Second, Decay: time.Hour}})
+	s := e.mustLogin("alice", alicePW)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	bad := map[int]int{}
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 6; j++ {
+				var code int
+				switch (i + j) % 4 {
+				case 0:
+					r, _ := e.login("alice", alicePW)
+					code = r.code
+				case 1:
+					r, _ := e.login("alice", "wrong wrong wrong")
+					if r.code == 401 {
+						continue
+					}
+					code = r.code
+				case 2:
+					r := e.reauth(s, alicePW)
+					code = r.code
+				default:
+					r := e.as(s, "POST", "/api/v1/auth/reauth", map[string]string{"password": "wrong wrong wrong"})
+					if r.code == 403 {
+						continue
+					}
+					code = r.code
+				}
+				if code != 200 {
+					mu.Lock()
+					bad[code]++
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if len(bad) != 0 {
+		t.Fatalf("unexpected statuses under concurrency (503 means a database error such as a deadlock): %v\n%s", bad, e.logs.String())
 	}
 }

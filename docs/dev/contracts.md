@@ -11,7 +11,7 @@ Two contract families, both generated code is committed and checked for drift.
 
 The OpenAPI document lists ONLY behaviour the server implements and tests today (`GET /healthz`,
 `GET /readyz`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session`,
-the reserved `/api` namespace, the error envelope). `docs/23-api-contract.md` stays the planning
+the administration, token, settings and status endpoints, the reserved `/api` namespace, the error envelope). `docs/23-api-contract.md` stays the planning
 scope; an endpoint enters the OpenAPI file in the same change that implements it, never earlier.
 
 The `.proto` file is normative for the wire format from now on; `docs/13-agent-protocol.md`

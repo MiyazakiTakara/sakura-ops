@@ -24,7 +24,9 @@ export interface PermissionView {
 export interface SessionInfo {
 	user: { id: string; username: string };
 	csrfToken: string;
-	/** UI hints only (which links to show); the server enforces every permission. */
+	/** Permissions held globally. Only used to decide which controls to offer; the server decides. */
+	globalPermissions: string[];
+	/** Global and per-group permissions (token choices); UI hints only, the server enforces. */
 	permissions: PermissionView;
 	/** The password is a temporary one: only session, logout and password change work. */
 	mustChangePassword: boolean;
@@ -58,6 +60,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+function globalPermissions(user: Record<string, unknown>): string[] {
+	const perms = user.permissions;
+	if (!isRecord(perms) || !Array.isArray(perms.global)) return [];
+	return perms.global.filter((p): p is string => typeof p === 'string');
+}
+
 /** Tolerant of additional fields; strict about what the UI uses. */
 export function toSessionInfo(v: unknown): SessionInfo | null {
 	if (!isRecord(v) || !isRecord(v.user)) return null;
@@ -66,10 +74,12 @@ export function toSessionInfo(v: unknown): SessionInfo | null {
 	if (typeof id !== 'string' || id === '') return null;
 	if (typeof username !== 'string' || username === '') return null;
 	if (typeof csrf !== 'string' || csrf === '') return null;
+	const permissions = toPermissionView(v.user.permissions);
 	return {
 		user: { id, username },
 		csrfToken: csrf,
-		permissions: toPermissionView(v.user.permissions),
+		globalPermissions: globalPermissions(v.user),
+		permissions,
 		mustChangePassword: v.user.must_change_password === true
 	};
 }

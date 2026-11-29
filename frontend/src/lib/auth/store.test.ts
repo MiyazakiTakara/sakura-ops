@@ -134,6 +134,7 @@ describe('permissions and the temporary password flag', () => {
 		store.adoptSession({
 			user: { id: 'u1', username: 'alice' },
 			csrfToken: 'csrf-rotated',
+			globalPermissions: [],
 			permissions: { global: [], groups: [] },
 			mustChangePassword: false
 		});

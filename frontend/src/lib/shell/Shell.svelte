@@ -12,7 +12,10 @@
 	let { children } = $props();
 
 	const auth = getContext<AuthStore>(AUTH_KEY);
-	const status = new StatusStore();
+	// The detailed hub status needs a session, so it is asked for only while signed in.
+	const status = new StatusStore(undefined, () =>
+		auth.state === 'signed_in' ? (path, init) => auth.fetch(path, init) : null
+	);
 	setContext(STATUS_KEY, status);
 
 	let menuOpen = $state(false);
@@ -145,8 +148,8 @@
 	<main id="main-content" tabindex="-1" bind:this={mainEl}>
 		{#if auth.state === 'auth_not_configured'}
 			<p class="dev-notice" data-testid="auth-not-configured">
-				{MSG_NOT_CONFIGURED_BANNER}. Ten hub działa bez kont użytkowników; interfejs jest
-				prototypem.
+				{MSG_NOT_CONFIGURED_BANNER}. Ten hub działa bez kont użytkowników, więc nie ma ustawień ani
+				statusu usług wymagających logowania.
 			</p>
 		{/if}
 		{#if auth.notice}

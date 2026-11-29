@@ -158,11 +158,13 @@ func (s *Store) CompleteLogin(ctx context.Context, ns auth.NewSession, replace, 
 		}
 		id = sid.String()
 		// User scope: success wipes the count. Address scope: only this attempt's own count is returned.
-		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: userKey}); err != nil {
-			return err
-		}
+		// Lock order is address, then user, as in ReserveAttempt: the reverse deadlocks with a
+		// concurrent attempt on the same subjects (regression test TestThrottleLockOrderNoDeadlock).
 		row, err := q.LockThrottleRow(ctx, dbgen.LockThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: addrKey})
 		if err != nil {
+			return err
+		}
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: userKey}); err != nil {
 			return err
 		}
 		st := auth.Refund(auth.ThrottleState{Failures: int(row.Failures), LastFailure: tsOut(row.LastFailureAt), LockedUntil: tsOut(row.LockedUntil)})
@@ -301,11 +303,12 @@ func (s *Store) CompleteReauth(ctx context.Context, sessionID string, at time.Ti
 		if n != 1 {
 			return auth.ErrUnauthenticated // revoked between authentication and now
 		}
-		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: userKey}); err != nil {
-			return err
-		}
+		// Address row first, then the user row (the order of ReserveAttempt; see CompleteLogin).
 		row, err := q.LockThrottleRow(ctx, dbgen.LockThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: addrKey})
 		if err != nil {
+			return err
+		}
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: userKey}); err != nil {
 			return err
 		}
 		st := auth.Refund(auth.ThrottleState{Failures: int(row.Failures), LastFailure: tsOut(row.LastFailureAt), LockedUntil: tsOut(row.LockedUntil)})

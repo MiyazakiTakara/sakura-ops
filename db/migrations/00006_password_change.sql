@@ -22,4 +22,4 @@ ALTER TABLE sakuraops.audit_events DROP CONSTRAINT audit_events_action_check;
 ALTER TABLE sakuraops.audit_events ADD CONSTRAINT audit_events_action_check CHECK (action IN
     ('auth.login', 'auth.logout', 'auth.bootstrap', 'auth.reauth', 'auth.unlock', 'auth.break_glass',
      'user.create', 'user.disable', 'user.enable', 'role.grant', 'role.revoke', 'group.create', 'authz.denied',
-     'token.create', 'token.revoke', 'auth.password_change', 'user.password_reset'));
+     'token.create', 'token.revoke', 'settings.update', 'auth.password_change', 'user.password_reset'));

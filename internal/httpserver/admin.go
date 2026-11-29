@@ -43,6 +43,11 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 		ep(http.MethodPost, rbac.WithReauth(), s.createGroup))
 	s.route(mux, "/api/v1/groups/{group_id}", ep(http.MethodGet, Needs(authz.HostRead).InGroupParam("group_id").Hidden().WithToken(), s.getGroup))
 
+	s.route(mux, "/api/v1/settings",
+		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().NeedsSettingsService(), s.getSettings),
+		ep(http.MethodPatch, Needs(authz.RBACManage).WithReauth().NeedsSettingsService(), s.patchSettings))
+	s.route(mux, "/api/v1/status", ep(http.MethodGet, Self(), s.getStatus))
+
 	tok := Self().NeedsTokenService()
 	s.route(mux, "/api/v1/tokens",
 		ep(http.MethodGet, tok, s.listTokens),

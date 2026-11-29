@@ -29,6 +29,18 @@ test.describe('root and server behaviour', () => {
 				})
 			})
 		);
+		await page.route('**/api/v1/status', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					time: '2026-01-02T03:04:05Z',
+					hub: { version: 'dev' },
+					database: { status: 'ready', schema_version: 1 },
+					auth: { configured: true }
+				})
+			})
+		);
 		await page.goto('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Pulpit' })).toBeVisible();
 		await page.waitForLoadState('networkidle');

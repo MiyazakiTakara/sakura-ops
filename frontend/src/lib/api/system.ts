@@ -21,7 +21,7 @@ export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 export const REQUEST_TIMEOUT_MS = 5000;
 
-async function get<T>(
+export async function getJson<T>(
 	path: string,
 	guard: (v: unknown) => v is T,
 	fetcher: Fetcher
@@ -54,9 +54,9 @@ async function get<T>(
 }
 
 export function getHealth(fetcher: Fetcher = fetch): Promise<CallResult<Health>> {
-	return get('/healthz', isHealth, fetcher);
+	return getJson('/healthz', isHealth, fetcher);
 }
 
 export function getReadiness(fetcher: Fetcher = fetch): Promise<CallResult<Readiness>> {
-	return get('/readyz', isReadiness, fetcher);
+	return getJson('/readyz', isReadiness, fetcher);
 }

@@ -458,7 +458,7 @@ func (s *Store) GetGroup(ctx context.Context, v authz.Visibility, id string) (ad
 	return admin.Group{ID: r.ID.String(), Name: r.Name, Revision: r.Revision, CreatedAt: tsOut(r.CreatedAt)}, nil
 }
 
-func (s *Store) RestoreAdmin(ctx context.Context, norm string, ev auth.AuditEvent) (string, error) {
+func (s *Store) RestoreAdmin(ctx context.Context, norm, passwordHash string, ev auth.AuditEvent) (string, error) {
 	var id string
 	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := q.LockRBAC(ctx); err != nil {
@@ -485,7 +485,16 @@ func (s *Store) RestoreAdmin(ctx context.Context, norm string, ev auth.AuditEven
 				return err
 			}
 		}
+		if passwordHash != "" {
+			if _, err := q.SetUserPassword(ctx, dbgen.SetUserPasswordParams{ID: u.ID, PasswordHash: pgtype.Text{String: passwordHash, Valid: true},
+				PasswordChangedAt: ts(ev.OccurredAt), MustChangePassword: true}); err != nil {
+				return err
+			}
+		}
 		if _, err := q.RevokeUserSessions(ctx, dbgen.RevokeUserSessionsParams{UserID: u.ID, RevokedAt: ts(ev.OccurredAt)}); err != nil {
+			return err
+		}
+		if _, err := q.RevokeUserTokens(ctx, dbgen.RevokeUserTokensParams{UserID: u.ID, RevokedAt: ts(ev.OccurredAt), Reason: "admin"}); err != nil {
 			return err
 		}
 		ev.TargetUserID = id

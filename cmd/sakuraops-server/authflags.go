@@ -10,6 +10,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
+	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 )
 
@@ -64,5 +65,6 @@ func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver
 		httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log),
 		httpserver.WithAdmin(adm),
 		httpserver.WithTokens(apitoken.New(st, nil, log)),
+		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: *reauthWindow}, log)),
 	}, nil
 }

@@ -21,7 +21,7 @@ const (
 )
 
 // schemaFor maps a fixture file prefix to its component schema.
-var schemaFor = map[string]string{"error": "Error", "health": "Health"}
+var schemaFor = map[string]string{"error": "Error", "health": "Health", "settings": "InstanceSettings", "status": "ServiceStatus"}
 
 func loadSchemas(t *testing.T) map[string]*openapi3.Schema {
 	t.Helper()

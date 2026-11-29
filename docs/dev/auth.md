@@ -166,7 +166,7 @@ target hardware before production use and record the result in the PR.
 `auth.login` success and failure, `auth.logout` and `auth.bootstrap` with time, actor (when
 known), result, outcome code, client address and request ID. Later migrations add `auth.reauth`,
 `auth.unlock`, `auth.break_glass`, `user.*`, `role.*`, `group.create`, `authz.denied`, `token.*`
-and (00005) `auth.password_change` and `user.password_reset`. Never a password, token or CSRF
+and (00006) `auth.password_change` and `user.password_reset`. Never a password, token or CSRF
 token. A successful login writes the session and its audit row in one transaction: if the audit
 write fails, no session is created (fail closed). Failed-login audit writes are best effort and
 logged on error. NEXT-008/019 extend actions, details and retention.
@@ -226,7 +226,7 @@ Browser tests against the real hub and PostgreSQL: `frontend/e2e/auth.spec.ts`, 
 
 Password change and reset: `test/integration/password_test.go` (self change with every refusal, shared throttle,
 concurrent changes, fail-closed audit, reset with and without reauth, non-admin, self-reset refusal, temporary
-passwords, migration 00005).
+passwords, migration 00006).
 
 Unit: `go test -race ./internal/passwd ./internal/auth ./internal/httpserver ./cmd/sakuraops-server`
 (hashing, malformed PHC, fuzz `FuzzParse`, policy, throttle maths, CSRF, origin, flags, bootstrap
@@ -310,7 +310,7 @@ Which command:
 | The database has no users at all (new installation) | `sakuraops-server admin bootstrap -database-url-file /path/to/app_url -username alice` (interactive password, see above) |
 | A user exists but nobody can administer (disabled, role lost) | `sakuraops-server admin restore-admin -database-url-file /path/to/app_url -username alice -confirm alice`, then set a password |
 | The administrator forgot the password and another administrator exists | the other one resets it on `/admin/users` (or `POST /users/{id}/password`) |
-| The only administrator forgot the password and no other user exists | not recoverable with the supported tools: `restore-admin` sets no password and `admin bootstrap` refuses when users exist. Restore the database from a backup, or (lab only) start from an empty database. Follow-up: an optional `-password-file` for `restore-admin` |
+| The only administrator forgot the password and no other user exists | `restore-admin ... -password-file PATH` (or `-set-password` on a terminal): sets a NEW temporary password in the same step |
 
 Steps for the common case (a user `alice` exists but cannot administer):
 
@@ -321,14 +321,19 @@ Steps for the common case (a user `alice` exists but cannot administer):
    session and token of that user dies) and writes an `auth.break_glass` audit row with no actor, code
    `restore_admin` and client address `local`. Exit codes: 0 done, 2 usage or unknown user, 3 confirmation mismatch or
    URL file refused, 1 failure.
-3. It sets **no password**. If the password is also lost, ask any other administrator to reset it, or restore a
-   different existing user whose password you know, sign in as that user and reset the first one's password on
-   `/admin/users` (the reset requires your own password confirmation). On an empty installation use
-   `admin bootstrap` instead. See the table above for the case where no usable password remains.
+3. By default it sets **no password**. If the password is also lost, add `-password-file PATH` (a regular file,
+   not a symlink, owned by you, mode 0600 or tighter, at most 1 KiB, one trailing newline removed: the same checks
+   as `admin bootstrap -password-file`) or `-set-password` (prompts twice on a terminal, refuses without one). The
+   new password must meet the policy (12 characters, not the username). The password is never accepted through
+   argv or the environment and never printed. With it, the command also stores it as a **temporary** password
+   (`must_change_password`: the user must choose its own at the next sign-in, see "Temporary passwords"), bumps the
+   revision and revokes the user's sessions and API tokens; the audit row's code is `restore_admin_password_reset`
+   (no password, no hash in it). Alternatively another administrator resets it on `/admin/users`. On an empty
+   installation use `admin bootstrap` instead. Delete the password file afterwards.
 4. Sign in, change the temporary password if the reset set one, and review the audit trail (`auth.break_glass`,
    `user.password_reset`, `role.grant`).
 
-Limits, on purpose: the break-glass grants no other role and never bypasses the action policy (Admin is not root and
+Limits, on purpose: without `-password-file` the break-glass sets no password; the break-glass grants no other role and never bypasses the action policy (Admin is not root and
 not SSH); it cannot create users; it does not read, print or set any secret; it leaves one audit row per use that the
 application role cannot delete (the table is append-only for it). It writes no password to argv, environment or logs.
 Treat running it as a security event: record who ran it and why in the operator's own change log.
@@ -391,7 +396,7 @@ The administrator's own session is untouched. It does not clear the target's log
 
 ### Temporary passwords: `must_change_password`
 
-`users.must_change_password` (migration 00005) is set by a reset (default) and optionally when creating a user.
+`users.must_change_password` (migration 00006) is set by a reset (default) and optionally when creating a user.
 While it is true the user can sign in, but the server refuses every route except `GET /auth/session`,
 `POST /auth/logout` and `POST /auth/password` with 403 `password_change_required`. This is declared per route
 (`PendingPasswordChangeOK()`, golden-listed in `TestRouteTableIsDeclared`, so a new route is closed by default), and it
@@ -399,13 +404,13 @@ includes `reauth` and the token endpoints. No token can exist for a flagged user
 with a revision bump that kills tokens, and creating tokens needs a session that is not flagged. Changing the
 password clears the flag. The session response carries `must_change_password`; the SPA then goes to `/account`.
 
-### Migration 00005
+### Migration 00006
 
 `users.must_change_password boolean NOT NULL DEFAULT false` (existing users are not forced to change anything), the
 runtime role may `UPDATE` that column, `'password'` is added to the `revoke_reason` checks of `sessions` and
 `api_tokens`, and `auth.password_change` and `user.password_reset` to the audit action check. Forward-only;
 rollback is a restore from backup. Tested: upgrade from version 4 keeps data and constraints
-(`TestMigration00005UpgradeKeepsData`).
+(`TestMigration00006UpgradeKeepsData`).
 
 ## Account and administration screens (NEXT-012)
 
@@ -463,6 +468,49 @@ password confirmation like an administrative mutation.
 - A malformed, unknown, expired, revoked or owner-disabled token is 401 `unauthenticated` with
   `WWW-Authenticate: Bearer` and no detail.
 
+## Instance settings and service status (NEXT-010)
+
+`GET/PATCH /api/v1/settings` and `GET /api/v1/status` (OpenAPI file, tag `settings` and `system`).
+
+- Read: any signed-in user with `host.read` in at least one scope (the same gate as the group list).
+  A user without any role gets 403 `forbidden`; the page shows the forbidden state, not data.
+  Not available to API tokens.
+- Write: the global administration permission (`rbac.manage`, Admin role), a fresh password
+  confirmation (403 `reauth_required`), cookie, CSRF token and origin like every other
+  administrative mutation. The recheck of the actor (revision, permission, session, confirmation)
+  runs inside the transaction (`store.adminTx`, the same code path as the user administration), and
+  the audit row `settings.update` commits with the change. A refusal in the transaction is audited
+  as a failure (`reauth_required`, `settings_conflict`, `invalid_<field>`, a policy code); the first
+  check in the middleware, as for the other routes, only answers (denials are audited as
+  `authz.denied`). Audit details hold the names of the changed fields and the new revision, never
+  the values.
+- Optimistic concurrency: the body carries `revision`; a different stored revision is 409
+  `settings_conflict` and nothing is written. A patch that changes no value writes and audits
+  nothing. The advisory lock and `SELECT ... FOR UPDATE` make two writers from one revision
+  produce exactly one success (tested).
+- Fields: `instance_name` (1 to 100 characters, trimmed, no control characters), `timezone` (IANA
+  name, checked with `time.LoadLocation` against the embedded tz database, so the answer does not
+  depend on the host image; `Local` and path-like names are refused), `public_url` (`https://`
+  only, host required, no credentials, query or fragment, at most 2048 ASCII characters; scheme and
+  host are lower-cased and a bare trailing slash dropped; the empty string clears it). Invalid
+  values are 422 `invalid_request` with `field_errors` (docs/23 uses 422 for invalid, 400 for
+  malformed JSON or unknown fields). The database repeats the shape checks as CHECK constraints
+  (migration 00005).
+- **`public_url` is display data.** It is NOT the origin that the hub trusts. The Origin check, the
+  `__Host-` cookie and the CSRF binding keep using the `-public-origin` flag, read once at start,
+  and no setting can change them (tested: an `Origin` equal to a stored public URL is still
+  `origin_forbidden`). Aligning the two is an operator decision made at deployment.
+- `GET /api/v1/status` (any signed-in user, `Cache-Control: no-store`): hub version and build
+  (`dev` unless set with `-ldflags -X .../internal/buildinfo.Version`; commit and dirty flag come from
+  the Go build info), database state with the schema version (the same check as `/readyz`, reported
+  as a value: `ready`, `unavailable`, `schema_outdated`, `schema_ahead`, `not_configured`), whether
+  local login is configured and the server time. There is no list of agents, SSH gateway or
+  scheduler because none exists; they will be added to the contract with their implementation.
+- Browser: `Ustawienia` shows the read view and, for users whose session lists `rbac.manage` in the
+  global permissions, an edit form. That is only a hint; a forged request is refused by the server
+  (tested with a viewer). A write answered `reauth_required` opens a modal password dialog, calls
+  `POST /api/v1/auth/reauth`, and repeats the same change once.
+
 ## Known limits
 
 - The login view has no "remember me", "forgot password" or Keycloak button; the session is a
@@ -474,5 +522,7 @@ password confirmation like an administrative mutation.
   password is an administrator reset (or the break-glass for the last administrator).
 - The password change and reset endpoints are not yet rate limited beyond the shared login throttle; a signed-in
   user can still grow the audit table with policy failures (same residual risk as `authz.denied`).
+- A request refused by the first check (middleware) for a missing password confirmation is answered
+  but not audited; only the in-transaction recheck audits it.
 - `authz.denied` rows are written for every refused mutation, so a signed-in user could grow the audit table.
 - No native TLS listener.

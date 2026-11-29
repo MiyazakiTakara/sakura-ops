@@ -104,8 +104,9 @@ type Store interface {
 	GetGroup(ctx context.Context, vis authz.Visibility, id string) (Group, error) // ErrNotFound when absent or not visible
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 	// RestoreAdmin is the break-glass: enable the user, give it an active global admin
-	// grant, bump its revision, revoke its sessions, audit; no actor, no reauth.
-	RestoreAdmin(ctx context.Context, norm string, ev auth.AuditEvent) (userID string, err error)
+	// grant, bump its revision, revoke its sessions and API tokens, audit; no actor, no reauth.
+	// With a non-empty passwordHash it also stores it and sets must_change_password.
+	RestoreAdmin(ctx context.Context, norm, passwordHash string, ev auth.AuditEvent) (userID string, err error)
 }
 
 // Config of the service.
@@ -367,15 +368,28 @@ func (s *Service) GetGroup(ctx context.Context, vis authz.Visibility, id string)
 	return s.st.GetGroup(ctx, vis, id)
 }
 
-// RestoreAdmin implements the break-glass of `sakuraops-server admin restore-admin`.
-func (s *Service) RestoreAdmin(ctx context.Context, username string) (string, error) {
+// RestoreAdmin implements the break-glass of `sakuraops-server admin restore-admin`. With a
+// non-empty newPassword (policy checked, hashed here, never logged) the user's password is also
+// replaced and marked temporary (must_change_password); the audit code says so.
+func (s *Service) RestoreAdmin(ctx context.Context, username, newPassword string) (string, error) {
 	norm, ok := NormalizeName(username)
 	if !ok {
 		return "", &ValidationError{Path: "username", Code: "username", Message: "invalid username"}
 	}
+	code, hash := "restore_admin", ""
+	if newPassword != "" {
+		if err := auth.CheckNewPassword(newPassword, username, ""); err != nil {
+			return "", &ValidationError{Path: "password", Code: "password", Message: err.Error()}
+		}
+		h, err := s.hasher.Hash(ctx, newPassword)
+		if err != nil {
+			return "", err
+		}
+		code, hash = "restore_admin_password_reset", h
+	}
 	ev := auth.AuditEvent{OccurredAt: s.now(), Action: "auth.break_glass", Result: auth.ResultSuccess,
-		Code: "restore_admin", ClientAddr: "local"}
-	return s.st.RestoreAdmin(ctx, norm, ev)
+		Code: code, ClientAddr: "local"}
+	return s.st.RestoreAdmin(ctx, norm, hash, ev)
 }
 
 func grantDetails(role authz.Role, effect authz.Effect, groupID string) map[string]string {

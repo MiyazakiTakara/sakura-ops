@@ -44,6 +44,7 @@ type Requirement struct {
 	HideDenied bool // answer 404 instead of 403 when denied (the object's existence must not leak)
 	Admin      bool // needs the administration service
 	Tokens     bool // needs the token service
+	Settings   bool // needs the instance settings service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -86,6 +87,9 @@ func (r Requirement) NeedsTokenService() Requirement { r.Tokens = true; return r
 // PendingPasswordChangeOK lets a session with must_change_password call the route (session,
 // logout and the password change itself).
 func (r Requirement) PendingPasswordChangeOK() Requirement { r.PendingPasswordChange = true; return r }
+
+// NeedsSettingsService marks routes that use the instance settings service.
+func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
 
 // Hidden makes a denial look like a missing object.
 func (r Requirement) Hidden() Requirement { r.HideDenied = true; return r }
@@ -177,6 +181,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Tokens && s.tokens == nil {
 		writeError(w, http.StatusServiceUnavailable, "tokens_not_configured", "API tokens are not configured.")
+		return
+	}
+	if e.req.Settings && s.settings == nil {
+		writeError(w, http.StatusServiceUnavailable, "settings_not_configured", "Instance settings are not configured.")
 		return
 	}
 	var p *principal
