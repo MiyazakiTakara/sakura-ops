@@ -55,6 +55,16 @@ Bez nowych ról i uprawnień; mapowanie operacji na istniejący słownik (więce
 | Zmiana środowiska (`PUT /hosts/{id}/env`), suspend, resume, retire | `enrollment.manage`, tylko globalnie; PUT env wymaga `If-Match` | tak | nie |
 | Dodanie/usunięcie z grupy (`PUT/DELETE /hosts/{id}/groups/{group_id}`) | `rbac.manage`, tylko globalnie (zmienia widoczność) | tak | nie |
 
+Profile (NEXT-013c), mapowanie na ten sam słownik:
+
+| Operacja | Uprawnienie i scope | Reauth | Token CLI |
+| --- | --- | --- | --- |
+| Katalog i wersje profili (`GET /profiles`, `/profiles/{slug}`, `/profiles/{slug}/versions/{n}`) | `host.read` w dowolnym scope (katalog globalny jak katalog zadań) | nie | tak |
+| Efektywna konfiguracja (`GET /hosts/{id}/effective-config`) | `host.read` na tym hoście (ukryty lub brak = 404) | nie | tak (przecięcie z grantami) |
+| Przypięcie wersji profilu do hosta (`PUT /hosts/{id}/profile`) | `policy.manage` tylko globalnie + widoczność hosta; `If-Match`; host retired i profil retired = 409 | tak | nie |
+
+Profil nic nie nadaje: nie zmienia środowiska, RBAC ani lokalnych capabilities, a zadanie z profilu jest `runnable` wyłącznie wtedy, gdy `task.Availability` je dopuszcza i host jest `active`. Wybór przy niejednoznaczności: przypisanie wymaga reauth (zmienia politykę hosta), tokeny go nie wykonują.
+
 Każda mutacja ponownie sprawdza w transakcji: revision aktora, uprawnienie, reauth (gdzie wymagany) i **własną widoczność hosta** (aktor z deny na grupę hosta dostaje 404 jak dla nieistniejącego), a audyt zapisuje w tej samej transakcji (błąd audytu = brak zmiany). Wybory tam, gdzie dokumentacja nie rozstrzyga: tabela wyżej wiąże „Enrollment / revoke” z reauth, a rejestracja i edycja metadanych hosta nie jest enrollmentem ani revoke, więc nie wymagają reauth (decyzja koordynatora, do potwierdzenia przez właściciela), natomiast środowisko, cykl życia i członkostwo tak; brak członkostwa przy rejestracji (host bez grupy widzi tylko czytelnik globalny); powód suspend/retire to kod z zamkniętego słownika, nie wolny tekst.
 
 ## Stan implementacji (NEXT-014b): katalog zadań
