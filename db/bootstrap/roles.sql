@@ -1,12 +1,12 @@
 -- One-time (idempotent) bootstrap run by a PostgreSQL superuser against the
--- target database, before the first migration. Creates the two login roles and
+-- target database, before the first migration. Creates the three login roles and
 -- the "sakuraops" schema. It contains no passwords.
 --
 --   psql -v ON_ERROR_STOP=1 -d <database> \
 --        -v migrator_password=... -v app_password=... -f db/bootstrap/roles.sql
 --
 -- If a password variable is not set, it is read from the file named by
--- SAKURAOPS_MIGRATOR_PASSWORD_FILE / SAKURAOPS_APP_PASSWORD_FILE (preferred: the
+-- SAKURAOPS_MIGRATOR_PASSWORD_FILE / SAKURAOPS_APP_PASSWORD_FILE / SAKURAOPS_SIGNER_PASSWORD_FILE (preferred: the
 -- value then never appears on a command line).
 --
 -- Roles:
@@ -14,6 +14,9 @@
 --                       role that can CREATE/ALTER and write the goose table.
 --   sakuraops_app       the hub's runtime role: USAGE on the schema plus the exact
 --                       grants each migration gives it; no DDL, no goose table access.
+--   sakuraops_signer    the signer process's role (NEXT-015b): read-only on what the plan recheck reads
+--                       (column-level where a table holds secrets) and INSERT on its own journal tables;
+--                       it can write nothing else. The hub never connects with it.
 \set ON_ERROR_STOP on
 
 \if :{?migrator_password}
@@ -24,26 +27,30 @@
 \else
   \set app_password `cat "$SAKURAOPS_APP_PASSWORD_FILE"`
 \endif
+\if :{?signer_password}
+\else
+  \set signer_password `cat "$SAKURAOPS_SIGNER_PASSWORD_FILE"`
+\endif
 
 -- Refuse empty passwords (a missing file leaves the variable empty).
-SELECT (length(:'migrator_password') = 0 OR length(:'app_password') = 0) AS pw_empty \gset
+SELECT (length(:'migrator_password') = 0 OR length(:'app_password') = 0 OR length(:'signer_password') = 0) AS pw_empty \gset
 \if :pw_empty
-  DO $$ BEGIN RAISE EXCEPTION 'bootstrap: migrator and app passwords must be non-empty'; END $$;
+  DO $$ BEGIN RAISE EXCEPTION 'bootstrap: migrator, app and signer passwords must be non-empty'; END $$;
 \endif
 
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', r)
-FROM (VALUES ('sakuraops_migrator'), ('sakuraops_app')) AS t(r)
+FROM (VALUES ('sakuraops_migrator'), ('sakuraops_app'), ('sakuraops_signer')) AS t(r)
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
 
--- Refuse to continue if either role is a member (direct or inherited) of a
--- privileged or predefined role, or if the two roles are members of each other.
+-- Refuse to continue if any role is a member (direct or inherited) of a
+-- privileged or predefined role, or if the roles are members of each other.
 -- Memberships are never revoked silently: the operator must look at them.
 DO $$
 DECLARE bad text;
 BEGIN
   WITH RECURSIVE m(member, roleid) AS (
     SELECT am.member, am.roleid FROM pg_auth_members am
-    WHERE am.member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_migrator', 'sakuraops_app'))
+    WHERE am.member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_migrator', 'sakuraops_app', 'sakuraops_signer'))
     UNION
     SELECT m.member, am.roleid FROM m JOIN pg_auth_members am ON am.member = m.roleid
   )
@@ -53,7 +60,7 @@ BEGIN
   JOIN pg_roles gr ON gr.oid = m.roleid
   WHERE gr.rolsuper OR gr.rolcreaterole OR gr.rolcreatedb OR gr.rolreplication OR gr.rolbypassrls
      OR gr.rolname LIKE 'pg\_%'
-     OR gr.rolname IN ('sakuraops_migrator', 'sakuraops_app');
+     OR gr.rolname IN ('sakuraops_migrator', 'sakuraops_app', 'sakuraops_signer');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'bootstrap: refusing to run, unexpected role membership (%): revoke it manually', bad;
   END IF;
@@ -63,18 +70,19 @@ END $$;
 -- A superuser that is the bootstrap's own session user is left alone.
 SELECT format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS LOGIN', rolname)
 FROM pg_roles
-WHERE rolname IN ('sakuraops_migrator', 'sakuraops_app')
+WHERE rolname IN ('sakuraops_migrator', 'sakuraops_app', 'sakuraops_signer')
   AND NOT (rolsuper AND rolname = session_user) \gexec
 
 -- (Re)set passwords; psql quotes the variables as literals.
 ALTER ROLE sakuraops_migrator WITH LOGIN PASSWORD :'migrator_password';
 ALTER ROLE sakuraops_app WITH LOGIN PASSWORD :'app_password';
+ALTER ROLE sakuraops_signer WITH LOGIN PASSWORD :'signer_password';
 
--- Nothing for PUBLIC: only the two roles may connect, and nobody creates in public.
+-- Nothing for PUBLIC: only the three roles may connect, and nobody creates in public.
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()) \gexec
-SELECT format('GRANT CONNECT ON DATABASE %I TO sakuraops_migrator, sakuraops_app', current_database()) \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO sakuraops_migrator, sakuraops_app, sakuraops_signer', current_database()) \gexec
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 CREATE SCHEMA IF NOT EXISTS sakuraops AUTHORIZATION sakuraops_migrator;
 REVOKE ALL ON SCHEMA sakuraops FROM PUBLIC;
-GRANT USAGE ON SCHEMA sakuraops TO sakuraops_app;
+GRANT USAGE ON SCHEMA sakuraops TO sakuraops_app, sakuraops_signer;

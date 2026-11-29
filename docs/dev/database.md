@@ -44,6 +44,8 @@ Nothing here connects to a real instance: tests start a throwaway container.
   If either role is a member (direct or inherited) of a privileged or `pg_*` role, or the two
   roles are members of each other, the script fails with an error and revokes nothing.
 
+- A third role, `sakuraops_signer` (NEXT-015b), is created by the same bootstrap (`SAKURAOPS_SIGNER_PASSWORD_FILE` / `-v signer_password=...`, required). It reads what the plan recheck reads (column-level) and inserts into the signer journal; grants in docs/dev/signing.md. Run the bootstrap before migration 00011.
+
 ## Transport security (TLS)
 
 Dev and CI connect to a local throwaway container without TLS (`sslmode=disable` on loopback).

@@ -607,7 +607,9 @@ func TestPlanImmutability(t *testing.T) {
 		}
 	}
 	for _, q := range []string{`TRUNCATE sakuraops.plan_targets`, `TRUNCATE sakuraops.plans CASCADE`} {
-		if _, err := mig.Exec(ctx, q); pgCode(err) != "23000" {
+		// 23000: the trigger. 0A000: since 00011 the signer journal references plan_targets, and PostgreSQL refuses a
+		// TRUNCATE of a referenced table before any trigger runs. Either way the table is untouched (checked below).
+		if _, err := mig.Exec(ctx, q); pgCode(err) != "23000" && pgCode(err) != "0A000" {
 			t.Errorf("owner: %q = %v", q, err)
 		}
 	}
