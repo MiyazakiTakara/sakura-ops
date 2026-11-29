@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
@@ -140,10 +141,27 @@ func (s *server) originAllowed(r *http.Request) bool {
 	}
 }
 
-// guard runs before routing for every request. State-changing requests below /api/
-// must pass the origin check when authentication is configured.
+// guard runs before routing for every request below /api/ when authentication is configured.
+//
+//   - A request that carries both the session cookie and an Authorization header is
+//     refused (400 ambiguous_credentials): one request, one kind of credential.
+//   - A state-changing request must pass the origin check, EXCEPT a bearer-only request:
+//     it is not cookie-based, so there is no ambient credential for a cross-site page to
+//     abuse (a page cannot set the Authorization header without a CORS preflight, and there
+//     is no CORS). Such a request is then refused by serve() unless the route declared
+//     token access, so the exception never reaches login or any session route.
 func (s *server) guard(w http.ResponseWriter, r *http.Request) bool {
-	if s.auth == nil || !isUnsafe(r.Method) || !isAPIPath(r.URL.Path) {
+	if s.auth == nil || !isAPIPath(r.URL.Path) {
+		return true
+	}
+	bearer := hasAuthorization(r)
+	if bearer {
+		if _, err := r.Cookie(s.cookieName()); err == nil {
+			writeError(w, http.StatusBadRequest, "ambiguous_credentials", "Send either the session cookie or a token, not both.")
+			return false
+		}
+	}
+	if !isUnsafe(r.Method) || bearer {
 		return true
 	}
 	if !s.originAllowed(r) {
@@ -286,6 +304,15 @@ func (s *server) reauth(w http.ResponseWriter, r *http.Request, p *principal) {
 	default:
 		writeJSON(w, http.StatusOK, apitypes.ReauthResult{ReauthExpiresAt: at.Add(s.reauthWindow()).UTC()})
 	}
+}
+
+// reauthWindowOrDefault is the confirmation window for routes that need one even when the
+// administration service is absent (token creation).
+func (s *server) reauthWindowOrDefault() time.Duration {
+	if w := s.reauthWindow(); w > 0 {
+		return w
+	}
+	return admin.DefaultReauthWindow
 }
 
 // reauthWindow is zero when administration is not configured (then reauth_expires_at is never shown).

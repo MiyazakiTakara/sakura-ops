@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
@@ -42,6 +43,11 @@ type Requirement struct {
 	Reauth     bool // mutation needs a fresh password confirmation on the session
 	HideDenied bool // answer 404 instead of 403 when denied (the object's existence must not leak)
 	Admin      bool // needs the administration service
+	Tokens     bool // needs the token service
+	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
+	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
+	// session-only functions (administration, token management, logout).
+	Token bool
 }
 
 // Public declares an unauthenticated route.
@@ -67,6 +73,13 @@ func (r Requirement) InGroupParam(name string) Requirement {
 // WithReauth requires a fresh password confirmation for state-changing methods.
 func (r Requirement) WithReauth() Requirement { r.Reauth = true; return r }
 
+// WithToken lets scoped API tokens call the route (the token's permissions are intersected
+// with the user's current grants by the policy engine).
+func (r Requirement) WithToken() Requirement { r.Token = true; return r }
+
+// NeedsTokenService marks routes that use the token service.
+func (r Requirement) NeedsTokenService() Requirement { r.Tokens = true; return r }
+
 // Hidden makes a denial look like a missing object.
 func (r Requirement) Hidden() Requirement { r.HideDenied = true; return r }
 
@@ -85,12 +98,28 @@ type endpoint struct {
 	h      func(w http.ResponseWriter, r *http.Request, p *principal)
 }
 
-// principal is the authenticated caller handed to a handler.
+// principal is the authenticated caller handed to a handler: a browser session, or a
+// scoped token (then sess is the zero value and tokenSub carries the limited subject).
 type principal struct {
-	sess auth.Session
+	sess     auth.Session
+	token    bool
+	tokenID  string
+	tokenSub authz.Subject
 }
 
-func (p *principal) subject() authz.Subject { return p.sess.Subject() }
+func (p *principal) subject() authz.Subject {
+	if p.token {
+		return p.tokenSub
+	}
+	return p.sess.Subject()
+}
+
+func (p *principal) userID() string {
+	if p.token {
+		return p.tokenSub.UserID
+	}
+	return p.sess.UserID
+}
 
 func ep(method string, req Requirement, h func(w http.ResponseWriter, r *http.Request, p *principal)) endpoint {
 	return endpoint{method: method, req: req, h: h}
@@ -139,18 +168,78 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 		writeError(w, http.StatusServiceUnavailable, "admin_not_configured", "Administration is not configured.")
 		return
 	}
-	if e.req.Kind == KindPublic {
-		e.h(w, r, nil)
+	if e.req.Tokens && s.tokens == nil {
+		writeError(w, http.StatusServiceUnavailable, "tokens_not_configured", "API tokens are not configured.")
 		return
 	}
-	p, ok := s.authenticate(w, r)
-	if !ok {
-		return
+	var p *principal
+	if hasAuthorization(r) {
+		// A bearer request never reaches a route that has not declared token access, public
+		// ones (login) included: the origin check was skipped for it in guard().
+		if !e.req.Token {
+			writeError(w, http.StatusForbidden, "token_not_allowed", "This endpoint does not accept API tokens.")
+			return
+		}
+		var ok bool
+		if p, ok = s.authenticateToken(w, r); !ok {
+			return
+		}
+	} else {
+		if e.req.Kind == KindPublic {
+			e.h(w, r, nil)
+			return
+		}
+		var ok bool
+		if p, ok = s.authenticate(w, r); !ok {
+			return
+		}
 	}
 	if e.req.Kind == KindPermission && !s.authorize(w, r, p, e.req) {
 		return
 	}
+	if e.req.Reauth && isUnsafe(r.Method) && !p.sess.ReauthFresh(s.auth.Now(), s.reauthWindowOrDefault()) {
+		writeError(w, http.StatusForbidden, "reauth_required", "Confirm your password to continue.")
+		return
+	}
 	e.h(w, r.WithContext(context.WithValue(r.Context(), sessionCtxKey{}, p.sess)), p)
+}
+
+func hasAuthorization(r *http.Request) bool { return len(r.Header.Values("Authorization")) > 0 }
+
+// bearerToken extracts the token of exactly one "Authorization: Bearer <token>" header.
+func bearerToken(r *http.Request) (string, bool) {
+	v := r.Header.Values("Authorization")
+	if len(v) != 1 {
+		return "", false
+	}
+	scheme, tok, found := strings.Cut(v[0], " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || tok == "" || strings.ContainsAny(tok, " \t") {
+		return "", false
+	}
+	return tok, true
+}
+
+// authenticateToken resolves a bearer token. The query string is never consulted.
+func (s *server) authenticateToken(w http.ResponseWriter, r *http.Request) (*principal, bool) {
+	unauth := func() (*principal, bool) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Authentication required.")
+		return nil, false
+	}
+	raw, ok := bearerToken(r)
+	if !ok || s.tokens == nil {
+		return unauth()
+	}
+	tp, err := s.tokens.Authenticate(r.Context(), raw)
+	switch {
+	case errors.Is(err, apitoken.ErrUnauthenticated):
+		return unauth()
+	case err != nil:
+		s.log.Error("token lookup failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
+		return nil, false
+	}
+	return &principal{token: true, tokenID: tp.TokenID, tokenSub: tp.Subject}, true
 }
 
 // authenticate resolves the session cookie and enforces CSRF for unsafe methods.
@@ -193,17 +282,13 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, p *principal,
 	d := authz.Decide(p.subject(), req.Permission, res)
 	if !d.Allow {
 		if isUnsafe(r.Method) {
-			s.auth.AuditDenied(r.Context(), p.sess, string(req.Permission), d, r.Method, clientAddr(r), w.Header().Get("X-Request-ID"))
+			s.auth.AuditDenied(r.Context(), p.userID(), string(req.Permission), d, r.Method, clientAddr(r), w.Header().Get("X-Request-ID"))
 		}
 		if req.HideDenied {
 			writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		} else {
 			writeError(w, http.StatusForbidden, "forbidden", "Not permitted.")
 		}
-		return false
-	}
-	if req.Reauth && isUnsafe(r.Method) && !p.sess.ReauthFresh(s.auth.Now(), s.admin.ReauthWindow()) {
-		writeError(w, http.StatusForbidden, "reauth_required", "Confirm your password to continue.")
 		return false
 	}
 	return true

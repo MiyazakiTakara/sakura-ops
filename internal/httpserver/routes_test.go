@@ -33,6 +33,9 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		if r.Requirement.Kind == KindPermission && !r.Requirement.Permission.Valid() {
 			t.Errorf("%s %s declares an unknown permission", r.Method, r.Pattern)
 		}
+		if r.Requirement.Token && r.Mutating() {
+			t.Errorf("%s %s: no mutating route may accept tokens yet (CSRF is skipped for bearer requests; review first)", r.Method, r.Pattern)
+		}
 		if r.Requirement.Reauth && !r.Mutating() {
 			t.Errorf("%s %s: reauth on a read is a mistake", r.Method, r.Pattern)
 		}
@@ -40,7 +43,11 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		case KindPublic:
 			got = append(got, r.Method+" "+r.Pattern+" public")
 		case KindSelf:
-			got = append(got, r.Method+" "+r.Pattern+" self")
+			s := r.Method + " " + r.Pattern + " self"
+			if r.Requirement.Reauth {
+				s += " reauth"
+			}
+			got = append(got, s)
 		default:
 			s := r.Method + " " + r.Pattern + " " + string(r.Requirement.Permission)
 			if r.Requirement.AnyScope {
@@ -52,6 +59,9 @@ func TestRouteTableIsDeclared(t *testing.T) {
 			if r.Requirement.HideDenied {
 				s += " hidden"
 			}
+			if r.Requirement.Token {
+				s += " token"
+			}
 			got = append(got, s)
 		}
 	}
@@ -59,8 +69,11 @@ func TestRouteTableIsDeclared(t *testing.T) {
 	want := []string{
 		"DELETE /api/v1/users/{user_id}/grants/{grant_id} rbac.manage reauth",
 		"GET /api/v1/auth/session self",
-		"GET /api/v1/groups host.read any-scope",
-		"GET /api/v1/groups/{group_id} host.read hidden",
+		"DELETE /api/v1/tokens/{token_id} self",
+		"GET /api/v1/groups host.read any-scope token",
+		"GET /api/v1/groups/{group_id} host.read hidden token",
+		"GET /api/v1/tokens self",
+		"POST /api/v1/tokens self reauth",
 		"GET /api/v1/users rbac.manage",
 		"GET /api/v1/users/{user_id}/grants rbac.manage",
 		"PATCH /api/v1/users/{user_id} rbac.manage reauth",
@@ -72,6 +85,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"POST /api/v1/users/{user_id}/grants rbac.manage reauth",
 		"POST /api/v1/users/{user_id}/unlock rbac.manage reauth",
 	}
+	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("route table changed:\n%s\n--- want ---\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

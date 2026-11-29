@@ -275,6 +275,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your own API tokens
+         * @description Only the caller's tokens, newest first (at most 100); never the token values.
+         */
+        get: operations["listTokens"];
+        put?: never;
+        /**
+         * Create an API token
+         * @description Needs a browser session with a fresh password confirmation (403 `reauth_required`). The token
+         *     gets an explicit permission subset, which must be held by the caller in at least one scope now
+         *     (422 `exceeds_grants`), and an explicit expiry of 1 to 90 days. The value is returned once and
+         *     only its hash is stored. At most 20 active tokens per user (409 `token_limit`). At request time
+         *     the token's rights are the intersection of its permissions and the user's current grants; a
+         *     disabled user or any change of the user's roles ends the token.
+         */
+        post: operations["createToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of your own tokens
+         * @description A token of another user, a missing and an already revoked token all answer 404 `not_found`.
+         */
+        delete: operations["revokeToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups": {
         parameters: {
             query?: never;
@@ -285,7 +336,8 @@ export interface paths {
         /**
          * List the host groups visible to the caller
          * @description Needs `host.read` in at least one scope (otherwise 403). Only groups where the caller holds
-         *     `host.read` are returned; the filter is applied before ordering and paging.
+         *     `host.read` are returned; the filter is applied before ordering and paging. Also reachable with
+         *     a token that includes `host.read` (the rights are then intersected with the user's current grants).
          */
         get: operations["listGroups"];
         put?: never;
@@ -493,6 +545,35 @@ export interface components {
         CreateGroupRequest: {
             name: string;
         };
+        CreateTokenRequest: {
+            name: string;
+            permissions: components["schemas"]["Permission"][];
+            expires_in_days: number;
+        };
+        Token: {
+            id: components["schemas"]["UUID"];
+            name: string;
+            permissions: components["schemas"]["Permission"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description Updated at most once a minute; absent if never used.
+             */
+            last_used_at?: string;
+            /** Format: date-time */
+            revoked_at?: string;
+        };
+        TokenCreated: {
+            /** @description The token value. Shown once; store it like a password. */
+            token: string;
+            metadata: components["schemas"]["Token"];
+        };
+        TokenList: {
+            items: components["schemas"]["Token"][];
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -536,7 +617,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Malformed request (`bad_request`, `bad_cursor`). */
+        /** @description Malformed request (`bad_request`, `bad_cursor`, `ambiguous_credentials`). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -546,7 +627,7 @@ export interface components {
             };
         };
         /**
-         * @description `forbidden` (the policy refused; `message` never names hidden objects), `reauth_required`
+         * @description `forbidden` (the policy refused; `message` never names hidden objects), `token_not_allowed`, `reauth_required`
          *     (confirm the password with `POST /api/v1/auth/reauth`), `reauth_failed`, `origin_forbidden` or `csrf_invalid`.
          */
         Forbidden: {
@@ -566,7 +647,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description `last_admin`, `username_taken`, `group_exists` or `grant_exists`. */
+        /** @description `last_admin`, `username_taken`, `group_exists`, `grant_exists` or `token_limit`. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1073,6 +1154,90 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Own tokens. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. The only time the value is shown. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
             503: components["responses"]["Unavailable"];
         };
     };

@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type SakuraopsApiToken struct {
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+	Name         string
+	TokenHash    []byte
+	Permissions  []string
+	UserRevision int64
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	LastUsedAt   pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
+	RevokeReason pgtype.Text
+}
+
 type SakuraopsAuditEvent struct {
 	Seq          int64
 	OccurredAt   pgtype.Timestamptz

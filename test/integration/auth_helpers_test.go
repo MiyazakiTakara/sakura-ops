@@ -18,6 +18,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/db/migrations"
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -110,6 +111,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	}
 	handler := httpserver.New(web,
 		httpserver.WithAdmin(adm),
+		httpserver.WithTokens(apitoken.New(st, clock.Now, log)),
 		httpserver.WithReadiness(httpserver.DBReadiness{Store: st, Required: migrations.LatestVersion(), Log: log}),
 		httpserver.WithAuth(svc, cfg, log))
 	srv := httptest.NewServer(handler)
