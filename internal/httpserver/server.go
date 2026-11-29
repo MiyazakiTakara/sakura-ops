@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 )
@@ -28,6 +29,11 @@ func WithReadiness(r Readiness) Option {
 	return func(s *server) { s.ready = r }
 }
 
+// WithAdmin enables the user, role and group administration (needs WithAuth).
+func WithAdmin(a *admin.Service) Option {
+	return func(s *server) { s.admin = a }
+}
+
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
 	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler)}
@@ -37,14 +43,21 @@ func New(webFS fs.FS, opts ...Option) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/readyz", s.readyz)
-	mux.HandleFunc("/api/v1/auth/login", s.login)
-	mux.HandleFunc("/api/v1/auth/logout", s.logout)
-	mux.HandleFunc("/api/v1/auth/session", s.session)
+	s.registerAPI(mux)
 	mux.HandleFunc("/api", s.apiNotFound)
 	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("/", s.spa)
-	return s.middleware(mux)
+	return &handler{h: s.middleware(mux), routes: s.routes}
 }
+
+// handler is the hub handler; it also exposes its route table to tests (see Routes).
+type handler struct {
+	h      http.Handler
+	routes []RouteInfo
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.h.ServeHTTP(w, r) }
+func (h *handler) routeTable() []RouteInfo                          { return append([]RouteInfo(nil), h.routes...) }
 
 type server struct {
 	web   fs.FS
@@ -52,6 +65,8 @@ type server struct {
 	ready Readiness
 
 	auth    *auth.Service
+	admin   *admin.Service
+	routes  []RouteInfo
 	authCfg AuthConfig
 	log     *slog.Logger
 }

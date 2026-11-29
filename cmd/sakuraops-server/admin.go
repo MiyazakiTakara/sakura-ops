@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
@@ -33,12 +34,13 @@ const maxPasswordFile = 1024
 
 // adminEnv is what runAdmin needs from the process; tests replace it.
 type adminEnv struct {
-	stdin    *os.File
-	stderr   io.Writer
-	prompt   func(fd int) ([]byte, error) // reads one line without echo
-	isTTY    func(fd int) bool
-	openUser func(ctx context.Context, urlFile string) (auth.Store, func(), error)
-	uid      int
+	stdin     *os.File
+	stderr    io.Writer
+	prompt    func(fd int) ([]byte, error) // reads one line without echo
+	isTTY     func(fd int) bool
+	openUser  func(ctx context.Context, urlFile string) (auth.Store, func(), error)
+	openAdmin func(ctx context.Context, urlFile string) (admin.Store, func(), error)
+	uid       int
 }
 
 func defaultAdminEnv() adminEnv {
@@ -47,6 +49,16 @@ func defaultAdminEnv() adminEnv {
 		prompt: term.ReadPassword,
 		isTTY:  term.IsTerminal,
 		uid:    os.Getuid(),
+		openAdmin: func(ctx context.Context, urlFile string) (admin.Store, func(), error) {
+			st, warnings, err := store.OpenFromFile(ctx, urlFile, store.Options{ApplicationName: "sakuraops-admin"})
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, w := range warnings {
+				fmt.Fprintln(os.Stderr, "warning:", w)
+			}
+			return st, st.Close, nil
+		},
 		openUser: func(ctx context.Context, urlFile string) (auth.Store, func(), error) {
 			st, warnings, err := store.OpenFromFile(ctx, urlFile, store.Options{ApplicationName: "sakuraops-admin"})
 			if err != nil {
@@ -60,10 +72,14 @@ func defaultAdminEnv() adminEnv {
 	}
 }
 
-// runAdmin implements `sakuraops-server admin <command>`. Only "bootstrap" exists.
+// runAdmin implements `sakuraops-server admin <command>`: "bootstrap" and "restore-admin".
 func runAdmin(args []string, env adminEnv) int {
+	if len(args) > 0 && args[0] == "restore-admin" {
+		return runRestoreAdmin(args[1:], env)
+	}
 	if len(args) == 0 || args[0] != "bootstrap" {
 		fmt.Fprintln(env.stderr, "usage: sakuraops-server admin bootstrap -database-url-file PATH -username NAME [-password-file PATH]")
+		fmt.Fprintln(env.stderr, "       sakuraops-server admin restore-admin -database-url-file PATH -username NAME -confirm NAME")
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)

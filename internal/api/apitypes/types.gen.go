@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+// Defines values for Effect.
+const (
+	Allow Effect = "allow"
+	Deny  Effect = "deny"
+)
+
+// Valid indicates whether the value is a known member of the Effect enum.
+func (e Effect) Valid() bool {
+	switch e {
+	case Allow:
+		return true
+	case Deny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	HealthStatusOK HealthStatus = "ok"
@@ -16,6 +34,54 @@ const (
 func (e HealthStatus) Valid() bool {
 	switch e {
 	case HealthStatusOK:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Permission.
+const (
+	EnrollmentManage Permission = "enrollment.manage"
+	HostRead         Permission = "host.read"
+	PolicyManage     Permission = "policy.manage"
+	RbacManage       Permission = "rbac.manage"
+	RunApprove       Permission = "run.approve"
+	RunCancelAny     Permission = "run.cancel.any"
+	RunCancelOwn     Permission = "run.cancel.own"
+	RunPlan          Permission = "run.plan"
+	RunPlanChange    Permission = "run.plan.change"
+	SshSession       Permission = "ssh.session"
+	TaskPublish      Permission = "task.publish"
+	TaskWrite        Permission = "task.write"
+)
+
+// Valid indicates whether the value is a known member of the Permission enum.
+func (e Permission) Valid() bool {
+	switch e {
+	case EnrollmentManage:
+		return true
+	case HostRead:
+		return true
+	case PolicyManage:
+		return true
+	case RbacManage:
+		return true
+	case RunApprove:
+		return true
+	case RunCancelAny:
+		return true
+	case RunCancelOwn:
+		return true
+	case RunPlan:
+		return true
+	case RunPlanChange:
+		return true
+	case SshSession:
+		return true
+	case TaskPublish:
+		return true
+	case TaskWrite:
 		return true
 	default:
 		return false
@@ -37,6 +103,51 @@ func (e ReadinessStatus) Valid() bool {
 	}
 }
 
+// Defines values for Role.
+const (
+	Admin        Role = "admin"
+	Approver     Role = "approver"
+	Operator     Role = "operator"
+	RemoteAccess Role = "remote_access"
+	Viewer       Role = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case Approver:
+		return true
+	case Operator:
+		return true
+	case RemoteAccess:
+		return true
+	case Viewer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScopeType.
+const (
+	ScopeTypeGlobal ScopeType = "global"
+	ScopeTypeGroup  ScopeType = "group"
+)
+
+// Valid indicates whether the value is a known member of the ScopeType enum.
+func (e ScopeType) Valid() bool {
+	switch e {
+	case ScopeTypeGlobal:
+		return true
+	case ScopeTypeGroup:
+		return true
+	default:
+		return false
+	}
+}
+
 // AuthSession defines model for AuthSession.
 type AuthSession struct {
 	AbsoluteExpiresAt time.Time `json:"absolute_expires_at"`
@@ -46,17 +157,48 @@ type AuthSession struct {
 
 	// IdleExpiresAt Current idle deadline (slides with use, never past the absolute one).
 	IdleExpiresAt time.Time `json:"idle_expires_at"`
-	User          AuthUser  `json:"user"`
+
+	// ReauthExpiresAt Present while a password confirmation on this session is still fresh for administrative mutations.
+	ReauthExpiresAt *time.Time `json:"reauth_expires_at,omitempty"`
+	User            AuthUser   `json:"user"`
 }
 
 // AuthUser defines model for AuthUser.
 type AuthUser struct {
-	// Id User UUID (lower-case canonical form).
-	Id string `json:"id"`
+	// Grants Active role grants of the user.
+	Grants []RoleGrant `json:"grants"`
 
-	// IsAdmin Placeholder until RBAC (docs/15) replaces it with role grants.
-	IsAdmin  bool   `json:"is_admin"`
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// IsAdmin Deprecated, kept for compatibility: true when the user holds an active global `admin`
+	// allow grant. Use `grants` and `permissions`; the field is removed after the frontend moves.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IsAdmin bool `json:"is_admin"`
+
+	// Permissions Computed by the same policy engine that enforces requests; the GUI only displays it.
+	Permissions EffectivePermissions `json:"permissions"`
+	Username    string               `json:"username"`
+}
+
+// CreateGroupRequest defines model for CreateGroupRequest.
+type CreateGroupRequest struct {
+	Name string `json:"name"`
+}
+
+// CreateUserRequest defines model for CreateUserRequest.
+type CreateUserRequest struct {
+	Password string `json:"password"`
 	Username string `json:"username"`
+}
+
+// Effect defines model for Effect.
+type Effect string
+
+// EffectivePermissions Computed by the same policy engine that enforces requests; the GUI only displays it.
+type EffectivePermissions struct {
+	Global []Permission       `json:"global"`
+	Groups []GroupPermissions `json:"groups"`
 }
 
 // Error Error envelope (docs/23-api-contract.md). Carries no traceback and no
@@ -82,6 +224,35 @@ type FieldError struct {
 	Path string `json:"path"`
 }
 
+// GrantList defines model for GrantList.
+type GrantList struct {
+	Items []RoleGrant `json:"items"`
+}
+
+// GrantRequest defines model for GrantRequest.
+type GrantRequest struct {
+	Effect *Effect `json:"effect,omitempty"`
+
+	// Role Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
+	Role Role `json:"role"`
+
+	// Scope `group_id` is required for `group` and forbidden for `global`.
+	Scope Scope `json:"scope"`
+}
+
+// GroupPage defines model for GroupPage.
+type GroupPage struct {
+	Items      []HostGroup `json:"items"`
+	NextCursor *string     `json:"next_cursor,omitempty"`
+}
+
+// GroupPermissions defines model for GroupPermissions.
+type GroupPermissions struct {
+	// GroupId UUID, lower-case canonical form.
+	GroupId     UUID         `json:"group_id"`
+	Permissions []Permission `json:"permissions"`
+}
+
 // Health defines model for Health.
 type Health struct {
 	Status HealthStatus `json:"status"`
@@ -90,12 +261,32 @@ type Health struct {
 // HealthStatus defines model for Health.Status.
 type HealthStatus string
 
+// HostGroup defines model for HostGroup.
+type HostGroup struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id UUID, lower-case canonical form.
+	Id   UUID   `json:"id"`
+	Name string `json:"name"`
+
+	// Revision Bumped by every membership or policy change of the group.
+	Revision int64 `json:"revision"`
+}
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	// Password At most 256 bytes; longer input is rejected as invalid credentials without hashing.
 	Password string `json:"password"`
 	Username string `json:"username"`
 }
+
+// PatchUserRequest defines model for PatchUserRequest.
+type PatchUserRequest struct {
+	Disabled bool `json:"disabled"`
+}
+
+// Permission defines model for Permission.
+type Permission string
 
 // Readiness defines model for Readiness.
 type Readiness struct {
@@ -107,8 +298,92 @@ type Readiness struct {
 // ReadinessStatus defines model for Readiness.Status.
 type ReadinessStatus string
 
+// ReauthRequest defines model for ReauthRequest.
+type ReauthRequest struct {
+	Password string `json:"password"`
+}
+
+// ReauthResult defines model for ReauthResult.
+type ReauthResult struct {
+	ReauthExpiresAt time.Time `json:"reauth_expires_at"`
+}
+
+// Role Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
+type Role string
+
+// RoleGrant defines model for RoleGrant.
+type RoleGrant struct {
+	Effect Effect `json:"effect"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// Role Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
+	Role Role `json:"role"`
+
+	// Scope `group_id` is required for `group` and forbidden for `global`.
+	Scope Scope `json:"scope"`
+}
+
+// Scope `group_id` is required for `group` and forbidden for `global`.
+type Scope struct {
+	// GroupId UUID, lower-case canonical form.
+	GroupId *UUID     `json:"group_id,omitempty"`
+	Type    ScopeType `json:"type"`
+}
+
+// ScopeType defines model for Scope.Type.
+type ScopeType string
+
+// UUID UUID, lower-case canonical form.
+type UUID = string
+
+// User defines model for User.
+type User struct {
+	CreatedAt time.Time `json:"created_at"`
+	Disabled  bool      `json:"disabled"`
+
+	// Id UUID, lower-case canonical form.
+	Id       UUID   `json:"id"`
+	Revision int64  `json:"revision"`
+	Username string `json:"username"`
+}
+
+// UserPage defines model for UserPage.
+type UserPage struct {
+	Items []User `json:"items"`
+
+	// NextCursor Absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
 // CsrfToken defines model for CsrfToken.
 type CsrfToken = string
+
+// Cursor defines model for Cursor.
+type Cursor = string
+
+// Limit defines model for Limit.
+type Limit = int
+
+// UserId UUID, lower-case canonical form.
+type UserId = UUID
+
+// BadRequest Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type BadRequest = Error
+
+// Conflict Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type Conflict = Error
+
+// Forbidden Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type Forbidden = Error
+
+// Invalid Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type Invalid = Error
 
 // MethodNotAllowed Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -122,9 +397,17 @@ type NotFound = Error
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type OriginForbidden = Error
 
+// ResourceNotFound Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type ResourceNotFound = Error
+
 // Unauthenticated Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Unauthenticated = Error
+
+// Unavailable Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type Unavailable = Error
 
 // LogoutParams defines parameters for Logout.
 type LogoutParams struct {
@@ -132,5 +415,80 @@ type LogoutParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// ReauthParams defines parameters for Reauth.
+type ReauthParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListGroupsParams defines parameters for ListGroups.
+type ListGroupsParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateGroupParams defines parameters for CreateGroup.
+type CreateGroupParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListUsersParams defines parameters for ListUsers.
+type ListUsersParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateUserParams defines parameters for CreateUser.
+type CreateUserParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// UpdateUserParams defines parameters for UpdateUser.
+type UpdateUserParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// GrantRoleParams defines parameters for GrantRole.
+type GrantRoleParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// RevokeGrantParams defines parameters for RevokeGrant.
+type RevokeGrantParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// UnlockUserParams defines parameters for UnlockUser.
+type UnlockUserParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
+
+// ReauthJSONRequestBody defines body for Reauth for application/json ContentType.
+type ReauthJSONRequestBody = ReauthRequest
+
+// CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
+type CreateGroupJSONRequestBody = CreateGroupRequest
+
+// CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
+type CreateUserJSONRequestBody = CreateUserRequest
+
+// UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
+type UpdateUserJSONRequestBody = PatchUserRequest
+
+// GrantRoleJSONRequestBody defines body for GrantRole for application/json ContentType.
+type GrantRoleJSONRequestBody = GrantRequest

@@ -1,5 +1,5 @@
 -- name: GetUserByNorm :one
-SELECT id, username, username_norm, password_hash, disabled, is_admin, revision
+SELECT id, username, username_norm, password_hash, disabled, revision
 FROM sakuraops.users
 WHERE username_norm = $1;
 
@@ -11,8 +11,8 @@ SELECT pg_advisory_xact_lock(7007001);
 SELECT count(*)::bigint FROM sakuraops.users;
 
 -- name: InsertUser :one
-INSERT INTO sakuraops.users (username, username_norm, password_hash, is_admin)
-VALUES ($1, $2, $3, $4)
+INSERT INTO sakuraops.users (username, username_norm, password_hash)
+VALUES ($1, $2, $3)
 RETURNING id;
 
 -- name: InsertSession :one
@@ -24,7 +24,7 @@ RETURNING id;
 -- name: GetSessionByTokenHash :one
 SELECT s.id, s.user_id, s.user_revision, s.created_at, s.last_seen_at, s.idle_expires_at,
        s.absolute_expires_at, s.revoked_at,
-       u.username, u.disabled, u.is_admin, u.revision AS current_revision
+       s.reauth_at, u.username, u.disabled, u.revision AS current_revision
 FROM sakuraops.sessions s
 JOIN sakuraops.users u ON u.id = s.user_id
 WHERE s.token_hash = $1;
@@ -69,5 +69,6 @@ WHERE COALESCE(locked_until, 'epoch'::timestamptz) < $1
   AND COALESCE(last_failure_at, 'epoch'::timestamptz) < $1;
 
 -- name: InsertAuditEvent :exec
-INSERT INTO sakuraops.audit_events (occurred_at, actor_user_id, action, result, code, client_addr, request_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO sakuraops.audit_events
+    (occurred_at, actor_user_id, action, result, code, client_addr, request_id, target_user_id, details)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);

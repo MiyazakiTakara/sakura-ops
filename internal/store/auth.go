@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
+	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
 )
 
@@ -54,9 +56,22 @@ func auditParams(ev auth.AuditEvent) (dbgen.InsertAuditEventParams, error) {
 	if err != nil {
 		return dbgen.InsertAuditEventParams{}, err
 	}
+	target, err := parseUUID(ev.TargetUserID)
+	if err != nil {
+		return dbgen.InsertAuditEventParams{}, err
+	}
+	details := ev.Details
+	if details == nil {
+		details = map[string]string{}
+	}
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return dbgen.InsertAuditEventParams{}, err
+	}
 	return dbgen.InsertAuditEventParams{
 		OccurredAt: ts(ev.OccurredAt), ActorUserID: actor, Action: ev.Action, Result: ev.Result,
 		Code: ev.Code, ClientAddr: truncate(ev.ClientAddr, 64), RequestID: truncate(ev.RequestID, 64),
+		TargetUserID: target, Details: raw,
 	}, nil
 }
 
@@ -76,7 +91,7 @@ func (s *Store) GetUserByNorm(ctx context.Context, norm string) (auth.User, erro
 		return auth.User{}, err
 	}
 	return auth.User{ID: r.ID.String(), Username: r.Username, UsernameNorm: r.UsernameNorm,
-		PasswordHash: r.PasswordHash.String, Disabled: r.Disabled, IsAdmin: r.IsAdmin, Revision: r.Revision}, nil
+		PasswordHash: r.PasswordHash.String, Disabled: r.Disabled, Revision: r.Revision}, nil
 }
 
 func (s *Store) ReserveAttempt(ctx context.Context, userKey, addrKey []byte, cfg auth.ThrottleConfig, now time.Time) (time.Duration, error) {
@@ -179,7 +194,7 @@ func (s *Store) GetSession(ctx context.Context, tokenHash []byte) (auth.SessionR
 	return auth.SessionRecord{ID: r.ID.String(), UserID: r.UserID.String(), UserRevision: r.UserRevision,
 		CreatedAt: tsOut(r.CreatedAt), LastSeenAt: tsOut(r.LastSeenAt), IdleExpiresAt: tsOut(r.IdleExpiresAt),
 		AbsoluteExpiresAt: tsOut(r.AbsoluteExpiresAt), RevokedAt: tsOut(r.RevokedAt), Username: r.Username,
-		Disabled: r.Disabled, IsAdmin: r.IsAdmin, CurrentRevision: r.CurrentRevision}, nil
+		Disabled: r.Disabled, CurrentRevision: r.CurrentRevision, ReauthAt: tsOut(r.ReauthAt)}, nil
 }
 
 func (s *Store) TouchSession(ctx context.Context, id string, seen, idle time.Time) error {
@@ -218,7 +233,7 @@ func (s *Store) InsertBootstrapAdmin(ctx context.Context, username, norm, hash s
 			return auth.ErrUsersExist
 		}
 		uid, err := q.InsertUser(ctx, dbgen.InsertUserParams{Username: username, UsernameNorm: norm,
-			PasswordHash: pgtype.Text{String: hash, Valid: true}, IsAdmin: true})
+			PasswordHash: pgtype.Text{String: hash, Valid: true}})
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -227,6 +242,10 @@ func (s *Store) InsertBootstrapAdmin(ctx context.Context, username, norm, hash s
 			return err
 		}
 		id = uid.String()
+		if _, err := q.InsertGrant(ctx, dbgen.InsertGrantParams{UserID: uid, Role: string(authz.Admin), Effect: string(authz.Allow),
+			CreatedAt: ts(ev.OccurredAt)}); err != nil {
+			return err
+		}
 		ev.ActorUserID = id
 		ap, err := auditParams(ev)
 		if err != nil {
@@ -243,4 +262,57 @@ func (s *Store) Purge(ctx context.Context, cutoff time.Time) error {
 	}
 	_, err := s.q.DeleteStaleThrottleRows(ctx, ts(cutoff))
 	return err
+}
+
+func (s *Store) ActiveGrants(ctx context.Context, userID string) ([]authz.Grant, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListActiveGrants(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]authz.Grant, 0, len(rows))
+	for _, r := range rows {
+		g := authz.Grant{ID: r.ID.String(), Role: authz.Role(r.Role), Effect: authz.Effect(r.Effect)}
+		if r.GroupID.Valid {
+			g.GroupID = r.GroupID.String()
+		}
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+func (s *Store) CompleteReauth(ctx context.Context, sessionID string, at time.Time, userKey, addrKey []byte, ev auth.AuditEvent) error {
+	sid, err := parseUUID(sessionID)
+	if err != nil {
+		return err
+	}
+	ap, err := auditParams(ev)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
+		n, err := q.SetSessionReauth(ctx, dbgen.SetSessionReauthParams{ID: sid, ReauthAt: ts(at)})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return auth.ErrUnauthenticated // revoked between authentication and now
+		}
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: userKey}); err != nil {
+			return err
+		}
+		row, err := q.LockThrottleRow(ctx, dbgen.LockThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: addrKey})
+		if err != nil {
+			return err
+		}
+		st := auth.Refund(auth.ThrottleState{Failures: int(row.Failures), LastFailure: tsOut(row.LastFailureAt), LockedUntil: tsOut(row.LockedUntil)})
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: addrKey,
+			Failures: int32(st.Failures), LastFailureAt: ts(st.LastFailure), LockedUntil: ts(st.LockedUntil)}); err != nil {
+			return err
+		}
+		return q.InsertAuditEvent(ctx, ap)
+	})
 }

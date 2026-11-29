@@ -39,10 +39,10 @@ func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger)
 		log.Warn("local authentication is disabled: -public-origin is not set; /api/v1/auth/* answers 503")
 		return opts, st.Close, nil
 	}
-	authOpt, err := authOption(st, listen, log)
+	authOpts, err := authOptions(st, listen, log)
 	if err != nil {
 		st.Close()
 		return nil, nil, err
 	}
-	return append(opts, authOpt), st.Close, nil
+	return append(opts, authOpts...), st.Close, nil
 }

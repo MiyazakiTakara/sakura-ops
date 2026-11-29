@@ -28,3 +28,16 @@ Cookie HttpOnly/Secure/SameSite, server-side sessions, rotation po login/role ch
 ## Testy
 
 Macierz każda rola × operacja × własny/obcy host × aktywny/revoked, brak sesji/CSRF, IDOR, zmiana grupy między plan/approve/start/dispatch, self-approval, service-account expiry, stale revisions, SSE reconnect i revoke, SSH grant i origin, audit redaction. Negatywny test ważniejszy od ukrytego przycisku. Wszystkie mutacje recheck w transakcji i audit. Policy decision ma code/reason i revision. Użytkownik bez scope nie widzi sekretów ani liczników obcych zasobów.
+
+## Stan implementacji (NEXT-008)
+
+Szczegóły operacyjne w docs/dev/auth.md. Silnik: `internal/authz` (czysty, test macierzowy rola × operacja × własna/obca grupa × aktywny/revoked grant).
+
+- **Słownik uprawnień** (kod, lustro w OpenAPI): `host.read`, `run.plan`, `run.plan.change`, `run.approve`, `run.cancel.own`, `run.cancel.any`, `task.write`, `task.publish`, `enrollment.manage`, `policy.manage`, `rbac.manage`, `ssh.session`. Role to stałe zestawy bez dziedziczenia: Viewer {host.read}; Operator {host.read, run.plan, run.plan.change, run.cancel.own}; Approver {host.read, run.approve}; Admin {host.read, run.cancel.any, task.write, task.publish, enrollment.manage, policy.manage, rbac.manage}; RemoteAccess {ssh.session}. Admin nie ma `run.plan`, `run.approve` ani `ssh.session` ("z Operator", "z Approver" = ten sam użytkownik musi mieć też tę rolę). `secret.manage` i "osobne" `task.write`/`task.publish` dla Operatora/Approvera (uprawnienie bez roli) nie są jeszcze zaimplementowane.
+- **Scope**: grant globalny (jawny) lub na jedną grupę. `rbac.manage`, `task.publish`, `enrollment.manage`, `policy.manage` są *global-only*: grant grupowy ich nie spełnia. Zasób w kilku grupach jest dozwolony, gdy którakolwiek jego grupa ma grant allow i żadna nie ma deny; zasób bez grupy tylko dla grantu globalnego.
+- **Deny** istnieje (effect=deny) i zawsze wygrywa; deny roli `admin` jest odrzucane (nie można zablokować wszystkich adminów). Domyślnie deny.
+- **Decision**: `{Allow, Code, Reason, Revision}`; kody `ok`, `no_grant`, `explicit_deny`, `token_scope`, `unknown_permission`, `subject_invalid`, `stale_revision`, `reauth_required`. Revision = `users.revision` użytkownika.
+- **Egzekwowanie**: każda trasa `/api/v1` deklaruje wymaganie (`Public`/`Self`/`Needs(permission)`), rejestracja bez deklaracji panikuje, a test przechodzi po tablicy tras prawdziwego handlera. Pierwsza decyzja w middleware, druga (ponowne wczytanie aktora, revision, grantów, świeżości reauth pod blokadą advisory) w transakcji mutacji, razem z audytem.
+- **Listy**: filtr widoczności (`authz.Visible`) jest częścią zapytania SQL, przed sortowaniem, paginacją i kursorem. Obce id zwracają 404 jak brakujące.
+- **Reauth**: `POST /api/v1/auth/reauth` zapisuje `reauth_at` na sesji; mutacje administracyjne wymagają go w ostatnich 5 minutach (flaga `-reauth-window`, 1-15 min). Zmiana grantów, disable i enable podnoszą `users.revision`, co unieważnia sesje użytkownika.
+- **Lock-out**: ostatniego aktywnego globalnego admina nie można wyłączyć ani pozbawić grantu (409 `last_admin`, serializacja advisory lock). Odzyskanie: `sakuraops-server admin restore-admin` z dostępem do hosta, audytowane, nie nadaje żadnej innej roli.

@@ -1,9 +1,10 @@
 # Local authentication (NEXT-007, part A: backend)
 
 Local users, Argon2id passwords, server-side sessions, CSRF protection, a persistent login
-throttle, a minimal audit trail and the first-administrator bootstrap (part A), and the browser
-login and logout UI (part B, see "Browser UI" below). Roles, groups and scoped tokens (NEXT-008)
-are separate changes. Local login never
+throttle, an audit trail and the first-administrator bootstrap (part A), the browser login and
+logout UI (part B, see "Browser UI" below), and (NEXT-008) roles, host-group scope, the
+administration API with password re-confirmation and the break-glass. Scoped API tokens are a
+second NEXT-008 change. Local login never
 depends on Keycloak (AGENTS.md).
 
 ## Bootstrap the first administrator
@@ -25,8 +26,8 @@ Repeat password:
   refused), at most 1 KiB, one trailing newline removed.
 - It creates the user only when the `users` table is empty, under a transaction-scoped advisory
   lock, so two concurrent runs create exactly one. Otherwise exit 4 and nothing changes.
-  The first user has `users.is_admin = true`. That column is a placeholder: the RBAC migration
-  turns every `is_admin` row into a global admin role grant and drops the column.
+  The first user gets an active global `admin` grant in the same transaction (migration 00003
+  turned the earlier `users.is_admin` placeholder into such grants and dropped the column).
 - Exit codes: 0 created, 1 database or hashing failure, 2 usage, 3 password input or URL file
   refused, 4 users already exist. One audit event `auth.bootstrap` is written in the same transaction.
 
@@ -234,6 +235,74 @@ cannot pass (`TestBootstrapPasswordFiles` uses `docker cp`; `TestReadyzSchemaSta
 `TestNoConnectionDetailsOnFailures`, `TestReadyzDatabaseStopped` search output for the TCP host and
 port, which are empty on a socket). Everything else, including all NEXT-007 tests, runs.
 
+## RBAC and host-group scope (NEXT-008)
+
+Policy: docs/15-permissions.md (implementation notes there), engine `internal/authz`.
+
+- Roles are fixed permission sets (viewer, operator, approver, admin, remote_access), no hierarchy.
+  A user holds any number of grants `(role, effect, scope)`; scope is global or one host group.
+  Default deny, an explicit deny grant wins, `rbac.manage`/`task.publish`/`enrollment.manage`/
+  `policy.manage` need a global grant. Grants are retired (`revoked_at`), never deleted.
+- Every `/api/v1` route declares `Public`, `Self` (any signed-in user acting on its own session)
+  or `Needs(permission)`. Registering a route without a declaration panics at startup, and
+  `TestRouteTableIsDeclared` (a golden list) and the integration test
+  `TestEveryMutatingRouteIsGuarded` (every role, plus a group admin, a denied user and a user
+  without roles, against every mutating route) fail when a route is added without review.
+  Self-service mutations are exactly `logout` and `reauth`.
+- A refused state-changing request writes an `authz.denied` audit row (permission name, method,
+  decision code; reads are not audited). Residual risk: an authenticated user can grow the audit
+  table by repeatedly hitting forbidden mutations; rate limiting arrives with the CLI/token work.
+- The session response carries `grants` and `permissions` (global and per group), computed by the
+  same engine; the GUI only displays them. `is_admin` is deprecated and kept for compatibility.
+- Host groups (`host_groups`) are the unit of scope. `GET /api/v1/groups` lists only groups where
+  the caller holds `host.read`, with the filter inside the SQL query (before order, page and
+  cursor); `GET /api/v1/groups/{id}` answers 404 `not_found` for a foreign, denied, missing or
+  malformed id alike. Hosts join groups with the hosts registry (NEXT-013); they plug into
+  `authz.InGroups(groupIDs...)`.
+
+### Administration and re-confirmation
+
+`POST /api/v1/auth/reauth {password}` verifies the password of the signed-in user (same throttle
+as login, so a stolen session is not a guessing oracle; Argon2id every time) and stores
+`sessions.reauth_at`. Administrative mutations (create user, disable/enable, grant, revoke,
+unlock, create group) need the `admin` role with a global scope, `reauth_at` within
+`-reauth-window` (default 5 minutes, 1 to 15) and the usual cookie, CSRF token and origin.
+Reads (`GET /users`, `GET /users/{id}/grants`) need the role but not the confirmation, so the UI
+can list before it asks. Every mutation is rechecked inside its transaction under a PostgreSQL
+advisory lock (`pg_advisory_xact_lock(7008001)`): the actor still exists and is enabled, has the
+revision it authenticated with, still holds `rbac.manage` globally, and its session is live and
+freshly confirmed. The audit row commits with the change; if the audit insert fails the change
+does not happen (tested by revoking INSERT on the audit table).
+
+- Create user: the administrator chooses the username and an initial password (policy as for
+  bootstrap); the user has no role until one is granted. There is no password reset or change
+  endpoint yet (limit below).
+- Grant / revoke / disable / enable bump `users.revision` of the target, which invalidates every
+  session of that user on its next request; disabling also revokes its sessions on the server.
+- Lock-out protection: the last enabled user with an active global `admin` allow grant cannot be
+  disabled or lose that grant (409 `last_admin`); a group-scoped admin or a disabled admin does not
+  count. The advisory lock makes two concurrent "step down" requests safe (tested: exactly one wins).
+- Unlock (`POST /users/{id}/unlock`) clears the per-username throttle counter (not the per-address one).
+- `deny` grants are accepted for every role except `admin`.
+- Audit rows: actor, `target_user_id`, result, code and a small `details` object with role, scope,
+  effect, permission or group id. Never a password, token or free-form request text.
+
+### Break-glass: the last administrator is lost
+
+Needs shell access to the host and the database URL file of the application role, the same trust
+as `admin bootstrap`:
+
+```
+sakuraops-server admin restore-admin -database-url-file /path/to/app_url -username alice -confirm alice
+```
+
+It enables the existing user, gives it an active global admin grant if it has none, bumps its
+revision (all its sessions die) and writes an `auth.break_glass` audit row with no actor and
+client address `local`. It sets no password (use the normal reset path or `admin bootstrap` on an
+empty installation), grants no other role, and so never bypasses the action policy: Admin is not
+root and not SSH. Exit codes: 0 done, 2 usage or unknown user, 3 confirmation mismatch or URL file
+refused, 1 failure.
+
 ## Known limits
 
 - The login view has no "remember me", password reset or Keycloak button; the session is a
@@ -241,5 +310,8 @@ port, which are empty on a socket). Everything else, including all NEXT-007 test
 - No trusted-proxy handling: behind a reverse proxy the throttle sees the proxy address.
 - The real terminal path of `admin bootstrap` (`term.ReadPassword`) is covered by manual QA only;
   the tests inject the prompt.
-- No password change, user management or rehash-on-login yet (NEXT-008); no admin revoke endpoint.
+- No password change or reset endpoint and no rehash-on-login yet; administrators create users and
+  disable/enable them, and a forgotten password means disable plus a new account (follow-up).
+- Scoped API tokens are a follow-up PR of NEXT-008.
+- `authz.denied` rows are written for every refused mutation, so a signed-in user could grow the audit table.
 - No native TLS listener.

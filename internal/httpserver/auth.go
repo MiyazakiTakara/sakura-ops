@@ -165,41 +165,6 @@ func (s *server) authReady(w http.ResponseWriter) bool {
 	return true
 }
 
-// requireSession wraps a handler that needs a signed-in user. It authenticates the
-// cookie and, for every state-changing method, requires the CSRF token header bound
-// to that session. Later routes get both checks by being wrapped; they cannot forget
-// the CSRF one. Later routes in this package are registered through it.
-func (s *server) requireSession(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.authReady(w) {
-			return
-		}
-		c, err := r.Cookie(s.cookieName())
-		token := ""
-		if err == nil {
-			token = c.Value
-		}
-		sess, err := s.auth.Authenticate(r.Context(), token)
-		switch {
-		case errors.Is(err, auth.ErrUnauthenticated):
-			if token != "" {
-				s.clearCookie(w)
-			}
-			writeError(w, http.StatusUnauthorized, "unauthenticated", "Authentication required.")
-			return
-		case err != nil:
-			s.log.Error("session lookup failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
-			writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
-			return
-		}
-		if isUnsafe(r.Method) && !auth.VerifyCSRF(token, r.Header.Get(csrfHeader)) {
-			writeError(w, http.StatusForbidden, "csrf_invalid", "Missing or invalid CSRF token.")
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionCtxKey{}, sess)))
-	})
-}
-
 func (s *server) setCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(), Value: token, Path: "/", HttpOnly: true,
@@ -224,23 +189,21 @@ func clientAddr(r *http.Request) string {
 	return host
 }
 
-func toSession(sess auth.Session, csrf string) apitypes.AuthSession {
-	return apitypes.AuthSession{
-		User:              apitypes.AuthUser{Id: sess.UserID, Username: sess.Username, IsAdmin: sess.IsAdmin},
+func toSession(sess auth.Session, csrf string, reauthWindow time.Duration, now time.Time) apitypes.AuthSession {
+	out := apitypes.AuthSession{
+		User:              toAuthUser(sess),
 		CsrfToken:         csrf,
 		IdleExpiresAt:     sess.IdleExpiresAt,
 		AbsoluteExpiresAt: sess.AbsoluteExpiresAt,
 	}
+	if reauthWindow > 0 && sess.ReauthFresh(now, reauthWindow) {
+		t := sess.ReauthAt.Add(reauthWindow).UTC()
+		out.ReauthExpiresAt = &t
+	}
+	return out
 }
 
-func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	if !s.authReady(w) {
-		return
-	}
+func (s *server) login(w http.ResponseWriter, r *http.Request, _ *principal) {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
 		return
@@ -277,37 +240,78 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
 	default:
 		s.setCookie(w, res.Token)
-		writeJSON(w, http.StatusOK, toSession(res.Session, res.CSRFToken))
+		writeJSON(w, http.StatusOK, toSession(res.Session, res.CSRFToken, s.reauthWindow(), s.auth.Now()))
 	}
 }
 
-func (s *server) session(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, "GET")
-		return
-	}
-	s.requireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, _ := SessionFromContext(r.Context())
-		c, _ := r.Cookie(s.cookieName())
-		writeJSON(w, http.StatusOK, toSession(sess, auth.CSRFToken(c.Value)))
-	})).ServeHTTP(w, r)
+func (s *server) session(w http.ResponseWriter, r *http.Request, p *principal) {
+	c, _ := r.Cookie(s.cookieName())
+	writeJSON(w, http.StatusOK, toSession(p.sess, auth.CSRFToken(c.Value), s.reauthWindow(), s.auth.Now()))
 }
 
-func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
+func (s *server) logout(w http.ResponseWriter, r *http.Request, p *principal) {
+	if err := s.auth.Logout(r.Context(), p.sess, clientAddr(r), w.Header().Get("X-Request-ID")); err != nil {
+		// Not signed out: do not pretend otherwise and keep the cookie.
+		s.log.Error("logout failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
 		return
 	}
-	s.requireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, _ := SessionFromContext(r.Context())
-		if err := s.auth.Logout(r.Context(), sess, clientAddr(r), w.Header().Get("X-Request-ID")); err != nil {
-			// Not signed out: do not pretend otherwise and keep the cookie.
-			s.log.Error("logout failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
-			writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
-			return
-		}
+	s.clearCookie(w)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) reauth(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req apitypes.ReauthRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	at, err := s.auth.Reauth(r.Context(), p.sess, req.Password, clientAddr(r), w.Header().Get("X-Request-ID"))
+	var thr *auth.ThrottledError
+	switch {
+	case errors.As(err, &thr):
+		w.Header().Set("Retry-After", strconv.Itoa(int(thr.RetryAfter/time.Second)+1))
+		writeError(w, http.StatusTooManyRequests, "login_throttled", "Too many failed attempts. Try again later.")
+	case errors.Is(err, auth.ErrReauthFailed):
+		writeError(w, http.StatusForbidden, "reauth_failed", "Password confirmation failed.")
+	case errors.Is(err, auth.ErrUnauthenticated):
 		s.clearCookie(w)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	})).ServeHTTP(w, r)
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Authentication required.")
+	case errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "busy", "Authentication is busy. Try again shortly.")
+	case err != nil:
+		s.log.Error("reauth failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
+	default:
+		writeJSON(w, http.StatusOK, apitypes.ReauthResult{ReauthExpiresAt: at.Add(s.reauthWindow()).UTC()})
+	}
+}
+
+// reauthWindow is zero when administration is not configured (then reauth_expires_at is never shown).
+func (s *server) reauthWindow() time.Duration {
+	if s.admin == nil {
+		return 0
+	}
+	return s.admin.ReauthWindow()
+}
+
+// readJSON decodes one JSON object with strict rules: application/json, a size cap, no
+// unknown fields, no trailing data. It writes the error answer and returns false on failure.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil || dec.More() {
+		writeError(w, http.StatusBadRequest, "bad_request", "Malformed request body.")
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "bad_request", "Malformed request body.")
+		return false
+	}
+	return true
 }
