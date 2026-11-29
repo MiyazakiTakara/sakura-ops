@@ -504,6 +504,16 @@ func (q *Queries) ListTaskVersions(ctx context.Context, slug string) ([]ListTask
 	return items, nil
 }
 
+const lockTasks = `-- name: LockTasks :exec
+SELECT pg_advisory_xact_lock(7008002)
+`
+
+// Serialises builtin syncs of concurrently starting hubs.
+func (q *Queries) LockTasks(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockTasks)
+	return err
+}
+
 const retireTask = `-- name: RetireTask :exec
 UPDATE sakuraops.tasks SET retired_at = $2, retired_by = $3 WHERE id = $1 AND retired_at IS NULL
 `

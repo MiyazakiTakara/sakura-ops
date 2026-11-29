@@ -17,6 +17,9 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
+// ReservedWord is a path segment of the API that a task id must not shadow (/api/v1/tasks/validate).
+const ReservedWord = "validate"
+
 var slugForm = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
 // Validation is the result of validating a source text.
@@ -52,7 +55,7 @@ func (s *Service) Validate(format, source string) (Validation, error) {
 		}
 		return Validation{}, err
 	}
-	if _, taken := s.reserved[def.Task.Metadata.ID]; taken {
+	if _, taken := s.reserved[def.Task.Metadata.ID]; taken || def.Task.Metadata.ID == ReservedWord {
 		return Validation{Issues: []task.Issue{{Code: CodeReservedSlug, Path: "/metadata/id", Message: "this id belongs to a builtin task; builtin ids are reserved"}}}, nil
 	}
 	view, err := previewOf(def)
@@ -123,45 +126,45 @@ func (s *Service) write(v Validation, format, source string) DraftWrite {
 
 // ImportDraft stores a source text that compiles as a new draft of the actor. A source that
 // does not compile is an *InvalidError and nothing is stored.
-func (s *Service) ImportDraft(ctx context.Context, a admin.Actor, format, source string) (Draft, Validation, error) {
+func (s *Service) ImportDraft(ctx context.Context, a admin.Actor, format, source string) (DraftView, error) {
 	v, err := s.Validate(format, source)
 	if err != nil {
-		return Draft{}, Validation{}, err
+		return DraftView{}, err
 	}
 	if !v.OK {
-		return Draft{}, v, &InvalidError{Issues: v.Issues}
+		return DraftView{}, &InvalidError{Issues: v.Issues}
 	}
 	d := s.write(v, format, source)
 	ev := s.event(a, ActionImport, map[string]string{"slug": d.Slug, "version": strconv.Itoa(d.Version), "digest": d.Digest})
 	dr, err := s.st.CreateDraft(ctx, s.check(a), d, ev)
 	if err != nil {
-		return Draft{}, v, s.fail(ctx, a, ActionImport, map[string]string{"slug": d.Slug}, err)
+		return DraftView{}, s.fail(ctx, a, ActionImport, map[string]string{"slug": d.Slug}, err)
 	}
-	return dr, v, nil
+	return s.viewDraft(ctx, dr)
 }
 
 // ReplaceDraft replaces the source of a draft of the actor; revision must be the one that was read.
-func (s *Service) ReplaceDraft(ctx context.Context, a admin.Actor, id string, revision int64, format, source string) (Draft, Validation, error) {
+func (s *Service) ReplaceDraft(ctx context.Context, a admin.Actor, id string, revision int64, format, source string) (DraftView, error) {
 	v, err := s.Validate(format, source)
 	if err != nil {
-		return Draft{}, Validation{}, err
+		return DraftView{}, err
 	}
 	if !v.OK {
-		return Draft{}, v, &InvalidError{Issues: v.Issues}
+		return DraftView{}, &InvalidError{Issues: v.Issues}
 	}
 	d := s.write(v, format, source)
 	ev := s.event(a, ActionDraftUpdate, map[string]string{"draft": id, "slug": d.Slug, "version": strconv.Itoa(d.Version), "digest": d.Digest})
 	dr, err := s.st.ReplaceDraft(ctx, s.check(a), id, revision, d, ev)
 	if err != nil {
-		return Draft{}, v, s.fail(ctx, a, ActionDraftUpdate, map[string]string{"draft": id}, err)
+		return DraftView{}, s.fail(ctx, a, ActionDraftUpdate, map[string]string{"draft": id}, err)
 	}
-	return dr, v, nil
+	return s.viewDraft(ctx, dr)
 }
 
 // DeleteDraft removes a draft of the actor for good.
-func (s *Service) DeleteDraft(ctx context.Context, a admin.Actor, id string, revision int64) error {
+func (s *Service) DeleteDraft(ctx context.Context, a admin.Actor, id string) error {
 	ev := s.event(a, ActionDraftDelete, map[string]string{"draft": id})
-	if err := s.st.DeleteDraft(ctx, s.check(a), id, revision, ev); err != nil {
+	if err := s.st.DeleteDraft(ctx, s.check(a), id, ev); err != nil {
 		return s.fail(ctx, a, ActionDraftDelete, map[string]string{"draft": id}, err)
 	}
 	return nil
@@ -269,47 +272,47 @@ func (s *Service) Retire(ctx context.Context, a admin.Actor, slug string) (TaskR
 // CopyAsCustom creates a draft of the actor from a published version (builtin or custom) under
 // a new task id. The copy is made on the JSON model, not on text: only metadata.id changes.
 // Nothing is inherited besides the document: there are no approvals or grants to carry over.
-func (s *Service) CopyAsCustom(ctx context.Context, a admin.Actor, slug string, version int, newSlug string) (Draft, Validation, error) {
+func (s *Service) CopyAsCustom(ctx context.Context, a admin.Actor, slug string, version int, newSlug string) (DraftView, error) {
 	row, err := s.st.GetVersion(ctx, slug, version)
 	if err != nil {
-		return Draft{}, Validation{}, err
+		return DraftView{}, err
 	}
 	if !slugForm.MatchString(newSlug) {
-		return Draft{}, Validation{}, &InvalidError{Issues: []task.Issue{{Code: CodeInvalidSlug, Path: "/slug", Message: "must match ^[a-z][a-z0-9_-]{0,62}$"}}}
+		return DraftView{}, &InvalidError{Issues: []task.Issue{{Code: CodeInvalidSlug, Path: "/slug", Message: "must match ^[a-z][a-z0-9_-]{0,62}$"}}}
 	}
 	if !digestMatches(row.Canonical, row.Digest) {
-		return Draft{}, Validation{}, ErrIntegrity
+		return DraftView{}, ErrIntegrity
 	}
 	dec := json.NewDecoder(bytes.NewReader(row.Canonical))
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil {
-		return Draft{}, Validation{}, ErrIntegrity
+		return DraftView{}, ErrIntegrity
 	}
 	meta, ok := doc["metadata"].(map[string]any)
 	if !ok {
-		return Draft{}, Validation{}, ErrIntegrity
+		return DraftView{}, ErrIntegrity
 	}
 	meta["id"] = newSlug
 	src, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return Draft{}, Validation{}, err
+		return DraftView{}, err
 	}
 	v, err := s.Validate(FormatJSON, string(src))
 	if err != nil {
-		return Draft{}, Validation{}, err
+		return DraftView{}, err
 	}
 	if !v.OK {
-		return Draft{}, v, &InvalidError{Issues: v.Issues}
+		return DraftView{}, &InvalidError{Issues: v.Issues}
 	}
 	d := s.write(v, FormatJSON, string(src))
 	ev := s.event(a, ActionImport, map[string]string{"slug": d.Slug, "version": strconv.Itoa(d.Version), "digest": d.Digest,
 		"copy_of": slug + "@" + strconv.Itoa(version)})
 	dr, err := s.st.CreateDraft(ctx, s.check(a), d, ev)
 	if err != nil {
-		return Draft{}, v, s.fail(ctx, a, ActionImport, map[string]string{"slug": d.Slug}, err)
+		return DraftView{}, s.fail(ctx, a, ActionImport, map[string]string{"slug": d.Slug}, err)
 	}
-	return dr, v, nil
+	return s.viewDraft(ctx, dr)
 }
 
 // ListQuery is the catalog query of the API.

@@ -198,7 +198,7 @@ type Store interface {
 	ListDrafts(ctx context.Context, ownerID string) ([]Draft, error)
 	CreateDraft(ctx context.Context, c admin.Check, d DraftWrite, ev auth.AuditEvent) (Draft, error)
 	ReplaceDraft(ctx context.Context, c admin.Check, id string, revision int64, d DraftWrite, ev auth.AuditEvent) (Draft, error)
-	DeleteDraft(ctx context.Context, c admin.Check, id string, revision int64, ev auth.AuditEvent) error
+	DeleteDraft(ctx context.Context, c admin.Check, id string, ev auth.AuditEvent) error
 	// PublishDraft freezes the draft's compile result as a new version (created=true) or, when the
 	// same digest is already published, returns that version (created=false).
 	PublishDraft(ctx context.Context, c admin.Check, id string, revision int64, d PublishData, ev auth.AuditEvent) (v VersionRow, created bool, err error)

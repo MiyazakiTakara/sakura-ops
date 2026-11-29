@@ -1,0 +1,37 @@
+package task
+
+import "testing"
+
+func TestAvailabilityOnlyAcceptedAdaptersAreRunnable(t *testing.T) {
+	t.Parallel()
+	if ok, reason := Availability([]string{SimulatorEchoID}); !ok || reason != "" {
+		t.Errorf("simulator echo = %v %q", ok, reason)
+	}
+	// Every other registered action is described but has no accepted adapter.
+	for _, c := range BuiltinContracts() {
+		if c.ID == SimulatorEchoID {
+			continue
+		}
+		if ok, reason := Availability([]string{c.ID}); ok || reason != ReasonAdapterNotAccepted {
+			t.Errorf("%s = %v %q, want not runnable", c.ID, ok, reason)
+		}
+		if ok, _ := Availability([]string{SimulatorEchoID, c.ID}); ok {
+			t.Errorf("a task mixing the simulator with %s must not be runnable", c.ID)
+		}
+	}
+	if ok, reason := Availability(nil); ok || reason == "" {
+		t.Error("no actions must not be runnable")
+	}
+	if ok, _ := Availability([]string{"made.up"}); ok {
+		t.Error("unknown action runnable")
+	}
+}
+
+func TestTaskActionsSortedDistinct(t *testing.T) {
+	t.Parallel()
+	tk := Task{Steps: []Step{{Action: "b"}, {Action: "a"}, {Action: "b"}}}
+	got := tk.Actions()
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("got %v", got)
+	}
+}

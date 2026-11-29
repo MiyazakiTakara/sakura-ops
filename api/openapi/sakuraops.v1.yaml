@@ -10,7 +10,7 @@ info:
     request with the error envelope below, except `/api/v1/auth/*` (local authentication,
     NEXT-007; needs a database and a configured public origin, otherwise 503
     `auth_not_configured`) and the endpoints listed under the tags below (administration, tokens,
-    settings, status). Planned endpoints are intentionally absent;
+    settings, status, tasks). Planned endpoints are intentionally absent;
     they are added together with their implementation, never before.
 servers:
   - url: /
@@ -42,6 +42,14 @@ tags:
       Scoped API tokens for the CLI and scripts (NEXT-008). Managed with a browser session only
       (a token cannot create or list tokens); used with `Authorization: Bearer` on the endpoints
       that say so. Never in the query string.
+  - name: tasks
+    description: |
+      Sakura Task v1 catalog, drafts and immutable published versions (NEXT-014b). Reads need `host.read`
+      in some scope (the catalog is installation-wide, so any role that may read hosts may browse it).
+      Validate, drafts and copy need `task.write`; publish and retire need `task.publish` globally plus a fresh
+      password confirmation. A published version never changes. Builtin tasks are loaded by the hub at
+      startup, are never editable and are not runnable until an adapter is accepted (`availability`).
+      Mutations are session-only. Drafts are visible to their owner only.
 paths:
   /healthz:
     get:
@@ -1257,6 +1265,462 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      summary: Task catalog (latest published version per task)
+      description: |
+        Needs `host.read` in at least one scope. Sorted by `id`. `q` is a case-insensitive substring of the
+        id or name (at most 64 characters, no control characters). Retired tasks are listed only with
+        `include_retired=true`. `availability.runnable` is false with reason `adapter_not_accepted` for every
+        task that uses an action without an accepted adapter; today that is every builtin task.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum: [builtin, custom]
+        - name: risk
+          in: query
+          schema:
+            $ref: "#/components/schemas/TaskRisk"
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 64
+        - name: include_retired
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: One page of the catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskCatalogPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks/validate:
+    post:
+      tags: [tasks]
+      operationId: validateTask
+      summary: Validate a task source (stateless)
+      description: |
+        Needs `task.write`. Compiles the text with the same parser, schema and registry as publishing and
+        writes nothing. The answer is 200 in both cases: `ok=true` with the definition, or `ok=false` with
+        up to 20 `issues` (stable `code`, JSON pointer `path`, 1-based `line` and `column`). The builtin ids
+        are reserved (`reserved_slug`); checks against published versions happen on the draft and on publish.
+        The request body is limited to 400 KiB (413 `payload_too_large`); the source itself to 64 KiB
+        (`input_too_large` issue).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValidateTaskRequest"
+      responses:
+        "200":
+          description: The validation result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskValidation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/task-drafts:
+    get:
+      tags: [tasks]
+      operationId: listTaskDrafts
+      summary: The caller's drafts
+      description: |
+        Needs `task.write`. Only the caller's own drafts, newest first, at most 50 (the per-user cap).
+        Other users' drafts are never listed, not even to administrators.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The drafts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDraftList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [tasks]
+      operationId: importTaskDraft
+      summary: Import a task source as a draft
+      description: |
+        Needs `task.write`. The source must compile: otherwise 422 `invalid_task` with `issues` and nothing
+        is stored. At most 50 drafts per user (409 `draft_limit`). Audited (`task.import`). The `ETag` is the
+        draft revision for `If-Match`. Body limit 400 KiB (413).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValidateTaskRequest"
+      responses:
+        "201":
+          description: The draft.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDraft"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidTask"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/task-drafts/{draft_id}:
+    parameters:
+      - name: draft_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [tasks]
+      operationId: getTaskDraft
+      summary: Read a draft with a fresh validation
+      description: |
+        Needs `task.write`. A draft of another user answers 404 exactly like a missing one. The validation
+        is recomputed now against the current registry, the reserved ids and the published versions
+        (`version_not_greater`, `version_conflict`, `task_retired`, `reserved_slug`); `published` is true
+        when exactly this content is already a published version.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The draft.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDraft"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [tasks]
+      operationId: replaceTaskDraft
+      summary: Replace the source of a draft
+      description: |
+        Needs `task.write` and `If-Match` with the draft's ETag (428 when absent, 412 `precondition_failed`
+        when the draft changed). The new source must compile (422, nothing changes). Audited
+        (`task.draft_update`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValidateTaskRequest"
+      responses:
+        "200":
+          description: The updated draft.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDraft"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidTask"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [tasks]
+      operationId: deleteTaskDraft
+      summary: Delete a draft
+      description: Needs `task.write`. Removes the draft for good; published versions are not affected. Audited (`task.draft_delete`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/task-drafts/{draft_id}/publish:
+    parameters:
+      - name: draft_id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [tasks]
+      operationId: publishTaskDraft
+      summary: Publish a draft as an immutable version
+      description: |
+        Needs `task.publish` globally and a fresh password confirmation (403 `reauth_required`), both
+        rechecked inside the transaction that writes the version and the `task.publish` audit event.
+        `If-Match` must carry the ETag of the draft revision that was reviewed (428 / 412). The source is
+        compiled again on the server. Rules: the id must not be a builtin id (409 `slug_reserved`); the task
+        must not be retired (409 `task_retired`); the version must be greater than every published version
+        of the task (409 `version_not_greater`); the same version with different content is 409
+        `version_conflict`. Publishing content that is already published returns that version with 200
+        (idempotent, nothing written); a new version is 201. The draft is kept.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: This content was already published; the existing version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskVersion"
+        "201":
+          description: Published.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskVersion"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/InvalidTask"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/TaskSlug"
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: A task with all its published versions
+      description: Needs `host.read` in some scope. Versions newest first, without the documents.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks/{slug}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/TaskSlug"
+      - $ref: "#/components/parameters/TaskVersionPath"
+    get:
+      tags: [tasks]
+      operationId: getTaskVersion
+      summary: One published version
+      description: |
+        Needs `host.read` in some scope. The canonical model, its digest, risk, capabilities, the inputs
+        (for form generation) and the steps. The stored canonical bytes are checked against the stored digest
+        on every read; a mismatch is 503 `integrity_error` and nothing is served. Immutable: the response
+        carries a strong `ETag` equal to the digest.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The version.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskVersion"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks/{slug}/versions/{version}/copy:
+    parameters:
+      - $ref: "#/components/parameters/TaskSlug"
+      - $ref: "#/components/parameters/TaskVersionPath"
+    post:
+      tags: [tasks]
+      operationId: copyTaskVersion
+      summary: Copy a published version as a new custom draft
+      description: |
+        Needs `task.write`. Works for builtin and custom versions. Creates a draft of the caller under the
+        new `slug`: the JSON model is copied and only `metadata.id` is replaced; no approvals or grants are
+        inherited. The builtin ids and `validate` are refused (422). Audited (`task.import`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CopyTaskRequest"
+      responses:
+        "201":
+          description: The draft.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDraft"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/InvalidTask"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/tasks/{slug}/retire:
+    parameters:
+      - $ref: "#/components/parameters/TaskSlug"
+    post:
+      tags: [tasks]
+      operationId: retireTask
+      summary: Retire a custom task
+      description: |
+        Needs `task.publish` globally and a fresh password confirmation, rechecked in the transaction.
+        Custom tasks only (a builtin is 409 `builtin_immutable`). A retired task keeps every version readable
+        and takes no new version. Retiring twice is a no-op. Audited (`task.retire`).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -1327,6 +1791,21 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/UUID"
+    TaskSlug:
+      name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_-]{0,62}$"
+    TaskVersionPath:
+      name: version
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -1344,7 +1823,7 @@ components:
       name: If-Match
       in: header
       required: true
-      description: The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+      description: "The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale."
       schema:
         type: string
         maxLength: 48
@@ -1453,6 +1932,19 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    PayloadTooLarge:
+      description: Request body over the endpoint's limit (`payload_too_large`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidTask:
+      description: |
+        The source does not compile (`invalid_task`, with `issues`), or the copy id is not acceptable. Nothing is stored.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TaskInvalidError"
     OriginForbidden:
       description: |
         Cross-origin or missing origin evidence (`origin_forbidden`) or a missing or wrong
@@ -1924,6 +2416,312 @@ components:
             configured:
               type: boolean
               description: Local login is configured (always true for a signed-in caller).
+    TaskRisk:
+      type: string
+      enum: [D0, D1, Z1, Z2]
+    TaskIssue:
+      type: object
+      additionalProperties: false
+      required: [code, path, message]
+      properties:
+        code:
+          type: string
+          description: Stable code (docs/dev/tasks.md); the UI translates it.
+        path:
+          type: string
+          description: RFC 6901 JSON pointer into the document; empty for the root.
+        line:
+          type: integer
+          minimum: 1
+        column:
+          type: integer
+          minimum: 1
+        message:
+          type: string
+    TaskAvailability:
+      type: object
+      additionalProperties: false
+      required: [runnable]
+      properties:
+        runnable:
+          type: boolean
+          description: Every action of the version has an accepted adapter. A catalog fact, not a promise of execution.
+        reason:
+          type: string
+          enum: [adapter_not_accepted]
+          description: Present when `runnable` is false.
+    TaskInput:
+      type: object
+      additionalProperties: false
+      required: [name, type, label, required]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [string, integer, boolean, string_list]
+        label:
+          type: string
+        required:
+          type: boolean
+          description: True when the input has no default.
+        default:
+          description: The default value (a string, integer, boolean or list of strings); absent for a required input.
+        enum:
+          type: array
+          items: {}
+    TaskStep:
+      type: object
+      additionalProperties: false
+      required: [id, action, version, conditional]
+      properties:
+        id:
+          type: string
+        action:
+          type: string
+        version:
+          type: integer
+        conditional:
+          type: boolean
+          description: The step has a `when` condition.
+    TaskDefinition:
+      type: object
+      additionalProperties: false
+      required: [id, version, name, digest, risk, capabilities, availability, inputs, steps, document]
+      properties:
+        id:
+          type: string
+          description: The task slug (`metadata.id`).
+        version:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+        digest:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: SHA-256 of the canonical (RFC 8785) bytes of `document`.
+        risk:
+          $ref: "#/components/schemas/TaskRisk"
+        capabilities:
+          type: array
+          items:
+            type: string
+        availability:
+          $ref: "#/components/schemas/TaskAvailability"
+        inputs:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskInput"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskStep"
+        document:
+          type: object
+          additionalProperties: true
+          description: The canonical Sakura Task v1 model (inputs and step `with` always present, defaults not injected).
+    ValidateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [format, source]
+      properties:
+        format:
+          type: string
+          enum: [yaml, json]
+        source:
+          type: string
+          minLength: 1
+          maxLength: 65536
+    TaskValidation:
+      type: object
+      additionalProperties: false
+      required: [ok, issues]
+      properties:
+        ok:
+          type: boolean
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskIssue"
+        definition:
+          $ref: "#/components/schemas/TaskDefinition"
+    TaskInvalidError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id, issues]
+      properties:
+        code:
+          type: string
+          enum: [invalid_task, invalid_request]
+        message:
+          type: string
+        request_id:
+          type: string
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskIssue"
+    TaskDraftSummary:
+      type: object
+      additionalProperties: false
+      required: [id, format, revision, slug, version, name, digest, created_at, updated_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        format:
+          type: string
+          enum: [yaml, json]
+        revision:
+          type: integer
+          format: int64
+        slug:
+          type: string
+        version:
+          type: integer
+        name:
+          type: string
+        digest:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TaskDraft:
+      allOf:
+        - $ref: "#/components/schemas/TaskDraftSummary"
+        - type: object
+          additionalProperties: false
+          required: [source, published, validation]
+          properties:
+            source:
+              type: string
+            published:
+              type: boolean
+              description: Exactly this content is already a published version.
+            validation:
+              $ref: "#/components/schemas/TaskValidation"
+    TaskDraftList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskDraftSummary"
+    CopyTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [slug]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z][a-z0-9_-]{0,62}$"
+    TaskCatalogItem:
+      type: object
+      additionalProperties: false
+      required: [slug, source, name, latest_version, digest, risk, availability, retired, published_at]
+      properties:
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        name:
+          type: string
+        latest_version:
+          type: integer
+        digest:
+          type: string
+        risk:
+          $ref: "#/components/schemas/TaskRisk"
+        availability:
+          $ref: "#/components/schemas/TaskAvailability"
+        retired:
+          type: boolean
+        published_at:
+          type: string
+          format: date-time
+    TaskCatalogPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskCatalogItem"
+        next_cursor:
+          type: string
+    TaskVersionSummary:
+      type: object
+      additionalProperties: false
+      required: [version, name, digest, risk, capabilities, availability, published_at]
+      properties:
+        version:
+          type: integer
+        name:
+          type: string
+        digest:
+          type: string
+        risk:
+          $ref: "#/components/schemas/TaskRisk"
+        capabilities:
+          type: array
+          items:
+            type: string
+        availability:
+          $ref: "#/components/schemas/TaskAvailability"
+        published_at:
+          type: string
+          format: date-time
+        published_by:
+          $ref: "#/components/schemas/UUID"
+    Task:
+      type: object
+      additionalProperties: false
+      required: [slug, source, retired, created_at, versions]
+      properties:
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        retired:
+          type: boolean
+        retired_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskVersionSummary"
+    TaskVersion:
+      type: object
+      additionalProperties: false
+      required: [slug, source, retired, published_at, definition]
+      properties:
+        slug:
+          type: string
+        source:
+          type: string
+          enum: [builtin, custom]
+        retired:
+          type: boolean
+        published_at:
+          type: string
+          format: date-time
+        published_by:
+          $ref: "#/components/schemas/UUID"
+        definition:
+          $ref: "#/components/schemas/TaskDefinition"
     Health:
       type: object
       additionalProperties: false

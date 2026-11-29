@@ -247,6 +247,213 @@ func (e ServiceStatusDatabaseStatus) Valid() bool {
 	}
 }
 
+// Defines values for TaskSource.
+const (
+	TaskSourceBuiltin TaskSource = "builtin"
+	TaskSourceCustom  TaskSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the TaskSource enum.
+func (e TaskSource) Valid() bool {
+	switch e {
+	case TaskSourceBuiltin:
+		return true
+	case TaskSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskAvailabilityReason.
+const (
+	AdapterNotAccepted TaskAvailabilityReason = "adapter_not_accepted"
+)
+
+// Valid indicates whether the value is a known member of the TaskAvailabilityReason enum.
+func (e TaskAvailabilityReason) Valid() bool {
+	switch e {
+	case AdapterNotAccepted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskCatalogItemSource.
+const (
+	TaskCatalogItemSourceBuiltin TaskCatalogItemSource = "builtin"
+	TaskCatalogItemSourceCustom  TaskCatalogItemSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the TaskCatalogItemSource enum.
+func (e TaskCatalogItemSource) Valid() bool {
+	switch e {
+	case TaskCatalogItemSourceBuiltin:
+		return true
+	case TaskCatalogItemSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskDraftFormat.
+const (
+	TaskDraftFormatJson TaskDraftFormat = "json"
+	TaskDraftFormatYaml TaskDraftFormat = "yaml"
+)
+
+// Valid indicates whether the value is a known member of the TaskDraftFormat enum.
+func (e TaskDraftFormat) Valid() bool {
+	switch e {
+	case TaskDraftFormatJson:
+		return true
+	case TaskDraftFormatYaml:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskDraftSummaryFormat.
+const (
+	TaskDraftSummaryFormatJson TaskDraftSummaryFormat = "json"
+	TaskDraftSummaryFormatYaml TaskDraftSummaryFormat = "yaml"
+)
+
+// Valid indicates whether the value is a known member of the TaskDraftSummaryFormat enum.
+func (e TaskDraftSummaryFormat) Valid() bool {
+	switch e {
+	case TaskDraftSummaryFormatJson:
+		return true
+	case TaskDraftSummaryFormatYaml:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskInputType.
+const (
+	Boolean    TaskInputType = "boolean"
+	Integer    TaskInputType = "integer"
+	String     TaskInputType = "string"
+	StringList TaskInputType = "string_list"
+)
+
+// Valid indicates whether the value is a known member of the TaskInputType enum.
+func (e TaskInputType) Valid() bool {
+	switch e {
+	case Boolean:
+		return true
+	case Integer:
+		return true
+	case String:
+		return true
+	case StringList:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskInvalidErrorCode.
+const (
+	TaskInvalidErrorCodeInvalidRequest TaskInvalidErrorCode = "invalid_request"
+	TaskInvalidErrorCodeInvalidTask    TaskInvalidErrorCode = "invalid_task"
+)
+
+// Valid indicates whether the value is a known member of the TaskInvalidErrorCode enum.
+func (e TaskInvalidErrorCode) Valid() bool {
+	switch e {
+	case TaskInvalidErrorCodeInvalidRequest:
+		return true
+	case TaskInvalidErrorCodeInvalidTask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskRisk.
+const (
+	D0 TaskRisk = "D0"
+	D1 TaskRisk = "D1"
+	Z1 TaskRisk = "Z1"
+	Z2 TaskRisk = "Z2"
+)
+
+// Valid indicates whether the value is a known member of the TaskRisk enum.
+func (e TaskRisk) Valid() bool {
+	switch e {
+	case D0:
+		return true
+	case D1:
+		return true
+	case Z1:
+		return true
+	case Z2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskVersionSource.
+const (
+	TaskVersionSourceBuiltin TaskVersionSource = "builtin"
+	TaskVersionSourceCustom  TaskVersionSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the TaskVersionSource enum.
+func (e TaskVersionSource) Valid() bool {
+	switch e {
+	case TaskVersionSourceBuiltin:
+		return true
+	case TaskVersionSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateTaskRequestFormat.
+const (
+	ValidateTaskRequestFormatJson ValidateTaskRequestFormat = "json"
+	ValidateTaskRequestFormatYaml ValidateTaskRequestFormat = "yaml"
+)
+
+// Valid indicates whether the value is a known member of the ValidateTaskRequestFormat enum.
+func (e ValidateTaskRequestFormat) Valid() bool {
+	switch e {
+	case ValidateTaskRequestFormatJson:
+		return true
+	case ValidateTaskRequestFormatYaml:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListTasksParamsSource.
+const (
+	ListTasksParamsSourceBuiltin ListTasksParamsSource = "builtin"
+	ListTasksParamsSourceCustom  ListTasksParamsSource = "custom"
+)
+
+// Valid indicates whether the value is a known member of the ListTasksParamsSource enum.
+func (e ListTasksParamsSource) Valid() bool {
+	switch e {
+	case ListTasksParamsSourceBuiltin:
+		return true
+	case ListTasksParamsSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
 // AuthSession defines model for AuthSession.
 type AuthSession struct {
 	AbsoluteExpiresAt time.Time `json:"absolute_expires_at"`
@@ -290,6 +497,11 @@ type ChangePasswordRequest struct {
 
 	// NewPassword At least 12 characters, at most 256 bytes, valid UTF-8, no NUL, not the username and not the current password.
 	NewPassword string `json:"new_password"`
+}
+
+// CopyTaskRequest defines model for CopyTaskRequest.
+type CopyTaskRequest struct {
+	Slug string `json:"slug"`
 }
 
 // CreateGroupRequest defines model for CreateGroupRequest.
@@ -603,6 +815,208 @@ type SetHostEnvRequest struct {
 	Env HostEnv `json:"env"`
 }
 
+// Task defines model for Task.
+type Task struct {
+	CreatedAt time.Time            `json:"created_at"`
+	Retired   bool                 `json:"retired"`
+	RetiredAt *time.Time           `json:"retired_at,omitempty"`
+	Slug      string               `json:"slug"`
+	Source    TaskSource           `json:"source"`
+	Versions  []TaskVersionSummary `json:"versions"`
+}
+
+// TaskSource defines model for Task.Source.
+type TaskSource string
+
+// TaskAvailability defines model for TaskAvailability.
+type TaskAvailability struct {
+	// Reason Present when `runnable` is false.
+	Reason *TaskAvailabilityReason `json:"reason,omitempty"`
+
+	// Runnable Every action of the version has an accepted adapter. A catalog fact, not a promise of execution.
+	Runnable bool `json:"runnable"`
+}
+
+// TaskAvailabilityReason Present when `runnable` is false.
+type TaskAvailabilityReason string
+
+// TaskCatalogItem defines model for TaskCatalogItem.
+type TaskCatalogItem struct {
+	Availability  TaskAvailability      `json:"availability"`
+	Digest        string                `json:"digest"`
+	LatestVersion int                   `json:"latest_version"`
+	Name          string                `json:"name"`
+	PublishedAt   time.Time             `json:"published_at"`
+	Retired       bool                  `json:"retired"`
+	Risk          TaskRisk              `json:"risk"`
+	Slug          string                `json:"slug"`
+	Source        TaskCatalogItemSource `json:"source"`
+}
+
+// TaskCatalogItemSource defines model for TaskCatalogItem.Source.
+type TaskCatalogItemSource string
+
+// TaskCatalogPage defines model for TaskCatalogPage.
+type TaskCatalogPage struct {
+	Items      []TaskCatalogItem `json:"items"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+// TaskDefinition defines model for TaskDefinition.
+type TaskDefinition struct {
+	Availability TaskAvailability `json:"availability"`
+	Capabilities []string         `json:"capabilities"`
+	Description  *string          `json:"description,omitempty"`
+
+	// Digest SHA-256 of the canonical (RFC 8785) bytes of `document`.
+	Digest string `json:"digest"`
+
+	// Document The canonical Sakura Task v1 model (inputs and step `with` always present, defaults not injected).
+	Document map[string]any `json:"document"`
+
+	// Id The task slug (`metadata.id`).
+	Id      string      `json:"id"`
+	Inputs  []TaskInput `json:"inputs"`
+	Name    string      `json:"name"`
+	Risk    TaskRisk    `json:"risk"`
+	Steps   []TaskStep  `json:"steps"`
+	Version int         `json:"version"`
+}
+
+// TaskDraft defines model for TaskDraft.
+type TaskDraft struct {
+	CreatedAt time.Time       `json:"created_at"`
+	Digest    string          `json:"digest"`
+	Format    TaskDraftFormat `json:"format"`
+
+	// Id UUID, lower-case canonical form.
+	Id   UUID   `json:"id"`
+	Name string `json:"name"`
+
+	// Published Exactly this content is already a published version.
+	Published  bool           `json:"published"`
+	Revision   int64          `json:"revision"`
+	Slug       string         `json:"slug"`
+	Source     string         `json:"source"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	Validation TaskValidation `json:"validation"`
+	Version    int            `json:"version"`
+}
+
+// TaskDraftFormat defines model for TaskDraft.Format.
+type TaskDraftFormat string
+
+// TaskDraftList defines model for TaskDraftList.
+type TaskDraftList struct {
+	Items []TaskDraftSummary `json:"items"`
+}
+
+// TaskDraftSummary defines model for TaskDraftSummary.
+type TaskDraftSummary struct {
+	CreatedAt time.Time              `json:"created_at"`
+	Digest    string                 `json:"digest"`
+	Format    TaskDraftSummaryFormat `json:"format"`
+
+	// Id UUID, lower-case canonical form.
+	Id        UUID      `json:"id"`
+	Name      string    `json:"name"`
+	Revision  int64     `json:"revision"`
+	Slug      string    `json:"slug"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   int       `json:"version"`
+}
+
+// TaskDraftSummaryFormat defines model for TaskDraftSummary.Format.
+type TaskDraftSummaryFormat string
+
+// TaskInput defines model for TaskInput.
+type TaskInput struct {
+	// Default The default value (a string, integer, boolean or list of strings); absent for a required input.
+	Default any    `json:"default,omitempty"`
+	Enum    *[]any `json:"enum,omitempty"`
+	Label   string `json:"label"`
+	Name    string `json:"name"`
+
+	// Required True when the input has no default.
+	Required bool          `json:"required"`
+	Type     TaskInputType `json:"type"`
+}
+
+// TaskInputType defines model for TaskInput.Type.
+type TaskInputType string
+
+// TaskInvalidError defines model for TaskInvalidError.
+type TaskInvalidError struct {
+	Code      TaskInvalidErrorCode `json:"code"`
+	Issues    []TaskIssue          `json:"issues"`
+	Message   string               `json:"message"`
+	RequestId string               `json:"request_id"`
+}
+
+// TaskInvalidErrorCode defines model for TaskInvalidError.Code.
+type TaskInvalidErrorCode string
+
+// TaskIssue defines model for TaskIssue.
+type TaskIssue struct {
+	// Code Stable code (docs/dev/tasks.md); the UI translates it.
+	Code    string `json:"code"`
+	Column  *int   `json:"column,omitempty"`
+	Line    *int   `json:"line,omitempty"`
+	Message string `json:"message"`
+
+	// Path RFC 6901 JSON pointer into the document; empty for the root.
+	Path string `json:"path"`
+}
+
+// TaskRisk defines model for TaskRisk.
+type TaskRisk string
+
+// TaskStep defines model for TaskStep.
+type TaskStep struct {
+	Action string `json:"action"`
+
+	// Conditional The step has a `when` condition.
+	Conditional bool   `json:"conditional"`
+	Id          string `json:"id"`
+	Version     int    `json:"version"`
+}
+
+// TaskValidation defines model for TaskValidation.
+type TaskValidation struct {
+	Definition *TaskDefinition `json:"definition,omitempty"`
+	Issues     []TaskIssue     `json:"issues"`
+	Ok         bool            `json:"ok"`
+}
+
+// TaskVersion defines model for TaskVersion.
+type TaskVersion struct {
+	Definition  TaskDefinition `json:"definition"`
+	PublishedAt time.Time      `json:"published_at"`
+
+	// PublishedBy UUID, lower-case canonical form.
+	PublishedBy *UUID             `json:"published_by,omitempty"`
+	Retired     bool              `json:"retired"`
+	Slug        string            `json:"slug"`
+	Source      TaskVersionSource `json:"source"`
+}
+
+// TaskVersionSource defines model for TaskVersion.Source.
+type TaskVersionSource string
+
+// TaskVersionSummary defines model for TaskVersionSummary.
+type TaskVersionSummary struct {
+	Availability TaskAvailability `json:"availability"`
+	Capabilities []string         `json:"capabilities"`
+	Digest       string           `json:"digest"`
+	Name         string           `json:"name"`
+	PublishedAt  time.Time        `json:"published_at"`
+
+	// PublishedBy UUID, lower-case canonical form.
+	PublishedBy *UUID    `json:"published_by,omitempty"`
+	Risk        TaskRisk `json:"risk"`
+	Version     int      `json:"version"`
+}
+
 // Token defines model for Token.
 type Token struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -654,6 +1068,15 @@ type UserPage struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// ValidateTaskRequest defines model for ValidateTaskRequest.
+type ValidateTaskRequest struct {
+	Format ValidateTaskRequestFormat `json:"format"`
+	Source string                    `json:"source"`
+}
+
+// ValidateTaskRequestFormat defines model for ValidateTaskRequest.Format.
+type ValidateTaskRequestFormat string
+
 // CsrfToken defines model for CsrfToken.
 type CsrfToken = string
 
@@ -685,6 +1108,12 @@ type IfMatch = string
 // Limit defines model for Limit.
 type Limit = int
 
+// TaskSlug defines model for TaskSlug.
+type TaskSlug = string
+
+// TaskVersionPath defines model for TaskVersionPath.
+type TaskVersionPath = int
+
 // UserId UUID, lower-case canonical form.
 type UserId = UUID
 
@@ -704,6 +1133,9 @@ type Forbidden = Error
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Invalid = Error
 
+// InvalidTask defines model for InvalidTask.
+type InvalidTask = TaskInvalidError
+
 // MethodNotAllowed Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type MethodNotAllowed = Error
@@ -715,6 +1147,10 @@ type NotFound = Error
 // OriginForbidden Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type OriginForbidden = Error
+
+// PayloadTooLarge Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type PayloadTooLarge = Error
 
 // PreconditionFailed Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -796,7 +1232,7 @@ type UpdateHostParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 
-	// IfMatch The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
 	IfMatch IfMatch `json:"If-Match"`
 }
 
@@ -805,7 +1241,7 @@ type SetHostEnvParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 
-	// IfMatch The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
 	IfMatch IfMatch `json:"If-Match"`
 }
 
@@ -841,6 +1277,70 @@ type SuspendHostParams struct {
 
 // PatchSettingsParams defines parameters for PatchSettings.
 type PatchSettingsParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ImportTaskDraftParams defines parameters for ImportTaskDraft.
+type ImportTaskDraftParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// DeleteTaskDraftParams defines parameters for DeleteTaskDraft.
+type DeleteTaskDraftParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ReplaceTaskDraftParams defines parameters for ReplaceTaskDraft.
+type ReplaceTaskDraftParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// PublishTaskDraftParams defines parameters for PublishTaskDraft.
+type PublishTaskDraftParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IfMatch The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// ListTasksParams defines parameters for ListTasks.
+type ListTasksParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor         *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Source         *ListTasksParamsSource `form:"source,omitempty" json:"source,omitempty"`
+	Risk           *TaskRisk              `form:"risk,omitempty" json:"risk,omitempty"`
+	Q              *string                `form:"q,omitempty" json:"q,omitempty"`
+	IncludeRetired *bool                  `form:"include_retired,omitempty" json:"include_retired,omitempty"`
+}
+
+// ListTasksParamsSource defines parameters for ListTasks.
+type ListTasksParamsSource string
+
+// ValidateTaskParams defines parameters for ValidateTask.
+type ValidateTaskParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// RetireTaskParams defines parameters for RetireTask.
+type RetireTaskParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// CopyTaskVersionParams defines parameters for CopyTaskVersion.
+type CopyTaskVersionParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
@@ -931,6 +1431,18 @@ type SuspendHostJSONRequestBody = HostReasonRequest
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = PatchSettingsRequest
+
+// ImportTaskDraftJSONRequestBody defines body for ImportTaskDraft for application/json ContentType.
+type ImportTaskDraftJSONRequestBody = ValidateTaskRequest
+
+// ReplaceTaskDraftJSONRequestBody defines body for ReplaceTaskDraft for application/json ContentType.
+type ReplaceTaskDraftJSONRequestBody = ValidateTaskRequest
+
+// ValidateTaskJSONRequestBody defines body for ValidateTask for application/json ContentType.
+type ValidateTaskJSONRequestBody = ValidateTaskRequest
+
+// CopyTaskVersionJSONRequestBody defines body for CopyTaskVersion for application/json ContentType.
+type CopyTaskVersionJSONRequestBody = CopyTaskRequest
 
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = CreateTokenRequest

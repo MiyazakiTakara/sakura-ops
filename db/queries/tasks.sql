@@ -93,3 +93,7 @@ LIMIT 100;
 
 -- name: CountTaskDrafts :one
 SELECT count(*)::bigint FROM sakuraops.task_drafts WHERE owner_id = $1;
+
+-- name: LockTasks :exec
+-- Serialises builtin syncs of concurrently starting hubs.
+SELECT pg_advisory_xact_lock(7008002);

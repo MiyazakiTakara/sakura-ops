@@ -20,7 +20,7 @@
 
 CREATE TABLE sakuraops.tasks (
     id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug       text        NOT NULL UNIQUE CHECK (slug ~ '^[a-z][a-z0-9_-]{0,62}$'),
+    slug       text        NOT NULL UNIQUE CHECK (slug ~ '^[a-z][a-z0-9_-]{0,62}$' AND slug <> 'validate'),
     source     text        NOT NULL CHECK (source IN ('builtin', 'custom')),
     created_by uuid        REFERENCES sakuraops.users (id),
     created_at timestamptz NOT NULL DEFAULT now(),
