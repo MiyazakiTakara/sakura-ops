@@ -58,6 +58,7 @@ type SakuraopsInstanceSetting struct {
 	Timezone     string
 	Revision     int64
 	UpdatedAt    pgtype.Timestamptz
+	PublicUrl    pgtype.Text
 }
 
 type SakuraopsLoginThrottle struct {

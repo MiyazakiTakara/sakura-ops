@@ -8,8 +8,8 @@
 
 <h1>Pulpit</h1>
 <p class="lead">
-	Prototyp powłoki aplikacji. Poniżej jedyne realne dane, jakie hub udostępnia: stan procesu i
-	gotowość. Serwery, zadania i historia pojawią się po wdrożeniu odpowiednich API.
+	Stan instancji pochodzi z odpowiedzi huba. Serwery, zadania i historia uruchomień pojawią się po
+	wdrożeniu odpowiednich API; do tego czasu ich sekcje mówią wprost, że są puste.
 </p>
 <StatusPanel />
 

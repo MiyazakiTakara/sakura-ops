@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isApiError, isHealth, isReadiness, parseApiError, readApiError } from './errors';
+import { isInstanceSettings, isServiceStatus } from './settings';
 
 // Shared with the Go tests (internal/api/contract_test.go): same files, same expectations.
 const raw = import.meta.glob<string>('../../../../api/fixtures/*.json', {
@@ -14,7 +15,9 @@ const fixtures = Object.entries(raw).map(([path, text]) => ({
 
 const validators: Record<string, (v: unknown) => boolean> = {
 	error: isApiError,
-	health: isHealth
+	health: isHealth,
+	settings: isInstanceSettings,
+	status: isServiceStatus
 };
 
 describe('shared contract fixtures', () => {

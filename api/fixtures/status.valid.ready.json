@@ -1,0 +1,1 @@
+{"time":"2026-01-02T03:04:05Z","hub":{"version":"dev","commit":"0123456789ab","modified":false,"go_version":"go1.26.0"},"database":{"status":"ready","schema_version":5},"auth":{"configured":true}}

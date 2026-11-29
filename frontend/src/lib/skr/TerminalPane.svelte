@@ -7,6 +7,7 @@
 	import { LineEditor, PROMPT, type Effect } from './lineEditor';
 	import { INITIAL_REDRAW, redrawSequence, toLineEnd, type RedrawState } from './redraw';
 
+	const uid = $props.id();
 	let host: HTMLDivElement;
 	let instance: Terminal | undefined;
 
@@ -117,14 +118,23 @@
 	});
 </script>
 
-<div
-	class="term"
-	bind:this={host}
-	role="group"
-	aria-label="skr terminal (local spike). Press Escape or Control+] to leave the terminal."
-></div>
+<!-- The accessible name is Polish like the rest of the shell; it lives in its own element so that lang="pl"
+     applies to it alone and not to the English terminal content. -->
+<span id="{uid}-label" class="visually-hidden" lang="pl">
+	Terminal skr (wersja tymczasowa, tylko lokalne echo, bez połączenia z serwerem). Naciśnij Escape
+	albo Ctrl+], aby opuścić terminal.
+</span>
+<div class="term" bind:this={host} role="group" aria-labelledby="{uid}-label"></div>
 
 <style>
+	.visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 	.term {
 		flex: 1;
 		min-width: 0;

@@ -47,6 +47,8 @@ async function isCsrfInvalid(res: Response): Promise<boolean> {
 export class AuthStore {
 	state = $state<AuthState>('loading');
 	username = $state<string | null>(null);
+	/** Global permissions of the signed-in user; presentation only, the server enforces. */
+	globalPermissions = $state<string[]>([]);
 	/** Why the login view is shown, so it can say "session expired" or "signed out". */
 	signedOutReason = $state<SignedOutReason>(null);
 	/** Request ID of the failed session check, for the error view. */
@@ -84,6 +86,7 @@ export class AuthStore {
 	#setSession(s: SessionInfo): void {
 		this.#csrf = s.csrfToken;
 		this.username = s.user.username;
+		this.globalPermissions = s.globalPermissions;
 		this.signedOutReason = null;
 		this.errorRequestId = null;
 		this.state = 'signed_in';
@@ -92,6 +95,7 @@ export class AuthStore {
 	#clear(next: AuthState, reason: SignedOutReason): void {
 		this.#csrf = null;
 		this.username = null;
+		this.globalPermissions = [];
 		this.signedOutReason = reason;
 		this.errorRequestId = null;
 		this.notice = null;

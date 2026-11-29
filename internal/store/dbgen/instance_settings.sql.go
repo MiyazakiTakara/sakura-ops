@@ -12,7 +12,7 @@ import (
 )
 
 const getInstanceSettings = `-- name: GetInstanceSettings :one
-SELECT instance_name, timezone, revision, updated_at
+SELECT instance_name, timezone, public_url, revision, updated_at
 FROM sakuraops.instance_settings
 WHERE id
 `
@@ -20,6 +20,7 @@ WHERE id
 type GetInstanceSettingsRow struct {
 	InstanceName string
 	Timezone     string
+	PublicUrl    pgtype.Text
 	Revision     int64
 	UpdatedAt    pgtype.Timestamptz
 }
@@ -30,6 +31,35 @@ func (q *Queries) GetInstanceSettings(ctx context.Context) (GetInstanceSettingsR
 	err := row.Scan(
 		&i.InstanceName,
 		&i.Timezone,
+		&i.PublicUrl,
+		&i.Revision,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getInstanceSettingsForUpdate = `-- name: GetInstanceSettingsForUpdate :one
+SELECT instance_name, timezone, public_url, revision, updated_at
+FROM sakuraops.instance_settings
+WHERE id
+FOR UPDATE
+`
+
+type GetInstanceSettingsForUpdateRow struct {
+	InstanceName string
+	Timezone     string
+	PublicUrl    pgtype.Text
+	Revision     int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) GetInstanceSettingsForUpdate(ctx context.Context) (GetInstanceSettingsForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceSettingsForUpdate)
+	var i GetInstanceSettingsForUpdateRow
+	err := row.Scan(
+		&i.InstanceName,
+		&i.Timezone,
+		&i.PublicUrl,
 		&i.Revision,
 		&i.UpdatedAt,
 	)
@@ -45,4 +75,48 @@ func (q *Queries) SchemaVersion(ctx context.Context) (int64, error) {
 	var version int64
 	err := row.Scan(&version)
 	return version, err
+}
+
+const updateInstanceSettings = `-- name: UpdateInstanceSettings :one
+UPDATE sakuraops.instance_settings
+SET instance_name = $1,
+    timezone      = $2,
+    public_url    = $3,
+    revision      = revision + 1,
+    updated_at    = $4
+WHERE id
+RETURNING instance_name, timezone, public_url, revision, updated_at
+`
+
+type UpdateInstanceSettingsParams struct {
+	InstanceName string
+	Timezone     string
+	PublicUrl    pgtype.Text
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type UpdateInstanceSettingsRow struct {
+	InstanceName string
+	Timezone     string
+	PublicUrl    pgtype.Text
+	Revision     int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateInstanceSettings(ctx context.Context, arg UpdateInstanceSettingsParams) (UpdateInstanceSettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateInstanceSettings,
+		arg.InstanceName,
+		arg.Timezone,
+		arg.PublicUrl,
+		arg.UpdatedAt,
+	)
+	var i UpdateInstanceSettingsRow
+	err := row.Scan(
+		&i.InstanceName,
+		&i.Timezone,
+		&i.PublicUrl,
+		&i.Revision,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

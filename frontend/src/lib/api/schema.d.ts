@@ -375,6 +375,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the instance settings
+         * @description Needs `host.read` in at least one scope (any role that may read hosts, any scope), otherwise
+         *     403 `forbidden`. The values are display and default configuration only: the public URL here
+         *     never changes the origin the hub trusts for CSRF and cookies (the `-public-origin` flag does).
+         */
+        get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the instance settings
+         * @description Needs the global administration permission (`rbac.manage`) and a fresh password confirmation
+         *     (403 `reauth_required`, then `POST /api/v1/auth/reauth`); both are rechecked inside the
+         *     transaction that writes the row and the `settings.update` audit event. `revision` must be the
+         *     revision that was read (409 `settings_conflict` otherwise, nothing is written). Only the
+         *     listed fields are changed; `public_url` set to the empty string clears it. A patch that
+         *     changes no value writes and audits nothing. Invalid values are 422 `invalid_request` with
+         *     `field_errors`.
+         */
+        patch: operations["patchSettings"];
+        trace?: never;
+    };
+    "/api/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status of the hub and its dependencies
+         * @description Any signed-in user. Real values only: the build of this binary, the database check that
+         *     `/readyz` also uses, whether local login is configured, and the server time. Components that
+         *     do not exist yet (agents, SSH gateway, scheduler) are not listed. Never cached.
+         */
+        get: operations["getServiceStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -574,6 +628,60 @@ export interface components {
         TokenList: {
             items: components["schemas"]["Token"][];
         };
+        InstanceSettings: {
+            instance_name: string;
+            /** @description IANA time zone name, e.g. `Europe/Warsaw` or `UTC`. */
+            timezone: string;
+            /**
+             * @description `https://` URL that users are told to open, or the empty string when not set. Display
+             *     value only; it is not the origin the hub trusts (the `-public-origin` flag is).
+             */
+            public_url: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PatchSettingsRequest: {
+            /**
+             * Format: int64
+             * @description Revision of the settings the change is based on.
+             */
+            revision: number;
+            instance_name?: string;
+            timezone?: string;
+            /** @description An `https://` URL without credentials, query or fragment; empty clears it. */
+            public_url?: string;
+        };
+        ServiceStatus: {
+            /**
+             * Format: date-time
+             * @description Server time when the status was read.
+             */
+            time: string;
+            hub: {
+                /** @description Release version, `dev` for a build without one. */
+                version: string;
+                /** @description VCS revision recorded by the Go toolchain; omitted when the build had none. */
+                commit?: string;
+                /** @description The working tree was dirty at build time; omitted when unknown. */
+                modified?: boolean;
+                go_version?: string;
+            };
+            database: {
+                /** @enum {string} */
+                status: "ready" | "not_configured" | "unavailable" | "schema_outdated" | "schema_ahead";
+                /**
+                 * Format: int64
+                 * @description Applied schema version; omitted when it could not be read.
+                 */
+                schema_version?: number;
+            };
+            auth: {
+                /** @description Local login is configured (always true for a signed-in caller). */
+                configured: boolean;
+            };
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -647,7 +755,10 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description `last_admin`, `username_taken`, `group_exists`, `grant_exists` or `token_limit`. */
+        /**
+         * @description `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit` or `settings_conflict`
+         *     (the settings changed since they were read).
+         */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1325,6 +1436,84 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings and their revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    patchSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getServiceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current status. A database that is down is reported in the body, not as an error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceStatus"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
             503: components["responses"]["Unavailable"];
         };
     };

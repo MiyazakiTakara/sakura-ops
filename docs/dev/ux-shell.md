@@ -1,7 +1,8 @@
-# UX shell prototype (NEXT-006)
+# UX shell (NEXT-006 prototype, NEXT-009 routes and states, NEXT-010 settings)
 
-Status: prototype of the application shell described in `DESIGN.md`. It is not a finished UI and
-must not be called one. All real data comes from the two endpoints that exist today.
+Status: the application shell described in `DESIGN.md`. It is not a finished UI and must not be called
+one. Every value it shows comes from an endpoint that exists: `/healthz`, `/readyz`, `GET /api/v1/status`
+and `GET/PATCH /api/v1/settings` (see "Routes and states" below).
 
 ## What is in the prototype
 
@@ -23,6 +24,72 @@ must not be called one. All real data comes from the two endpoints that exist to
   interpreter (`help`, `clear`, `show version`): no backend, no command execution path. The shell
   does not add one.
 
+## Routes and states (NEXT-009)
+
+| Route | Content | Data source | States implemented |
+| --- | --- | --- | --- |
+| `/` Pulpit | status panel only | `/healthz`, `/readyz`, `GET /api/v1/status` (signed in) | loading, ok, refused, unreachable, stale (see below) |
+| `/servers` Serwery | empty state: no server API, no agents; says what will appear and that nothing was checked | none | honest empty ("Niedostępne"), no controls, no table |
+| `/tasks` Zadania | the same for the task catalogue and runs | none | honest empty |
+| `/settings` Ustawienia | read view and (administrators) edit form of the instance settings, then the status panel | `GET/PATCH /api/v1/settings`, status endpoints | loading, ok, stale, forbidden, refused, unreachable, saving, field errors, conflict, re-confirmation dialog; unavailable in development mode (no login, no database) |
+| any other path | 404 page inside the shell with a link to Pulpit, no current item in the navigation | none | not found |
+
+There are no dead links: the test walks every route and asserts that every in-app link is one of the four
+routes. Servers and tasks do not fetch anything, so they have no loading or error state to fake; they say
+that the API does not exist yet. The hub answers every non-asset, non-API path with the application shell
+(HTTP 200), so the 404 page is rendered by the client router.
+
+Generic page-load rules (`frontend/src/lib/api/resource.ts`, `resourceStore.svelte.ts`, tested in
+`resource.test.ts`), used by every page that reads one resource:
+
+| State | Rule |
+| --- | --- |
+| loading | no result yet |
+| ok | a 2xx whose body matches the contract |
+| forbidden | any 403 on a read. Data read earlier is dropped, not kept as stale: the caller may no longer be allowed to see it. The page says it is a server decision and shows the request id |
+| refused | the server answered with an error envelope (not 403): cause, next step, code, request id and a retry button |
+| unreachable | network error, timeout or a body that does not match the contract (the body is never shown) |
+| stale | a refresh failed after an earlier success: the old values stay, under a banner "Dane nieaktualne" with the time of the last good read; editing is hidden until a refresh succeeds |
+
+The forbidden state of #54 is therefore now applicable (it needs the session of #25). The settings page
+shows it for a signed-in user without any role (real, in `settings-auth.spec.ts`).
+
+### SPA fallback and the asset namespace (#44, #26)
+
+`internal/httpserver/path.go`: static assets exist only under `/_app/` and at an explicit list of root
+files (`favicon.ico`, `favicon.svg`, `favicon.png`, `robots.txt`, `manifest.webmanifest`). A missing file
+in that namespace is a JSON 404, so a failed script or stylesheet request never gets HTML. Every other
+path is an application route and receives `index.html`, whatever its last segment looks like:
+`/servers/web.css`, `/tasks/linux.facts.json` and `/hosts/a.map` are identifiers, not files. The check
+uses the path only, never the extension list. The Go unit tests cover every former static extension
+(case-insensitive) and the e2e test `routes.spec.ts` asserts it against the real binary. A file that
+happens to be in the embedded directory outside that namespace is not served by name.
+
+### Settings page (NEXT-010)
+
+Read view for every user the server lets read (`host.read` anywhere): name, time zone, public address
+("Nie ustawiono" when empty), settings revision, time of the last change, and a note that the public
+address is informational and does not change the origin the hub trusts (`-public-origin`). "Edytuj" appears
+only when the session lists `rbac.manage` among the global permissions; that is a presentation hint, the
+server decides (a forged PATCH by a viewer is 403, tested). The form has labelled fields, hints and errors
+linked with `aria-describedby`, `aria-invalid`, an error summary that takes focus, early Polish checks for
+what is plainly wrong (empty name, non-https address) and the server's 422 `field_errors` mapped to Polish
+text for the rest (the server's English message is never displayed). A `reauth_required` answer opens a
+native modal `<dialog>` (focus trapped, Escape cancels, focus returns to the Save button): the password goes
+only into the JSON body of `POST /api/v1/auth/reauth`, the field is cleared after every attempt, and after
+success the same change is repeated once. A second `reauth_required` after a successful confirmation is
+reported, not looped. A 409 `settings_conflict` keeps the user's text on screen, says nothing was saved and
+offers "Wczytaj aktualne wartości". In development mode (no database, no login) the page says that settings
+need a signed-in user and sends no request for them.
+
+### Status panel
+
+Rows: process (`/healthz`), readiness (`/readyz`) and, while signed in, "Szczegóły huba" from
+`GET /api/v1/status`: version and build, database state with schema version, local login configured, server
+time. The row follows the same ok, stale (older than 60 s or a failed refresh), refused and unreachable rules
+as the others; after a failed refresh the last facts are listed under "jest nieaktualny". Components that do
+not exist (agents, SSH gateway, scheduler) are not listed, and the panel says so.
+
 ## States shown
 
 | State | Where it comes from |
@@ -33,7 +100,7 @@ must not be called one. All real data comes from the two endpoints that exist to
 | Unavailable ("Brak odpowiedzi" / "Niedostępne") | network error, timeout (5 s), or a 200/5xx body that does not match the contract (the body is never displayed) |
 | Stale ("Nieaktualne") | a success older than 60 s with no newer check; after a failed refresh the last success is mentioned only as outdated, never shown as current |
 | Empty / not available | Serwery, Zadania and the not-yet-implemented parts of Ustawienia say "Niedostępne" and why; there are no buttons |
-| Forbidden | not applicable yet: no authentication or RBAC exists, so there is no 403 to render |
+| Forbidden | rendered for a 403 on a read (settings); see "Routes and states" |
 
 Against the e2e server (no database) `/readyz` really answers 503 `db_not_configured`, so that is what
 the prototype shows there.
@@ -78,7 +145,8 @@ not cover the navigation. Below 768 px it uses the whole area.
 ## Known limitations (to track in #26)
 
 1. The terminal is still the spike: local echo only, no modes, parser, Tab for real commands or API. The
-   banner and `aria-label` still say "local spike".
+   in-terminal banner is English inside the `lang="en"` terminal host; the accessible name of the terminal
+   group is Polish and carried by a hidden `lang="pl"` element (NEXT-009), so the mixed language is scoped.
 2. No maximize/restore, and window position and size are not persisted across a page reload.
 3. Escape/Ctrl+] decision for the SSH PTY (above) must be finalised with the SSH gateway.
 4. No component tests: Vitest runs in the `node` environment and covers state logic only (`status.ts`,

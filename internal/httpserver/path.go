@@ -42,21 +42,40 @@ func isReserved(urlPath string) bool {
 	return strings.EqualFold(first, "api") || strings.EqualFold(first, "healthz") || strings.EqualFold(first, "readyz")
 }
 
-// staticExtensions are file extensions that denote a static asset. A missing
-// file with one of these is a real 404. Other dotted last segments (task IDs
-// such as linux.facts, host aliases) are application routes.
-var staticExtensions = map[string]struct{}{
-	".js": {}, ".mjs": {}, ".css": {}, ".map": {}, ".json": {}, ".txt": {},
-	".ico": {}, ".png": {}, ".svg": {}, ".webp": {}, ".jpg": {}, ".woff": {},
-	".woff2": {}, ".webmanifest": {}, ".wasm": {}, ".html": {},
+// assetPrefix is the only directory the web build serves static assets from. Everything below
+// it is an asset: a missing file there is a real 404, never HTML.
+const assetPrefix = "_app/"
+
+// rootFiles is the explicit allowlist of static files that may live at the site root. A missing
+// one is a real 404 (a crawler or browser asking for /robots.txt or /favicon.ico must not get the
+// application shell); a file that is present is served. index.html is not listed: it is the
+// application shell itself and is answered as a route.
+var rootFiles = map[string]struct{}{
+	"favicon.ico": {}, "favicon.svg": {}, "favicon.png": {},
+	"robots.txt": {}, "manifest.webmanifest": {},
 }
 
-// isMissingAsset reports whether a name that did not resolve to a file must be a
-// 404 instead of the SPA fallback: anything under _app/, or a static-asset extension.
-func isMissingAsset(name string) bool {
-	if name == "_app" || strings.HasPrefix(name, "_app/") {
-		return true
+// assetKind says how a cleaned path is answered.
+type assetKind int
+
+const (
+	// kindRoute: an application route. The SPA shell answers it, whatever its last segment
+	// looks like (task and host identifiers such as web.css or linux.facts.json are routes).
+	kindRoute assetKind = iota
+	// kindAsset: a static asset (under _app/ or an allowlisted root file): served when it exists,
+	// 404 when it does not.
+	kindAsset
+)
+
+// classify decides, from the name alone and never from the file system or an extension, whether a
+// path is a static asset or an application route. Files in the embedded FS that are neither under
+// _app/ nor allowlisted are never served by name.
+func classify(name string) assetKind {
+	if name == strings.TrimSuffix(assetPrefix, "/") || strings.HasPrefix(name, assetPrefix) {
+		return kindAsset
 	}
-	_, ok := staticExtensions[strings.ToLower(path.Ext(name))]
-	return ok
+	if _, ok := rootFiles[name]; ok {
+		return kindAsset
+	}
+	return kindRoute
 }
