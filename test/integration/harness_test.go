@@ -91,7 +91,7 @@ func startCluster() (*cluster, error) {
 	if _, err := docker(ctx, nil, "run", "-d", "--rm", "--name", c.name,
 		"--env-file", envFile,
 		"-p", "127.0.0.1::5432",
-		"--tmpfs", "/var/lib/postgresql:rw,size=512m",
+		"--tmpfs", "/var/lib/postgresql:rw,size=1g",
 		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
 		"--cap-add", "SETGID", "--cap-add", "SETUID",
 		"--security-opt", "no-new-privileges:true",
@@ -192,7 +192,39 @@ func (c *cluster) newDB(t testing.TB) string {
 		t.Fatalf("create database: %v", describe(err))
 	}
 	c.bootstrap(t, db)
+	// Every test database is dropped when its test ends. Without it the databases pile up
+	// (each is a copy of template1, several MiB) until the 512 MiB tmpfs of the container is
+	// full, PostgreSQL PANICs on a failed write and every later test sees "recovery mode".
+	t.Cleanup(func() { c.dropDB(t, db) })
 	return db
+}
+
+// dropDB removes a test database, disconnecting any session still open (hub pools of a
+// finished test). Failures are ignored: the cluster may be stopped on purpose.
+func (c *cluster) dropDB(t testing.TB, db string) {
+	if c.stopped {
+		return
+	}
+	conn := c.superConn(t, "postgres")
+	if _, err := conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+db+" WITH (FORCE)"); err != nil {
+		t.Logf("drop %s: %s", db, describe(err))
+	}
+}
+
+// logTail prints the last lines of the container log. Evidence for crashes of the server
+// under test; the log holds no passwords (statement logging is off, passwords reach psql on stdin).
+func (c *cluster) logTail() {
+	if c.local != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "logs", "--tail", "200", c.name).CombinedOutput()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "docker logs:", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "--- last lines of the postgres container log ---\n%s--- end of container log ---\n", out)
 }
 
 // bootstrap pipes the real roles.sql to psql inside the container, with the
@@ -305,7 +337,11 @@ func testMain(m *testing.M) int {
 		return 1
 	}
 	defer sharedPG.remove()
-	return m.Run()
+	code := m.Run()
+	if code != 0 {
+		sharedPG.logTail()
+	}
+	return code
 }
 
 // runCmd runs a binary without a shell and with an empty environment.
