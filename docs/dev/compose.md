@@ -16,7 +16,7 @@ no TLS, no reverse proxy, no agent gateway.
 ## Commands
 
 ```
-make dev-secrets   # create the seven files in .dev-secrets/ (random passwords, 0600) if missing
+make dev-secrets   # create the nine files in .dev-secrets/ (random passwords, 0600) if missing
 make dev-up        # build images; postgres -> db-bootstrap -> migrate -> hub, wait until healthy
 make dev-smoke     # assert health, hardening, secret isolation and DB permissions of the running stack
 make dev-scenarios # fresh start, restart, DB down, schema behind, migration failure (throwaway projects)
@@ -52,8 +52,9 @@ excluded from the Docker build context, never printed):
 | File | Holds | Mounted into |
 | --- | --- | --- |
 | `postgres_password` | admin (superuser `sakuraops_admin`) password | `postgres`, `db-bootstrap` |
-| `migrator_password`, `app_password`, `signer_password` | plain role passwords for the bootstrap | `db-bootstrap` |
+| `migrator_password`, `app_password`, `signer_password`, `issuer_password` | plain role passwords for the bootstrap | `db-bootstrap` |
 | `signer_database_url` | DSN of `sakuraops_signer` | nothing yet (the signer container is deferred to P06) |
+| `issuer_database_url` | DSN of `sakuraops_issuer` | nothing yet (the issuer runs as a lab process; its container is deferred) |
 | `migrator_database_url` | DSN of `sakuraops_migrator` | `migrate` |
 | `app_database_url` | DSN of `sakuraops_app` | `hub` |
 

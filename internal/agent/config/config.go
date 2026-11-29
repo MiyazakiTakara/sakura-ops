@@ -53,6 +53,11 @@ type File struct {
 	Allow         *[]Allowed `json:"allow"` // absent: only sakura.simulator.echo@1; present and empty: nothing
 	MaxConcurrent int        `json:"max_concurrent"`
 	MaxSkewSecs   int        `json:"max_skew_seconds"`
+	// CertFile and CABundle (both absolute paths, both optional until enrollment) name the agent's client certificate and the
+	// pinned CA bundle that must have issued it (NEXT-017a). When CertFile is set, CABundle and AgentID are required and
+	// LoadIdentity cross-checks the certificate with agent_id, host_id and the private key in the state directory.
+	CertFile string `json:"cert_file"`
+	CABundle string `json:"ca_bundle"`
 }
 
 // Loaded is a validated configuration.
@@ -117,6 +122,17 @@ func Parse(b []byte) (*Loaded, error) {
 	}
 	if fl.AgentID != "" && !uuidRE.MatchString(fl.AgentID) {
 		return nil, errors.New("config: agent_id must be empty or a lower-case UUID")
+	}
+	for name, p := range map[string]string{"cert_file": fl.CertFile, "ca_bundle": fl.CABundle} {
+		if p != "" && p[0] != '/' {
+			return nil, fmt.Errorf("config: %s must be an absolute path", name)
+		}
+	}
+	if fl.CertFile != "" && (fl.CABundle == "" || fl.AgentID == "") {
+		return nil, errors.New("config: cert_file needs ca_bundle and agent_id")
+	}
+	if fl.CertFile == "" && fl.CABundle != "" {
+		return nil, errors.New("config: ca_bundle without cert_file")
 	}
 	if fl.MaxConcurrent == 0 {
 		fl.MaxConcurrent = 1

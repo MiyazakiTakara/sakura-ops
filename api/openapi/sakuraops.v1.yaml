@@ -33,6 +33,13 @@ tags:
       its members, deny wins, invisible is 404). Registering and editing need `enrollment.manage`; environment and
       lifecycle changes also a fresh password confirmation; group membership needs `rbac.manage` and a fresh
       password confirmation. Mutations are session only. Agent identity arrives with enrollment.
+  - name: agents
+    description: |
+      Agent identity and certificate registry (NEXT-017a). An identity (agent id) is created for a host by an operator
+      with `enrollment.manage` and a fresh password confirmation; at most one active identity per host. Certificates
+      are issued only by the separate issuer process, never by the hub, and the hub never sees a private key. Revoking
+      an identity revokes all its certificates in the same transaction and bumps the host's `policy_rev`. Reads need
+      `host.read` on the host and never return certificate bytes. Enrollment (invite, CSR claim, approval) is a later stage.
   - name: profiles
     description: |
       Versioned profiles (NEXT-013c). MVP: the builtin `linux-basic` only, read-only. Reads need `host.read` in some
@@ -1911,6 +1918,122 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/agent-identity:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    post:
+      tags: [agents]
+      operationId: createAgentIdentity
+      summary: Create the agent identity of a host
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. Creates the identity (the agent
+        id) that the issuer will certify; it issues nothing by itself. Only for a `pending` or `active` host; a host has at most one
+        active identity (409 `identity_exists`). A retired or suspended host is refused (409 `host_retired`, `invalid_state`).
+        Audited `agent.identity_create`. No request body.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "201":
+          description: The new identity.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentIdentity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/agent:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [agents]
+      operationId: getHostAgent
+      summary: The agent identities of a host and their certificates
+      description: |
+        Needs `host.read` on the host (404 when absent or hidden); also reachable with a token that includes `host.read`.
+        Newest identity first, revoked ones included as history. Per certificate: issuer key id, serial, key fingerprint,
+        validity, revocation. Never the certificate bytes and never a key.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The identities of the host (possibly none).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostAgent"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/agents/{agent_id}/revoke:
+    parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [agents]
+      operationId: revokeAgent
+      summary: Revoke an agent identity and all its certificates
+      description: |
+        Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+        confirmation; session only. Takes a `reason` code from a closed vocabulary. In one transaction: the identity becomes
+        `revoked` (terminal), every certificate of it is revoked, the host's `policy_rev` is bumped, and `agent.revoke` is
+        audited. A second revoke is 409 `already_revoked`. The gateway stops accepting the certificates at the next lookup and
+        closes open streams (a later stage).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeAgentRequest"
+      responses:
+        "200":
+          description: The revoked identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeAgentResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/plans:
     get:
       tags: [plans]
@@ -2293,7 +2416,8 @@ components:
         `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`,
         `task_retired`, `task_changed` and `plan_limit` (too many ready plans) for plans,
         (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
-        or `invalid_state` (the lifecycle change is not allowed from the host's current state).
+        or `invalid_state` (the lifecycle change is not allowed from the host's current state);
+        for agent identities `identity_exists` (the host already has an active identity) and `already_revoked`.
       content:
         application/json:
           schema:
@@ -3280,6 +3404,106 @@ components:
       properties:
         reason:
           $ref: "#/components/schemas/HostReason"
+    AgentRevokeReason:
+      type: string
+      enum: [key_compromise, host_compromise, decommissioned, replaced, registered_in_error, other]
+      description: Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+    AgentIdentity:
+      type: object
+      additionalProperties: false
+      required: [agent_id, host_id, state, created_at]
+      properties:
+        agent_id:
+          $ref: "#/components/schemas/UUID"
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          type: string
+          enum: [active, revoked]
+        created_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+        revoked_reason:
+          $ref: "#/components/schemas/AgentRevokeReason"
+    AgentCertificate:
+      type: object
+      additionalProperties: false
+      description: One issued certificate, without its bytes.
+      required: [issuer_key_id, serial, key_fingerprint, not_before, not_after, issued_at]
+      properties:
+        issuer_key_id:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: SHA-256 of the issuing CA's public key (SubjectPublicKeyInfo).
+        serial:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+        key_fingerprint:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: SHA-256 of the agent's public key (SubjectPublicKeyInfo).
+        not_before:
+          type: string
+          format: date-time
+        not_after:
+          type: string
+          format: date-time
+        issued_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+        revoked_reason:
+          $ref: "#/components/schemas/AgentRevokeReason"
+    AgentIdentityDetail:
+      type: object
+      additionalProperties: false
+      required: [identity, certificates]
+      properties:
+        identity:
+          $ref: "#/components/schemas/AgentIdentity"
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentCertificate"
+    HostAgent:
+      type: object
+      additionalProperties: false
+      required: [host_id, identities]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        identities:
+          type: array
+          description: Newest first, at most 50.
+          items:
+            $ref: "#/components/schemas/AgentIdentityDetail"
+    RevokeAgentRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          $ref: "#/components/schemas/AgentRevokeReason"
+    RevokeAgentResult:
+      type: object
+      additionalProperties: false
+      required: [identity, certificates_revoked, host_policy_rev]
+      properties:
+        identity:
+          $ref: "#/components/schemas/AgentIdentity"
+        certificates_revoked:
+          type: integer
+          minimum: 0
+          description: How many still-valid certificates this call revoked.
+        host_policy_rev:
+          type: integer
+          minimum: 1
+          description: The host's policy revision after the bump.
     HostProfileRef:
       type: object
       additionalProperties: false

@@ -6,6 +6,8 @@ gRPC bidirectional streaming po HTTP/2 i mTLS. Osobny listener urządzeń; rejes
 
 Agent generuje klucz prywatny lokalnie; cert clientAuth wiąże immutable agent UUID, serial i host UUID z rejestrem huba. Gateway weryfikuje zaufane CA, purpose, validity, serial/revoke, identity, nie ufa samemu polu host_id. Kontroler z pinned trust i weryfikacją DNS, brak insecure. Po TLS klient otwiera Connect(stream AgentMessage) returns (stream HubMessage); pierwszy frame Hello w 10 s (propozycja). Hello: agent_id, protocol major/minor, agent version, build digest, boot_id, connection_nonce, obsługiwane action/version/adapter capabilities, resume summary ograniczone. ServerHello: negotiated major/minor, connection_epoch, heartbeat interval, max bytes, server_time, status. Niekompatybilny = reject i czytelna przyczyna w rejestrze. Dwa równoczesne streamy dla jednego certu -> zamrożenie nowych zadań i review (nie wypieranie starego na ślepo). Epoch/fencing zapobiega delivery z nieaktualnego kanału.
 
+**Status (NEXT-017a).** Zaimplementowane: profil certyfikatu (CN `agent:<id>`, dokładnie dwa URI SAN `urn:sakuraops:agent:<id>` i `urn:sakuraops:host:<id>`, EKU tylko clientAuth, ECDSA P-256, ważność <= 30 dni, serial 128 bit), `internal/agentident` (weryfikacja profilu i łańcucha do przypiętego CA, wspólna dla gateway i agenta), `RevocationChecker` (`internal/gateway/revocation`, źródło prawdy: PostgreSQL, bez cache domyślnie, fail closed; nieznany certyfikat = odrzucony) oraz trwałe revoke (migracja 00012). **Jeszcze nie (NEXT-017b):** listener gRPC/mTLS, Hello/heartbeat/reconnect, zamykanie otwartych streamów przy revoke, dwa streamy dla jednego certu. Szczegóły: docs/dev/issuer.md.
+
 ## Komunikaty (pola wymagane, draft)
 
 | Kierunek | Typ | Pola / semantyka |

@@ -5,7 +5,7 @@ Code: `cmd/sakuraops-agent` (binary), `internal/agent/core` (verification, polic
 Design: docs/13-agent-protocol.md, docs/dev/signing.md, docs/05-enrollment.md ("Lokalny układ"), docs/20-threat-model.md.
 
 **What exists:** the logic that decides whether a signed command may run, runs the one simulator action, and remembers everything durably.
-**What does not:** no network (no gRPC, no mTLS, no listener: NEXT-017), no enrollment or agent identity (P08), no real adapters (NEXT-018, P10),
+**What does not:** no network (no gRPC, no mTLS, no listener: NEXT-017b), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no real adapters (NEXT-018, P10),
 no installer or update (P08), no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
 
 ## Binary
@@ -15,6 +15,7 @@ sakuraops-agent version
 sakuraops-agent check      -config PATH     # validate, print a non-secret summary, exit 0/3
 sakuraops-agent run        -config PATH     # core + minute ticker for journal retention; SIGINT/SIGTERM = graceful
 sakuraops-agent offer-file -config PATH -envelope FILE -signature FILE   # lab hook: one command through the real Offer path
+sakuraops-agent keygen-csr -config PATH  # NEXT-017a: new ECDSA P-256 key in <state_dir>/agent.key (0600, never overwritten), CSR on stdout
 ```
 
 Exit codes: 0 ok, 1 runtime failure (also a rejected offer in `offer-file`), 2 usage, 3 configuration, permission, lock or **root refusal**.
@@ -33,6 +34,7 @@ writable by group or others, owned by root or the agent user. It holds no secret
 | `state_dir` | absolute; default `/var/lib/sakuraops-agent`. Must be a real directory (not a symlink), owned by the agent user, mode exactly `0700` |
 | `host_id` | the host's UUID (required); commands for another host are refused (`wrong_host`) |
 | `agent_id` | the agent's UUID, empty until enrollment (P08). **Empty = not enrolled = every command and cancel is refused (`not_enrolled`).** Set = the envelope's `agent_id` must equal it (`wrong_agent`), a null `agent_id` is refused |
+| `cert_file`, `ca_bundle` | NEXT-017a, optional until enrollment: absolute paths of the agent's client certificate and the pinned CA bundle. Both need `agent_id`; at start the certificate must chain to the bundle, satisfy the agent profile, name exactly this `agent_id` and `host_id`, belong to `<state_dir>/agent.key` and be valid now, otherwise exit 3 before the journal is opened (docs/dev/issuer.md) |
 | `trust_keys` | 1 to 8 pinned public keys: `key_id` (`ed25519:` + 32 hex) and `public_key` (hex of 32 bytes); the key id must match the key. Never taken from the network |
 | `allow` | local allow-list of `{action_id, version}`; absent = only `sakura.simulator.echo@1`; present and empty = nothing. An entry the binary does not implement stops the start |
 | `max_concurrent` | 1 (the only value in this release) |

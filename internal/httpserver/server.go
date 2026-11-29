@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agents"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
@@ -71,6 +72,11 @@ func WithHosts(h *hosts.Service) Option {
 	return func(s *server) { s.hosts = h }
 }
 
+// WithAgents enables the agent identity API (needs WithAuth).
+func WithAgents(a *agents.Service) Option {
+	return func(s *server) { s.agents = a }
+}
+
 // WithBuildInfo overrides the build identity reported by GET /api/v1/status (tests).
 func WithBuildInfo(b buildinfo.Info) Option {
 	return func(s *server) { s.build = b }
@@ -114,6 +120,7 @@ type server struct {
 	tasks    *catalog.Service
 	profiles *profiles.Service
 	plans    *plans.Service
+	agents   *agents.Service
 	build    buildinfo.Info
 	routes   []RouteInfo
 	authCfg  AuthConfig
