@@ -158,3 +158,23 @@ func TestRegistryWithoutTheActionRefusesTheDocument(t *testing.T) {
 		t.Error("unregistered actions must be rejected")
 	}
 }
+
+func TestCheckParams(t *testing.T) {
+	c, _ := BuiltinRegistry().Lookup(SimulatorEchoID, 1)
+	cases := []struct {
+		name   string
+		params map[string]any
+		param  string
+	}{
+		{"ok", map[string]any{"message": "hi"}, ""},
+		{"missing", map[string]any{}, "message"},
+		{"unknown", map[string]any{"message": "hi", "extra": "x"}, "extra"},
+		{"type", map[string]any{"message": int64(1)}, "message"},
+		{"too long", map[string]any{"message": string(make([]rune, 257))}, "message"},
+	}
+	for _, tc := range cases {
+		if p, _ := c.CheckParams(tc.params); p != tc.param {
+			t.Errorf("%s: param = %q, want %q", tc.name, p, tc.param)
+		}
+	}
+}
