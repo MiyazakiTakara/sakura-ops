@@ -34,16 +34,17 @@ test.describe('skr terminal input', () => {
 
 	test('help lists the commands in Polish; help <command> describes one', async ({ page }) => {
 		await run(page, 'help');
-		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => termText(page)).toContain('Skróty:');
 		const t = await termText(page);
-		for (const c of ['whoami', 'status', 'groups list', 'users list', 'logout', 'edit']) {
+		// The list is longer than the terminal viewport, so its tail is what is on screen.
+		for (const c of ['hosts', 'users list', 'logout', 'edit']) {
 			expect(t).toContain(c);
 		}
 		await run(page, 'help groups show');
 		await expect.poll(() => termText(page)).toContain('Użycie: groups show <id>');
 		await page.keyboard.press('Control+L');
 		await run(page, '?');
-		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => termText(page)).toContain('Skróty:');
 	});
 
 	test('unknown command: error with a suggestion, input never echoed or stored', async ({
@@ -107,7 +108,7 @@ test.describe('skr terminal input', () => {
 		await run(page, 'go serwery');
 		await run(page, 'help');
 		// Wait for the command to finish: keys typed while it runs are not part of the next line.
-		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => termText(page)).toContain('Skróty:');
 		await expect.poll(() => lastLine(page)).toBe('skr >');
 		await page.keyboard.press('Control+R');
 		await page.keyboard.type('serw');
@@ -149,9 +150,9 @@ test.describe('skr terminal input', () => {
 
 	test('Ctrl+L clears the screen locally', async ({ page }) => {
 		await run(page, 'help');
-		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => termText(page)).toContain('Skróty:');
 		await page.keyboard.press('Control+L');
-		await expect.poll(() => termText(page)).not.toContain('Polecenia skr');
+		await expect.poll(() => termText(page)).not.toContain('Skróty:');
 		expect(await termText(page)).not.toContain('Wpisz help');
 		await expect.poll(() => lastLine(page)).toBe('skr >');
 		await run(page, 'clear');
