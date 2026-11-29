@@ -3,11 +3,9 @@
 // asserted here. Failure modes that cannot be provoked safely (a 403, a failing refresh) use
 // route interception of a fictional signed-in session; production code has no test hooks.
 // Signed-in behaviour against a real database is in settings-auth.spec.ts.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { watchPage } from './helpers';
+import { axeScan, watchPage, win } from './helpers';
 
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const ROUTES: ReadonlyArray<readonly [string, string]> = [
 	['/', 'Pulpit'],
 	['/servers', 'Serwery'],
@@ -18,7 +16,7 @@ const apiError = (code: string) => ({ code, message: 'fictional', request_id: 'r
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Główna nawigacja' });
 
 async function noViolations(page: Page): Promise<void> {
-	const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+	const r = await axeScan(page).analyze();
 	expect(
 		r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 	).toEqual([]);
@@ -124,6 +122,7 @@ test.describe('routes and navigation', () => {
 		const hrefs = new Set<string>();
 		for (const [path] of ROUTES) {
 			await page.goto(path);
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // hydrated
 			for (const h of await page
 				.locator('a[href^="/"]')
 				.evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? ''))) {
@@ -369,7 +368,7 @@ test.describe('accessibility and layout of every route', () => {
 		await expect(group).toBeVisible();
 		await expect(group).toHaveAccessibleDescription(/Ctrl\+\]/);
 		await expect(page.locator('.terminal-host [lang="en"]')).toHaveCount(0);
-		await expect(page.getByRole('region', { name: 'skr' })).toHaveAttribute('lang', 'pl');
+		await expect(win(page)).toHaveAttribute('lang', 'pl');
 		await expect(page.locator('.xterm-rows')).not.toContainText(/spike/i);
 		await expect(page.locator('.xterm-helper-textarea')).toHaveAttribute(
 			'aria-label',

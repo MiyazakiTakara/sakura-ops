@@ -1,9 +1,9 @@
 // The production skr terminal in the hub WITHOUT accounts (development mode): everything that
 // does not need a session. Commands backed by the API are covered against the real hub with a
 // database in skr.spec.ts (project chromium-auth).
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import {
+	axeScan,
 	box,
 	cursorChar,
 	handle,
@@ -14,10 +14,9 @@ import {
 	termInput,
 	termRows,
 	termText,
-	watchPage
+	watchPage,
+	win
 } from './helpers';
-
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
 test.describe('skr terminal input', () => {
 	test.beforeEach(async ({ page }) => {
@@ -107,6 +106,9 @@ test.describe('skr terminal input', () => {
 	test('Ctrl+R finds an older command; Enter accepts it without running it', async ({ page }) => {
 		await run(page, 'go serwery');
 		await run(page, 'help');
+		// Wait for the command to finish: keys typed while it runs are not part of the next line.
+		await expect.poll(() => termText(page)).toContain('Polecenia skr');
+		await expect.poll(() => lastLine(page)).toBe('skr >');
 		await page.keyboard.press('Control+R');
 		await page.keyboard.type('serw');
 		await expect.poll(() => lastLine(page)).toBe('(szukaj: serw) go serwery');
@@ -159,7 +161,7 @@ test.describe('skr terminal input', () => {
 	test('go navigates the SPA', async ({ page }) => {
 		await run(page, 'go ustawienia');
 		await expect(page).toHaveURL(/\/settings$/);
-		await expect(page.getByRole('region', { name: 'skr' })).toBeVisible(); // window survives
+		await expect(win(page)).toBeVisible(); // window survives
 		await run(page, 'go zadania');
 		await expect(page).toHaveURL(/\/tasks$/);
 		await run(page, 'go nigdzie');
@@ -170,9 +172,11 @@ test.describe('skr terminal input', () => {
 		await termInput(page).evaluate((el) => {
 			const dt = new DataTransfer();
 			dt.setData('text/plain', '\x1b[31mRED\x1b[0m\x1b[2J\nlogout\r');
-			el.dispatchEvent(
-				new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
-			);
+			// Firefox ignores `clipboardData` in the ClipboardEvent constructor, so the data is
+			// attached to a plain event of type "paste": the same handler path in every browser.
+			const ev = new Event('paste', { bubbles: true, cancelable: true });
+			Object.defineProperty(ev, 'clipboardData', { value: dt });
+			el.dispatchEvent(ev);
 		});
 		await expect.poll(() => lastLine(page)).toBe('skr > RED logout');
 		await expect(page.locator('.xterm-rows .xterm-fg-1')).toHaveCount(0);
@@ -196,7 +200,7 @@ test.describe('skr terminal input', () => {
 		await termInput(page).focus();
 		await page.keyboard.press('Escape');
 		await expect(page.getByRole('toolbar', { name: /pasek tytułu/ })).toBeFocused();
-		await expect(page.getByRole('region', { name: 'skr' })).toBeVisible();
+		await expect(win(page)).toBeVisible();
 		await run(page, 'help'); // typing goes to the terminal again after refocus
 	});
 });
@@ -325,25 +329,25 @@ test.describe('window', () => {
 		page
 	}) => {
 		await openShellTerminal(page);
-		const win = page.getByRole('region', { name: 'skr' });
-		const start = await box(win);
+		const w = win(page);
+		const start = await box(w);
 		await page.getByRole('button', { name: 'Maksymalizuj' }).click();
 		const vp = page.viewportSize()!;
-		const max = await box(win);
+		const max = await box(w);
 		expect([max.x, max.y, max.width, max.height]).toEqual([0, 0, vp.width, vp.height]);
 		await expect(handle(page)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Przywróć rozmiar' }).click();
-		expect((await box(win)).width).toBe(start.width);
+		expect((await box(w)).width).toBe(start.width);
 
 		// Move and resize by keyboard, then reload: the window comes back as it was.
 		await page.getByRole('toolbar', { name: /pasek tytułu/ }).focus();
 		for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
 		await handle(page).focus();
 		for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
-		const moved = await box(win);
+		const moved = await box(w);
 		await page.reload();
-		await expect(win).toBeVisible();
-		const back = await box(win);
+		await expect(w).toBeVisible();
+		const back = await box(w);
 		expect(back).toEqual(moved);
 		await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 		// Maximized state is persisted too; closing persists "closed".
@@ -352,7 +356,7 @@ test.describe('window', () => {
 		await expect(page.getByRole('button', { name: 'Przywróć rozmiar' })).toBeVisible();
 		await page.getByRole('button', { name: 'Zamknij' }).click();
 		await page.reload();
-		await expect(page.getByRole('region', { name: 'skr' })).toHaveCount(0);
+		await expect(win(page)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Terminal' }).click();
 		await expect(page.getByRole('button', { name: 'Przywróć rozmiar' })).toBeVisible();
 	});
@@ -384,10 +388,10 @@ test.describe('window', () => {
 			localStorage.setItem('sakuraops.skr.window.v1:~dev', '{"x":"a","y":1e99,"open":true}')
 		);
 		await page.goto('/');
-		await expect(page.getByRole('region', { name: 'skr' })).toHaveCount(0);
+		await expect(win(page)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Terminal' }).click();
 		const vp = page.viewportSize()!;
-		const b = await box(page.getByRole('region', { name: 'skr' }));
+		const b = await box(win(page));
 		expect(b.x).toBeGreaterThanOrEqual(0);
 		expect(b.x + b.width).toBeLessThanOrEqual(vp.width);
 	});
@@ -411,13 +415,13 @@ test.describe('accessibility', () => {
 	test('axe on the open terminal and with the editor open', async ({ page }) => {
 		await openShellTerminal(page);
 		await run(page, 'help');
-		let r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		let r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);
 		await run(page, 'edit');
 		await page.getByRole('textbox', { name: 'Edytor szkicu (YAML lub tekst)' }).waitFor();
-		r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);
@@ -426,7 +430,7 @@ test.describe('accessibility', () => {
 	test('360px: the terminal is full screen and usable', async ({ page }) => {
 		await page.setViewportSize({ width: 360, height: 640 });
 		await openShellTerminal(page);
-		const b = await box(page.getByRole('region', { name: 'skr' }));
+		const b = await box(win(page));
 		expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 360, 640]);
 		await expect(page.getByRole('button', { name: 'Maksymalizuj' })).toHaveCount(0);
 		await run(page, 'help');
@@ -435,7 +439,7 @@ test.describe('accessibility', () => {
 			() => document.documentElement.scrollWidth > document.documentElement.clientWidth
 		);
 		expect(overflow).toBe(false);
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(r.violations).toEqual([]);
 	});
 });
@@ -513,12 +517,14 @@ test.describe('200% zoom (emulated) on the production terminal window', () => {
 			inner: window.innerWidth
 		}));
 		expect(s.scroll).toBeLessThanOrEqual(s.inner);
-		const b = await box(page.getByRole('region', { name: 'skr' }));
+		const b = await box(win(page));
 		expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 640, 360]); // below 768 px: full area
 		for (const n of ['Minimalizuj', 'Zamknij']) {
 			await expect(page.getByRole('button', { name: n })).toBeInViewport({ ratio: 1 });
 		}
 		await run(page, 'help');
-		await expect.poll(() => termText(page)).toContain('whoami');
+		// The window is only 640x360 CSS px: the top of the help output scrolls off, so look for
+		// a row near the end that survives wrapping at any font width.
+		await expect.poll(() => termText(page)).toContain('Wylogowuje');
 	});
 });

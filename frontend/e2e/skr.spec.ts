@@ -1,12 +1,9 @@
 // The skr terminal against the REAL hub with a real PostgreSQL (project chromium-auth): real
 // commands backed by real APIs, permissions decided by the server, logout through the terminal.
 // Users are fictional and created through the real API; passwords carry the e2e marker.
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { adminApi, authCreds, outputText, run, termInput, termText } from './helpers';
-
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+import { adminApi, authCreds, axeScan, outputText, run, termInput, termText } from './helpers';
 
 async function shot(page: Page, name: string): Promise<void> {
 	const dir = process.env.SAKURAOPS_E2E_SHOTS_DIR;
@@ -53,7 +50,7 @@ test.describe('skr with a session', () => {
 				.poll(() => outputText(page))
 				.toMatch(new RegExp(`Użytkownik:\\s+${viewer.username}`));
 			expect(await outputText(page)).toContain('host.read');
-			expect(await outputText(page)).toContain('viewer (allow, globalnie)');
+			expect(await outputText(page)).toContain('viewer (zezwala, globalnie)');
 
 			await run(page, 'status');
 			await expect.poll(() => outputText(page)).toContain('Wersja huba:');
@@ -244,7 +241,7 @@ test.describe('skr with a session', () => {
 			await signInAndOpen(page, u);
 			await run(page, 'whoami');
 			await expect.poll(() => outputText(page)).toContain('Użytkownik:');
-			const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+			const r = await axeScan(page).analyze();
 			expect(r.violations).toEqual([]);
 		} finally {
 			await ctx.close();

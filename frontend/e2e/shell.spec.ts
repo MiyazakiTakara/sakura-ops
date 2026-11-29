@@ -1,8 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { termInput, termText, titlebar, watchPage } from './helpers';
-
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+import { axeScan, termInput, termText, titlebar, watchPage } from './helpers';
 
 const READY = { status: 'ready', schema_version: 7 };
 const apiError = (code: string) => ({ code, message: 'fictional', request_id: 'req-test-1' });
@@ -92,6 +89,11 @@ test.describe('skip link and keyboard-only flow', () => {
 		await page.goto('/');
 		const link = page.getByRole('link', { name: 'Serwery' });
 		await link.focus();
+		// Firefox matches :focus-visible for script focus only after keyboard use, so arrive by
+		// key: away and back with Shift+Tab, Tab (what a keyboard user does).
+		await page.keyboard.press('Shift+Tab');
+		await page.keyboard.press('Tab');
+		await expect(link).toBeFocused();
 		const outline = await link.evaluate((el) => getComputedStyle(el).outlineStyle);
 		expect(outline).not.toBe('none');
 	});
@@ -384,7 +386,7 @@ test.describe('axe', () => {
 					.or(page.getByRole('heading', { level: 2 }).first())
 					.first()
 			).toBeVisible();
-			const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+			const r = await axeScan(page).analyze();
 			expect(
 				r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 			).toEqual([]);
@@ -397,7 +399,7 @@ test.describe('axe', () => {
 		await expect(statusRow(page, 'ready')).toContainText('Niegotowy');
 		await page.getByRole('button', { name: 'Terminal' }).click();
 		await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);
@@ -407,7 +409,7 @@ test.describe('axe', () => {
 		await page.setViewportSize({ width: 360, height: 800 });
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Menu' }).click();
-		const r = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		const r = await axeScan(page).analyze();
 		expect(
 			r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 		).toEqual([]);

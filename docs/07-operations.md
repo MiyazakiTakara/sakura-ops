@@ -8,6 +8,10 @@ Docelowy install.sh sprawdza wymagania bez automatycznej zmiany firewalla/system
 
 Kreator pierwszego wejścia: nazwa instancji, timezone, scope sieci, stan agent gateway, opcjonalnie SMTP/SSO, stan backupu, Dodaj pierwszy serwer. Do działania wystarczy HTTPS, lokalny admin, polityka, issuer i pierwszy agent. Zero cyklicznych zadań, brak helpera i zdalnego dostępu domyślnie. Git i Keycloak nie są wymagane. Przykładowy config w examples jest propozycją schematu, nie działającą konfiguracją.
 
+## Awaria dostępu administratora (break-glass)
+
+Gdy żaden włączony administrator globalny nie może się zalogować, a nikt inny nie może go zresetować w `/admin/users`, operator z dostępem do powłoki hosta huba i do pliku z adresem bazy roli aplikacji używa lokalnego polecenia `sakuraops-server admin restore-admin -database-url-file PLIK -username NAZWA -confirm NAZWA`. Dla pustej instalacji służy `admin bootstrap`. Hasło tylko z `-password-file` (0600) albo `-set-password` na terminalu, nigdy przez argv, środowisko ani logi; jest tymczasowe i wymusza zmianę przy logowaniu. Polecenie nie jest dostępne przez sieć ani przeglądarkę, nie nadaje innych ról, zapisuje niekasowalny wpis audytu `auth.break_glass` i unieważnia sesje oraz tokeny użytkownika. Uruchomienie jest zdarzeniem bezpieczeństwa: zapisz kto i dlaczego. Pełna procedura, kody wyjścia i ograniczenia: [docs/dev/auth.md](dev/auth.md#break-glass-the-last-administrator-is-lost-operator-runbook).
+
 ## Wdrożenie i konfiguracja
 
 - Reproducible images i binarki, lockfiles, przypięte digest, SBOM, skan zależności i obrazów, podpisane release, checksums; osobne dev/test/prod. Bez latest w produkcji.

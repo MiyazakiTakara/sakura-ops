@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
 
 /** Rendered terminal rows as text (xterm DOM renderer), trailing blanks trimmed. */
@@ -25,7 +26,7 @@ export function termInput(page: Page): Locator {
 /** Opens the spike page and waits until the terminal shows the first prompt. */
 export async function openSpike(page: Page): Promise<void> {
 	await page.goto('/spike/terminal');
-	await page.getByRole('region', { name: 'skr' }).waitFor();
+	await win(page).waitFor();
 	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 }
 
@@ -36,7 +37,7 @@ export async function openShellTerminal(page: Page, path = '/'): Promise<void> {
 	const menu = page.getByRole('button', { name: 'Menu' });
 	if (await menu.isVisible()) await menu.click(); // phone width: the capsule sits behind Menu
 	await page.getByRole('button', { name: 'Terminal' }).click();
-	await page.getByRole('region', { name: 'skr' }).waitFor();
+	await win(page).waitFor();
 	await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
 	await termInput(page).focus();
 }
@@ -57,8 +58,15 @@ export async function cursorChar(page: Page): Promise<string> {
 	return (t ?? '').replace(/\u00a0/g, ' ');
 }
 
+/**
+ * The floating window. Located by its label attribute, not by `getByRole('region', { name })`:
+ * in Playwright 1.65 with Firefox 159, computing that accessible name and then running axe-core
+ * on the same document crashes the content process (SIGSEGV; reproduced with axe alone on a
+ * page with a labelled section). The landmark role and name are asserted in shell.spec.ts
+ * ("terminal opens from the nav by keyboard", getByRole region), which runs no axe.
+ */
 export function win(page: Page): Locator {
-	return page.getByRole('region', { name: 'skr' });
+	return page.locator('section[aria-label="skr"]');
 }
 
 export function titlebar(page: Page): Locator {
@@ -179,4 +187,37 @@ export async function adminApi(playwright: PlaywrightWorkerArgs['playwright'], b
 			await ctx.dispose();
 		}
 	};
+}
+
+/** WCAG 2.0/2.1/2.2 A and AA plus best-practice rules: what every accessibility test checks. */
+export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
+
+/**
+ * Rules that crash the Firefox 159 content process (SIGSEGV, "Page crashed") now and then when
+ * axe-core runs them against this app under Playwright 1.65, locally and on GitHub's runners. Found
+ * by running every axe rule alone, four times each, against the dashboard (390 runs): 10 crashed,
+ * all in rules of this list; every other rule never did. A full-tag run crashed in roughly a third
+ * of the pages. The page itself is fine: Chromium and WebKit run the same rules with no crash.
+ * Firefox therefore runs every axe rule except these; Chromium and WebKit run all of them, so
+ * nothing is left unchecked overall. docs/dev/e2e.md has the follow-up (report upstream, retry on
+ * a newer Playwright/Firefox pair and delete this list).
+ */
+export const FIREFOX_AXE_CRASH_RULES = [
+	'aria-allowed-attr',
+	'aria-conditional-attr',
+	'aria-prohibited-attr',
+	'hidden-content',
+	'label-content-name-mismatch',
+	'landmark-unique',
+	'nested-interactive',
+	'target-size'
+];
+
+/** An axe-core analysis of the whole page with the project's tag set (see above for Firefox). */
+export function axeScan(page: Page): AxeBuilder {
+	const b = new AxeBuilder({ page }).withTags(AXE_TAGS);
+	if (page.context().browser()?.browserType().name() === 'firefox') {
+		b.disableRules(FIREFOX_AXE_CRASH_RULES);
+	}
+	return b;
 }

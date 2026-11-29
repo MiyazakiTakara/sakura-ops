@@ -296,4 +296,16 @@
 		touch-action: none;
 		background: linear-gradient(135deg, transparent 50%, var(--control-border) 50%);
 	}
+	/* Touch: WCAG 2.5.8 and the 44 px touch target of DESIGN.md. The resize corner and the title
+	   bar buttons are too small for a finger on a tablet; fine pointers keep the compact look. */
+	@media (pointer: coarse) {
+		button {
+			min-height: 44px;
+			min-width: 44px;
+		}
+		.handle {
+			width: 44px;
+			height: 44px;
+		}
+	}
 </style>

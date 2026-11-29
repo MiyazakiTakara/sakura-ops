@@ -20,7 +20,9 @@ branch filter or the absence of `secrets.*` references, which remain review item
 | CI | `Fuzz (short)` | every `Fuzz*` target under `cmd/` and `internal/`, 10 s each; uploads `testdata/fuzz` crashers as artifact `fuzz-crashers` on failure | `make fuzz-short` |
 | CI | `Workflow lint and policy` | actionlint plus the workflow policy test | `make workflow-lint` |
 | Contracts (`contracts.yml`) | `Generated contracts, lint, breaking, contract tests` | OpenAPI/proto generation drift, buf lint, `proto-breaking`, `openapi-breaking`, Go and Vitest contract tests, the OpenAPI document validation, breaking-script tests | `make contracts-check contracts-test proto-breaking-test openapi-breaking-test` |
-| E2E (`e2e.yml`) | `Playwright (Chromium)` | browser tests against the embedded server | `make e2e-install e2e` |
+| E2E (`e2e.yml`) | `Playwright (Chromium)` | Chromium projects, tablet and phone touch emulation against the embedded server (no database and with login + PostgreSQL) | `SAKURAOPS_E2E_BROWSER=chromium make e2e-install e2e` |
+| E2E | `Playwright (Firefox)` | Firefox subset: shell, routes, terminal, keyboard, axe, CSP and the auth specs (not yet a required check) | `SAKURAOPS_E2E_BROWSER=firefox make e2e-install e2e` |
+| E2E | `Playwright (WebKit)` | WebKit subset as Firefox, plus the iPhone SE phone project (not yet a required check) | `SAKURAOPS_E2E_BROWSER=webkit make e2e-install e2e` |
 | Supply chain (`supply-chain.yml`) | `SBOM, licence policy, vulnerability audit` | CycloneDX SBOMs, licence policy, govulncheck, npm audit | `make supply-chain` |
 | Supply chain | `Container image vulnerability scan` | builds every image of `compose.dev.yaml` (hub, migrator, derived postgres; plus any pinned external) and scans each one twice, directly and from its syft SBOM, with grype after validating every report and the SBOM identity; fails on fixable HIGH/CRITICAL of the union; uploads `image-scan-reports` (direct and SBOM-mode grype JSON, syft JSON, CycloneDX) | `make image-scan` |
 | Compose (`compose.yml`) | `Compose clean start` | clean start of the development stack (bootstrap, migrator, hub) and the smoke test: hardening, secret isolation, DB permissions (docker) | `make dev-up dev-smoke dev-down` |
@@ -47,6 +49,8 @@ The owner should mark these exact job names as required on `v2/native-agent-blue
 10. `Migrations and store`
 11. `Container image vulnerability scan`
 12. `Compose DB scenarios`
+
+`Playwright (Firefox)` and `Playwright (WebKit)` run on every pull request but are not in this list yet; the owner decides when to require them (see `docs/dev/e2e.md`).
 
 ## Notes
 

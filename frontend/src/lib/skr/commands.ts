@@ -44,7 +44,19 @@ const NEEDS_LOGIN: CommandOutput = {
 };
 
 const ok = (lines: OutLine[], summary: string): CommandOutput => ({ ok: true, lines, summary });
-const kv = (k: string, v: string): OutLine => ({ text: `${k.padEnd(24)}${sanitizeLine(v, 300)}` });
+// At least two spaces between label and value, however long the label is.
+const kv = (k: string, v: string): OutLine => ({
+	text: `${k.padEnd(Math.max(24, k.length + 2))}${sanitizeLine(v, 300)}`
+});
+
+// Same wording as the status panel in the GUI (StatusPanel.svelte), never the raw enum.
+const DB_STATUS_PL: Record<string, string> = {
+	ready: 'gotowa',
+	not_configured: 'nieskonfigurowana',
+	unavailable: 'niedostępna',
+	schema_outdated: 'schemat starszy, niż wymaga hub',
+	schema_ahead: 'schemat nowszy, niż zna hub'
+};
 
 function timestamp(s: string | undefined): string {
 	return s === undefined ? '-' : s;
@@ -182,7 +194,7 @@ const specs: CommandSpec<SkrContext>[] = [
 				),
 				kv(
 					'Baza danych:',
-					`${d.database.status}${d.database.schema_version !== undefined ? `, schemat ${d.database.schema_version}` : ''}`
+					`${DB_STATUS_PL[d.database.status] ?? 'nieznany'}${d.database.schema_version !== undefined ? `, schemat ${d.database.schema_version}` : ''}`
 				),
 				kv('Logowanie lokalne:', d.auth.configured ? 'skonfigurowane' : 'nieskonfigurowane'),
 				kv('Czas serwera:', d.time)

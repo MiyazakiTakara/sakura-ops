@@ -119,7 +119,10 @@ export function toSessionView(v: unknown): SessionView | null {
 					g.scope.type === 'group' && str(g.scope.group_id)
 						? `grupa ${g.scope.group_id}`
 						: 'globalnie';
-				return [{ role: g.role, effect: g.effect, scope }];
+				// The effect is shown in Polish like the labels around it; unknown values pass through.
+				const effect =
+					g.effect === 'allow' ? 'zezwala' : g.effect === 'deny' ? 'zabrania' : g.effect;
+				return [{ role: g.role, effect, scope }];
 			})
 		: [];
 	return { username, grants, global, groups, mustChangePassword: u.must_change_password === true };
