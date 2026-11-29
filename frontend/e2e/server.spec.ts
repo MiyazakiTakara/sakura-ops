@@ -15,6 +15,20 @@ test.describe('root and server behaviour', () => {
 				body: JSON.stringify({ status: 'ready', schema_version: 1 })
 			})
 		);
+		// Likewise /api/v1/auth/session answers 503 auth_not_configured without a database; the
+		// signed-in shell is checked with a fictional session (real login: e2e/auth.spec.ts).
+		await page.route('**/api/v1/auth/session', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					user: { id: 'u-1', username: 'alice', is_admin: false },
+					csrf_token: 'fictional-csrf',
+					idle_expires_at: '2030-01-01T00:00:00Z',
+					absolute_expires_at: '2030-01-01T12:00:00Z'
+				})
+			})
+		);
 		await page.goto('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Pulpit' })).toBeVisible();
 		await page.waitForLoadState('networkidle');

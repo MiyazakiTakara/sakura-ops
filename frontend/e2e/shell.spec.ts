@@ -352,12 +352,20 @@ test.describe('motion, console and CSP', () => {
 		expect(problems.filter((p) => !/503|Failed to load resource/.test(p))).toEqual([]);
 	});
 
-	test('the shell only talks to /healthz and /readyz and static assets', async ({ page }) => {
+	test('the shell only talks to /healthz, /readyz, the session probe and static assets', async ({
+		page
+	}) => {
 		const hosts: string[] = [];
 		page.on('request', (r) => {
 			const u = new URL(r.url());
 			hosts.push(u.origin);
-			if (u.pathname.startsWith('/api')) throw new Error(`unexpected API call ${u.pathname}`);
+			// The only API call is the session probe: GET, and no login or logout without a user action.
+			if (
+				u.pathname.startsWith('/api') &&
+				!(r.method() === 'GET' && u.pathname === '/api/v1/auth/session')
+			) {
+				throw new Error(`unexpected API call ${r.method()} ${u.pathname}`);
+			}
 		});
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Terminal' }).click();
