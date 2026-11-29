@@ -20,6 +20,8 @@ Agent binary: dedykowany UID, systemd, ograniczone katalogi i uprawnienia, brak 
 
 systemd: zatwierdzone unit IDs, mapowanie do lokalnych jednostek, odczyt statusu; restart/reload tylko po helper i pre/post health. Certyfikaty: wyłącznie zatwierdzone publiczne pliki, nie key. /proc/sysfs i statfs: jednostki i limity, brak env/proc cudzych danych. Docker profile nie wymaga docker.sock, nie używać członkostwa docker jako obejścia root. Jeśli brak bezpiecznego adaptera, funkcja niedostępna.
 
+**NEXT-016:** agent odmawia uruchomienia jako root (brak override), wymaga katalogu stanu 0700 należącego do jego UID, bez symlinku; przykładowa jednostka systemd z utwardzeniem: `deployment/systemd/sakuraops-agent.service.example` (niezainstalowana). Test na VM: NOT RUN.
+
 ## Odbiór per system × arch × akcja
 
 Fresh install, reinstall, upgrade/uninstall, cert rotation/revoke, heartbeat/reboot/reconnect, SELinux enforcing na Oracle, brak inbound listener i sudo dla D0, ścisły TLS, cache stale/missing, locale/encoding, pakiety locked, brak narzędzia, full disk, timeout, wynik unknown. Mutacje wyłącznie disposable snapshot VM po osobnym review, weryfikacja skutków i recovery. Build/release nie deklaruje wspieranej akcji bez wykonanych testów na danej kombinacji; publikować macierz PASS/FAIL/NOT RUN z SHA i datą.
