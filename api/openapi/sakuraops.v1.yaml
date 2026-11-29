@@ -27,6 +27,12 @@ tags:
       within the last minutes (`POST /api/v1/auth/reauth`), otherwise 403 `reauth_required`.
   - name: groups
     description: Host groups visible to the caller (scope-filtered, NEXT-008).
+  - name: hosts
+    description: |
+      Host registry (NEXT-013a). Reads need `host.read` and are scope-filtered (global sees all, a group grant only
+      its members, deny wins, invisible is 404). Registering and editing need `enrollment.manage`; environment and
+      lifecycle changes also a fresh password confirmation; group membership needs `rbac.manage` and a fresh
+      password confirmation. Mutations are session only. Agent identity arrives with enrollment.
   - name: settings
     description: |
       Instance name, default time zone and public URL (NEXT-010). Read needs `host.read` in some
@@ -845,6 +851,412 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts:
+    get:
+      tags: [hosts]
+      operationId: listHosts
+      summary: List the hosts visible to the caller
+      description: |
+        Needs `host.read` in at least one scope (otherwise 403). Only hosts the caller may read are returned: a global
+        grant sees every host (also one in no group), a group grant only the members of that group, and a deny of any group
+        of a host hides it. The filter is applied in the query before ordering and paging; no total is returned, so
+        the count cannot disclose hidden hosts. Ordered by lower-cased alias, then id. `group_id` narrows to one group the
+        caller can read (a group the caller cannot read yields an empty page). `q` is a case-insensitive alias prefix.
+        Also reachable with a token that includes `host.read`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/HostStateFilter"
+        - $ref: "#/components/parameters/HostEnvFilter"
+        - $ref: "#/components/parameters/HostGroupFilter"
+        - $ref: "#/components/parameters/HostTagFilter"
+        - $ref: "#/components/parameters/HostAliasPrefix"
+      responses:
+        "200":
+          description: One page of visible hosts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [hosts]
+      operationId: createHost
+      summary: Register a host (pending, in no group)
+      description: |
+        Needs `enrollment.manage` globally (session only; a token is refused). Creates the host in the `pending` state
+        (registered, no agent yet) and in no group, so only global readers see it until membership is granted. Alias
+        uniqueness is case-insensitive and permanent (a retired host keeps its alias). Audited `host.create`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateHostRequest"
+      responses:
+        "201":
+          description: Created. `Location` names the new host.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [hosts]
+      operationId: getHost
+      summary: Read one host
+      description: |
+        A host the caller may not read answers 404 `not_found`, exactly like a host that does not exist; so does a
+        malformed id. `groups` lists only the groups the caller may read. The `ETag` is the value for `If-Match`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The host.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    patch:
+      tags: [hosts]
+      operationId: updateHost
+      summary: Change alias, description or tags
+      description: |
+        Needs `enrollment.manage` globally. Requires `If-Match` with the host's current `ETag` (428 `precondition_required`
+        without it, 412 `precondition_failed` when the host changed). `tags`, when present, replaces the whole set (at most
+        16, lower-case). A request that changes nothing succeeds without a write or an audit row. A retired host cannot be
+        changed (409 `host_retired`). Bumps `metadata_rev` once. Audited `host.update`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchHostRequest"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/env:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    put:
+      tags: [hosts]
+      operationId: setHostEnv
+      summary: Set the environment (lab or prod)
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation. Either direction is allowed, prod to lab
+        included, because the environment is a security property (docs/21). Requires `If-Match`. Bumps `policy_rev`. Audited
+        `host.env_change` with the old and the new value.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetHostEnvRequest"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/suspend:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    post:
+      tags: [hosts]
+      operationId: suspendHost
+      summary: Suspend a host
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. Needs a `reason` code. Allowed from `pending` and `active`; a suspended host returns to the state it came from on resume. Audited `host.suspend`. Bumps `policy_rev`; plans and grants
+        bound to the earlier revision are no longer valid.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HostReasonRequest"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    post:
+      tags: [hosts]
+      operationId: resumeHost
+      summary: Resume a suspended host
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. No body. Allowed only from `suspended`. Audited `host.resume`. Bumps `policy_rev`; plans and grants
+        bound to the earlier revision are no longer valid.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/retire:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    post:
+      tags: [hosts]
+      operationId: retireHost
+      summary: Retire a host (terminal)
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. Needs a `reason` code. A retired host can never be resumed, changed, renamed, re-grouped or re-registered; its alias stays taken. Audited `host.retire`. Bumps `policy_rev`; plans and grants
+        bound to the earlier revision are no longer valid.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HostReasonRequest"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/groups/{group_id}:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [hosts]
+      operationId: addHostToGroup
+      summary: Add a host to a group
+      description: |
+        Needs `rbac.manage` globally and a fresh password confirmation, because membership decides who can see and act
+        on the host. Session only. Bumps the group's `revision` and the host's `policy_rev` in the same transaction.
+        Adding an existing member succeeds without a change. An unknown group is 404 `not_found`; a retired host is 409
+        `host_retired`. Audited `host.group_add`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [hosts]
+      operationId: removeHostFromGroup
+      summary: Remove a host from a group
+      description: |
+        As adding. Removing a host that is not a member is 404 `not_found`. Audited `host.group_remove`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The host after the change.
+          headers:
+            ETag:
+              $ref: "#/components/headers/HostETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -922,7 +1334,58 @@ components:
       description: CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
       schema:
         type: string
+    HostId:
+      name: host_id
+      in: path
+      required: true
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+      schema:
+        type: string
+        maxLength: 48
+    HostStateFilter:
+      name: state
+      in: query
+      required: false
+      schema:
+        $ref: "#/components/schemas/HostState"
+    HostEnvFilter:
+      name: env
+      in: query
+      required: false
+      schema:
+        $ref: "#/components/schemas/HostEnv"
+    HostGroupFilter:
+      name: group_id
+      in: query
+      required: false
+      schema:
+        $ref: "#/components/schemas/UUID"
+    HostTagFilter:
+      name: tag
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 32
+    HostAliasPrefix:
+      name: q
+      in: query
+      required: false
+      description: Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`).
+      schema:
+        type: string
+        maxLength: 63
   headers:
+    HostETag:
+      description: Strong entity tag of the host's revisions (`"m<metadata_rev>-p<policy_rev>"`); send it as `If-Match`.
+      schema:
+        type: string
     XRequestID:
       description: Correlation ID, equal to `request_id` in an error body.
       schema:
@@ -959,8 +1422,21 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: |
-        `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit` or `settings_conflict`
-        (the settings changed since they were read).
+        `last_admin`, `username_taken`, `group_exists`, `grant_exists`, `token_limit`, `settings_conflict`
+        (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
+        or `invalid_state` (the lifecycle change is not allowed from the host's current state).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PreconditionFailed:
+      description: The resource changed since it was read (`precondition_failed`); read it again and retry.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PreconditionRequired:
+      description: The `If-Match` header is required (`precondition_required`).
       content:
         application/json:
           schema:
@@ -1470,6 +1946,140 @@ components:
           type: integer
           format: int64
           description: Applied database schema version.
+    HostEnv:
+      type: string
+      enum: [lab, prod]
+      description: Security property of the host (docs/21); not derived from a profile.
+    HostState:
+      type: string
+      enum: [pending, active, suspended, retired]
+      description: |
+        `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+        sets it). `suspended` is reversible. `retired` is terminal.
+    HostReason:
+      type: string
+      enum: [maintenance, investigation, decommissioned, replaced, registered_in_error, other]
+      description: Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+    HostGroupRef:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        name:
+          type: string
+    Host:
+      type: object
+      additionalProperties: false
+      required: [id, alias, description, env, state, tags, groups, metadata_rev, policy_rev, created_at, updated_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        alias:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+          description: ASCII display name; unique case-insensitively for all time.
+        description:
+          type: string
+          maxLength: 500
+        env:
+          $ref: "#/components/schemas/HostEnv"
+        state:
+          $ref: "#/components/schemas/HostState"
+        state_reason:
+          $ref: "#/components/schemas/HostReason"
+        tags:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-z0-9][a-z0-9_.-]{0,31}$"
+        groups:
+          type: array
+          description: Only the groups the caller may read.
+          items:
+            $ref: "#/components/schemas/HostGroupRef"
+        metadata_rev:
+          type: integer
+          format: int64
+          description: Bumped by a change of alias, description or tags.
+        policy_rev:
+          type: integer
+          format: int64
+          description: Bumped by a change of environment, lifecycle state or group membership.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        retired_at:
+          type: string
+          format: date-time
+    HostPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Host"
+        next_cursor:
+          type: string
+    CreateHostRequest:
+      type: object
+      additionalProperties: false
+      required: [alias, env]
+      properties:
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 63
+        description:
+          type: string
+          maxLength: 500
+        env:
+          $ref: "#/components/schemas/HostEnv"
+        tags:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 32
+    PatchHostRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 63
+        description:
+          type: string
+          maxLength: 500
+        tags:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 32
+    SetHostEnvRequest:
+      type: object
+      additionalProperties: false
+      required: [env]
+      properties:
+        env:
+          $ref: "#/components/schemas/HostEnv"
+    HostReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          $ref: "#/components/schemas/HostReason"
     Error:
       description: |
         Error envelope (docs/23-api-contract.md). Carries no traceback and no

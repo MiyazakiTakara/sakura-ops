@@ -40,6 +40,78 @@ func (e HealthStatus) Valid() bool {
 	}
 }
 
+// Defines values for HostEnv.
+const (
+	Lab  HostEnv = "lab"
+	Prod HostEnv = "prod"
+)
+
+// Valid indicates whether the value is a known member of the HostEnv enum.
+func (e HostEnv) Valid() bool {
+	switch e {
+	case Lab:
+		return true
+	case Prod:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostReason.
+const (
+	Decommissioned    HostReason = "decommissioned"
+	Investigation     HostReason = "investigation"
+	Maintenance       HostReason = "maintenance"
+	Other             HostReason = "other"
+	RegisteredInError HostReason = "registered_in_error"
+	Replaced          HostReason = "replaced"
+)
+
+// Valid indicates whether the value is a known member of the HostReason enum.
+func (e HostReason) Valid() bool {
+	switch e {
+	case Decommissioned:
+		return true
+	case Investigation:
+		return true
+	case Maintenance:
+		return true
+	case Other:
+		return true
+	case RegisteredInError:
+		return true
+	case Replaced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostState.
+const (
+	Active    HostState = "active"
+	Pending   HostState = "pending"
+	Retired   HostState = "retired"
+	Suspended HostState = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the HostState enum.
+func (e HostState) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Pending:
+		return true
+	case Retired:
+		return true
+	case Suspended:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Permission.
 const (
 	EnrollmentManage Permission = "enrollment.manage"
@@ -225,6 +297,16 @@ type CreateGroupRequest struct {
 	Name string `json:"name"`
 }
 
+// CreateHostRequest defines model for CreateHostRequest.
+type CreateHostRequest struct {
+	Alias       string  `json:"alias"`
+	Description *string `json:"description,omitempty"`
+
+	// Env Security property of the host (docs/21); not derived from a profile.
+	Env  HostEnv   `json:"env"`
+	Tags *[]string `json:"tags,omitempty"`
+}
+
 // CreateTokenRequest defines model for CreateTokenRequest.
 type CreateTokenRequest struct {
 	ExpiresInDays int          `json:"expires_in_days"`
@@ -309,6 +391,42 @@ type Health struct {
 // HealthStatus defines model for Health.Status.
 type HealthStatus string
 
+// Host defines model for Host.
+type Host struct {
+	// Alias ASCII display name; unique case-insensitively for all time.
+	Alias       string    `json:"alias"`
+	CreatedAt   time.Time `json:"created_at"`
+	Description string    `json:"description"`
+
+	// Env Security property of the host (docs/21); not derived from a profile.
+	Env HostEnv `json:"env"`
+
+	// Groups Only the groups the caller may read.
+	Groups []HostGroupRef `json:"groups"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// MetadataRev Bumped by a change of alias, description or tags.
+	MetadataRev int64 `json:"metadata_rev"`
+
+	// PolicyRev Bumped by a change of environment, lifecycle state or group membership.
+	PolicyRev int64      `json:"policy_rev"`
+	RetiredAt *time.Time `json:"retired_at,omitempty"`
+
+	// State `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+	// sets it). `suspended` is reversible. `retired` is terminal.
+	State HostState `json:"state"`
+
+	// StateReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+	StateReason *HostReason `json:"state_reason,omitempty"`
+	Tags        []string    `json:"tags"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+// HostEnv Security property of the host (docs/21); not derived from a profile.
+type HostEnv string
+
 // HostGroup defines model for HostGroup.
 type HostGroup struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -320,6 +438,32 @@ type HostGroup struct {
 	// Revision Bumped by every membership or policy change of the group.
 	Revision int64 `json:"revision"`
 }
+
+// HostGroupRef defines model for HostGroupRef.
+type HostGroupRef struct {
+	// Id UUID, lower-case canonical form.
+	Id   UUID   `json:"id"`
+	Name string `json:"name"`
+}
+
+// HostPage defines model for HostPage.
+type HostPage struct {
+	Items      []Host  `json:"items"`
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// HostReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+type HostReason string
+
+// HostReasonRequest defines model for HostReasonRequest.
+type HostReasonRequest struct {
+	// Reason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
+	Reason HostReason `json:"reason"`
+}
+
+// HostState `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+// sets it). `suspended` is reversible. `retired` is terminal.
+type HostState string
 
 // InstanceSettings defines model for InstanceSettings.
 type InstanceSettings struct {
@@ -340,6 +484,13 @@ type LoginRequest struct {
 	// Password At most 256 bytes; longer input is rejected as invalid credentials without hashing.
 	Password string `json:"password"`
 	Username string `json:"username"`
+}
+
+// PatchHostRequest defines model for PatchHostRequest.
+type PatchHostRequest struct {
+	Alias       *string   `json:"alias,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Tags        *[]string `json:"tags,omitempty"`
 }
 
 // PatchSettingsRequest defines model for PatchSettingsRequest.
@@ -446,6 +597,12 @@ type ServiceStatus struct {
 // ServiceStatusDatabaseStatus defines model for ServiceStatus.Database.Status.
 type ServiceStatusDatabaseStatus string
 
+// SetHostEnvRequest defines model for SetHostEnvRequest.
+type SetHostEnvRequest struct {
+	// Env Security property of the host (docs/21); not derived from a profile.
+	Env HostEnv `json:"env"`
+}
+
 // Token defines model for Token.
 type Token struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -503,6 +660,28 @@ type CsrfToken = string
 // Cursor defines model for Cursor.
 type Cursor = string
 
+// HostAliasPrefix defines model for HostAliasPrefix.
+type HostAliasPrefix = string
+
+// HostEnvFilter Security property of the host (docs/21); not derived from a profile.
+type HostEnvFilter = HostEnv
+
+// HostGroupFilter UUID, lower-case canonical form.
+type HostGroupFilter = UUID
+
+// HostId defines model for HostId.
+type HostId = string
+
+// HostStateFilter `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
+// sets it). `suspended` is reversible. `retired` is terminal.
+type HostStateFilter = HostState
+
+// HostTagFilter defines model for HostTagFilter.
+type HostTagFilter = string
+
+// IfMatch defines model for IfMatch.
+type IfMatch = string
+
 // Limit defines model for Limit.
 type Limit = int
 
@@ -536,6 +715,14 @@ type NotFound = Error
 // OriginForbidden Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type OriginForbidden = Error
+
+// PreconditionFailed Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type PreconditionFailed = Error
+
+// PreconditionRequired Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type PreconditionRequired = Error
 
 // ResourceNotFound Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -578,6 +765,76 @@ type ListGroupsParams struct {
 
 // CreateGroupParams defines parameters for CreateGroup.
 type CreateGroupParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListHostsParams defines parameters for ListHosts.
+type ListHostsParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor  *Cursor          `form:"cursor,omitempty" json:"cursor,omitempty"`
+	State   *HostStateFilter `form:"state,omitempty" json:"state,omitempty"`
+	Env     *HostEnvFilter   `form:"env,omitempty" json:"env,omitempty"`
+	GroupId *HostGroupFilter `form:"group_id,omitempty" json:"group_id,omitempty"`
+	Tag     *HostTagFilter   `form:"tag,omitempty" json:"tag,omitempty"`
+
+	// Q Case-insensitive alias prefix (ASCII letters, digits, `.` and `-`).
+	Q *HostAliasPrefix `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// CreateHostParams defines parameters for CreateHost.
+type CreateHostParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// UpdateHostParams defines parameters for UpdateHost.
+type UpdateHostParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IfMatch The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// SetHostEnvParams defines parameters for SetHostEnv.
+type SetHostEnvParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IfMatch The `ETag` of the host as last read (one strong tag, no list, no `*`). 428 when missing, 412 when stale.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// RemoveHostFromGroupParams defines parameters for RemoveHostFromGroup.
+type RemoveHostFromGroupParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// AddHostToGroupParams defines parameters for AddHostToGroup.
+type AddHostToGroupParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ResumeHostParams defines parameters for ResumeHost.
+type ResumeHostParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// RetireHostParams defines parameters for RetireHost.
+type RetireHostParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// SuspendHostParams defines parameters for SuspendHost.
+type SuspendHostParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
@@ -656,6 +913,21 @@ type ReauthJSONRequestBody = ReauthRequest
 
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = CreateGroupRequest
+
+// CreateHostJSONRequestBody defines body for CreateHost for application/json ContentType.
+type CreateHostJSONRequestBody = CreateHostRequest
+
+// UpdateHostJSONRequestBody defines body for UpdateHost for application/json ContentType.
+type UpdateHostJSONRequestBody = PatchHostRequest
+
+// SetHostEnvJSONRequestBody defines body for SetHostEnv for application/json ContentType.
+type SetHostEnvJSONRequestBody = SetHostEnvRequest
+
+// RetireHostJSONRequestBody defines body for RetireHost for application/json ContentType.
+type RetireHostJSONRequestBody = HostReasonRequest
+
+// SuspendHostJSONRequestBody defines body for SuspendHost for application/json ContentType.
+type SuspendHostJSONRequestBody = HostReasonRequest
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = PatchSettingsRequest

@@ -1,0 +1,321 @@
+package httpserver
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
+	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
+	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
+	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+)
+
+// registerHosts declares the host registry routes (NEXT-013a). Reads are scope-filtered in SQL;
+// the middleware gate is only "host.read somewhere" and the handler's query decides per host.
+// Mutations are session only (no WithToken) and recheck everything inside their transaction.
+func (s *server) registerHosts(mux *http.ServeMux) {
+	read := Needs(authz.HostRead).InAnyScope().NeedsHostService()
+	manage := Needs(authz.EnrollmentManage).NeedsHostService()
+	s.route(mux, "/api/v1/hosts",
+		ep(http.MethodGet, read.WithToken(), s.listHosts),
+		ep(http.MethodPost, manage, s.createHost))
+	s.route(mux, "/api/v1/hosts/{host_id}",
+		ep(http.MethodGet, read.Hidden().WithToken(), s.getHost),
+		ep(http.MethodPatch, manage, s.updateHost))
+	s.route(mux, "/api/v1/hosts/{host_id}/env", ep(http.MethodPut, manage.WithReauth(), s.setHostEnv))
+	s.route(mux, "/api/v1/hosts/{host_id}/suspend", ep(http.MethodPost, manage.WithReauth(), s.suspendHost))
+	s.route(mux, "/api/v1/hosts/{host_id}/resume", ep(http.MethodPost, manage.WithReauth(), s.resumeHost))
+	s.route(mux, "/api/v1/hosts/{host_id}/retire", ep(http.MethodPost, manage.WithReauth(), s.retireHost))
+	membership := Needs(authz.RBACManage).WithReauth().NeedsHostService()
+	s.route(mux, "/api/v1/hosts/{host_id}/groups/{group_id}",
+		ep(http.MethodPut, membership, s.addHostToGroup),
+		ep(http.MethodDelete, membership, s.removeHostFromGroup))
+}
+
+func toAPIHost(h hosts.Host) apitypes.Host {
+	out := apitypes.Host{Id: h.ID, Alias: h.Alias, Description: h.Description, Env: apitypes.HostEnv(h.Env), State: apitypes.HostState(h.State),
+		Tags: h.Tags, Groups: make([]apitypes.HostGroupRef, 0, len(h.Groups)), MetadataRev: h.MetadataRev, PolicyRev: h.PolicyRev,
+		CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt, RetiredAt: h.RetiredAt}
+	if out.Tags == nil {
+		out.Tags = []string{}
+	}
+	if h.StateReason != "" {
+		r := apitypes.HostReason(h.StateReason)
+		out.StateReason = &r
+	}
+	for _, g := range h.Groups {
+		out.Groups = append(out.Groups, apitypes.HostGroupRef{Id: g.ID, Name: g.Name})
+	}
+	return out
+}
+
+func writeHost(w http.ResponseWriter, status int, h hosts.Host) {
+	w.Header().Set("ETag", h.Rev().ETag())
+	writeJSON(w, status, toAPIHost(h))
+}
+
+func (s *server) writeHostError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, hosts.ErrAliasTaken):
+		writeError(w, http.StatusConflict, "alias_taken", "Host alias already taken.")
+	case errors.Is(err, hosts.ErrRetired):
+		writeError(w, http.StatusConflict, "host_retired", "The host is retired and cannot change.")
+	case errors.Is(err, hosts.ErrInvalidState):
+		writeError(w, http.StatusConflict, "invalid_state", "Not allowed in the current host state.")
+	case errors.Is(err, hosts.ErrPreconditionFailed):
+		writeError(w, http.StatusPreconditionFailed, "precondition_failed", "The host changed since it was read. Reload and try again.")
+	case errors.Is(err, admin.ErrGroupNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+	default:
+		s.writeAdminError(w, err)
+	}
+}
+
+// hostParam returns the path id; anything that is not a canonical UUID is a 404 like a missing host.
+func hostParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("host_id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return "", false
+	}
+	return id, true
+}
+
+// ifMatch requires exactly one valid strong tag: 428 when absent, 400 when malformed.
+func ifMatch(w http.ResponseWriter, r *http.Request) (hosts.Rev, bool) {
+	v := r.Header.Values("If-Match")
+	if len(v) == 0 {
+		writeError(w, http.StatusPreconditionRequired, "precondition_required", "If-Match with the host's ETag is required.")
+		return hosts.Rev{}, false
+	}
+	if len(v) > 1 {
+		writeError(w, http.StatusBadRequest, "bad_request", "Malformed If-Match.")
+		return hosts.Rev{}, false
+	}
+	rev, ok := hosts.ParseETag(v[0])
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "Malformed If-Match.")
+		return hosts.Rev{}, false
+	}
+	return rev, true
+}
+
+func (s *server) listHosts(w http.ResponseWriter, r *http.Request, p *principal) {
+	limit, after, ok := page(w, r)
+	if !ok {
+		return
+	}
+	q, _ := url.ParseQuery(r.URL.RawQuery) // page() already refused a malformed query
+	bad := func(msg string) {
+		writeError(w, http.StatusBadRequest, "bad_request", msg)
+	}
+	var f hosts.Filter
+	if v := q.Get("state"); v != "" {
+		if !hosts.ValidState(v) {
+			bad("Invalid state filter.")
+			return
+		}
+		f.State = v
+	}
+	if v := q.Get("env"); v != "" {
+		if !hosts.ValidEnv(v) {
+			bad("Invalid env filter.")
+			return
+		}
+		f.Env = v
+	}
+	if v := q.Get("group_id"); v != "" {
+		if !isUUID(v) {
+			bad("Invalid group_id filter.")
+			return
+		}
+		f.GroupID = v
+	}
+	if v := q.Get("tag"); v != "" {
+		t, ok := hosts.NormalizeTag(v)
+		if !ok {
+			bad("Invalid tag filter.")
+			return
+		}
+		f.Tag = t
+	}
+	if v := q.Get("q"); v != "" {
+		n, ok := hosts.NormalizePrefix(v)
+		if !ok {
+			bad("Invalid q filter.")
+			return
+		}
+		f.AliasPrefix = n
+	}
+	vis := authz.Visible(p.subject(), authz.HostRead)
+	rows, err := s.hosts.List(r.Context(), vis, f, after, limit+1)
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	out := apitypes.HostPage{Items: []apitypes.Host{}}
+	for i, h := range rows {
+		if i == limit {
+			c := encodeCursor(admin.Cursor{Norm: strings.ToLower(rows[limit-1].Alias), ID: rows[limit-1].ID})
+			out.NextCursor = &c
+			break
+		}
+		out.Items = append(out.Items, toAPIHost(h))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) getHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	h, err := s.hosts.Get(r.Context(), authz.Visible(p.subject(), authz.HostRead), id)
+	if err != nil {
+		if !errors.Is(err, admin.ErrNotFound) {
+			s.log.Error("host read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		}
+		s.writeHostError(w, err) // absent and invisible are both ErrNotFound
+		return
+	}
+	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) createHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req apitypes.CreateHostRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	desc := ""
+	if req.Description != nil {
+		desc = *req.Description
+	}
+	var tags []string
+	if req.Tags != nil {
+		tags = *req.Tags
+	}
+	h, err := s.hosts.Create(r.Context(), s.actor(r, p, w), req.Alias, desc, string(req.Env), tags)
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	w.Header().Set("Location", "/api/v1/hosts/"+h.ID)
+	writeHost(w, http.StatusCreated, h)
+}
+
+func (s *server) updateHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	rev, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var req apitypes.PatchHostRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	h, err := s.hosts.Update(r.Context(), s.actor(r, p, w), id, rev, req.Alias, req.Description, req.Tags)
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) setHostEnv(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	rev, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var req apitypes.SetHostEnvRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	h, err := s.hosts.SetEnv(r.Context(), s.actor(r, p, w), id, rev, string(req.Env))
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, p *principal, withReason bool,
+	do func(a admin.Actor, id, reason string) (hosts.Host, error)) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	reason := ""
+	if withReason {
+		var req apitypes.HostReasonRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		reason = string(req.Reason)
+	}
+	h, err := do(s.actor(r, p, w), id, reason)
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) suspendHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	s.lifecycle(w, r, p, true, func(a admin.Actor, id, reason string) (hosts.Host, error) {
+		return s.hosts.Suspend(r.Context(), a, id, reason)
+	})
+}
+
+func (s *server) resumeHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	s.lifecycle(w, r, p, false, func(a admin.Actor, id, _ string) (hosts.Host, error) {
+		return s.hosts.Resume(r.Context(), a, id)
+	})
+}
+
+func (s *server) retireHost(w http.ResponseWriter, r *http.Request, p *principal) {
+	s.lifecycle(w, r, p, true, func(a admin.Actor, id, reason string) (hosts.Host, error) {
+		return s.hosts.Retire(r.Context(), a, id, reason)
+	})
+}
+
+func (s *server) membership(w http.ResponseWriter, r *http.Request, p *principal, add bool) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	gid := r.PathValue("group_id")
+	if !isUUID(gid) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	var h hosts.Host
+	var err error
+	if add {
+		h, err = s.hosts.AddToGroup(r.Context(), s.actor(r, p, w), id, gid)
+	} else {
+		h, err = s.hosts.RemoveFromGroup(r.Context(), s.actor(r, p, w), id, gid)
+	}
+	if err != nil {
+		s.writeHostError(w, err)
+		return
+	}
+	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) addHostToGroup(w http.ResponseWriter, r *http.Request, p *principal) {
+	s.membership(w, r, p, true)
+}
+
+func (s *server) removeHostFromGroup(w http.ResponseWriter, r *http.Request, p *principal) {
+	s.membership(w, r, p, false)
+}

@@ -8,6 +8,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
+	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
@@ -59,6 +60,10 @@ func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver
 	if err != nil {
 		return nil, err
 	}
+	hostsSvc, err := hosts.New(st, hosts.Config{ReauthWindow: *reauthWindow}, log)
+	if err != nil {
+		return nil, err
+	}
 	log.Info("local authentication enabled", "origin", *publicOrigin, "secure_cookies", !*insecureCookies,
 		"idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
 	return []httpserver.Option{
@@ -66,5 +71,6 @@ func authOptions(st *store.Store, listen string, log *slog.Logger) ([]httpserver
 		httpserver.WithAdmin(adm),
 		httpserver.WithTokens(apitoken.New(st, nil, log)),
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: *reauthWindow}, log)),
+		httpserver.WithHosts(hostsSvc),
 	}, nil
 }
