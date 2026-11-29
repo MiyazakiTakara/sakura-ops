@@ -8,7 +8,7 @@ test.describe('floating skr window', () => {
 
 	test('is visible with a title', async ({ page }) => {
 		await expect(win(page)).toBeVisible();
-		await expect(win(page).getByRole('heading', { name: 'skr (spike)' })).toBeVisible();
+		await expect(win(page).getByRole('heading', { name: 'skr' })).toBeVisible();
 	});
 
 	test('drag by the title bar moves the window', async ({ page }) => {
@@ -18,10 +18,10 @@ test.describe('floating skr window', () => {
 		const sy = t.y + t.height / 2;
 		await page.mouse.move(sx, sy);
 		await page.mouse.down();
-		await page.mouse.move(sx + 120, sy + 60, { steps: 5 });
+		await page.mouse.move(sx - 120, sy + 60, { steps: 5 });
 		await page.mouse.up();
 		const after = await box(win(page));
-		expect(after.x - before.x).toBeCloseTo(120, 0);
+		expect(after.x - before.x).toBeCloseTo(-120, 0);
 		expect(after.y - before.y).toBeCloseTo(60, 0);
 	});
 
@@ -59,11 +59,11 @@ test.describe('floating skr window', () => {
 		const sy = h.y + h.height / 2;
 		await page.mouse.move(sx, sy);
 		await page.mouse.down();
-		await page.mouse.move(sx + 100, sy + 50, { steps: 5 });
+		await page.mouse.move(sx - 100, sy - 50, { steps: 5 });
 		await page.mouse.up();
 		const grown = await box(win(page));
-		expect(grown.width - before.width).toBeCloseTo(100, 0);
-		expect(grown.height - before.height).toBeCloseTo(50, 0);
+		expect(grown.width - before.width).toBeCloseTo(-100, 0);
+		expect(grown.height - before.height).toBeCloseTo(-50, 0);
 
 		// Shrink far below the minimum, then grow far beyond the viewport.
 		const h2 = await box(handle(page));
@@ -115,21 +115,21 @@ test.describe('floating skr window', () => {
 	});
 
 	test('minimize then restore preserves the terminal content', async ({ page }) => {
-		await run(page, 'show version');
-		await expect.poll(() => termText(page)).toContain('SakuraOps Next technical spike');
+		await run(page, 'whoami');
+		await expect.poll(() => termText(page)).toContain('wymaga zalogowania');
 		const before = await termText(page);
 		const full = await box(win(page));
 
-		await page.getByRole('button', { name: 'Minimize' }).click();
+		await page.getByRole('button', { name: 'Minimalizuj' }).click();
 		const small = await box(win(page));
 		expect(small.height).toBeLessThan(full.height / 2);
 		await expect(page.locator('.xterm')).toBeHidden();
-		await expect(page.getByRole('button', { name: 'Restore' })).toHaveAttribute(
+		await expect(page.getByRole('button', { name: 'Rozwiń' })).toHaveAttribute(
 			'aria-pressed',
 			'true'
 		);
 
-		await page.getByRole('button', { name: 'Restore' }).click();
+		await page.getByRole('button', { name: 'Rozwiń' }).click();
 		await expect(page.locator('.xterm')).toBeVisible();
 		expect((await box(win(page))).height).toBeCloseTo(full.height, 0);
 		await expect.poll(() => termText(page)).toBe(before);
@@ -137,20 +137,20 @@ test.describe('floating skr window', () => {
 
 	test('close removes the window and the page offers to reopen a fresh one', async ({ page }) => {
 		await run(page, 'help');
-		await page.getByRole('button', { name: 'Close' }).click();
+		await page.getByRole('button', { name: 'Zamknij' }).click();
 		await expect(win(page)).toHaveCount(0);
-		await page.getByRole('button', { name: 'Reopen spike terminal' }).click();
+		await page.getByRole('button', { name: 'Otwórz terminal ponownie' }).click();
 		await expect(win(page)).toBeVisible();
-		// Documented spike behaviour: closing destroys the terminal, so reopening starts clean.
+		// Closing destroys the terminal, so reopening starts clean.
 		await page.locator('.xterm-rows').getByText('skr >').first().waitFor();
-		expect(await termText(page)).not.toContain('Available commands');
+		expect(await termText(page)).not.toContain('Polecenia skr');
 	});
 
 	test('keyboard focus is visible on the window controls', async ({ page }) => {
 		for (const l of [
 			titlebar(page),
-			page.getByRole('button', { name: 'Minimize' }),
-			page.getByRole('button', { name: 'Close' }),
+			page.getByRole('button', { name: 'Minimalizuj' }),
+			page.getByRole('button', { name: 'Zamknij' }),
 			handle(page)
 		]) {
 			await l.focus();

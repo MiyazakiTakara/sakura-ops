@@ -21,7 +21,7 @@ when `CI` is set the config refuses to reuse one. The binary must be built from 
 
 The default project (`chromium`) runs against the hub WITHOUT a database, where login is not
 configured (`auth_not_configured`): this covers the prototype mode and its notice
-(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts` and `account.spec.ts`) runs against a second REAL hub
+(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts`, `account.spec.ts` and `skr.spec.ts`) runs against a second REAL hub
 on port 18182 (`SAKURAOPS_E2E_AUTH_PORT`) that has login and a real PostgreSQL.
 `frontend/e2e/support/auth-server.mjs` starts it as a Playwright webServer, after the first
 server has built the binary:
@@ -75,7 +75,8 @@ failure with 7 days retention. They show the fictional spike page only.
 | --- | --- |
 | `server.spec.ts` | root heading, no console errors, no CSP violations (`securitypolicyviolation` listener installed before page scripts), `/api/x` is 404 JSON never HTML, `/healthz`, CSP header has no `unsafe-inline`/`unsafe-eval` for scripts |
 | `window.spec.ts` | floating skr window: title, drag, stays fully inside the viewport, resize within bounds, keyboard move (title bar arrows) and resize (resize handle arrows), minimize/restore keeps content, close and reopen, visible focus ring |
-| `terminal.spec.ts` | `skr > ` prompt, `help`, Up history, Tab completion (unique, listing, no match), Ctrl+L, a line wider than the terminal redraws without leftovers, unknown command does not echo input, pasted ESC sequences are not interpreted (read from `.xterm-rows`), no network requests except same-origin static assets |
+| `terminal.spec.ts` | production skr terminal in the shell, hub without accounts: Polish banner and prompt, `help`, unknown command (suggestion, no echo, not stored), shell syntax refused, API commands send nothing without a session, Up/Down and `history`, Ctrl+R, Tab (commands, subcommands, enums, listing), Ctrl+L and `clear`, `go` keeps focus, paste neutralised, long line redraw, Escape and Ctrl+] exits; wide/combining glyph cursor cell (read from the real xterm cursor element), wide glyph at the last column, resize while editing a wrapped line; `edit` (lazy CodeMirror, Ctrl+S, discard confirmation, `draft show`); maximize/restore and persisted geometry across reload, corrupt storage fallback, storage holds geometry only; live region summaries; axe with the terminal and the editor open; 360 px; emulated 200% zoom; bundle split (first load has no xterm/CodeMirror); no foreign network requests; no console or CSP problems |
+| `skr.spec.ts` | (project `chromium-auth`) real commands against the real hub and PostgreSQL: `whoami`, `status`, `settings show`, `groups list/show`, `tokens list`; Tab completes a group id from the API; `users list` is the server 403 for a viewer (and hidden from Tab) and works for the administrator; forced password change renders the honest 403; `logout` with confirmation (`nie` keeps, `tak` ends the session); history per user, no mistyped secret stored, cleared on logout; server text with control sequences cannot break the screen; axe |
 | `editor.spec.ts` | CodeMirror shows the YAML, is editable, keyboard typing and undo |
 | `layout.spec.ts` | 360/768/1280/1920 px: no global horizontal scroll, window fits, phone (< 768 px) uses the full area; viewport shrink pulls the window back; 200% zoom |
 | `keyboard.spec.ts` | Tab order (editor, title bar, Minimize, Close, terminal), Escape leaves the terminal and never closes the window, Enter/Space on controls |
@@ -113,7 +114,7 @@ breakpoint, so the window is full-screen and has no resize handle in this test, 
 - Firefox and WebKit: Chromium only for now; add projects to the config in a later task.
 - RBAC, other real APIs and SSE: none exist yet; authentication is covered by `auth.spec.ts`. Tests must move to seeded fictional data
   against the real API when it does (docs/17-testing.md).
-- Touch input, screen readers, high-contrast mode, real browser page zoom.
+- Touch input, screen readers, high-contrast mode, real browser page zoom (not drivable in headless Chromium; `--force-device-scale-factor` did not change the CSS viewport, see `terminal.md`). The terminal tests use the spike page for the technical window tests (`window.spec.ts`, `keyboard.spec.ts`, `layout.spec.ts`, `editor.spec.ts`) and the shell for the production behaviour.
 - Visual regression screenshots; there are no baselines.
 
 ## Licences

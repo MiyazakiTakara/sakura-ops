@@ -62,17 +62,29 @@
 	}
 
 	/** Opens the window (or reveals a minimized one) and focuses the terminal input. */
-	export async function openTerminal(): Promise<void> {
+	export async function openTerminal(opts: { focus?: boolean } = {}): Promise<void> {
 		if (!open) {
 			start(loadWindowState(host.username));
-			persist(
-				last ?? ({ ...defaults(), w: 640, h: 380, minimized: false, maximized: false } as Geometry),
-				true
-			);
-			await tick();
+			const g: Geometry =
+				last ??
+				({
+					...defaults(),
+					w: 640,
+					h: 480,
+					minimized: false,
+					maximized: false
+				} as Geometry);
+			persist(g, true);
 		} else {
 			await win?.reveal();
 		}
+		await loadPane(); // the terminal chunk may still be on its way
+		await tick();
+		if (opts.focus !== false) pane?.focus();
+	}
+
+	/** Puts the keyboard focus back into the terminal (e.g. after a command navigated the page). */
+	export async function focusTerminal(): Promise<void> {
 		await tick();
 		pane?.focus();
 	}

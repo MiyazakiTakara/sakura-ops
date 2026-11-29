@@ -2,6 +2,7 @@
 // raw terminal input into effects. History lives in History (history.ts); completion is requested
 // with an effect and applied by the caller once the (possibly asynchronous) answer is known.
 import type { History } from './history';
+import { graphemes } from './text';
 
 export const MAX_LINE_LENGTH = 512;
 export const PROMPT = 'skr > ';
@@ -73,12 +74,11 @@ export class LineEditor {
 		let changed = false;
 		for (const ch of cleaned) {
 			if (NON_PRINTABLE.test(ch)) continue;
-			if (this.chars.length >= MAX_LINE_LENGTH) {
+			if (this.codePoints() + Array.from(ch).length > MAX_LINE_LENGTH) {
 				out.push({ type: 'bell' });
 				break;
 			}
-			this.chars.splice(this.pos, 0, ch);
-			this.pos++;
+			this.insertText(ch);
 			changed = true;
 		}
 		if (changed) {
@@ -139,14 +139,26 @@ export class LineEditor {
 	}
 
 	private insert(ch: string, out: Effect[]): void {
-		if (this.chars.length >= MAX_LINE_LENGTH) {
+		if (this.codePoints() + Array.from(ch).length > MAX_LINE_LENGTH) {
 			out.push({ type: 'bell' });
 			return;
 		}
-		this.chars.splice(this.pos, 0, ch);
-		this.pos++;
+		this.insertText(ch);
 		this.historyIndex = null;
 		out.push({ type: 'redraw' });
+	}
+
+	// Edits work on user-perceived characters, so a combining mark joins its base letter, an emoji
+	// sequence moves as one unit and Backspace removes the whole unit.
+	private insertText(text: string): void {
+		const before = this.chars.slice(0, this.pos).join('') + text;
+		const after = this.chars.slice(this.pos).join('');
+		this.chars = graphemes(before + after);
+		this.pos = graphemes(before).length;
+	}
+
+	private codePoints(): number {
+		return Array.from(this.line).length;
 	}
 
 	/** Returns true when the character was consumed by the search mode. */
@@ -324,7 +336,7 @@ export class LineEditor {
 	}
 
 	private setLine(text: string): void {
-		this.chars = Array.from(text).slice(0, MAX_LINE_LENGTH);
+		this.chars = graphemes(Array.from(text).slice(0, MAX_LINE_LENGTH).join(''));
 		this.pos = this.chars.length;
 	}
 

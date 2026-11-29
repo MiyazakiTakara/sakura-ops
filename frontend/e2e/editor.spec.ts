@@ -11,7 +11,7 @@ test.describe('CodeMirror panel', () => {
 		await expect(ed).toContainText('Fictional example task');
 
 		// The floating window overlays the page by design; minimize it to reach the editor.
-		await page.getByRole('button', { name: 'Minimize' }).click();
+		await page.getByRole('button', { name: 'Minimalizuj' }).click();
 		await ed.click();
 		await page.keyboard.press('Control+End');
 		await page.keyboard.type('# typed by test');

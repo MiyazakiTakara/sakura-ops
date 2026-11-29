@@ -44,7 +44,7 @@ const NEEDS_LOGIN: CommandOutput = {
 };
 
 const ok = (lines: OutLine[], summary: string): CommandOutput => ({ ok: true, lines, summary });
-const kv = (k: string, v: string): OutLine => ({ text: `${k.padEnd(22)}${sanitizeLine(v, 300)}` });
+const kv = (k: string, v: string): OutLine => ({ text: `${k.padEnd(24)}${sanitizeLine(v, 300)}` });
 
 function timestamp(s: string | undefined): string {
 	return s === undefined ? '-' : s;
@@ -77,10 +77,22 @@ const specs: CommandSpec<SkrContext>[] = [
 	},
 	{
 		path: ['history'],
-		summary: 'Pokazuje historię poleceń tego użytkownika (z tej karty przeglądarki).',
-		args: [],
+		summary:
+			'Pokazuje historię poleceń tego użytkownika (z tej karty przeglądarki); "history clear" ją usuwa.',
+		args: [
+			{
+				name: 'akcja',
+				help: 'clear usuwa historię (pamięć i sessionStorage)',
+				required: false,
+				kind: { oneOf: ['clear'] }
+			}
+		],
 		needsSession: false,
-		async run(_a, ctx) {
+		async run(a, ctx) {
+			if (a.akcja === 'clear') {
+				ctx.history.clear();
+				return ok([{ text: 'Historia usunięta.' }], 'Historia usunięta.');
+			}
 			const e = ctx.history.entries;
 			if (e.length === 0) {
 				return ok([{ text: 'Historia jest pusta.', tone: 'muted' }], 'Historia jest pusta.');
@@ -92,21 +104,12 @@ const specs: CommandSpec<SkrContext>[] = [
 		}
 	},
 	{
-		path: ['history', 'clear'],
-		summary: 'Usuwa historię poleceń (pamięć i sessionStorage).',
-		args: [],
-		needsSession: false,
-		async run(_a, ctx) {
-			ctx.history.clear();
-			return ok([{ text: 'Historia usunięta.' }], 'Historia usunięta.');
-		}
-	},
-	{
 		path: ['whoami'],
 		summary: 'Pokazuje zalogowanego użytkownika, jego role i uprawnienia (z sesji serwera).',
 		args: [],
 		needsSession: true,
 		async run(_a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
 			const r = await getSessionView(ctx);
 			if (!r.ok) return failure('whoami', r);
 			const s = r.data;
@@ -120,6 +123,9 @@ const specs: CommandSpec<SkrContext>[] = [
 			}
 			if (s.grants.length === 0) lines.push(kv('Role:', '(brak)'));
 			for (const g of s.grants) lines.push(kv('Rola:', `${g.role} (${g.effect}, ${g.scope})`));
+			if (s.mustChangePassword) {
+				lines.push({ text: 'Wymagana zmiana hasła: otwórz Konto w aplikacji.', tone: 'warn' });
+			}
 			lines.push({
 				text: 'Uprawnienia policzył serwer; ten sam silnik egzekwuje GUI i skr.',
 				tone: 'muted'
@@ -438,7 +444,9 @@ export function helpFor(topic: readonly string[], ctx: SkrContext): CommandOutpu
 				s.permission && ctx.host.mode === 'signed_in' && !held.has(s.permission)
 					? `  [zwykle wymaga: ${s.permission}]`
 					: '';
-			lines.push({ text: `  ${s.path.join(' ').padEnd(16)} ${s.summary}${hint}` });
+			lines.push({
+				text: `  ${s.path.join(' ').padEnd(14)} ${s.summary.split(/[.(;]/)[0]?.trim()}${hint}`
+			});
 		}
 		lines.push(
 			{

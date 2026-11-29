@@ -59,7 +59,7 @@ const MESSAGES: Record<LexErrorCode, string> = {
 	bad_escape:
 		'Nieprawidłowa sekwencja z ukośnikiem; dozwolone: \\\\ \\" \\\' oraz \\ przed spacją (w cudzysłowie "…" tylko \\\\ i \\").',
 	reserved_character:
-		'Znak zarezerwowany (metaznak powłoki) poza cudzysłowem; skr nie jest powłoką. Ujmij tekst w cudzysłów, jeśli to dane.',
+		'Znak zarezerwowany poza cudzysłowem. skr nie jest powłoką; dane ujmij w cudzysłów.',
 	control_character: 'Znak sterujący lub niewidoczny jest niedozwolony.',
 	line_too_long: `Wiersz jest za długi (limit ${MAX_LINE} znaków).`,
 	too_many_tokens: `Za dużo słów w poleceniu (limit ${MAX_TOKENS}).`,

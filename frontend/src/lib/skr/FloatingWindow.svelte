@@ -31,7 +31,7 @@
 	// svelte-ignore state_referenced_locally
 	let w = $state(initial.w ?? 640);
 	// svelte-ignore state_referenced_locally
-	let h = $state(initial.h ?? 380);
+	let h = $state(initial.h ?? 480);
 	// svelte-ignore state_referenced_locally
 	let minimized = $state(initial.minimized ?? false);
 	// svelte-ignore state_referenced_locally

@@ -41,7 +41,10 @@
 			return auth.globalPermissions;
 		},
 		fetch: (path, init) => auth.fetch(path, init),
-		navigate: (path) => goto(path),
+		navigate: async (path) => {
+			await goto(path);
+			await terminal?.focusTerminal(); // routing moves focus to the page; the user is typing in skr
+		},
 		logout: () => auth.logout()
 	};
 

@@ -118,6 +118,17 @@ export function cellWidth(cp: string): 0 | 1 | 2 {
 	return 1;
 }
 
+const segmenter =
+	typeof Intl !== 'undefined' && 'Segmenter' in Intl
+		? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		: null;
+
+/** User-perceived characters: a base letter with its combining marks, an emoji sequence, ... */
+export function graphemes(s: string): string[] {
+	if (!segmenter) return Array.from(s);
+	return Array.from(segmenter.segment(s), (x) => x.segment);
+}
+
 export function stringWidth(s: string): number {
 	let w = 0;
 	for (const ch of s) w += cellWidth(ch);
@@ -164,7 +175,7 @@ export function layoutLine(promptWidth: number, chars: readonly string[], cols: 
 	if (promptWidth > 0) place(promptWidth);
 	const at: Cell[] = [];
 	for (const ch of chars) {
-		const w = cellWidth(ch);
+		const w = stringWidth(ch); // a cluster is the sum of its code points, as the terminal counts
 		at.push(w > 0 ? place(w) : pending());
 	}
 	const end = pending();

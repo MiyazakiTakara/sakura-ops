@@ -93,6 +93,7 @@ export interface SessionView {
 	grants: Array<{ role: string; effect: string; scope: string }>;
 	global: string[];
 	groups: Array<{ groupId: string; permissions: string[] }>;
+	mustChangePassword: boolean;
 }
 
 /** Narrows GET /api/v1/auth/session; deliberately drops csrf_token and anything not displayed. */
@@ -121,7 +122,7 @@ export function toSessionView(v: unknown): SessionView | null {
 				return [{ role: g.role, effect: g.effect, scope }];
 			})
 		: [];
-	return { username, grants, global, groups };
+	return { username, grants, global, groups, mustChangePassword: u.must_change_password === true };
 }
 
 const by =
@@ -201,6 +202,19 @@ export function failure(what: string, r: Exclude<ApiResult<unknown>, { ok: true 
 		};
 	}
 	const ref = `kod: ${id(r.code)}, identyfikator żądania: ${id(r.requestId)}`;
+	if (r.status === 403 && r.code === 'password_change_required') {
+		return {
+			ok: false,
+			lines: [
+				{ text: `${what}: serwer wymaga najpierw zmiany hasła (403).`, tone: 'warn' },
+				{
+					text: `Otwórz „Konto” w aplikacji i zmień hasło; do tego czasu polecenia API są odrzucane (${ref}).`,
+					tone: 'muted'
+				}
+			],
+			summary: `${what}: najpierw zmień hasło w widoku Konto.`
+		};
+	}
 	if (r.status === 403) {
 		return {
 			ok: false,

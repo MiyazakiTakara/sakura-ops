@@ -29,7 +29,7 @@ steps:
 	let terminal = $state<TerminalHost>();
 	let closed = $state(false);
 
-	onMount(() => void terminal?.openTerminal());
+	onMount(() => void terminal?.openTerminal({ focus: false }));
 </script>
 
 <svelte:head>

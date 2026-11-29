@@ -43,7 +43,20 @@ describe('editing', () => {
 		expect(e.line).toBe('abc');
 	});
 
-	it('edits by code point: wide and combining characters count once each', () => {
+	it('edits by user-perceived character: a base letter with its mark moves and deletes as one', () => {
+		const e = editor();
+		e.feed('xe');
+		e.feed('\u0301'); // combining acute joins the e
+		e.feed('y');
+		expect(e.cursor).toBe(3);
+		e.feed(LEFT);
+		e.feed(LEFT);
+		expect(e.cursor).toBe(1);
+		e.feed('\x1b[3~'); // Delete removes e + mark together
+		expect(e.line).toBe('xy');
+	});
+
+	it('wide characters count once each', () => {
 		const e = editor();
 		e.feed('日本');
 		e.feed('\x7f');

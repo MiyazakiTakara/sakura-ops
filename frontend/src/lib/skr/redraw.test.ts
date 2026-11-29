@@ -45,7 +45,7 @@ describe('redrawSequence', () => {
 	});
 
 	it('combining marks take no cell: the cursor follows the base letter', () => {
-		const [seq] = redrawSequence({ ...base, line: 'e\u0301x', cursor: 3 }, INITIAL_REDRAW);
+		const [seq] = redrawSequence({ ...base, line: 'e\u0301x', cursor: 2 }, INITIAL_REDRAW);
 		expect(seq).toBe('\r\x1b[JPe\u0301x\r\x1b[8C');
 	});
 });

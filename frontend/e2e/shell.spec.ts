@@ -111,7 +111,7 @@ test.describe('skip link and keyboard-only flow', () => {
 		await expect(titlebar(page)).toBeFocused();
 		await expect(page.getByRole('region', { name: 'skr' })).toBeVisible();
 
-		await page.getByRole('button', { name: 'Close' }).focus();
+		await page.getByRole('button', { name: 'Zamknij' }).focus();
 		await page.keyboard.press('Enter');
 		await expect(page.getByRole('region', { name: 'skr' })).toHaveCount(0);
 		await expect(button).toBeFocused();
@@ -120,10 +120,10 @@ test.describe('skip link and keyboard-only flow', () => {
 	test('Terminal button restores a minimized window and focuses the terminal', async ({ page }) => {
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Terminal' }).click();
-		await page.getByRole('button', { name: 'Minimize' }).click();
-		await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
+		await page.getByRole('button', { name: 'Minimalizuj' }).click();
+		await expect(page.getByRole('button', { name: 'Rozwiń' })).toBeVisible();
 		await page.getByRole('button', { name: 'Terminal' }).click();
-		await expect(page.getByRole('button', { name: 'Minimize' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Minimalizuj' })).toBeVisible();
 		await expect(termInput(page)).toBeFocused();
 	});
 
@@ -131,13 +131,13 @@ test.describe('skip link and keyboard-only flow', () => {
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Terminal' }).click();
 		await expect(page.locator('.xterm-rows').getByText('skr >').first()).toBeVisible();
-		await page.keyboard.type('show version');
+		await page.keyboard.type('whoami');
 		await page.keyboard.press('Enter');
-		await expect.poll(() => termText(page)).toContain('no backend');
+		await expect.poll(() => termText(page)).toContain('wymaga zalogowania');
 		await page.getByRole('link', { name: 'Ustawienia' }).click();
 		await expect(page.getByRole('heading', { level: 1, name: 'Ustawienia' })).toBeVisible();
 		await expect(page.getByRole('region', { name: 'skr' })).toBeVisible();
-		expect(await termText(page)).toContain('no backend');
+		expect(await termText(page)).toContain('wymaga zalogowania');
 	});
 });
 

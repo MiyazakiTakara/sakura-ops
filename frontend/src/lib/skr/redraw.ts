@@ -2,7 +2,7 @@
 // Pure functions: no DOM, no xterm. The geometry comes from layoutLine (text.ts), which counts
 // terminal cells (wide and combining characters) and the auto-wrap rules of a terminal.
 
-import { layoutLine } from './text';
+import { graphemes, layoutLine } from './text';
 
 export interface RedrawState {
 	/** Rows below the first row of the prompt line where the cursor currently is. */
@@ -19,13 +19,13 @@ export interface RedrawInput {
 	promptAnsi: string;
 	promptWidth: number;
 	line: string;
-	cursor: number; // in code points
+	cursor: number; // in graphemes (user-perceived characters)
 	cols: number;
 }
 
 export function redrawSequence(input: RedrawInput, prev: RedrawState): [string, RedrawState] {
 	const { promptAnsi, promptWidth, line, cursor, cols } = input;
-	const chars = Array.from(line);
+	const chars = graphemes(line);
 	const lay = layoutLine(promptWidth, chars, cols);
 	let out = '';
 	if (prev.cursorRow > 0) out += `\x1b[${prev.cursorRow}A`;

@@ -360,13 +360,21 @@ test.describe('accessibility and layout of every route', () => {
 		});
 	}
 
-	test('the terminal has a Polish accessible name in its own language scope', async ({ page }) => {
+	test('the terminal is Polish: accessible name, description, language, no English banner', async ({
+		page
+	}) => {
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Terminal' }).click();
-		const group = page.getByRole('group', { name: /Terminal skr \(wersja tymczasowa/ });
+		const group = page.getByRole('group', { name: 'Terminal skr' });
 		await expect(group).toBeVisible();
-		await expect(page.locator('[lang="pl"].visually-hidden')).toHaveCount(1);
-		await expect(page.locator('.terminal-host')).toHaveAttribute('lang', 'en');
+		await expect(group).toHaveAccessibleDescription(/Ctrl\+\]/);
+		await expect(page.locator('.terminal-host [lang="en"]')).toHaveCount(0);
+		await expect(page.getByRole('region', { name: 'skr' })).toHaveAttribute('lang', 'pl');
+		await expect(page.locator('.xterm-rows')).not.toContainText(/spike/i);
+		await expect(page.locator('.xterm-helper-textarea')).toHaveAttribute(
+			'aria-label',
+			'Wiersz poleceń skr'
+		);
 	});
 
 	test('no console errors or CSP violations on the routes in development mode', async ({
