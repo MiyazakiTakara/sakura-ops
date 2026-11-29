@@ -72,6 +72,8 @@ const (
 	CodeSecretLikeInput       Code = "secret_like_input"
 	CodeSecretLikeValue       Code = "secret_like_value"
 	CodeTooManyIssues         Code = "too_many_issues"
+	CodeMissingInput          Code = "missing_input"
+	CodeNotInEnum             Code = "not_in_enum"
 	CodeInternal              Code = "internal_error"
 )
 
