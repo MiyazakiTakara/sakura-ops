@@ -167,7 +167,7 @@ test.describe('phone, touch only', () => {
 		for (const l of [
 			page.getByLabel('Szukaj w identyfikatorze lub nazwie'),
 			page.getByLabel('Ryzyko', { exact: true }),
-			page.getByLabel('Pokaż wycofane'),
+			page.locator('label[for="tf-retired"]'),
 			page.getByRole('link', { name: 'Nowe zadanie' }),
 			rows.first().getByRole('link')
 		]) {

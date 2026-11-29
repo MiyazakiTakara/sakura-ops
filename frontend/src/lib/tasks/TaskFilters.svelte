@@ -4,6 +4,7 @@
 	// Everything is reflected in the URL by the page.
 	import { onDestroy, untrack } from 'svelte';
 	import { TASK_RISKS, TASK_SOURCES } from '../api/tasks';
+	import { followUrl, type FilterText } from '../hosts/model';
 	import {
 		anyFilter,
 		checkQuery,
@@ -21,14 +22,33 @@
 	let qError = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	// The URL changed from outside (back, reset): the input follows it.
+	// Typed since the last commit, and commits whose URL change has not arrived yet. The URL
+	// answering our own commit must not wipe what was typed meanwhile (same rule as the host
+	// filters: followUrl); a change from outside (back, reset) replaces the input.
+	let dirty = false;
+	let pending: FilterText[] = [];
+
 	$effect(() => {
-		q = filters.q;
-		qError = null;
+		const incoming = { q: filters.q, tag: '' };
+		untrack(() => {
+			const r = followUrl(incoming, { q, tag: '' }, { q: dirty, tag: false }, pending);
+			q = r.text.q;
+			dirty = r.dirty.q;
+			pending = r.pending;
+			if (pending.length === 0 && !dirty) qError = null;
+		});
 	});
 	onDestroy(() => clearTimeout(timer));
 
+	/** Every change goes through here so the URL change that answers it is recognised. */
+	function emit(f: TaskFilters): void {
+		pending = [...pending, { q: f.q, tag: '' }];
+		if (q.trim().toLowerCase() === f.q) dirty = false;
+		onchange(f);
+	}
+
 	function typed(): void {
+		dirty = true;
 		clearTimeout(timer);
 		timer = setTimeout(commitText, DEBOUNCE_MS);
 	}
@@ -37,7 +57,7 @@
 		clearTimeout(timer);
 		const c = checkQuery(q);
 		qError = c.ok ? null : c.message;
-		if (c.ok && c.value !== filters.q) onchange({ ...filters, q: c.value });
+		if (c.ok && c.value !== filters.q) emit({ ...filters, q: c.value });
 	}
 
 	/** The filters with any typed (and valid) text folded in, so a select never drops it. */
@@ -48,7 +68,7 @@
 
 	function setSelect<K extends 'source' | 'risk'>(key: K, value: string): void {
 		clearTimeout(timer);
-		onchange({ ...base(), [key]: value } as TaskFilters);
+		emit({ ...base(), [key]: value } as TaskFilters);
 	}
 </script>
 
@@ -108,14 +128,24 @@
 				id="tf-retired"
 				type="checkbox"
 				checked={filters.retired}
-				onchange={(e) => onchange({ ...base(), retired: e.currentTarget.checked })}
+				onchange={(e) => emit({ ...base(), retired: e.currentTarget.checked })}
 			/>
 			<span>Pokaż wycofane</span>
 		</label>
 	</div>
 	{#if anyFilter(filters)}
 		<div class="hs-field">
-			<button type="button" class="acc-btn" onclick={() => onchange(NO_FILTERS)}>
+			<button
+				type="button"
+				class="acc-btn"
+				onclick={() => {
+					clearTimeout(timer);
+					q = '';
+					dirty = false;
+					qError = null;
+					emit(NO_FILTERS);
+				}}
+			>
 				Wyczyść filtry
 			</button>
 		</div>

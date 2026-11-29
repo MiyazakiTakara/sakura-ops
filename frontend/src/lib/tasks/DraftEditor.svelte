@@ -291,7 +291,7 @@
 		if (res.issues && res.issues.length > 0) {
 			lastResult = { ok: false, issues: res.issues };
 			vstate = { kind: 'done', result: lastResult, at: Date.now() };
-			validatedFor = t;
+			validatedFor = text;
 		}
 		saveProblem = taskFailureMessage(res, 'task_save');
 		saveRequestId = res.requestId ?? null;
