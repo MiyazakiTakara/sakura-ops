@@ -12,6 +12,9 @@ import {
 	getSessionView,
 	getSettingsView,
 	getStatusView,
+	getTaskPage,
+	getTaskVersionView,
+	getTaskView,
 	getTokens,
 	getUserPage,
 	table
@@ -27,6 +30,16 @@ import {
 } from './registry';
 import type { Host } from '../api/hosts';
 import { ALIAS_RE, ENV_LABEL, REASON_LABEL, STATE_LABEL } from '../hosts/model';
+import {
+	checkQuery,
+	parseVersion,
+	RISK_EXPLAIN,
+	SLUG_RE,
+	SOURCE_LABEL,
+	availabilityLabel,
+	stepLabel,
+	whenSummary
+} from '../tasks/model';
 import { sanitizeLine } from './text';
 
 export const PLACES = {
@@ -58,6 +71,18 @@ const BAD_ALIAS: CommandOutput = {
 		}
 	],
 	summary: 'Nieprawidłowy alias.'
+};
+
+const TASK_ROWS = 50;
+const BAD_SLUG: CommandOutput = {
+	ok: false,
+	lines: [
+		{
+			text: 'Identyfikator zadania: małe litery ASCII, cyfry, myślnik lub podkreślenie, zaczyna się od litery (maks. 63 znaki).',
+			tone: 'error'
+		}
+	],
+	summary: 'Nieprawidłowy identyfikator zadania.'
 };
 
 const ok = (lines: OutLine[], summary: string): CommandOutput => ({ ok: true, lines, summary });
@@ -414,6 +439,145 @@ const specs: CommandSpec<SkrContext>[] = [
 			];
 			if (host.retiredAt) lines.push(kv('Wycofano:', host.retiredAt));
 			return ok(lines, `Serwer ${sanitizeLine(host.alias, 63)}, ${STATE_LABEL[host.state]}.`);
+		}
+	},
+	{
+		path: ['tasks'],
+		summary:
+			'Katalog zadań: identyfikator, źródło, wersja, ryzyko i dostępność; opcjonalnie fragment identyfikatora lub nazwy (GET /api/v1/tasks). Tylko odczyt; nic nie jest uruchamiane.',
+		args: [
+			{
+				name: 'filtr',
+				help: 'fragment identyfikatora lub nazwy (do 64 znaków)',
+				required: false,
+				kind: 'word'
+			}
+		],
+		permission: 'host.read',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const c = checkQuery(a.filtr ?? '');
+			if (!c.ok) {
+				return {
+					ok: false,
+					lines: [{ text: c.message, tone: 'error' }],
+					summary: 'Nieprawidłowy filtr.'
+				};
+			}
+			const r = await getTaskPage(ctx, c.value, TASK_ROWS);
+			if (!r.ok) return failure('tasks', r);
+			if (r.data.items.length === 0) {
+				return ok(
+					[
+						{
+							text:
+								c.value === '' ? 'Katalog zadań jest pusty.' : 'Brak zadań pasujących do filtra.',
+							tone: 'muted'
+						}
+					],
+					'Brak zadań.'
+				);
+			}
+			const lines = table(
+				['ID', 'ŹRÓDŁO', 'WERSJA', 'RYZYKO', 'DOSTĘPNOŚĆ'],
+				r.data.items.map((t) => [
+					t.slug,
+					SOURCE_LABEL[t.source],
+					String(t.latestVersion),
+					t.risk,
+					availabilityLabel(t.availability)
+				])
+			);
+			if (r.data.nextCursor !== undefined) {
+				lines.push({
+					text: `Lista skrócona do ${TASK_ROWS} pozycji; zawęź filtr albo użyj widoku Zadania.`,
+					tone: 'warn'
+				});
+			}
+			return ok(lines, `Zadania: ${r.data.items.length}.`);
+		}
+	},
+	{
+		path: ['task'],
+		summary:
+			'Karta zadania po identyfikatorze, opcjonalnie z numerem wersji (domyślnie najnowsza): ryzyko, dostępność, wejścia i kroki (GET /api/v1/tasks). Tylko odczyt.',
+		args: [
+			{ name: 'id', help: 'identyfikator zadania (slug)', required: true, kind: 'word' },
+			{ name: 'wersja', help: 'numer wersji (liczba całkowita ≥ 1)', required: false, kind: 'word' }
+		],
+		permission: 'host.read',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const slug = a.id as string;
+			if (!SLUG_RE.test(slug)) return BAD_SLUG;
+			let wanted: number | null = null;
+			if (a.wersja !== undefined) {
+				wanted = parseVersion(a.wersja);
+				if (wanted === null) {
+					return {
+						ok: false,
+						lines: [{ text: 'Wersja: liczba całkowita od 1 do 2147483647.', tone: 'error' }],
+						summary: 'Nieprawidłowa wersja.'
+					};
+				}
+			}
+			const t = await getTaskView(ctx, slug);
+			if (!t.ok) return failure('task', t);
+			const newest = t.data.versions.reduce((m, v) => Math.max(m, v.version), 0);
+			const n = wanted ?? newest;
+			if (n === 0) return failure('task', { ok: false, kind: 'unreachable' });
+			const v = await getTaskVersionView(ctx, slug, n);
+			if (!v.ok) return failure('task', v);
+			const d = v.data.definition;
+			const lines: OutLine[] = [
+				kv('Identyfikator:', d.id),
+				kv('Nazwa:', d.name),
+				kv('Źródło:', SOURCE_LABEL[v.data.source] + (v.data.retired ? ' (wycofane)' : '')),
+				kv('Wersja:', `${d.version} (opublikowano ${v.data.publishedAt})`),
+				kv('Wersje:', t.data.versions.map((x) => x.version).join(', ')),
+				kv('Ryzyko:', `${d.risk} - ${RISK_EXPLAIN[d.risk]}`),
+				kv('Dostępność:', availabilityLabel(d.availability)),
+				kv('Możliwości:', d.capabilities.join(', ') || '(brak)'),
+				kv('Skrót:', d.digest)
+			];
+			if (!d.availability.runnable) {
+				lines.push(
+					{
+						text: 'To zadanie nie jest dostępne do uruchomienia (brak adaptera).',
+						tone: 'warn'
+					},
+					{ text: 'Nic nie zostało uruchomione.', tone: 'warn' }
+				);
+			}
+			lines.push({ text: '' }, { text: 'Wejścia:', tone: 'head' });
+			if (d.inputs.length === 0) lines.push({ text: '  (brak)', tone: 'muted' });
+			else {
+				lines.push(
+					...table(
+						['NAZWA', 'TYP', 'WYMAGANE', 'DOMYŚLNA'],
+						d.inputs.map((i) => [
+							i.name,
+							i.type,
+							i.required ? 'tak' : 'nie',
+							i.default === undefined
+								? '-'
+								: Array.isArray(i.default)
+									? i.default.join(',')
+									: String(i.default)
+						])
+					)
+				);
+			}
+			lines.push({ text: '' }, { text: 'Kroki:', tone: 'head' });
+			lines.push(
+				...table(
+					['KROK', 'AKCJA@WERSJA', 'WARUNEK'],
+					d.steps.map((s) => [s.id, stepLabel(s), whenSummary(d.document, s.id)])
+				)
+			);
+			return ok(lines, `Zadanie ${sanitizeLine(d.id, 63)}, wersja ${d.version}, ryzyko ${d.risk}.`);
 		}
 	},
 	{

@@ -148,6 +148,63 @@ test.describe('phone, touch only', () => {
 		await noOverflow(page);
 	});
 
+	test('Zadania by tap: catalog, detail and editor fit 360 px, targets are 44 px, no way to run', async ({
+		page
+	}) => {
+		await tapLogin(page);
+		await page.goto('/tasks?source=builtin');
+		await expect(page.getByRole('heading', { level: 1, name: 'Zadania' })).toBeVisible();
+		const rows = page.getByTestId('task-row');
+		await expect(rows).toHaveCount(18);
+		await noOverflow(page);
+		const head = await page.locator('thead').boundingBox();
+		expect(head === null || head.height <= 1).toBe(true); // stacked rows, no header row
+		const cells = await rows
+			.first()
+			.locator('td')
+			.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+		expect(new Set(cells).size).toBe(cells.length);
+		for (const l of [
+			page.getByLabel('Szukaj w identyfikatorze lub nazwie'),
+			page.getByLabel('Ryzyko', { exact: true }),
+			page.getByLabel('Pokaż wycofane'),
+			page.getByRole('link', { name: 'Nowe zadanie' }),
+			rows.first().getByRole('link')
+		]) {
+			expect((await l.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		}
+		await expect(page.getByRole('button', { name: /uruchom|run/i })).toHaveCount(0);
+		const r = await axeScan(page).analyze();
+		expect(r.violations.map((v) => v.id)).toEqual([]);
+
+		await page.goto('/tasks/linux-updates-audit');
+		await expect(page.getByTestId('form-preview')).toBeVisible();
+		await expect(page.getByTestId('definition-json')).toBeVisible();
+		await noOverflow(page);
+		const copy = page.getByRole('button', { name: 'Kopiuj jako własne' });
+		expect((await copy.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		await copy.tap();
+		const dlg = page.getByRole('dialog', { name: 'Kopiuj jako własne' });
+		await expect(dlg).toBeVisible();
+		await noOverflow(page);
+		for (const n of ['Anuluj', 'Utwórz szkic']) {
+			expect(
+				(await dlg.getByRole('button', { name: n }).boundingBox())?.height
+			).toBeGreaterThanOrEqual(44);
+		}
+		await dlg.getByRole('button', { name: 'Anuluj' }).tap();
+
+		await page.goto('/tasks/drafts/new');
+		await expect(page.locator('.cm-content')).toBeVisible();
+		await expect(page.getByTestId('validation-ok')).toBeVisible();
+		await noOverflow(page);
+		for (const n of ['Zapisz szkic', 'Sprawdź teraz']) {
+			expect(
+				(await page.getByRole('button', { name: n }).boundingBox())?.height
+			).toBeGreaterThanOrEqual(44);
+		}
+	});
+
 	test('Konto by tap: the password form fits and shows client validation without a request', async ({
 		page
 	}) => {
