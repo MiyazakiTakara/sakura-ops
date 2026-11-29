@@ -121,8 +121,8 @@ func audit(ctx context.Context, q *dbgen.Queries, ev auth.AuditEvent) error {
 	return q.InsertAuditEvent(ctx, ap)
 }
 
-func userView(id pgtype.UUID, name string, disabled bool, rev int64, created pgtype.Timestamptz) admin.User {
-	return admin.User{ID: id.String(), Username: name, Disabled: disabled, Revision: rev, CreatedAt: tsOut(created)}
+func userView(id pgtype.UUID, name string, disabled, mustChange bool, rev int64, created pgtype.Timestamptz) admin.User {
+	return admin.User{ID: id.String(), Username: name, Disabled: disabled, MustChange: mustChange, Revision: rev, CreatedAt: tsOut(created)}
 }
 
 func (s *Store) ListUsers(ctx context.Context, after admin.Cursor, limit int) ([]admin.User, error) {
@@ -136,7 +136,7 @@ func (s *Store) ListUsers(ctx context.Context, after admin.Cursor, limit int) ([
 	}
 	out := make([]admin.User, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, userView(r.ID, r.Username, r.Disabled, r.Revision, r.CreatedAt))
+		out = append(out, userView(r.ID, r.Username, r.Disabled, r.MustChangePassword, r.Revision, r.CreatedAt))
 	}
 	return out, nil
 }
@@ -167,11 +167,60 @@ func (s *Store) ListGrants(ctx context.Context, userID string) ([]admin.GrantRec
 	return out, nil
 }
 
-func (s *Store) CreateUser(ctx context.Context, c admin.Check, username, norm, hash string, ev auth.AuditEvent) (admin.User, error) {
+func (s *Store) GetUser(ctx context.Context, userID string) (admin.User, error) {
+	uid, err := parseUUID(userID)
+	if err != nil || !uid.Valid {
+		return admin.User{}, admin.ErrNotFound
+	}
+	u, err := s.q.GetUserByID(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return admin.User{}, admin.ErrNotFound
+	}
+	if err != nil {
+		return admin.User{}, err
+	}
+	return userView(u.ID, u.Username, u.Disabled, u.MustChangePassword, u.Revision, u.CreatedAt), nil
+}
+
+func (s *Store) ResetPassword(ctx context.Context, c admin.Check, userID, hash string, mustChange bool, ev auth.AuditEvent) (admin.User, error) {
+	uid, err := parseUUID(userID)
+	if err != nil || !uid.Valid {
+		return admin.User{}, admin.ErrNotFound
+	}
+	var out admin.User
+	err = s.adminTx(ctx, c, func(q *dbgen.Queries, actor pgtype.UUID) error {
+		if actor == uid {
+			return &admin.ValidationError{Path: "user_id", Code: "self", Message: "use the password change in your own account"}
+		}
+		u, err := q.GetUserForUpdate(ctx, uid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return admin.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		rev, err := q.SetUserPassword(ctx, dbgen.SetUserPasswordParams{ID: uid, PasswordHash: pgtype.Text{String: hash, Valid: true},
+			PasswordChangedAt: ts(c.Now), MustChangePassword: mustChange})
+		if err != nil {
+			return err
+		}
+		if _, err := q.RevokeUserSessions(ctx, dbgen.RevokeUserSessionsParams{UserID: uid, RevokedAt: ts(c.Now)}); err != nil {
+			return err
+		}
+		if _, err := q.RevokeUserTokens(ctx, dbgen.RevokeUserTokensParams{UserID: uid, RevokedAt: ts(c.Now), Reason: "admin"}); err != nil {
+			return err
+		}
+		out = userView(u.ID, u.Username, u.Disabled, mustChange, rev, u.CreatedAt)
+		return audit(ctx, q, ev)
+	})
+	return out, err
+}
+
+func (s *Store) CreateUser(ctx context.Context, c admin.Check, username, norm, hash string, mustChange bool, ev auth.AuditEvent) (admin.User, error) {
 	var out admin.User
 	err := s.adminTx(ctx, c, func(q *dbgen.Queries, actor pgtype.UUID) error {
 		id, err := q.InsertUser(ctx, dbgen.InsertUserParams{Username: username, UsernameNorm: norm,
-			PasswordHash: pgtype.Text{String: hash, Valid: true}})
+			PasswordHash: pgtype.Text{String: hash, Valid: true}, MustChangePassword: mustChange})
 		if err != nil {
 			if isUnique(err) {
 				return admin.ErrUsernameTaken
@@ -182,7 +231,7 @@ func (s *Store) CreateUser(ctx context.Context, c admin.Check, username, norm, h
 		if err != nil {
 			return err
 		}
-		out = userView(u.ID, u.Username, u.Disabled, u.Revision, u.CreatedAt)
+		out = userView(u.ID, u.Username, u.Disabled, u.MustChangePassword, u.Revision, u.CreatedAt)
 		ev.TargetUserID = out.ID
 		return audit(ctx, q, ev)
 	})
@@ -204,7 +253,7 @@ func (s *Store) SetDisabled(ctx context.Context, c admin.Check, userID string, d
 			return err
 		}
 		if u.Disabled == disabled {
-			out = userView(u.ID, u.Username, u.Disabled, u.Revision, u.CreatedAt)
+			out = userView(u.ID, u.Username, u.Disabled, u.MustChangePassword, u.Revision, u.CreatedAt)
 			return nil // idempotent: nothing changes, nothing to audit
 		}
 		if disabled {
@@ -231,7 +280,7 @@ func (s *Store) SetDisabled(ctx context.Context, c admin.Check, userID string, d
 				return err
 			}
 		}
-		out = userView(u.ID, u.Username, disabled, rev, u.CreatedAt)
+		out = userView(u.ID, u.Username, disabled, u.MustChangePassword, rev, u.CreatedAt)
 		return audit(ctx, q, ev)
 	})
 	return out, err

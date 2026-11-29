@@ -1,0 +1,233 @@
+/* Shared look of the account and administration screens (DESIGN.md tokens only). */
+.acc-page {
+	max-width: 52rem;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+}
+.acc-page h1 {
+	font-size: 1.375rem;
+	margin: 0;
+}
+.acc-section {
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-4);
+	min-width: 0;
+}
+.acc-section h2 {
+	font-size: 1.125rem;
+	margin: 0 0 var(--space-3);
+}
+.acc-lead {
+	margin: 0 0 var(--space-3);
+	color: var(--muted);
+}
+.acc-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	max-width: 28rem;
+}
+.acc-form label,
+.acc-form legend {
+	font-weight: 600;
+	margin-top: var(--space-2);
+}
+.acc-input {
+	min-height: 44px;
+	width: 100%;
+	padding: var(--space-2) var(--space-3);
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+	font: inherit;
+}
+.acc-input[aria-invalid='true'] {
+	border-color: var(--danger);
+}
+.acc-input[readonly] {
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+}
+.acc-hint {
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.acc-field-error {
+	margin: 0;
+	color: var(--danger);
+	font-size: 0.875rem;
+}
+.acc-btn {
+	min-height: 44px;
+	padding: var(--space-2) var(--space-4);
+	background: transparent;
+	color: var(--text);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-control);
+	font: inherit;
+	cursor: pointer;
+}
+.acc-btn:hover:not(:disabled) {
+	background: var(--elevated);
+}
+.acc-btn:disabled {
+	cursor: progress;
+	color: var(--muted);
+}
+.acc-btn-primary {
+	background: var(--accent);
+	color: var(--on-accent);
+	border-color: var(--accent);
+	font-weight: 700;
+}
+.acc-btn-primary:hover:not(:disabled) {
+	background: var(--accent);
+	filter: brightness(1.06);
+}
+.acc-btn-primary:disabled {
+	color: var(--on-accent);
+	opacity: 0.8;
+}
+.acc-btn-danger {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+.acc-btn-sm {
+	min-height: 44px;
+	padding: var(--space-1) var(--space-3);
+}
+.acc-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+}
+.acc-notice {
+	margin: 0;
+	padding: var(--space-3);
+	border-radius: var(--radius-control);
+	background: var(--bg);
+	border-left: 3px solid var(--success);
+}
+.acc-notice.warn {
+	border-left-color: var(--warning);
+}
+.acc-notice.err {
+	border-left-color: var(--danger);
+}
+.acc-notice p {
+	margin: 0;
+}
+.acc-notice p + p {
+	margin-top: var(--space-1);
+}
+.acc-notice:focus {
+	outline: none;
+}
+.acc-detail {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.acc-check {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	min-height: 44px;
+	padding: var(--space-2) 0;
+	font-weight: 400;
+}
+.acc-check input {
+	margin-top: 0.3rem;
+	width: 1.125rem;
+	height: 1.125rem;
+	flex: none;
+}
+.acc-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.acc-row {
+	background: var(--bg);
+	border-radius: var(--radius-control);
+	padding: var(--space-3);
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-4);
+	align-items: center;
+	justify-content: space-between;
+	min-width: 0;
+}
+.acc-row-main {
+	min-width: 0;
+	flex: 1 1 14rem;
+}
+.acc-row-main strong {
+	overflow-wrap: anywhere;
+}
+.acc-meta {
+	margin: var(--space-1) 0 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-3);
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.acc-meta dt {
+	display: inline;
+}
+.acc-meta dd {
+	display: inline;
+	margin: 0;
+}
+.acc-badge {
+	display: inline-block;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--control-border);
+	border-radius: 999px;
+	font-size: 0.8125rem;
+	color: var(--muted);
+	margin-left: var(--space-1);
+}
+.acc-badge.warn {
+	border-color: var(--warning);
+	color: var(--warning);
+}
+.acc-badge.err {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+.acc-dialog {
+	width: min(32rem, calc(100vw - 2rem));
+	max-height: calc(100dvh - 2rem);
+	overflow: auto;
+	padding: var(--space-4);
+	background: var(--elevated);
+	color: var(--text);
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius-panel);
+}
+.acc-dialog::backdrop {
+	background: rgb(0 0 0 / 0.6);
+}
+.acc-dialog h2 {
+	margin: 0 0 var(--space-3);
+	font-size: 1.125rem;
+}
+.acc-dialog .acc-form {
+	max-width: none;
+}
+.acc-dialog .acc-input {
+	background: var(--bg);
+}
+
+.acc-dialog.acc-wide {
+	width: min(40rem, calc(100vw - 2rem));
+}

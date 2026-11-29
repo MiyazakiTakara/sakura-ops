@@ -21,7 +21,7 @@ when `CI` is set the config refuses to reuse one. The binary must be built from 
 
 The default project (`chromium`) runs against the hub WITHOUT a database, where login is not
 configured (`auth_not_configured`): this covers the prototype mode and its notice
-(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts`) runs against a second REAL hub
+(`devmode.spec.ts`). The project `chromium-auth` (`auth.spec.ts` and `account.spec.ts`) runs against a second REAL hub
 on port 18182 (`SAKURAOPS_E2E_AUTH_PORT`) that has login and a real PostgreSQL.
 `frontend/e2e/support/auth-server.mjs` starts it as a Playwright webServer, after the first
 server has built the binary:
@@ -81,6 +81,7 @@ failure with 7 days retention. They show the fictional spike page only.
 | `keyboard.spec.ts` | Tab order (editor, title bar, Minimize, Close, terminal), Escape leaves the terminal and never closes the window, Enter/Space on controls |
 | `shell.spec.ts` | UX shell (docs/dev/ux-shell.md): landmarks, nav and `aria-current`, placeholders, skip link, keyboard-only terminal open/exit/close and focus restore, session survives routing, real and mocked `/readyz` states (ready, schema_ahead/outdated, db_unavailable, loading, stale after failure, off-contract body), GET only, 360/768/1280/1920 px, Menu button, touch targets, reduced motion, no console/CSP problems, axe on all shell routes |
 | `auth.spec.ts` | login view (focus, labels, autocomplete), wrong password generic error and focus on the alert, empty fields, pending state, 429 wait time (mocked and real throttle), 503 busy/unavailable, session-check failure with retry, successful login shows the username and keeps the wanted route, `HttpOnly` cookie not visible to `document.cookie` and no storage writes, reload keeps the session, keyboard-only login and logout, logout then 401 for the page and for a copy of the old cookie, failed logout shown, session ended elsewhere, terminal after login, 360 px, axe on login and signed-in shell |
+| `account.spec.ts` | (project `chromium-auth`, real hub and PostgreSQL; users are created through the real API as the shared administrator, behaviour is driven through the UI, passwords are fictional and carry the marker) password change (client validation without a request, wrong current password generic, success keeps the session with a rotated cookie, old password fails, new one works), another session and a token of the user stop working, own tokens (create with reauth dialog, shown once and not in the list or DOM after, works for the CLI, revoke with confirm, ends it), user without eligible permissions, admin creates user, grants viewer, temporary password forces `/account`, administrator reset kills the user's session (401) and forces another change, disable/enable/unlock, last-administrator error, non-admin has no link and gets the forbidden state (server 403), axe with dialogs open, keyboard-only dialog flows (focus in, Tab stays inside, Escape, focus returns), 360 px, signed-out visitor on both pages |
 | `devmode.spec.ts` | no login configured: shell with the notice, no account controls, only a GET to the session endpoint, axe |
 | `a11y.spec.ts` | axe-core (WCAG 2.0/2.1/2.2 A and AA plus best-practice rules) on `/` and `/spike/terminal` |
 

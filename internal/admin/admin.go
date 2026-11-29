@@ -57,11 +57,13 @@ type Check struct {
 
 // User, Group and GrantRecord are the administration views of the rows.
 type User struct {
-	ID        string
-	Username  string
-	Disabled  bool
-	Revision  int64
-	CreatedAt time.Time
+	ID       string
+	Username string
+	Disabled bool
+	// MustChange: the user has a temporary password and may do nothing but change it.
+	MustChange bool
+	Revision   int64
+	CreatedAt  time.Time
 }
 
 type Group struct {
@@ -88,7 +90,11 @@ type Cursor struct{ Norm, ID string }
 type Store interface {
 	ListUsers(ctx context.Context, after Cursor, limit int) ([]User, error)
 	ListGrants(ctx context.Context, userID string) ([]GrantRecord, error) // ErrNotFound for an unknown user
-	CreateUser(ctx context.Context, c Check, username, norm, passwordHash string, ev auth.AuditEvent) (User, error)
+	GetUser(ctx context.Context, userID string) (User, error)             // ErrNotFound
+	CreateUser(ctx context.Context, c Check, username, norm, passwordHash string, mustChange bool, ev auth.AuditEvent) (User, error)
+	// ResetPassword stores the hash, sets must_change_password, bumps the target's revision and
+	// retires its sessions and API tokens, all in the checked transaction. The actor cannot be the target.
+	ResetPassword(ctx context.Context, c Check, userID, passwordHash string, mustChange bool, ev auth.AuditEvent) (User, error)
 	SetDisabled(ctx context.Context, c Check, userID string, disabled bool, ev auth.AuditEvent) (User, error)
 	Grant(ctx context.Context, c Check, userID string, role authz.Role, effect authz.Effect, groupID string, ev auth.AuditEvent) (GrantRecord, error)
 	Revoke(ctx context.Context, c Check, userID, grantID string, ev auth.AuditEvent) error
@@ -219,7 +225,10 @@ func (s *Service) ListGrants(ctx context.Context, userID string) ([]GrantRecord,
 
 // CreateUser creates a local user with an initial password set by the administrator.
 // The user has no role until one is granted.
-func (s *Service) CreateUser(ctx context.Context, a Actor, username, password string) (User, error) {
+//
+// mustChange marks the initial password as temporary: until the user changes it, the only
+// endpoints it can use are the session, logout and password-change ones.
+func (s *Service) CreateUser(ctx context.Context, a Actor, username, password string, mustChange bool) (User, error) {
 	norm, ok := NormalizeName(username)
 	if !ok {
 		return User{}, &ValidationError{Path: "username", Code: "username", Message: "1-64 ASCII letters, digits, '.', '_' or '-', starting with a letter or digit"}
@@ -231,11 +240,52 @@ func (s *Service) CreateUser(ctx context.Context, a Actor, username, password st
 	if err != nil {
 		return User{}, err // passwd.ErrBusy is mapped to 503 by the caller
 	}
-	u, err := s.st.CreateUser(ctx, s.check(a), username, norm, hash, s.event(a, "user.create", "", nil))
+	u, err := s.st.CreateUser(ctx, s.check(a), username, norm, hash, mustChange, s.event(a, "user.create", "", nil))
 	if err != nil {
 		return User{}, s.fail(ctx, a, "user.create", "", nil, err)
 	}
 	return u, nil
+}
+
+// ResetPassword sets a new password for another user (the administrator's forgotten-password
+// path). The administrator cannot use it on itself: the self-service change, which verifies the
+// current password, is the only way to change one's own. The target's revision is bumped, so
+// every session and API token of the target ends at once; with mustChange the target is forced to
+// choose its own password at the next sign-in. The password never appears in the audit trail.
+func (s *Service) ResetPassword(ctx context.Context, a Actor, userID, newPassword string, mustChange bool) (User, error) {
+	d := map[string]string{"must_change": boolText(mustChange)}
+	if userID == a.UserID {
+		return User{}, s.fail(ctx, a, "user.password_reset", userID, d,
+			&ValidationError{Path: "user_id", Code: "self", Message: "use the password change in your own account"})
+	}
+	target, err := s.st.GetUser(ctx, userID)
+	if err != nil {
+		return User{}, s.fail(ctx, a, "user.password_reset", userID, d, err)
+	}
+	if err := auth.CheckNewPassword(newPassword, target.Username, ""); err != nil {
+		var pe *auth.PasswordPolicyError
+		msg := err.Error()
+		if errors.As(err, &pe) {
+			msg = pe.Message
+		}
+		return User{}, s.fail(ctx, a, "user.password_reset", userID, d, &ValidationError{Path: "new_password", Code: "password", Message: msg})
+	}
+	hash, err := s.hasher.Hash(ctx, newPassword)
+	if err != nil {
+		return User{}, err // passwd.ErrBusy is mapped to 503 by the caller
+	}
+	u, err := s.st.ResetPassword(ctx, s.check(a), userID, hash, mustChange, s.event(a, "user.password_reset", userID, d))
+	if err != nil {
+		return User{}, s.fail(ctx, a, "user.password_reset", userID, d, err)
+	}
+	return u, nil
+}
+
+func boolText(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
 }
 
 // SetDisabled disables or enables a user. Disabling revokes its sessions and refuses to

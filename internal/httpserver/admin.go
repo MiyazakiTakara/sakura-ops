@@ -21,15 +21,17 @@ import (
 // authorisation (see Requirement); route() refuses an undeclared route.
 func (s *server) registerAPI(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/auth/login", ep(http.MethodPost, Public(), s.login))
-	s.route(mux, "/api/v1/auth/logout", ep(http.MethodPost, Self(), s.logout))
-	s.route(mux, "/api/v1/auth/session", ep(http.MethodGet, Self(), s.session))
+	s.route(mux, "/api/v1/auth/logout", ep(http.MethodPost, Self().PendingPasswordChangeOK(), s.logout))
+	s.route(mux, "/api/v1/auth/session", ep(http.MethodGet, Self().PendingPasswordChangeOK(), s.session))
 	s.route(mux, "/api/v1/auth/reauth", ep(http.MethodPost, Self(), s.reauth))
+	s.route(mux, "/api/v1/auth/password", ep(http.MethodPost, Self().PendingPasswordChangeOK(), s.changePassword))
 
 	rbac := Needs(authz.RBACManage)
 	s.route(mux, "/api/v1/users",
 		ep(http.MethodGet, rbac, s.listUsers),
 		ep(http.MethodPost, rbac.WithReauth(), s.createUser))
 	s.route(mux, "/api/v1/users/{user_id}", ep(http.MethodPatch, rbac.WithReauth(), s.updateUser))
+	s.route(mux, "/api/v1/users/{user_id}/password", ep(http.MethodPost, rbac.WithReauth(), s.resetUserPassword))
 	s.route(mux, "/api/v1/users/{user_id}/unlock", ep(http.MethodPost, rbac.WithReauth(), s.unlockUser))
 	s.route(mux, "/api/v1/users/{user_id}/grants",
 		ep(http.MethodGet, rbac, s.listGrants),
@@ -50,7 +52,7 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 
 func toAuthUser(sess auth.Session) apitypes.AuthUser {
 	sub := sess.Subject()
-	u := apitypes.AuthUser{Id: sess.UserID, Username: sess.Username, IsAdmin: authz.IsGlobalAdmin(sub),
+	u := apitypes.AuthUser{Id: sess.UserID, Username: sess.Username, IsAdmin: authz.IsGlobalAdmin(sub), MustChangePassword: sess.MustChange,
 		Grants: make([]apitypes.RoleGrant, 0, len(sess.Grants))}
 	for _, g := range sess.Grants {
 		u.Grants = append(u.Grants, toRoleGrant(g.ID, g.Role, g.Effect, g.GroupID))
@@ -132,7 +134,7 @@ func (s *server) writeAdminError(w http.ResponseWriter, err error) {
 }
 
 func toUser(u admin.User) apitypes.User {
-	return apitypes.User{Id: u.ID, Username: u.Username, Disabled: u.Disabled, Revision: u.Revision, CreatedAt: u.CreatedAt}
+	return apitypes.User{Id: u.ID, Username: u.Username, Disabled: u.Disabled, MustChangePassword: u.MustChange, Revision: u.Revision, CreatedAt: u.CreatedAt}
 }
 
 func toHostGroup(g admin.Group) apitypes.HostGroup {
@@ -215,7 +217,8 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request, p *principal
 	if !readJSON(w, r, &req) {
 		return
 	}
-	u, err := s.admin.CreateUser(r.Context(), s.actor(r, p, w), req.Username, req.Password)
+	u, err := s.admin.CreateUser(r.Context(), s.actor(r, p, w), req.Username, req.Password,
+		req.MustChangePassword != nil && *req.MustChangePassword)
 	if err != nil {
 		s.writeAdminError(w, err)
 		return
@@ -233,6 +236,21 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request, p *principal
 		s.writeAdminError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, toUser(u))
+}
+
+func (s *server) resetUserPassword(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req apitypes.ResetPasswordRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	mustChange := req.MustChangePassword == nil || *req.MustChangePassword // temporary by default
+	u, err := s.admin.ResetPassword(r.Context(), s.actor(r, p, w), r.PathValue("user_id"), req.NewPassword, mustChange)
+	if err != nil {
+		s.writeAdminError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, toUser(u))
 }
 

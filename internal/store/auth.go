@@ -91,7 +91,7 @@ func (s *Store) GetUserByNorm(ctx context.Context, norm string) (auth.User, erro
 		return auth.User{}, err
 	}
 	return auth.User{ID: r.ID.String(), Username: r.Username, UsernameNorm: r.UsernameNorm,
-		PasswordHash: r.PasswordHash.String, Disabled: r.Disabled, Revision: r.Revision}, nil
+		PasswordHash: r.PasswordHash.String, Disabled: r.Disabled, MustChange: r.MustChangePassword, Revision: r.Revision}, nil
 }
 
 func (s *Store) ReserveAttempt(ctx context.Context, userKey, addrKey []byte, cfg auth.ThrottleConfig, now time.Time) (time.Duration, error) {
@@ -194,7 +194,7 @@ func (s *Store) GetSession(ctx context.Context, tokenHash []byte) (auth.SessionR
 	return auth.SessionRecord{ID: r.ID.String(), UserID: r.UserID.String(), UserRevision: r.UserRevision,
 		CreatedAt: tsOut(r.CreatedAt), LastSeenAt: tsOut(r.LastSeenAt), IdleExpiresAt: tsOut(r.IdleExpiresAt),
 		AbsoluteExpiresAt: tsOut(r.AbsoluteExpiresAt), RevokedAt: tsOut(r.RevokedAt), Username: r.Username,
-		Disabled: r.Disabled, CurrentRevision: r.CurrentRevision, ReauthAt: tsOut(r.ReauthAt)}, nil
+		Disabled: r.Disabled, MustChange: r.MustChangePassword, CurrentRevision: r.CurrentRevision, ReauthAt: tsOut(r.ReauthAt)}, nil
 }
 
 func (s *Store) TouchSession(ctx context.Context, id string, seen, idle time.Time) error {
@@ -233,7 +233,7 @@ func (s *Store) InsertBootstrapAdmin(ctx context.Context, username, norm, hash s
 			return auth.ErrUsersExist
 		}
 		uid, err := q.InsertUser(ctx, dbgen.InsertUserParams{Username: username, UsernameNorm: norm,
-			PasswordHash: pgtype.Text{String: hash, Valid: true}})
+			PasswordHash: pgtype.Text{String: hash, Valid: true}, MustChangePassword: false})
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -315,4 +315,74 @@ func (s *Store) CompleteReauth(ctx context.Context, sessionID string, at time.Ti
 		}
 		return q.InsertAuditEvent(ctx, ap)
 	})
+}
+
+func (s *Store) CompletePasswordChange(ctx context.Context, pc auth.PasswordChange) (string, error) {
+	uid, err := parseUUID(pc.UserID)
+	if err != nil || !uid.Valid {
+		return "", auth.ErrUnauthenticated
+	}
+	sid, err := parseUUID(pc.CurrentSessionID)
+	if err != nil || !sid.Valid {
+		return "", auth.ErrUnauthenticated
+	}
+	ap, err := auditParams(pc.Event)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	err = s.inTx(ctx, func(q *dbgen.Queries) error {
+		u, err := q.GetUserForPasswordChange(ctx, uid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrUnauthenticated
+		}
+		if err != nil {
+			return err
+		}
+		// Anything that changed since authentication (disabled, grants, another password change)
+		// invalidated the session already; do not act on a stale view.
+		if u.Disabled || u.Revision != pc.OldRevision || u.PasswordHash.String != pc.OldHash {
+			return auth.ErrUnauthenticated
+		}
+		cur, err := q.GetSessionReauth(ctx, sid)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && cur.RevokedAt.Valid) {
+			return auth.ErrUnauthenticated
+		}
+		if err != nil {
+			return err
+		}
+		now := pc.Event.OccurredAt
+		rev, err := q.SetUserPassword(ctx, dbgen.SetUserPasswordParams{ID: uid, PasswordHash: pgtype.Text{String: pc.NewHash, Valid: true},
+			PasswordChangedAt: ts(now), MustChangePassword: false})
+		if err != nil {
+			return err
+		}
+		if _, err := q.RevokeUserSessionsPassword(ctx, dbgen.RevokeUserSessionsPasswordParams{UserID: uid, RevokedAt: ts(now)}); err != nil {
+			return err
+		}
+		if _, err := q.RevokeUserTokens(ctx, dbgen.RevokeUserTokensParams{UserID: uid, RevokedAt: ts(now), Reason: "password"}); err != nil {
+			return err
+		}
+		ns := pc.NewSession
+		nid, err := q.InsertSession(ctx, dbgen.InsertSessionParams{TokenHash: ns.TokenHash, UserID: uid, UserRevision: rev,
+			CreatedAt: ts(ns.CreatedAt), IdleExpiresAt: ts(ns.IdleExpiresAt), AbsoluteExpiresAt: ts(ns.AbsoluteExpiresAt)})
+		if err != nil {
+			return err
+		}
+		id = nid.String()
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeUser, KeyHash: pc.UserKey}); err != nil {
+			return err
+		}
+		row, err := q.LockThrottleRow(ctx, dbgen.LockThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: pc.AddrKey})
+		if err != nil {
+			return err
+		}
+		st := auth.Refund(auth.ThrottleState{Failures: int(row.Failures), LastFailure: tsOut(row.LastFailureAt), LockedUntil: tsOut(row.LockedUntil)})
+		if err := q.UpdateThrottleRow(ctx, dbgen.UpdateThrottleRowParams{Scope: auth.ScopeAddr, KeyHash: pc.AddrKey,
+			Failures: int32(st.Failures), LastFailureAt: ts(st.LastFailure), LockedUntil: ts(st.LockedUntil)}); err != nil {
+			return err
+		}
+		return q.InsertAuditEvent(ctx, ap)
+	})
+	return id, err
 }

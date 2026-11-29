@@ -143,16 +143,17 @@ func (q *Queries) GetSessionReauth(ctx context.Context, id pgtype.UUID) (GetSess
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, username, username_norm, disabled, revision, created_at FROM sakuraops.users WHERE id = $1
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at FROM sakuraops.users WHERE id = $1
 `
 
 type GetUserByIDRow struct {
-	ID           pgtype.UUID
-	Username     string
-	UsernameNorm string
-	Disabled     bool
-	Revision     int64
-	CreatedAt    pgtype.Timestamptz
+	ID                 pgtype.UUID
+	Username           string
+	UsernameNorm       string
+	Disabled           bool
+	MustChangePassword bool
+	Revision           int64
+	CreatedAt          pgtype.Timestamptz
 }
 
 func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (GetUserByIDRow, error) {
@@ -163,23 +164,49 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (GetUserByIDR
 		&i.Username,
 		&i.UsernameNorm,
 		&i.Disabled,
+		&i.MustChangePassword,
 		&i.Revision,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
+const getUserForPasswordChange = `-- name: GetUserForPasswordChange :one
+SELECT id, disabled, revision, password_hash FROM sakuraops.users WHERE id = $1 FOR UPDATE
+`
+
+type GetUserForPasswordChangeRow struct {
+	ID           pgtype.UUID
+	Disabled     bool
+	Revision     int64
+	PasswordHash pgtype.Text
+}
+
+// Row-locked: a concurrent password change, disable or grant waits for this transaction.
+func (q *Queries) GetUserForPasswordChange(ctx context.Context, id pgtype.UUID) (GetUserForPasswordChangeRow, error) {
+	row := q.db.QueryRow(ctx, getUserForPasswordChange, id)
+	var i GetUserForPasswordChangeRow
+	err := row.Scan(
+		&i.ID,
+		&i.Disabled,
+		&i.Revision,
+		&i.PasswordHash,
+	)
+	return i, err
+}
+
 const getUserForUpdate = `-- name: GetUserForUpdate :one
-SELECT id, username, username_norm, disabled, revision, created_at FROM sakuraops.users WHERE id = $1 FOR UPDATE
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at FROM sakuraops.users WHERE id = $1 FOR UPDATE
 `
 
 type GetUserForUpdateRow struct {
-	ID           pgtype.UUID
-	Username     string
-	UsernameNorm string
-	Disabled     bool
-	Revision     int64
-	CreatedAt    pgtype.Timestamptz
+	ID                 pgtype.UUID
+	Username           string
+	UsernameNorm       string
+	Disabled           bool
+	MustChangePassword bool
+	Revision           int64
+	CreatedAt          pgtype.Timestamptz
 }
 
 func (q *Queries) GetUserForUpdate(ctx context.Context, id pgtype.UUID) (GetUserForUpdateRow, error) {
@@ -190,6 +217,7 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, id pgtype.UUID) (GetUser
 		&i.Username,
 		&i.UsernameNorm,
 		&i.Disabled,
+		&i.MustChangePassword,
 		&i.Revision,
 		&i.CreatedAt,
 	)
@@ -398,7 +426,7 @@ func (q *Queries) ListGrantsForUser(ctx context.Context, userID pgtype.UUID) ([]
 }
 
 const listUsersPage = `-- name: ListUsersPage :many
-SELECT id, username, username_norm, disabled, revision, created_at
+SELECT id, username, username_norm, disabled, must_change_password, revision, created_at
 FROM sakuraops.users
 WHERE username_norm > $1::text OR (username_norm = $1::text AND id > $2::uuid)
 ORDER BY username_norm, id
@@ -412,12 +440,13 @@ type ListUsersPageParams struct {
 }
 
 type ListUsersPageRow struct {
-	ID           pgtype.UUID
-	Username     string
-	UsernameNorm string
-	Disabled     bool
-	Revision     int64
-	CreatedAt    pgtype.Timestamptz
+	ID                 pgtype.UUID
+	Username           string
+	UsernameNorm       string
+	Disabled           bool
+	MustChangePassword bool
+	Revision           int64
+	CreatedAt          pgtype.Timestamptz
 }
 
 func (q *Queries) ListUsersPage(ctx context.Context, arg ListUsersPageParams) ([]ListUsersPageRow, error) {
@@ -434,6 +463,7 @@ func (q *Queries) ListUsersPage(ctx context.Context, arg ListUsersPageParams) ([
 			&i.Username,
 			&i.UsernameNorm,
 			&i.Disabled,
+			&i.MustChangePassword,
 			&i.Revision,
 			&i.CreatedAt,
 		); err != nil {
@@ -553,6 +583,41 @@ func (q *Queries) RevokeUserSessions(ctx context.Context, arg RevokeUserSessions
 	return result.RowsAffected(), nil
 }
 
+const revokeUserSessionsPassword = `-- name: RevokeUserSessionsPassword :execrows
+UPDATE sakuraops.sessions SET revoked_at = $2, revoke_reason = 'password' WHERE user_id = $1 AND revoked_at IS NULL
+`
+
+type RevokeUserSessionsPasswordParams struct {
+	UserID    pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+}
+
+func (q *Queries) RevokeUserSessionsPassword(ctx context.Context, arg RevokeUserSessionsPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUserSessionsPassword, arg.UserID, arg.RevokedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeUserTokens = `-- name: RevokeUserTokens :execrows
+UPDATE sakuraops.api_tokens SET revoked_at = $1, revoke_reason = $2::text WHERE user_id = $3 AND revoked_at IS NULL
+`
+
+type RevokeUserTokensParams struct {
+	RevokedAt pgtype.Timestamptz
+	Reason    string
+	UserID    pgtype.UUID
+}
+
+func (q *Queries) RevokeUserTokens(ctx context.Context, arg RevokeUserTokensParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUserTokens, arg.RevokedAt, arg.Reason, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSessionReauth = `-- name: SetSessionReauth :execrows
 UPDATE sakuraops.sessions SET reauth_at = $2 WHERE id = $1 AND revoked_at IS NULL
 `
@@ -582,6 +647,33 @@ type SetUserDisabledParams struct {
 
 func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (int64, error) {
 	row := q.db.QueryRow(ctx, setUserDisabled, arg.ID, arg.Disabled, arg.UpdatedAt)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
+const setUserPassword = `-- name: SetUserPassword :one
+UPDATE sakuraops.users
+SET password_hash = $2, password_changed_at = $3, updated_at = $3, must_change_password = $4, revision = revision + 1
+WHERE id = $1
+RETURNING revision
+`
+
+type SetUserPasswordParams struct {
+	ID                 pgtype.UUID
+	PasswordHash       pgtype.Text
+	PasswordChangedAt  pgtype.Timestamptz
+	MustChangePassword bool
+}
+
+// Bumps the revision: every session and API token of the user bound to the old one ends.
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) (int64, error) {
+	row := q.db.QueryRow(ctx, setUserPassword,
+		arg.ID,
+		arg.PasswordHash,
+		arg.PasswordChangedAt,
+		arg.MustChangePassword,
+	)
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err

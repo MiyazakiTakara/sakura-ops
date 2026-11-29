@@ -262,6 +262,53 @@ func (s *server) login(w http.ResponseWriter, r *http.Request, _ *principal) {
 	}
 }
 
+// changePassword is the self-service change. A wrong current password is 403 (not 401: a 401
+// would make the SPA believe the session ended). Success rotates the session: new cookie, new CSRF token.
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req apitypes.ChangePasswordRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.CurrentPassword == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, apitypes.Error{Code: "invalid_request", Message: "The request is not valid.",
+			RequestId:   w.Header().Get("X-Request-ID"),
+			FieldErrors: &[]apitypes.FieldError{{Path: "current_password", Code: "required", Message: "the current password is required"}}})
+		return
+	}
+	res, err := s.auth.ChangePassword(r.Context(), p.sess, auth.ChangePasswordInput{Current: req.CurrentPassword, New: req.NewPassword,
+		ClientAddr: clientAddr(r), RequestID: w.Header().Get("X-Request-ID")})
+	var thr *auth.ThrottledError
+	var pol *auth.PasswordPolicyError
+	switch {
+	case errors.As(err, &thr):
+		w.Header().Set("Retry-After", strconv.Itoa(int(thr.RetryAfter/time.Second)+1))
+		writeError(w, http.StatusTooManyRequests, "login_throttled", "Too many failed attempts. Try again later.")
+	case errors.As(err, &pol):
+		code := "password"
+		if pol.Code == "same_as_current" {
+			code = pol.Code
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, apitypes.Error{Code: "invalid_request", Message: "The request is not valid.",
+			RequestId:   w.Header().Get("X-Request-ID"),
+			FieldErrors: &[]apitypes.FieldError{{Path: "new_password", Code: code, Message: pol.Message}}})
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		writeError(w, http.StatusForbidden, "invalid_credentials", "The current password is not correct.")
+	case errors.Is(err, auth.ErrUnauthenticated):
+		s.clearCookie(w)
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Authentication required.")
+	case errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "busy", "Authentication is busy. Try again shortly.")
+	case err != nil:
+		s.log.Error("password change failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")
+	default:
+		s.setCookie(w, res.Token)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, toSession(res.Session, res.CSRFToken, s.reauthWindow(), s.auth.Now()))
+	}
+}
+
 func (s *server) session(w http.ResponseWriter, r *http.Request, p *principal) {
 	c, _ := r.Cookie(s.cookieName())
 	writeJSON(w, http.StatusOK, toSession(p.sess, auth.CSRFToken(c.Value), s.reauthWindow(), s.auth.Now()))

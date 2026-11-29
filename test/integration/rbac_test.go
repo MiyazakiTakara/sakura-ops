@@ -276,7 +276,7 @@ func TestCreateUserAndLogin(t *testing.T) {
 		t.Fatalf("create: %d %s", r.code, r.body)
 	}
 	u := decode[apitypes.User](t, r)
-	if u.Username != "Dave" || u.Disabled || u.Revision != 1 || strings.Contains(string(r.body), "password") {
+	if u.Username != "Dave" || u.Disabled || u.Revision != 1 || strings.Contains(credentialFree(r.body), "password") {
 		t.Fatalf("user: %+v %s", u, r.body)
 	}
 	if r := e.as(a, "POST", "/api/v1/users", map[string]string{"username": "dave", "password": pw}); r.code != 409 || r.errCode() != "username_taken" {
@@ -570,7 +570,7 @@ func TestMutationRecheckInTransaction(t *testing.T) {
 	}
 	actor := admin.Actor{UserID: sess.UserID, SessionID: sess.ID, Revision: sess.Revision}
 	create := func(name string) error {
-		_, err := svc.CreateUser(ctx, actor, name, name+" correct horse battery")
+		_, err := svc.CreateUser(ctx, actor, name, name+" correct horse battery", false)
 		return err
 	}
 	if err := create("rc1"); err != nil {
@@ -580,7 +580,7 @@ func TestMutationRecheckInTransaction(t *testing.T) {
 	// 1. The revision moved on (a concurrent grant change): refused as stale.
 	stale := actor
 	stale.Revision--
-	if _, err := svc.CreateUser(ctx, stale, "rc2", "rc2 correct horse battery"); !asDenied(err, &den) || den.Decision.Code != "stale_revision" {
+	if _, err := svc.CreateUser(ctx, stale, "rc2", "rc2 correct horse battery", false); !asDenied(err, &den) || den.Decision.Code != "stale_revision" {
 		t.Fatalf("stale revision: %v", err)
 	}
 	// 2. Reauth window passed since the middleware looked.
@@ -850,7 +850,7 @@ func TestUsersListPaging(t *testing.T) {
 	if strings.Join(seen, ",") != "alice,bob,carol,dave,erin,frank" {
 		t.Fatalf("paged users: %v", seen)
 	}
-	if r := e.as(a, "GET", "/api/v1/users", nil); strings.Contains(string(r.body), "password") || strings.Contains(string(r.body), "argon2") {
+	if r := e.as(a, "GET", "/api/v1/users", nil); strings.Contains(credentialFree(r.body), "password") || strings.Contains(string(r.body), "argon2") {
 		t.Fatalf("user list exposes credentials: %s", r.body)
 	}
 }
@@ -1000,7 +1000,7 @@ func TestEveryMutatingRouteIsGuarded(t *testing.T) {
 		t.Fatalf("only %d permission-guarded mutating routes were exercised", checked)
 	}
 	want := map[string]bool{"POST /api/v1/auth/logout": true, "POST /api/v1/auth/reauth": true,
-		"POST /api/v1/tokens": true, "DELETE /api/v1/tokens/{token_id}": true}
+		"POST /api/v1/auth/password": true, "POST /api/v1/tokens": true, "DELETE /api/v1/tokens/{token_id}": true}
 	if fmt.Sprint(self) != fmt.Sprint(want) {
 		t.Fatalf("self-service mutating routes changed, review each one: %v", self)
 	}

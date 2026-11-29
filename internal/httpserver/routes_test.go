@@ -36,6 +36,9 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		if r.Requirement.Token && r.Mutating() {
 			t.Errorf("%s %s: no mutating route may accept tokens yet (CSRF is skipped for bearer requests; review first)", r.Method, r.Pattern)
 		}
+		if r.Requirement.PendingPasswordChange && r.Pattern != "/api/v1/auth/session" && r.Pattern != "/api/v1/auth/logout" && r.Pattern != "/api/v1/auth/password" {
+			t.Errorf("%s %s: only session, logout and password change may be open to a user that must change the password", r.Method, r.Pattern)
+		}
 		if r.Requirement.Reauth && !r.Mutating() {
 			t.Errorf("%s %s: reauth on a read is a mistake", r.Method, r.Pattern)
 		}
@@ -46,6 +49,9 @@ func TestRouteTableIsDeclared(t *testing.T) {
 			s := r.Method + " " + r.Pattern + " self"
 			if r.Requirement.Reauth {
 				s += " reauth"
+			}
+			if r.Requirement.PendingPasswordChange {
+				s += " pending-ok"
 			}
 			got = append(got, s)
 		default:
@@ -68,7 +74,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"DELETE /api/v1/users/{user_id}/grants/{grant_id} rbac.manage reauth",
-		"GET /api/v1/auth/session self",
+		"GET /api/v1/auth/session self pending-ok",
 		"DELETE /api/v1/tokens/{token_id} self",
 		"GET /api/v1/groups host.read any-scope token",
 		"GET /api/v1/groups/{group_id} host.read hidden token",
@@ -78,8 +84,10 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"GET /api/v1/users/{user_id}/grants rbac.manage",
 		"PATCH /api/v1/users/{user_id} rbac.manage reauth",
 		"POST /api/v1/auth/login public",
-		"POST /api/v1/auth/logout self",
+		"POST /api/v1/auth/logout self pending-ok",
+		"POST /api/v1/auth/password self pending-ok",
 		"POST /api/v1/auth/reauth self",
+		"POST /api/v1/users/{user_id}/password rbac.manage reauth",
 		"POST /api/v1/groups rbac.manage reauth",
 		"POST /api/v1/users rbac.manage reauth",
 		"POST /api/v1/users/{user_id}/grants rbac.manage reauth",

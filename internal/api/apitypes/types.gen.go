@@ -176,9 +176,21 @@ type AuthUser struct {
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	IsAdmin bool `json:"is_admin"`
 
+	// MustChangePassword True while the password is a temporary one set by an administrator. The session then
+	// works only for session, logout and password-change calls (403 `password_change_required`).
+	MustChangePassword bool `json:"must_change_password"`
+
 	// Permissions Computed by the same policy engine that enforces requests; the GUI only displays it.
 	Permissions EffectivePermissions `json:"permissions"`
 	Username    string               `json:"username"`
+}
+
+// ChangePasswordRequest defines model for ChangePasswordRequest.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+
+	// NewPassword At least 12 characters, at most 256 bytes, valid UTF-8, no NUL, not the username and not the current password.
+	NewPassword string `json:"new_password"`
 }
 
 // CreateGroupRequest defines model for CreateGroupRequest.
@@ -195,8 +207,10 @@ type CreateTokenRequest struct {
 
 // CreateUserRequest defines model for CreateUserRequest.
 type CreateUserRequest struct {
-	Password string `json:"password"`
-	Username string `json:"username"`
+	// MustChangePassword Treat the initial password as temporary (see `AuthUser.must_change_password`).
+	MustChangePassword *bool  `json:"must_change_password,omitempty"`
+	Password           string `json:"password"`
+	Username           string `json:"username"`
 }
 
 // Effect defines model for Effect.
@@ -315,6 +329,13 @@ type ReauthResult struct {
 	ReauthExpiresAt time.Time `json:"reauth_expires_at"`
 }
 
+// ResetPasswordRequest defines model for ResetPasswordRequest.
+type ResetPasswordRequest struct {
+	// MustChangePassword The user must replace this temporary password at the next sign-in (default true).
+	MustChangePassword *bool  `json:"must_change_password,omitempty"`
+	NewPassword        string `json:"new_password"`
+}
+
 // Role Built-in roles; fixed sets of permissions, not a hierarchy (docs/15).
 type Role string
 
@@ -379,9 +400,10 @@ type User struct {
 	Disabled  bool      `json:"disabled"`
 
 	// Id UUID, lower-case canonical form.
-	Id       UUID   `json:"id"`
-	Revision int64  `json:"revision"`
-	Username string `json:"username"`
+	Id                 UUID   `json:"id"`
+	MustChangePassword bool   `json:"must_change_password"`
+	Revision           int64  `json:"revision"`
+	Username           string `json:"username"`
 }
 
 // UserPage defines model for UserPage.
@@ -446,6 +468,12 @@ type Unavailable = Error
 
 // LogoutParams defines parameters for Logout.
 type LogoutParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ChangePasswordParams defines parameters for ChangePassword.
+type ChangePasswordParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
@@ -516,6 +544,12 @@ type RevokeGrantParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// ResetUserPasswordParams defines parameters for ResetUserPassword.
+type ResetUserPasswordParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // UnlockUserParams defines parameters for UnlockUser.
 type UnlockUserParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -524,6 +558,9 @@ type UnlockUserParams struct {
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
+
+// ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
+type ChangePasswordJSONRequestBody = ChangePasswordRequest
 
 // ReauthJSONRequestBody defines body for Reauth for application/json ContentType.
 type ReauthJSONRequestBody = ReauthRequest
@@ -542,3 +579,6 @@ type UpdateUserJSONRequestBody = PatchUserRequest
 
 // GrantRoleJSONRequestBody defines body for GrantRole for application/json ContentType.
 type GrantRoleJSONRequestBody = GrantRequest
+
+// ResetUserPasswordJSONRequestBody defines body for ResetUserPassword for application/json ContentType.
+type ResetUserPasswordJSONRequestBody = ResetPasswordRequest

@@ -9,10 +9,25 @@ import type { Fetcher } from './system';
 
 export type WireSession = components['schemas']['AuthSession'];
 
+export interface GroupPermissions {
+	groupId: string;
+	permissions: string[];
+}
+
+/** Effective permissions as computed by the server's policy engine; the UI only displays them. */
+export interface PermissionView {
+	global: string[];
+	groups: GroupPermissions[];
+}
+
 /** The part of the session the UI relies on. */
 export interface SessionInfo {
 	user: { id: string; username: string };
 	csrfToken: string;
+	/** UI hints only (which links to show); the server enforces every permission. */
+	permissions: PermissionView;
+	/** The password is a temporary one: only session, logout and password change work. */
+	mustChangePassword: boolean;
 }
 
 export type SessionResult =
@@ -51,7 +66,30 @@ export function toSessionInfo(v: unknown): SessionInfo | null {
 	if (typeof id !== 'string' || id === '') return null;
 	if (typeof username !== 'string' || username === '') return null;
 	if (typeof csrf !== 'string' || csrf === '') return null;
-	return { user: { id, username }, csrfToken: csrf };
+	return {
+		user: { id, username },
+		csrfToken: csrf,
+		permissions: toPermissionView(v.user.permissions),
+		mustChangePassword: v.user.must_change_password === true
+	};
+}
+
+function stringList(v: unknown): string[] {
+	return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** Tolerant: anything malformed yields no permissions (the UI then shows less, never more). */
+export function toPermissionView(v: unknown): PermissionView {
+	if (!isRecord(v)) return { global: [], groups: [] };
+	const groups: GroupPermissions[] = [];
+	if (Array.isArray(v.groups)) {
+		for (const g of v.groups) {
+			if (isRecord(g) && typeof g.group_id === 'string') {
+				groups.push({ groupId: g.group_id, permissions: stringList(g.permissions) });
+			}
+		}
+	}
+	return { global: stringList(v.global), groups };
 }
 
 /**
