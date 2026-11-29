@@ -200,3 +200,35 @@ func (r Registry) List() []ActionContract {
 	})
 	return out
 }
+
+// CheckParams validates a concrete parameter object (typed scalars as produced by the strict JSON decoder:
+// string, int64, bool, []string) against the contract: no unknown name, every required name present, the type
+// of each value and the same constraint() semantics the compiler applies to literals. It returns the offending
+// parameter name and a neutral reason, or "", "" when the object is acceptable. The agent uses it so that hub
+// and agent share one definition of a valid parameter.
+func (c ActionContract) CheckParams(params map[string]any) (param, problem string) {
+	names := make([]string, 0, len(params))
+	for n := range params {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		spec, ok := c.param(n)
+		if !ok {
+			return n, "unknown parameter"
+		}
+		v := params[n]
+		if litType(v) != spec.Type {
+			return n, "wrong type, expected " + string(spec.Type)
+		}
+		if msg := constraint(spec, v); msg != "" {
+			return n, msg
+		}
+	}
+	for _, spec := range c.Params {
+		if _, ok := params[spec.Name]; spec.Required && !ok {
+			return spec.Name, "required parameter is missing"
+		}
+	}
+	return "", ""
+}

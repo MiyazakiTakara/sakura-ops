@@ -185,7 +185,7 @@ message when the role is missing. `scripts/dev-secrets.sh` creates `signer_passw
 - A command lost before delivery needs a new plan (one command per step).
 - No rate limit beyond the uid allow-list and 16 concurrent connections; the allow-list is the control.
 - No container for the signer in the dev Compose stack yet (deferred to P06, which is the first consumer); the role and its secrets exist.
-- The nonce journal on the signer side is for audit and uniqueness; replay protection is the **agent's** durable nonce record.
+- The nonce journal on the signer side is for audit and uniqueness; replay protection is the **agent's** durable nonce record (implemented in NEXT-016, docs/dev/agent.md: it pins the trust set, requires `host_id` and a non-null `agent_id` equal to its configuration, journals before the ack and keeps nonces 1 h past expiry).
 
 ## Tests
 
