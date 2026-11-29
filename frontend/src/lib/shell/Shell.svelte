@@ -42,11 +42,20 @@
 		},
 		fetch: (path, init) => auth.fetch(path, init),
 		navigate: async (path) => {
-			await goto(path);
-			await terminal?.focusTerminal(); // routing moves focus to the page; the user is typing in skr
+			// A navigation started by a skr command must not move focus to <main> (afterNavigate
+			// below): the user is typing in skr, and keys typed right after `go` would be lost.
+			skrNavigating = true;
+			try {
+				await goto(path);
+				await terminal?.focusTerminal(); // SvelteKit itself may reset focus to the body
+			} finally {
+				skrNavigating = false;
+			}
 		},
 		logout: () => auth.logout()
 	};
+
+	let skrNavigating = false;
 
 	onMount(() => {
 		const prev = document.documentElement.lang;
@@ -62,7 +71,7 @@
 	// start at the new page. Not on first load, where the browser's own behaviour is right.
 	afterNavigate((nav) => {
 		menuOpen = false;
-		if (nav.type !== 'enter') mainEl?.focus();
+		if (nav.type !== 'enter' && !skrNavigating) mainEl?.focus();
 	});
 
 	async function openTerminal(): Promise<void> {
