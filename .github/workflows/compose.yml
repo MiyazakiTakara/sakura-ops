@@ -26,14 +26,7 @@ jobs:
           persist-credentials: false
       - run: make dev-secrets
       - name: Invalid uid/gid must be refused by make and by the Dockerfile
-        run: |
-          for v in 0 00 000 01 abc ""; do
-            if make dev-up SAKURAOPS_DEV_UID="$v" >/dev/null 2>&1; then echo "make accepted uid '$v'"; exit 1; fi
-            if make dev-up SAKURAOPS_DEV_GID="$v" >/dev/null 2>&1; then echo "make accepted gid '$v'"; exit 1; fi
-            [ -n "$v" ] || continue
-            if docker build -q -f deployment/docker/postgres.Dockerfile --build-arg POSTGRES_UID="$v" . >/dev/null 2>&1; then echo "Dockerfile accepted uid '$v'"; exit 1; fi
-            if docker build -q -f deployment/docker/postgres.Dockerfile --build-arg POSTGRES_GID="$v" . >/dev/null 2>&1; then echo "Dockerfile accepted gid '$v'"; exit 1; fi
-          done
+        run: ./scripts/dev-ids-ci-check.sh
       - run: make dev-up
       - run: make dev-smoke
       - name: Container logs on failure
