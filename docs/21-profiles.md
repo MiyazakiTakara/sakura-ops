@@ -1,6 +1,6 @@
 # 21. Grupy, profile i konfiguracja
 
-> **Stan implementacji.** NEXT-013a (migracja 00007, `/api/v1/hosts`): host z aliasem, opisem, środowiskiem lab/prod, tagami, zero lub wieloma grupami, cyklem życia pending/suspended/retired i osobnymi rewizjami `metadata_rev`/`policy_rev`; zmiana środowiska i członkostwa wymaga reauth i podnosi `policy_rev`. **Niezaimplementowane**: profile i ich wersje, dziedziczenie konfiguracji, preview zmiany grupy, przypisanie profilu bazowego (NEXT-013c), stan `active` i tożsamość agenta (enrollment), UI rejestru (NEXT-013b). Poniższy opis profili pozostaje projektem.
+> **Stan implementacji.** NEXT-013a (migracja 00007, `/api/v1/hosts`): host z aliasem, opisem, środowiskiem lab/prod, tagami, zero lub wieloma grupami, cyklem życia pending/suspended/retired i osobnymi rewizjami `metadata_rev`/`policy_rev`; zmiana środowiska i członkostwa wymaga reauth i podnosi `policy_rev`. **Niezaimplementowane**: profile i ich wersje, dziedziczenie konfiguracji, preview zmiany grupy, przypisanie profilu bazowego (NEXT-013c), stan `active` i tożsamość agenta (enrollment). UI rejestru (lista, karta, akcje administratora, skr `hosts`/`host`) wdrożono w NEXT-013b (docs/dev/ux-shell.md). Poniższy opis profili pozostaje projektem.
 
 Cel: po dołączeniu hosta administrator wybiera profil, a nie ręcznie kilkadziesiąt ustawień. To projekt, nie aktywne polityki.
 

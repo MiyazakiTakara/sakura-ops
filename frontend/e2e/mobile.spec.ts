@@ -3,7 +3,16 @@
 // physical device: real touch keyboards, OS zoom and browser chrome are manual QA (docs/dev/e2e.md).
 // Every interaction is a tap (`locator.tap()` dispatches touch events), never a mouse click.
 import { expect, test, type Page } from '@playwright/test';
-import { authCreds, axeScan, outputText, run, termInput, watchPage, win } from './helpers';
+import {
+	adminApi,
+	authCreds,
+	axeScan,
+	outputText,
+	run,
+	termInput,
+	watchPage,
+	win
+} from './helpers';
 
 const menu = (p: Page) => p.getByRole('button', { name: 'Menu' });
 const nav = (p: Page) => p.getByRole('navigation', { name: 'Główna nawigacja' });
@@ -97,6 +106,48 @@ test.describe('phone, touch only', () => {
 		await expect(page.getByRole('button', { name: 'Edytuj' })).toBeVisible();
 	});
 
+	test('Serwery by tap: the host table reflows to stacked rows at 360 px, targets are 44 px', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const api = await adminApi(playwright, baseURL!);
+		const alias = `lab-m${Math.random().toString(16).slice(2, 8)}`;
+		const created = await api.send('POST', '/api/v1/hosts', {
+			alias,
+			description: 'Fictional phone test host',
+			env: 'prod',
+			tags: ['edge']
+		});
+		expect(created.status()).toBe(201);
+		await api.dispose();
+		await tapLogin(page);
+		await page.goto(`/servers?q=${alias}`);
+		await expect(page.getByRole('heading', { level: 1, name: 'Serwery' })).toBeVisible();
+		const row = page.getByTestId('host-row');
+		await expect(row).toHaveCount(1);
+		await noOverflow(page);
+		// Stacked: the column header row is not shown and the cells sit one under another.
+		const head = await page.locator('thead').boundingBox();
+		expect(head === null || head.height <= 1).toBe(true);
+		const cells = await row
+			.locator('td')
+			.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+		expect(new Set(cells).size).toBe(cells.length);
+		for (const l of [
+			page.getByLabel('Szukaj po początku aliasu'),
+			page.getByLabel('Stan', { exact: true }),
+			row.getByRole('link', { name: alias })
+		]) {
+			expect((await l.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		}
+		const r = await axeScan(page).analyze();
+		expect(r.violations.map((v) => v.id)).toEqual([]);
+		await row.getByRole('link', { name: alias }).tap();
+		await expect(page.getByRole('heading', { level: 1, name: alias })).toBeVisible();
+		await noOverflow(page);
+	});
+
 	test('Konto by tap: the password form fits and shows client validation without a request', async ({
 		page
 	}) => {
@@ -137,7 +188,8 @@ test.describe('phone, touch only', () => {
 		await page.locator('.xterm-screen').tap();
 		await expect(termInput(page)).toBeFocused();
 		await run(page, 'help');
-		await expect.poll(() => outputText(page)).toContain('whoami');
+		// The help list is longer than a phone screen, so its end is what stays visible.
+		await expect.poll(() => outputText(page)).toContain('Skróty:');
 		await run(page, 'whoami');
 		await expect.poll(() => outputText(page)).toContain(authCreds().username);
 		const r = await axeScan(page).analyze();

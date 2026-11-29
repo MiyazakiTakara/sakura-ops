@@ -400,7 +400,8 @@ test.describe('signed-in routes and status', () => {
 		}) => {
 			await signIn(page, authCreds(), path);
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-			await expect(page.getByRole('main').getByRole('heading', { level: 2 }).first()).toBeVisible();
+			// Every page has a section; the host list's first section is its filter form.
+			await expect(page.getByRole('main').locator('h2, [role="search"]').first()).toBeVisible();
 			await noViolations(page);
 			await page.setViewportSize({ width: 360, height: 800 });
 			const overflow = await page.evaluate(
@@ -410,11 +411,14 @@ test.describe('signed-in routes and status', () => {
 		});
 	}
 
-	test('Serwery and Zadania are honest empty pages when signed in too', async ({ page }) => {
+	test('Serwery is the host registry and Zadania stays an honest empty page when signed in', async ({
+		page
+	}) => {
 		await signIn(page, authCreds(), '/servers');
-		await expect(page.getByRole('heading', { level: 2, name: 'Niedostępne' })).toBeVisible();
-		await expect(page.getByRole('main').getByRole('button')).toHaveCount(0);
-		await shot(page, 'servers-empty');
+		await expect(page.getByRole('heading', { level: 1, name: 'Serwery' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 2, name: 'Niedostępne' })).toHaveCount(0);
+		await expect(page.getByRole('search', { name: 'Filtry listy serwerów' })).toBeVisible();
+		await shot(page, 'servers');
 		await nav(page).getByRole('link', { name: 'Zadania' }).click();
 		await expect(page.getByRole('heading', { level: 2, name: 'Niedostępne' })).toBeVisible();
 		await expect(page.getByRole('main').getByRole('button')).toHaveCount(0);
