@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -118,7 +120,35 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		return fmt.Errorf("login %s: no CSRF token in the answer", user)
 	}
 	c.User, c.csrf, c.pw = user, s.Csrf, password
+	remember(s.Csrf)
+	if u, err := url.Parse(c.Base); err == nil {
+		for _, ck := range c.hc.Jar.Cookies(u) {
+			remember(ck.Value)
+		}
+	}
 	return nil
+}
+
+// Session values (the CSRF token and the cookie) of every client that signed in during this process. CheckNoSecretLeak
+// searches the component logs and process arguments for them: a hub that logged a credential of its own session would fail.
+var (
+	seenMu      sync.Mutex
+	seenSecrets []string
+)
+
+func remember(v string) {
+	if len(v) < 16 {
+		return
+	}
+	seenMu.Lock()
+	seenSecrets = append(seenSecrets, v)
+	seenMu.Unlock()
+}
+
+func sessionSecrets() []string {
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	return append([]string(nil), seenSecrets...)
 }
 
 // Reauth re-confirms the password for administrative mutations.

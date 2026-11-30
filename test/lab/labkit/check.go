@@ -451,10 +451,39 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 			values = append(values, v)
 		}
 	}
+	// NEXT-021: also the session credentials handed out during the run, the database URLs (they embed role passwords),
+	// and the body of the signer's private key (the PEM armour is checked separately below).
+	sessions := sessionSecrets()
+	dsns, _ := filepath.Glob(l.Path("secrets", "*_database_url"))
+	for _, f := range dsns {
+		if b, err := os.ReadFile(f); err == nil && len(strings.TrimSpace(string(b))) > 16 {
+			values = append(values, strings.TrimSpace(string(b)))
+		}
+	}
+	var keyBodies []string
+	for _, f := range []string{l.Path("signer", "signer.key"), l.Path("issuer", "ca.key")} {
+		if b, err := os.ReadFile(f); err == nil {
+			for _, ln := range strings.Split(string(b), "\n") {
+				if ln = strings.TrimSpace(ln); len(ln) >= 32 && !strings.HasPrefix(ln, "-----") {
+					keyBodies = append(keyBodies, ln)
+				}
+			}
+		}
+	}
 	scan := func(what string, data []byte) {
 		for _, v := range values {
 			if strings.Contains(string(data), v) {
-				rep.bad("%s contains a generated password", what)
+				rep.bad("%s contains a generated password or database URL", what)
+			}
+		}
+		for _, v := range sessions {
+			if strings.Contains(string(data), v) {
+				rep.bad("%s contains a session cookie or CSRF token", what)
+			}
+		}
+		for _, v := range keyBodies {
+			if strings.Contains(string(data), v) {
+				rep.bad("%s contains private key material (base64 body)", what)
 			}
 		}
 		if strings.Contains(string(data), "PRIVATE KEY") {
@@ -468,6 +497,12 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 			return rep, err
 		}
 		scan("log "+filepath.Base(f), b)
+		// Signed envelopes and their members never belong in a log (docs/dev/signing.md); a bearer header neither.
+		for _, marker := range []string{`"params_digest"`, `"approval_class"`, "Authorization: Bearer", "Bearer sk"} {
+			if strings.Contains(string(b), marker) {
+				rep.bad("log %s contains %s (envelope member or credential header)", filepath.Base(f), marker)
+			}
+		}
 	}
 	procs, err := l.Procs()
 	if err != nil {
@@ -482,6 +517,6 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 			}
 		}
 	}
-	rep.fact("%d generated passwords and no private key material in %d logs and in the command line and environment of every lab process", len(values), len(logs))
+	rep.fact("%d generated secrets (passwords, database URLs), %d session credentials and no private key material, envelope or credential header in %d logs and in the command line and environment of every lab process", len(values), len(sessions), len(logs))
 	return rep, nil
 }
