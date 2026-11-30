@@ -1241,6 +1241,12 @@ func TestMigration00014Upgrade(t *testing.T) {
 // socket that allows this process's own uid, and returns its client and public key.
 func startSignerProcess(t *testing.T, e *authEnv) (signerclient.Client, ed25519.PublicKey, *syncBuffer) {
 	t.Helper()
+	return startSignerProcessArgs(t, e)
+}
+
+// startSignerProcessArgs starts the real signer with extra serve flags (for example -ttl 3s).
+func startSignerProcessArgs(t *testing.T, e *authEnv, extra ...string) (signerclient.Client, ed25519.PublicKey, *syncBuffer) {
+	t.Helper()
 	dir := shortDir(t)
 	key := filepath.Join(dir, "k.pem")
 	code, out := runSigner(t, "keygen", "-out", key)
@@ -1258,6 +1264,7 @@ func startSignerProcess(t *testing.T, e *authEnv) (signerclient.Client, ed25519.
 	}
 	sock := filepath.Join(dir, "s.sock")
 	cmd := exec.Command(signerBin, "serve", "-key", key, "-database-url-file", writeDSNFile(t, e.c.signerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()))
+	cmd.Args = append(cmd.Args, extra...)
 	cmd.Env = []string{}
 	logs := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = logs, logs

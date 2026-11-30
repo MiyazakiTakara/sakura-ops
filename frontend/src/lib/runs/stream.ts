@@ -91,6 +91,7 @@ export type LiveEvent =
 			state: string;
 			startedAt?: string;
 			finishedAt?: string;
+			cancelRequestedAt?: string;
 	  }
 	| {
 			type: 'host.status';
@@ -138,7 +139,8 @@ export function toLiveEvent(f: SseFrame): LiveEvent {
 				id,
 				state: d.state,
 				startedAt: opt(d.started_at),
-				finishedAt: opt(d.finished_at)
+				finishedAt: opt(d.finished_at),
+				cancelRequestedAt: opt(d.cancel_requested_at)
 			};
 		case 'host.status':
 			if (typeof d.host_id !== 'string' || typeof d.state !== 'string') break;

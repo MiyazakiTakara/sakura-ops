@@ -13,7 +13,15 @@ import {
 	run as termRun,
 	type TestUser
 } from './helpers';
-import { activeHost, driveFailed, driveSigning, group, idFrom, publish } from './runs-support';
+import {
+	activeHost,
+	driveCancelled,
+	driveFailed,
+	driveSigning,
+	group,
+	idFrom,
+	publish
+} from './runs-support';
 
 type Admin = Awaited<ReturnType<typeof adminApi>>;
 type Playwright = PlaywrightWorkerArgs['playwright'];
@@ -217,6 +225,79 @@ test.describe('plan, review, run, live', () => {
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/runs\//);
 		await expect(page.getByTestId('run-state')).toHaveText('w kolejce');
+	});
+});
+
+test.describe('cancel', () => {
+	test('the creator requests the cancel after a confirmation: a request, not the end, then the worker settles it', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const w = await world(playwright, baseURL);
+		await signIn(page, w.op, '/');
+		await planOn(page, w.slug, [w.host.alias]);
+		await page.getByTestId('plan-run').click();
+		await expect(page).toHaveURL(/\/runs\//);
+		const runId = idFrom(page.url());
+		await expect(page.getByTestId('run-link')).toHaveAttribute('data-link', 'live');
+		await page.getByTestId('run-cancel').click();
+		const dlg = page.getByRole('dialog', { name: 'Anulować uruchomienie?' });
+		await expect(dlg).toContainText('nie cofa tego, co już się wykonało');
+		await expect(dlg.getByRole('button', { name: 'Anuluj', exact: true })).toBeFocused();
+		await dlg.getByRole('button', { name: 'Anuluj', exact: true }).click();
+		await expect(dlg).toHaveCount(0);
+		expect(ownerSql(`SELECT count(*) FROM sakuraops.run_cancels WHERE run_id='${runId}'`)).toBe(
+			'0'
+		);
+
+		await page.getByTestId('run-cancel').click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Anuluj uruchomienie' }).click();
+		// Recorded now: the page says it is a request and the button is gone. The run itself is still queued.
+		await expect(page.getByTestId('run-cancel-requested')).toContainText('To prośba, nie koniec');
+		await expect(page.getByTestId('run-cancel')).toHaveCount(0);
+		await expect(page.getByTestId('run-state')).toHaveText('w kolejce');
+		expect(ownerSql(`SELECT count(*) FROM sakuraops.run_cancels WHERE run_id='${runId}'`)).toBe(
+			'1'
+		);
+		await noViolations(page);
+
+		// The worker settles it; the page follows live and words the reason of the unstarted step.
+		driveCancelled(runId);
+		await expect(page.getByTestId('run-state')).toHaveText('anulowane');
+		await expect(page.getByTestId('run-step').first()).toContainText('serwer został anulowany');
+		await expect(page.getByTestId('run-link')).toHaveAttribute('data-link', 'ended');
+		await expect(page.getByTestId('run-cancel-requested')).toHaveCount(0);
+		await noViolations(page);
+	});
+
+	test('skr: run-cancel asks first and a finished run has nothing to cancel', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const w = await world(playwright, baseURL);
+		await signIn(page, w.op, '/');
+		await planOn(page, w.slug, [w.host.alias]);
+		await page.getByTestId('plan-run').click();
+		await expect(page).toHaveURL(/\/runs\//);
+		const runId = idFrom(page.url());
+		await openShellTerminal(page, '/');
+		await termRun(page, `run-cancel ${runId}`);
+		await expect.poll(() => outputText(page)).toContain('Wpisz „tak”');
+		await termRun(page, 'nie');
+		await expect.poll(() => outputText(page)).toContain('Uruchomienie trwa dalej');
+		expect(ownerSql(`SELECT count(*) FROM sakuraops.run_cancels WHERE run_id='${runId}'`)).toBe(
+			'0'
+		);
+		await termRun(page, `run-cancel ${runId}`);
+		await termRun(page, 'tak');
+		await expect.poll(() => outputText(page)).toContain('Anulowanie zlecone');
+		driveCancelled(runId);
+		await termRun(page, `run-cancel ${runId}`);
+		await expect
+			.poll(async () => (await outputText(page)).replace(/\s+/g, ''))
+			.toContain('niemaczegoanulować'); // the terminal wraps long lines
 	});
 });
 

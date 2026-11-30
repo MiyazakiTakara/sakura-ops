@@ -45,6 +45,9 @@ func rank(m map[string]int64, terminal int64, state string) int64 {
 // every host's current step. Equal state gives an equal revision; any change that the API shows increases it.
 func Revision(r Run) int64 {
 	n := 1 + rank(runRank, runTerminal, r.State) // starts at 1: an id of 0 reads as "no id"
+	if r.CancelRequestedAt != nil {
+		n++ // a cancel request is a visible change that moves no state (it is never withdrawn)
+	}
 	for _, h := range r.HostRuns {
 		n += rank(hostRank, hostTerminal, h.State) + int64(h.CurrentStep)
 		for _, s := range h.Steps {
@@ -83,7 +86,8 @@ func sameTimes(a, b *time.Time) bool {
 // step that appears is a change. Nothing is emitted for equal runs.
 func Diff(prev, cur Run) []Event {
 	var out []Event
-	if prev.State != cur.State || !sameTimes(prev.StartedAt, cur.StartedAt) || !sameTimes(prev.FinishedAt, cur.FinishedAt) {
+	if prev.State != cur.State || !sameTimes(prev.StartedAt, cur.StartedAt) || !sameTimes(prev.FinishedAt, cur.FinishedAt) ||
+		!sameTimes(prev.CancelRequestedAt, cur.CancelRequestedAt) {
 		c := cur
 		c.HostRuns = nil
 		out = append(out, Event{Type: EventRunStatus, Run: &c})
@@ -122,5 +126,5 @@ func sameCommand(a, b *CommandRef) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.CommandID == b.CommandID && a.Status == b.Status
+	return a.CommandID == b.CommandID && a.Status == b.Status && a.Reason == b.Reason
 }

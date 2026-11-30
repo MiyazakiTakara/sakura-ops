@@ -90,3 +90,11 @@ UPDATE sakuraops.step_runs SET state='failed', reason='signer_unavailable', upda
 UPDATE sakuraops.host_runs SET state='failed', reason='signer_unavailable', finished_at=now(), lease_owner=NULL, lease_until=NULL WHERE run_id='${runId}';
 UPDATE sakuraops.runs SET state='failed', finished_at=now() WHERE id='${runId}';`);
 }
+
+/** What the worker does for a queued run whose cancel was requested: host runs and steps end `cancelled`, the run is settled. */
+export function driveCancelled(runId: string): void {
+	ownerSql(`
+UPDATE sakuraops.step_runs SET state='cancelled', reason='host_run_cancelled', updated_at=now() WHERE host_run_id IN (SELECT id FROM sakuraops.host_runs WHERE run_id='${runId}');
+UPDATE sakuraops.host_runs SET state='cancelled', finished_at=now() WHERE run_id='${runId}';
+UPDATE sakuraops.runs SET state='cancelled', finished_at=now() WHERE id='${runId}';`);
+}

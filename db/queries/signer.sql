@@ -22,3 +22,7 @@ VALUES (@nonce, @command_id, @host_id, @reason_code, @envelope, @envelope_digest
 -- name: GetSignerActiveAgent :many
 -- The active identities of a host (at most one: partial unique index). Column grant of 00014: id, host_id, state.
 SELECT id FROM sakuraops.agent_identities WHERE host_id = @host_id::uuid AND state = 'active' ORDER BY id LIMIT 2;
+
+-- name: GetSignerRunOfPlan :one
+-- The run a plan started, if any (UNIQUE plan_id). Column grant of 00018: id, plan_id, state. The envelope's run_id comes from here.
+SELECT id, state FROM sakuraops.runs WHERE plan_id = @plan_id::uuid;

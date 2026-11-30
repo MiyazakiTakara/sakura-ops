@@ -19,6 +19,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/revocation"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 // Checker is the revocation lookup (internal/gateway/revocation.Checker).
@@ -47,6 +48,9 @@ type Config struct {
 	Logger     *slog.Logger
 	Now        func() time.Time
 	Sink       Sink
+	// Commands is the queue of signed commands (NEXT-018b): when set, the stream delivers them and ingests what the agent
+	// reports, durably, before every ResultAck. It replaces Sink; with neither, reports are validated and dropped.
+	Commands Commands
 
 	HelloTimeout      time.Duration
 	HeartbeatInterval time.Duration // advertised to agents in ServerHello
@@ -66,6 +70,7 @@ type Server struct {
 	log  *slog.Logger
 	now  func() time.Time
 	sink atomic.Pointer[Sink]
+	reg  task.Registry // the action contracts a result is checked against
 
 	hs chan struct{} // handshake lookup slots
 
@@ -90,6 +95,14 @@ type Stats struct {
 	OverCapacity    atomic.Int64
 	ConnsRefused    atomic.Int64
 	HeartbeatsSeen  atomic.Int64
+	OffersSent      atomic.Int64 // CommandOffers written (including re-offers of the same bytes)
+	OffersFenced    atomic.Int64 // offers refused by the fence (stale epoch, closed, frozen, no validity left)
+	CancelsSent     atomic.Int64
+	AcksApplied     atomic.Int64
+	EventsStored    atomic.Int64
+	ResultAcks      atomic.Int64
+	ReportsIgnored  atomic.Int64 // reports for a command that is not this agent's
+	IngestErrors    atomic.Int64
 	ProbesDead      atomic.Int64 // liveness probes that got no answer: the old stream was closed and fenced
 	ProbesAnswered  atomic.Int64 // liveness probes the old stream answered: a real duplicate
 	ProbesUnproven  atomic.Int64 // streams that could not be probed (fail closed)
@@ -137,7 +150,7 @@ func New(cfg Config) (*Server, error) {
 	case cfg.OfflineAfter < 2*cfg.HeartbeatInterval:
 		return nil, errors.New("gateway: OfflineAfter must be at least two heartbeat intervals")
 	}
-	s := &Server{cfg: cfg, log: cfg.Logger, now: cfg.Now, hs: make(chan struct{}, MaxHandshakes), sessions: map[string]*session{}, stop: make(chan struct{})}
+	s := &Server{cfg: cfg, reg: task.BuiltinRegistry(), log: cfg.Logger, now: cfg.Now, hs: make(chan struct{}, MaxHandshakes), sessions: map[string]*session{}, stop: make(chan struct{})}
 	if s.log == nil {
 		s.log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}

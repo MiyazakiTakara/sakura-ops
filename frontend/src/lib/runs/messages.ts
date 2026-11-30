@@ -111,10 +111,96 @@ const SIGNER_FAIL_LABEL: Record<string, string> = {
 	internal_error: 'wewnętrzny błąd podpisującego'
 };
 
+/**
+ * Reasons of delivery, results, timeouts and cancel (NEXT-018b part 1): what the worker, the gateway and the agent record
+ * on a step, a host run or a command. The agent's own rejection codes and the codes of the signature checks it passes
+ * through unchanged are listed here too.
+ */
+const DELIVERY_REASON_LABEL: Record<string, string> = {
+	command_expired_undelivered:
+		'polecenie wygasło, zanim agent je odebrał; nic nie zostało wykonane',
+	result_missing: 'agent potwierdził polecenie, ale nie zaczął go wykonywać w terminie',
+	result_timeout: 'agent nie zgłosił wyniku w terminie; wynik jest nieznany',
+	result_invalid: 'wynik od agenta nie zgadza się z kontraktem akcji i został odrzucony',
+	run_cancelled: 'uruchomienie zostało anulowane',
+	run_not_active: 'uruchomienie planu nie jest już aktywne (anulowane lub zakończone)',
+	agent_reported_unknown: 'agent zgłosił, że wynik jest nieznany',
+	timed_out: 'wykonanie przekroczyło dozwolony czas',
+	expired_before_start: 'polecenie wygasło u agenta, zanim zaczęło się wykonywać',
+	action_failed: 'akcja zakończyła się błędem',
+	unknown_command: 'agent nie zna polecenia, którego dotyczyło żądanie',
+	internal_error: 'wewnętrzny błąd komponentu, który odrzucił polecenie',
+	// Codes of the agent core
+	not_enrolled: 'agent nie jest zarejestrowany i odrzuca każde polecenie',
+	draining: 'agent się wyłącza i nie przyjmuje poleceń',
+	clock_unsynchronized: 'zegar agenta nie jest zsynchronizowany',
+	tamper: 'agent już zna to polecenie z inną treścią i je odrzucił',
+	replay: 'agent odrzucił powtórzone polecenie (ponowne użycie jednorazowej wartości)',
+	action_not_allowed: 'lokalna polityka agenta nie zezwala na tę akcję',
+	invalid_params: 'parametry akcji nie spełniają jej kontraktu',
+	timeout_exceeds_contract: 'limit czasu przekracza kontrakt akcji',
+	busy: 'agent jest zajęty',
+	spool_full: 'kolejka agenta jest pełna',
+	journal_full: 'dziennik agenta jest pełny',
+	journal_error: 'agent nie mógł zapisać dziennika',
+	already_terminal: 'polecenie było już zakończone',
+	agent_restarted: 'agent został uruchomiony ponownie w trakcie polecenia',
+	action_error: 'akcja agenta zgłosiła błąd',
+	action_panic: 'akcja agenta uległa awarii',
+	agent_shutdown: 'agent został zatrzymany w trakcie polecenia',
+	cancelled: 'polecenie zostało anulowane',
+	cancelled_before_start: 'polecenie anulowano, zanim zaczęło się wykonywać',
+	timeout: 'wykonanie przekroczyło dozwolony czas',
+	// Checks of the signed envelope that the agent repeats (internal/signing)
+	oversize: 'koperta polecenia jest za duża',
+	malformed: 'koperta polecenia jest nieprawidłowa',
+	duplicate_key: 'koperta polecenia powtarza pole',
+	float_not_allowed: 'koperta polecenia zawiera liczbę niecałkowitą',
+	not_canonical: 'koperta polecenia nie ma postaci kanonicznej',
+	unknown_field: 'koperta polecenia zawiera nieznane pole',
+	missing_field: 'w kopercie polecenia brakuje pola',
+	invalid_field: 'pole koperty polecenia ma zły typ lub zakres',
+	unsupported_version: 'wersja protokołu polecenia nie jest obsługiwana',
+	unknown_key: 'klucz podpisu nie jest zaufany dla agenta',
+	bad_signature: 'podpis polecenia jest nieprawidłowy',
+	ttl_too_long: 'ważność polecenia jest zbyt długa',
+	not_yet_valid: 'polecenie jeszcze nie obowiązuje (zegary)',
+	expired: 'polecenie wygasło',
+	params_digest_mismatch: 'suma kontrolna parametrów nie zgadza się',
+	wrong_host: 'polecenie jest przeznaczone dla innego serwera',
+	wrong_agent: 'polecenie jest przeznaczone dla innego agenta',
+	run_required: 'polecenie wymaga identyfikatora uruchomienia',
+	adapter_required: 'polecenie wymaga adaptera'
+};
+
+/** Prefixes with a state: `host_run_<state>` (steps never started) and `command_<status>` (no code from the agent). */
+const PREFIXED: Array<[RegExp, (m: RegExpExecArray) => string]> = [
+	[
+		/^host_run_(blocked|failed|cancelled|unknown)$/,
+		(m) =>
+			({
+				blocked: 'krok nie został uruchomiony: serwer został zablokowany',
+				failed: 'krok nie został uruchomiony: wcześniejszy krok zakończył się błędem',
+				cancelled: 'krok nie został uruchomiony: serwer został anulowany',
+				unknown: 'krok nie został uruchomiony: wynik wcześniejszego kroku jest nieznany'
+			})[m[1] as string] as string
+	],
+	[
+		/^command_(failed|rejected|expired)$/,
+		(m) =>
+			({
+				failed: 'polecenie zakończyło się błędem (agent nie podał kodu)',
+				rejected: 'agent odrzucił polecenie (bez kodu)',
+				expired: 'polecenie wygasło'
+			})[m[1] as string] as string
+	]
+];
+
 /** Every code that has explicit wording (used by the drift test). */
 export const KNOWN_REASONS: ReadonlySet<string> = new Set([
 	...Object.keys(PLAN_REASON_LABEL),
 	...Object.keys(OTHER_REASON_LABEL),
+	...Object.keys(DELIVERY_REASON_LABEL),
 	...Object.keys(SIGNER_FAIL_LABEL).map((c) => `signer_${c}`)
 ]);
 
@@ -123,6 +209,10 @@ export function reasonLabel(code: string): string {
 	const known =
 		PLAN_REASON_LABEL[code] ??
 		OTHER_REASON_LABEL[code] ??
+		DELIVERY_REASON_LABEL[code] ??
+		PREFIXED.map(([re, f]) =>
+			re.test(code) ? f(re.exec(code) as RegExpExecArray) : undefined
+		).find(Boolean) ??
 		(code.startsWith('signer_') ? SIGNER_FAIL_LABEL[code.slice(7)] : undefined);
 	if (known) return known;
 	return `przyczyna nieznana tej wersji aplikacji (kod: ${code.replace(/[^a-z0-9_.-]/gi, '?').slice(0, 64)})`;
@@ -186,6 +276,9 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 		case 'duplicate_target':
 		case 'invalid_target':
 			return 'Wybierz od 1 do 100 różnych serwerów.';
+	}
+	if (f.status === 403 && f.code === 'forbidden' && ctx === 'run_cancel') {
+		return 'Brak uprawnień: anulowanie własnego uruchomienia wymaga run.cancel.own, cudzego run.cancel.any, na każdym serwerze uruchomienia. To decyzja serwera.';
 	}
 	if (f.status === 403 && f.code === 'forbidden') {
 		return ctx === 'plan_create' || ctx === 'run_create'

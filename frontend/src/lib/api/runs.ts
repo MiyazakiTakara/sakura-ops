@@ -53,6 +53,8 @@ export interface RunCommand {
 	status: CommandStatus;
 	keyId: string;
 	expiresAt: string;
+	/** Stable code of how the command ended (agent code, timeout, undelivered...). */
+	reason?: string;
 }
 
 export interface RunStep {
@@ -82,6 +84,8 @@ export interface Run {
 	createdAt: string;
 	startedAt?: string;
 	finishedAt?: string;
+	/** When a cancel was requested. A request is not the end. */
+	cancelRequestedAt?: string;
 	/** Absent in list pages. */
 	hostRuns?: RunHost[];
 }
@@ -100,7 +104,14 @@ const optStr = (v: unknown): boolean => v === undefined || typeof v === 'string'
 export function toCommand(v: unknown): RunCommand | null {
 	if (!isRecord(v) || !str(v.command_id) || !oneOf(COMMAND_STATUSES, v.status)) return null;
 	if (typeof v.key_id !== 'string' || !str(v.expires_at)) return null;
-	return { commandId: v.command_id, status: v.status, keyId: v.key_id, expiresAt: v.expires_at };
+	if (!optStr(v.reason)) return null;
+	return {
+		commandId: v.command_id,
+		status: v.status,
+		keyId: v.key_id,
+		expiresAt: v.expires_at,
+		...(typeof v.reason === 'string' && v.reason !== '' ? { reason: v.reason } : {})
+	};
 }
 
 export function toStep(v: unknown): RunStep | null {
@@ -146,7 +157,8 @@ export function toRunHost(v: unknown): RunHost | null {
 export function toRun(v: unknown): Run | null {
 	if (!isRecord(v) || !str(v.id) || !str(v.plan_id) || !str(v.created_by)) return null;
 	if (!oneOf(RUN_STATES, v.state) || !str(v.created_at)) return null;
-	if (!optStr(v.started_at) || !optStr(v.finished_at)) return null;
+	if (!optStr(v.started_at) || !optStr(v.finished_at) || !optStr(v.cancel_requested_at))
+		return null;
 	let hostRuns: RunHost[] | undefined;
 	if (v.host_runs !== undefined) {
 		if (!Array.isArray(v.host_runs)) return null;
@@ -165,6 +177,9 @@ export function toRun(v: unknown): Run | null {
 		createdAt: v.created_at,
 		...(typeof v.started_at === 'string' ? { startedAt: v.started_at } : {}),
 		...(typeof v.finished_at === 'string' ? { finishedAt: v.finished_at } : {}),
+		...(typeof v.cancel_requested_at === 'string'
+			? { cancelRequestedAt: v.cancel_requested_at }
+			: {}),
 		...(hostRuns ? { hostRuns } : {})
 	};
 }
@@ -222,10 +237,13 @@ export function listRuns(
 }
 
 /**
- * POST /api/v1/runs/{id}/cancel belongs to NEXT-018b part 1 and is not in the contract of this base. The call is typed and
- * ready; the screens offer the button only when `CANCEL_AVAILABLE` is true (flipped when part 1 is merged).
+ * Requests the cancel of a run (POST /api/v1/runs/{id}/cancel): 202 = recorded now, 200 = already requested or already
+ * finished. A request is NOT the end: queued host runs end at once, commands the agent holds end when it reports.
  */
-export const CANCEL_AVAILABLE = false;
 export function cancelRun(r: Requester, id: string): Promise<ApiResult<Run>> {
 	return call(r, 'POST', `/api/v1/runs/${enc(id)}/cancel`, { body: {}, parse: toRun });
 }
+
+/** True while a cancel can still change something: the run is not finished and no request exists yet. */
+export const canRequestCancel = (r: Pick<Run, 'state' | 'cancelRequestedAt'>): boolean =>
+	(r.state === 'queued' || r.state === 'running') && r.cancelRequestedAt === undefined;

@@ -59,6 +59,7 @@ export function applyEvent(run: Run | null, rev: number, e: LiveEvent): Applied 
 		const next: Run = { ...run, state: e.state as RunState };
 		setOpt(next, 'startedAt', e.startedAt);
 		setOpt(next, 'finishedAt', e.finishedAt);
+		setOpt(next, 'cancelRequestedAt', e.cancelRequestedAt);
 		return { run: next, rev: nextRev, changed: true };
 	}
 	const hosts = run.hostRuns ?? [];
@@ -114,6 +115,8 @@ export function announcement(
 ): string | null {
 	if (!prev) return null;
 	const said: string[] = [];
+	if (!prev.cancelRequestedAt && next.cancelRequestedAt)
+		said.push('Zażądano anulowania uruchomienia.');
 	if (prev.state !== next.state) said.push(`Uruchomienie: ${label(next.state)}.`);
 	for (const h of next.hostRuns ?? []) {
 		const o = prev.hostRuns?.find((x) => x.hostId === h.hostId);

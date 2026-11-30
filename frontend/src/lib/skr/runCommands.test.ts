@@ -368,6 +368,7 @@ describe('completion and help', () => {
 	it('completes the new command names and the options of plan', async () => {
 		expect((await complete('run', registry))?.candidates).toEqual([
 			'run',
+			'run-cancel',
 			'run-status',
 			'run-watch',
 			'runs'
@@ -386,5 +387,42 @@ describe('completion and help', () => {
 		expect(text(o)).toContain('--host <alias[,alias]>');
 		expect(text(o)).toContain('można powtarzać');
 		expect(text(await run(s, 'help'))).toContain('run-watch');
+	});
+});
+
+describe('run-cancel', () => {
+	const running = { ...runBody('running', 'running', 'running') };
+	it('asks first, posts once, and says it is a request, not the end', async () => {
+		const { s, calls } = make((c) =>
+			c.method === 'POST'
+				? json(202, { ...running, cancel_requested_at: '2026-03-04T05:07:00Z' })
+				: json(200, running)
+		);
+		const o = await run(s, `run-cancel ${RID}`);
+		expect(o?.ok).toBe(true);
+		expect(text(o)).toContain('Anulowanie zlecone');
+		expect(text(o)).toContain('prośba, nie koniec');
+		expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+			`/api/v1/runs/${RID}/cancel`
+		]);
+	});
+	it('does nothing without the confirmation, for a finished run and for a repeated request', async () => {
+		const a = make(() => json(200, running), { confirm: false });
+		expect(text(await run(a.s, `run-cancel ${RID}`))).toContain('Uruchomienie trwa dalej');
+		expect(a.calls.some((c) => c.method === 'POST')).toBe(false);
+		const b = make(() => json(200, runBody('succeeded')));
+		expect(text(await run(b.s, `run-cancel ${RID}`))).toContain('nie ma czego anulować');
+		const c = make(() => json(200, { ...running, cancel_requested_at: '2026-03-04T05:07:00Z' }));
+		expect(text(await run(c.s, `run-cancel ${RID}`))).toContain('już zażądane');
+		expect(b.calls.concat(c.calls).some((x) => x.method === 'POST')).toBe(false);
+	});
+	it('shows the refusal of the server', async () => {
+		const { s } = make((c) =>
+			c.method === 'POST'
+				? json(403, { code: 'forbidden', message: 'x', request_id: 'r' })
+				: json(200, running)
+		);
+		const o = await run(s, `run-cancel ${RID}`);
+		expect(o?.ok).toBe(false);
 	});
 });

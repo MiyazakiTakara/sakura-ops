@@ -469,3 +469,26 @@ func TestRunEventsSlotsAreExactUnderChurn(t *testing.T) {
 		}
 	}
 }
+
+// A cancel request moves no state, yet it is a visible change: the stream says so, with a higher revision.
+func TestRunEventsShowTheCancelRequest(t *testing.T) {
+	rw := newRunWorldOpts(t, authOpts{streams: fastStreams})
+	e := rw.e
+	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
+	run := rw.mustRun(rw.bob, p.Id)
+	st := e.openStream(rw.bob, run.Id)
+	first, _ := st.next(5 * time.Second)
+	if r := e.as(rw.bob, "POST", "/api/v1/runs/"+run.Id+"/cancel", nil); r.code != 202 && r.code != 200 {
+		t.Fatalf("cancel: %d %s", r.code, r.body)
+	}
+	frames := st.until(10*time.Second, func(f sseFrame) bool {
+		var s apitypes.RunEventRunStatus
+		return f.event == "run.status" && json.Unmarshal([]byte(f.data), &s) == nil && s.CancelRequestedAt != nil
+	})
+	if last := frames[len(frames)-1]; last.id <= first.id {
+		t.Errorf("revision must grow: %d -> %d", first.id, last.id)
+	}
+	if cur := decode[apitypes.Run](t, rw.getRun(rw.bob, run.Id)); cur.CancelRequestedAt == nil {
+		t.Error("the API must agree")
+	}
+}

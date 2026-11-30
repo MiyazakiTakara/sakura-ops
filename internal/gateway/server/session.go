@@ -105,6 +105,7 @@ type session struct {
 	hostState atomic.Value // string
 
 	hbT, recheckT *time.Timer
+	dl            deliveryState // NEXT-018b: delivery bookkeeping (delivery.go)
 
 	// Liveness probe (freeze recovery): at most one in flight; concurrent askers share it.
 	probeMu    sync.Mutex
@@ -188,6 +189,7 @@ loop:
 				hbC = ss.hbT.C
 				ss.recheckT = time.NewTimer(jitter(s.cfg.RecheckInterval))
 				recheckC = ss.recheckT.C
+				ss.startDelivery()
 			}
 		}
 	}
@@ -557,6 +559,9 @@ func (ss *session) report(m *pb.AgentMessage) *closeErr {
 		if !okString(r.GetCommandId(), maxCommandIDLen) || r.GetEventSeq() == 0 || len(r.GetResult()) > maxEventPayload {
 			return bad("invalid command result")
 		}
+	}
+	if ss.s.cfg.Commands != nil {
+		return ss.ingest(m)
 	}
 	if sk := ss.s.sink.Load(); sk != nil {
 		if ack := (*sk).Report(ss.id.AgentID, ss.epoch, m); ack != nil {

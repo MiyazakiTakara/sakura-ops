@@ -136,6 +136,22 @@ func (t *tx) ActiveAgent(ctx context.Context, hostID string) (string, bool, erro
 	return ids[0].String(), true, nil
 }
 
+// RunOfPlan reads the run of a plan (column grant of 00018: id, plan_id, state).
+func (t *tx) RunOfPlan(ctx context.Context, planID string) (string, string, bool, error) {
+	pid, ok := uuid(planID)
+	if !ok {
+		return "", "", false, nil
+	}
+	r, err := t.q.GetSignerRunOfPlan(ctx, pid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return r.ID.String(), r.State, true, nil
+}
+
 func (t *tx) InsertJournal(ctx context.Context, e signer.JournalEntry) error {
 	cid, ok1 := uuid(e.CommandID)
 	pid, ok2 := uuid(e.PlanID)

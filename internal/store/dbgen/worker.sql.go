@@ -275,6 +275,7 @@ SELECT hr.id, hr.run_id, hr.host_id, hr.state
 FROM sakuraops.host_runs hr
 JOIN sakuraops.runs r ON r.id = hr.run_id
 WHERE r.state = 'running'
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.run_cancels rc WHERE rc.run_id = hr.run_id)
   AND (hr.next_attempt_at IS NULL OR hr.next_attempt_at <= $1::timestamptz)
   AND ((hr.state = 'queued'
         AND NOT EXISTS (SELECT 1 FROM sakuraops.host_runs x WHERE x.host_id = hr.host_id AND x.state = 'running'))

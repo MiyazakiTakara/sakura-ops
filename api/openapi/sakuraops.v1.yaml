@@ -2503,6 +2503,49 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/runs/{run_id}/cancel:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      summary: Request the cancel of a run
+      description: |
+        Session only. The creator needs `run.cancel.own`, anyone else `run.cancel.any`, on every target host (else 403; a run the
+        caller cannot see is 404). Records the request durably and audits `run.cancel`; it does NOT wait for the hosts: the worker
+        cancels host runs that are queued and commands that were never offered (they are never offered again), and requests a
+        signed cancel for commands the agent holds; the final state of such a command is what the agent reports (`cancelled`, or
+        its normal result when that won the race). 202 = the request was recorded now; 200 = nothing to record (the run is finished
+        or a request already exists). Idempotent.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: Already requested or already finished; the run as it is.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "202":
+          description: The cancel request was recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/runs/{run_id}/events:
     parameters:
       - name: run_id
@@ -4481,6 +4524,9 @@ components:
         expires_at:
           type: string
           format: date-time
+        reason:
+          type: string
+          description: Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...).
     RunStep:
       type: object
       additionalProperties: false
@@ -4544,6 +4590,12 @@ components:
         finished_at:
           type: string
           format: date-time
+        cancel_requested_at:
+          type: string
+          format: date-time
+          description: |
+            When a cancel was requested. A request is not the end: the run finishes when every host run has (queued ones at once,
+            commands the agent holds when it reports; a result that won the race stays what it is).
         host_runs:
           type: array
           description: Present when one run is read; absent in lists.
@@ -4574,6 +4626,9 @@ components:
           type: string
           format: date-time
         finished_at:
+          type: string
+          format: date-time
+        cancel_requested_at:
           type: string
           format: date-time
     RunEventHostStatus:

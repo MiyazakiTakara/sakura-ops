@@ -1,8 +1,8 @@
 // skr commands for plans and runs (NEXT-018b2): plan, plans, run, runs, run-status, run-watch. Each one calls the same
 // REST endpoints as the screens; there is no other path to execution. `run` asks for a confirmation and uses the
 // deterministic Idempotency-Key of its plan, so a retry can never start a second run. `run-watch` follows the event
-// stream; Ctrl+C stops WATCHING, it never cancels the run.
-import { RUN_STATES, runKey, type Run } from '../api/runs';
+// stream; Ctrl+C stops WATCHING, it never cancels the run. `run-cancel` is the explicit, confirmed request to cancel.
+import { canRequestCancel, RUN_STATES, runKey, type Run } from '../api/runs';
 import {
 	getHostPage,
 	getHostView,
@@ -10,6 +10,7 @@ import {
 	getPlanView,
 	getRunPage,
 	getRunView,
+	postRunCancel,
 	getTaskVersionView,
 	getTaskView,
 	postPlan,
@@ -111,6 +112,14 @@ function runLines(run: Run, names: Map<string, string>): OutLine[] {
 		kv('Rozpoczęte:', run.startedAt ?? '-'),
 		kv('Zakończone:', run.finishedAt ?? '-')
 	];
+	if (run.cancelRequestedAt) {
+		lines.push(kv('Anulowanie zażądane:', run.cancelRequestedAt));
+		if (!isTerminalRun(run.state))
+			lines.push({
+				text: 'To prośba, nie koniec: polecenia, które agent już ma, kończą się jego wynikiem.',
+				tone: 'warn'
+			});
+	}
 	if (run.state === 'queued')
 		lines.push({ text: 'Czeka w kolejce: nic jeszcze nie zostało wykonane.', tone: 'warn' });
 	for (const h of run.hostRuns ?? []) {
@@ -127,7 +136,10 @@ function runLines(run: Run, names: Map<string, string>): OutLine[] {
 				h.steps.map((s) => [
 					`${s.index + 1}. ${s.stepId}`,
 					STEP_STATE_LABEL[s.state],
-					s.command ? COMMAND_STATUS_LABEL[s.command.status] : '-',
+					s.command
+						? COMMAND_STATUS_LABEL[s.command.status] +
+							(s.command.reason ? ` (${reasonLabel(s.command.reason)})` : '')
+						: '-',
 					s.reason ? reasonLabel(s.reason) : '-'
 				])
 			)
@@ -397,6 +409,60 @@ export const RUN_SPECS: CommandSpec<SkrContext>[] = [
 			const names = new Map<string, string>();
 			for (const h of r.data.hostRuns ?? []) await hostName(ctx, names, h.hostId);
 			return ok(runLines(r.data, names), `Uruchomienie: ${RUN_STATE_LABEL[r.data.state]}.`);
+		}
+	},
+	{
+		path: ['run-cancel'],
+		summary:
+			'Zleca anulowanie uruchomienia po potwierdzeniu (POST /api/v1/runs/{id}/cancel). To prośba: serwery w kolejce kończą od razu, polecenia, które agent już ma, kończą się jego wynikiem.',
+		args: [{ name: 'id', help: 'identyfikator uruchomienia (UUID)', required: true, kind: 'id' }],
+		permission: 'run.cancel.own',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.id as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const cur = await getRunView(ctx, id);
+			if (!cur.ok) return failure('run-cancel', cur);
+			if (!canRequestCancel(cur.data)) {
+				return ok(
+					[
+						{
+							text:
+								cur.data.cancelRequestedAt && !isTerminalRun(cur.data.state)
+									? 'Anulowanie jest już zażądane.'
+									: `Uruchomienie jest w stanie „${RUN_STATE_LABEL[cur.data.state]}”; nie ma czego anulować.`
+						}
+					],
+					'Nie ma czego anulować.'
+				);
+			}
+			if (
+				!(await ctx.confirm(
+					`Anulować to uruchomienie (${RUN_STATE_LABEL[cur.data.state]})? Wpisz „tak”, aby potwierdzić.`
+				))
+			) {
+				return ok(
+					[{ text: 'Anulowano polecenie. Uruchomienie trwa dalej.' }],
+					'Anulowanie nie zostało zlecone.'
+				);
+			}
+			const r = await postRunCancel(ctx, id);
+			if (!r.ok) return refusal('run-cancel', r);
+			return ok(
+				[
+					{
+						text: r.data.cancelRequestedAt
+							? 'Anulowanie zlecone.'
+							: 'Nic do anulowania: uruchomienie jest zakończone.'
+					},
+					{
+						text: 'To prośba, nie koniec. Stan zobaczysz poleceniem run-status lub run-watch.',
+						tone: 'muted'
+					}
+				],
+				'Anulowanie zlecone.'
+			);
 		}
 	},
 	{

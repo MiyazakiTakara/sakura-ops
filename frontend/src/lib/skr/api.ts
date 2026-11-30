@@ -389,6 +389,8 @@ export const getRunPage = (
 	);
 export const getRunView = (ctx: SkrContext, id: string): Promise<ApiResult<Run>> =>
 	apiGet(ctx, `/api/v1/runs/${encodeURIComponent(id)}`, toRun);
+export const postRunCancel = (ctx: SkrContext, id: string): Promise<ApiResult<Run>> =>
+	apiPost(ctx, `/api/v1/runs/${encodeURIComponent(id)}/cancel`, {}, toRun);
 export const postPlan = (ctx: SkrContext, body: unknown): Promise<ApiResult<Plan>> =>
 	apiPost(ctx, '/api/v1/plans', body, toPlan);
 export const postRun = (ctx: SkrContext, planId: string, key: string): Promise<ApiResult<Run>> =>

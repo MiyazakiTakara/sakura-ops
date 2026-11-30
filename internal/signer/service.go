@@ -38,6 +38,7 @@ const (
 	CodeInternal         = signerwire.CodeInternal
 	CodeAgentNotEnrolled = signerwire.CodeAgentNotEnrolled
 	CodeAgentChanged     = signerwire.CodeAgentChanged
+	CodeRunNotActive     = signerwire.CodeRunNotActive
 )
 
 // AllowedCancelReasons are the reason codes a cancel may carry.
@@ -108,6 +109,8 @@ type Tx interface {
 	TaskCanonical(ctx context.Context, p plans.Plan) ([]byte, error)
 	// Recheck compares the plan with the live state (plans.Evaluate), without locks (the signer role cannot lock).
 	Recheck(ctx context.Context, p plans.Plan, now time.Time, avail plans.AvailabilityFunc) (plans.Result, error)
+	// RunOfPlan returns the run the plan started (a plan starts at most one); ok is false when there is none.
+	RunOfPlan(ctx context.Context, planID string) (runID, state string, ok bool, err error)
 	// ActiveAgent returns the id of the host's single active agent identity; ok is false when there is none.
 	ActiveAgent(ctx context.Context, hostID string) (agentID string, ok bool, err error)
 	InsertJournal(ctx context.Context, e JournalEntry) error
@@ -220,6 +223,15 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 		if target == nil {
 			return refuse(CodeHostNotInPlan)
 		}
+		// run_id comes from the database, never from the caller: the run of this plan, which must be running. A plan without a
+		// run (a lab or test caller) is signed with a null run_id.
+		runID, runState, hasRun, err := tx.RunOfPlan(ctx, req.PlanID)
+		if err != nil {
+			return err
+		}
+		if hasRun && runState != "running" {
+			return refuse(CodeRunNotActive)
+		}
 		res, err := tx.Recheck(ctx, p, now, s.avail)
 		if err != nil {
 			return err
@@ -239,6 +251,9 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 			if !enrolled || orig.AgentID == nil || *orig.AgentID != agentID {
 				return refuse(CodeAgentChanged)
 			}
+			if hasRun && (orig.RunID == nil || *orig.RunID != runID) {
+				return refuse(CodeCommandConflict) // signed for another run (or before the run existed): never handed out for this one
+			}
 			out = Response{Envelope: stored.Envelope, Signature: stored.Signature, KeyID: stored.KeyID, ExpiresAt: stored.ExpiresAt, Replay: true}
 			return nil
 		}
@@ -246,7 +261,11 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 		if !enrolled {
 			return refuse(CodeAgentNotEnrolled)
 		}
-		cmd, err := s.build(ctx, tx, p, *target, req, agentID, now)
+		var runPtr *string
+		if hasRun {
+			runPtr = &runID
+		}
+		cmd, err := s.build(ctx, tx, p, *target, req, agentID, runPtr, now)
 		if err != nil {
 			return err
 		}
@@ -271,7 +290,7 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 
 // build derives the command from the frozen plan. Nothing in it comes from the caller except the ids that select
 // the plan, the host and the step.
-func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Target, req CommandRequest, agentID string, now time.Time) (signing.Command, error) {
+func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Target, req CommandRequest, agentID string, runID *string, now time.Time) (signing.Command, error) {
 	if task.Risk(p.Risk).Rank() > plans.MaxRunnableRisk.Rank() {
 		return signing.Command{}, refuse(CodeRiskNotAllowed)
 	}
@@ -345,7 +364,7 @@ func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Targe
 		timeout = 1
 	}
 	return signing.Command{
-		ProtocolVersion: signing.ProtocolVersion, CommandID: req.CommandID, StepID: step.ID, AgentID: &agentID, HostID: req.HostID,
+		ProtocolVersion: signing.ProtocolVersion, CommandID: req.CommandID, RunID: runID, StepID: step.ID, AgentID: &agentID, HostID: req.HostID,
 		ActionID: step.Action, ActionVersion: int64(step.Version), Params: params, ParamsDigest: digest,
 		PlanID: p.ID, PlanDigest: p.Digest, PolicyRevision: tg.PolicyRev, IssuedAt: now, ExpiresAt: exp, Nonce: nonce,
 		ApprovalClass: signing.ApprovalD0, TimeoutSeconds: timeout,

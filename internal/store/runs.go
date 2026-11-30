@@ -170,6 +170,11 @@ func loadRun(ctx context.Context, q *dbgen.Queries, id pgtype.UUID) (runs.Run, e
 	}
 	out := runs.Run{ID: r.ID.String(), PlanID: r.PlanID.String(), CreatedBy: r.CreatedBy.String(), State: r.State, CreatedAt: tsOut(r.CreatedAt),
 		StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt)}
+	if at, err := q.HubGetRunCancel(ctx, id); err == nil {
+		out.CancelRequestedAt = optTime(pgtype.Timestamptz{Time: at.Time, Valid: at.Valid})
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return runs.Run{}, err
+	}
 	hrs, err := q.ListHostRunsOfRun(ctx, id)
 	if err != nil {
 		return runs.Run{}, err
@@ -182,7 +187,8 @@ func loadRun(ctx context.Context, q *dbgen.Queries, id pgtype.UUID) (runs.Run, e
 	for _, st := range steps {
 		sr := runs.StepRun{Index: int(st.StepIndex), StepID: st.StepID, State: st.State, Reason: st.Reason.String}
 		if st.CommandID.Valid && st.CommandStatus.Valid {
-			sr.Command = &runs.CommandRef{CommandID: st.CommandID.String(), Status: st.CommandStatus.String, KeyID: st.CommandKeyID.String, ExpiresAt: tsOut(st.CommandExpiresAt)}
+			sr.Command = &runs.CommandRef{CommandID: st.CommandID.String(), Status: st.CommandStatus.String, KeyID: st.CommandKeyID.String, ExpiresAt: tsOut(st.CommandExpiresAt),
+				Reason: st.CommandReason.String}
 		}
 		k := st.HostRunID.String()
 		byHR[k] = append(byHR[k], sr)
@@ -266,4 +272,73 @@ func (s *Store) ListRuns(ctx context.Context, sub authz.Subject, after admin.Cur
 			CreatedAt: tsOut(r.CreatedAt), StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt)})
 	}
 	return out, nil
+}
+
+// CancelRun implements runs.Store.
+func (s *Store) CancelRun(ctx context.Context, c admin.Check, id string, ev auth.AuditEvent) (runs.Run, bool, error) {
+	rid, err := parseUUID(id)
+	if err != nil || !rid.Valid {
+		return runs.Run{}, false, runs.ErrNotFound
+	}
+	var out runs.Run
+	recorded := false
+	err = s.actorTx(ctx, c, nil, func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject, _ dbgen.GetSessionReauthRow) error {
+		r, err := loadRun(ctx, q, rid)
+		if err != nil {
+			return err
+		}
+		pid, _ := parseUUID(r.PlanID)
+		p, err := loadPlan(ctx, q, pid)
+		if err != nil {
+			if errors.Is(err, plans.ErrNotFound) {
+				return runs.ErrNotFound
+			}
+			return err
+		}
+		ids, err := hostUUIDs(p)
+		if err != nil {
+			return err
+		}
+		groups, err := hostGroups(ctx, q, ids)
+		if err != nil {
+			return err
+		}
+		if !planVisible(sub, p, groups) {
+			return runs.ErrNotFound
+		}
+		// The creator needs run.cancel.own, anyone else run.cancel.any, on every target (as for a plan).
+		for _, t := range p.Targets {
+			res := groupResource(groups[t.HostID])
+			d := authz.Decide(sub, authz.RunCancelAny, res)
+			if !d.Allow && r.CreatedBy == sub.UserID {
+				d = authz.Decide(sub, authz.RunCancelOwn, res)
+			}
+			if !d.Allow {
+				return &admin.DeniedError{Decision: d}
+			}
+		}
+		out = r
+		if r.State != runs.StateQueued && r.State != runs.StateRunning || r.CancelRequestedAt != nil {
+			return nil // finished or already requested: idempotent, nothing to audit
+		}
+		n, err := q.HubInsertRunCancel(ctx, dbgen.HubInsertRunCancelParams{RunID: rid, RequestedBy: actor, RequestedAt: ts(c.Now.UTC())})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		if err := q.NotifyWork(ctx); err != nil {
+			return err
+		}
+		if err := audit(ctx, q, ev); err != nil {
+			return err
+		}
+		if out, err = loadRun(ctx, q, rid); err != nil {
+			return err
+		}
+		recorded = true
+		return nil
+	})
+	return out, recorded, err
 }

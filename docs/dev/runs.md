@@ -1,4 +1,4 @@
-# Runs, the durable queue and the worker (NEXT-018a)
+# Runs, the durable queue, the worker, delivery and progression (NEXT-018a, NEXT-018b part 1)
 
 Migration `00015_runs.sql`; code in `internal/runs` (use cases), `internal/store/runs.go` (run creation, reads), `internal/httpserver/runs.go`
 (routes), `internal/worker` (claim/sign logic), `internal/worker/sqlstore` (the worker's database adapter), `cmd/sakuraops-worker` (the
@@ -7,9 +7,9 @@ process), `internal/signerwire` + `internal/signerclient` (the wire and the clie
 API: `api/openapi/sakuraops.v1.yaml`, tag `runs`.
 
 **What NEXT-018a does:** queues a run of a ready plan (hub, one transaction), has a separate worker start it, claim each host with a lease
-and a fence, recheck the plan for that host, ask the signer for the **first** command of the host and store it `ready`.
-**It executes nothing.** Delivery through the gateway, result ingestion, the next steps of a host, cancel, timeout and unknown-after-crash
-handling, SSE and the UI are NEXT-018b part 2 (below). A `201` from `POST .../runs` means *queued*.
+and a fence, recheck the plan for that host, ask the signer for the command of the current step and store it `ready`.
+**NEXT-018b part 1** (chapter "Progression, delivery, timeout, cancel") delivers it through the gateway, ingests the result, signs the next step,
+stops on failure, handles timeout, expiry, unknown and cancel. SSE, the runs UI and the skr run commands are part 2 (chapter "Live events" below). A `201` from `POST .../runs` means *queued*.
 
 ## Processes and roles
 
@@ -23,7 +23,7 @@ The worker holds no key, links no signer logic (`internal/signerwire` has only f
 (`TestWorkerBoundaries`, `TestSignerClientLinksNoSignerLogic`, `TestHubLinksNoSigningCode`). It has no audit grant: the run tables are the
 history of what it did.
 
-## Data (migration 00015)
+## Data (migration 00015; 00018 in the next chapter)
 
 | Table | Content |
 | --- | --- |
@@ -31,7 +31,7 @@ history of what it did.
 | `host_runs` | one per (run, target host): `state`, `reason`, `current_step`, `step_count`, `lease_owner`, `lease_until`, `fence`, `attempts`, `next_attempt_at`, times; UNIQUE (run, host); **partial UNIQUE (host_id) WHERE state = 'running'** = the per-host lock |
 | `step_runs` | one per (host run, step): `state`, `reason`, `command_id` (reserved **before** the signer is called, UNIQUE); UNIQUE (host run, index) and (host run, step id) |
 | `commands` | the signed envelope as returned by the signer: `command_id` PK, `step_run_id` UNIQUE, `host_run_id`, `plan_id`, `host_id`, `agent_id`, `fence`, `envelope`, `signature`, `key_id`, `envelope_digest`, `expires_at`, `status`, times |
-| `command_events` | **table only** (NEXT-018b: event sequence, PK (command, seq), payload <= 8 KiB). No role has a grant yet |
+| `command_events` | PK (command, seq), payload <= 8 KiB; written by the gateway since 00018 |
 | `outbox` | `run.start` rows (and `command.deliver` for 018b): `state` pending/done/dead, `attempts`, `next_attempt_at`; UNIQUE (kind, ref); never deleted |
 
 `docs/22` named a `host_locks` table; the MVP lock is the partial unique index instead (one fewer table to keep consistent, and the database
@@ -144,26 +144,88 @@ within a small fraction of the lease (the fence, not the clock, is what protects
 
 The recheck inside Prepare gives `blocked` with the recheck reason (`host_state_changed`, `cancelled`, `expired`, ...) **without calling the signer**.
 
+## Progression, delivery, timeout, cancel (NEXT-018b part 1)
+
+Migration `00018_delivery.sql`. **A `201` still means queued; since this release a run executes** when a gateway with a connected agent
+and a worker are running. SSE, the runs UI and the skr run commands are part 2. Delivery and ingestion: docs/dev/gateway.md.
+
+### Who writes what
+
+| State | Writer |
+| --- | --- |
+| `commands` ready -> offered -> acked -> running -> terminal (from the agent) | gateway (`sakuraops_gateway`), fenced by epoch |
+| `commands` expired / unknown / cancelled-before-offer; stored signed cancel | worker (`sakuraops_worker`) |
+| `step_runs`, `host_runs`, `runs` after a command moves | worker only (the **reconciler**): a command is the fact, the step follows |
+| `run_cancels` (the request) | hub (`sakuraops_app`), append only |
+
+The gateway has no grant on steps, host runs or runs; ResultAck therefore follows only the command and event commit. The worker
+follows within one poll or one NOTIFY.
+
+### Progression
+
+After a step's command is `succeeded` the reconciler (one transaction under the run, host-run and command row locks) moves the step
+(`ready -> running -> succeeded`) and sets `current_step + 1`; the next step stays `pending`. The existing claim loop then claims the host
+run again (**fence + 1**), rechecks the plan for the host and has the signer sign the next step - so the second command does not exist before
+the first has its result. Any other terminal command stops the host run:
+
+| Command | Step | Host run | Remaining steps |
+| --- | --- | --- | --- |
+| `succeeded`, not last | `succeeded` | stays `running` (advance) | `pending` |
+| `succeeded`, last | `succeeded` | `succeeded` | - |
+| `failed` (agent code, `timed_out`, `result_invalid`, `expired_before_start`) | `failed` + reason | `failed` + reason | `cancelled` / `host_run_failed` |
+| `rejected` (agent code) | `failed` + code | `failed` | `cancelled` / `host_run_failed` |
+| `expired` (undelivered) | `failed` / `command_expired_undelivered` | `failed` | `cancelled` / `host_run_failed` |
+| `cancelled` | `cancelled` | `cancelled` | `cancelled` / `host_run_cancelled` |
+| `unknown` | `unknown` + reason | `unknown` (never success) | `cancelled` / `host_run_unknown` |
+
+"Not run" is the existing step state `cancelled` with a `host_run_<state>` reason (no enum change). The run is settled by the existing
+aggregate (`partial` when some host succeeded). `skipped` stays reserved for `when`, still refused at creation.
+
+### Timeout, expiry, unknown (the worker, every poll)
+
+`grace` = 30 s (the agent's clock skew). Result deadline = `started_at + timeout_seconds + 60 s` (`deadline_at`, set when the agent reports `started`).
+
+| Command status | Condition | Command becomes | Step / host run |
+| --- | --- | --- | --- |
+| `ready` / `offered` | `expires_at + grace` passed | `expired` / `command_expired_undelivered` | step `failed` (**D0: undelivered is failed, not unknown**) |
+| `acked` | `expires_at + grace` passed, no `started` | `unknown` / `result_missing` | `unknown` |
+| `running` | `deadline_at` passed, no result | `unknown` / `result_timeout` | `unknown` |
+| any terminal | a result arrives later | unchanged; the result is stored as an event | unchanged (owner decision: late results never resolve `unknown`) |
+
+An agent that restarts after a crash itself reports `unknown` / `agent_restarted` for a command it was running (never re-run).
+
+### Cancel (`POST /api/v1/runs/{run_id}/cancel`)
+
+Session only; the gate needs `host.read`; the creator needs `run.cancel.own`, anyone else `run.cancel.any`, on every target (a run the caller cannot see is 404).
+The hub inserts a `run_cancels` row, `NOTIFY`, and audits `run.cancel` (one row; repeats and finished runs answer `200` and write nothing; `202` = recorded now).
+It does not touch the queue. The worker then:
+
+| Situation | Result |
+| --- | --- |
+| host run `queued` | `cancelled` (`run_cancelled`), never signed |
+| step `pending`/`signing` (nothing stored) | step and host run `cancelled` |
+| command `ready` | command `cancelled`, **never offered** (the offer is fenced on `status` and on the absence of a cancel) |
+| command `offered`/`acked`/`running` | `sign_cancel` -> signed CancelEnvelope stored on the command; the gateway sends `CancelRequest` (resent every 10 s while valid; renewed 20 s before it expires); nothing new is offered |
+| the agent's result arrives | the final state is the agent's: `cancelled`, or its normal result when it won the race. A `succeeded` step with later steps -> host `cancelled`, later steps `cancelled`; a `succeeded` **last** step -> host `succeeded` |
+
+New claims skip runs with a cancel request.
+
+### run_id, locks
+
+The signer reads `run_id` from `runs` (UNIQUE plan_id) and refuses a plan whose run is not `running` (`run_not_active`). Lock order everywhere:
+run, host runs, commands. Per-host lock unchanged (a host run keeps the host until finished, across all its steps).
+
 ## Limitations (deliberate)
 
-- One command per host run is produced: the first step. Steps 2..n stay `pending` until NEXT-018b has results. `run_id` in the signed
-  envelope is still `null` (the signer protocol has no run id; a signer change is out of scope here).
-- `ready` commands are not delivered, expired or cancelled by anything yet; a command whose validity (<= 300 s, default 120 s) passes before
-  018b delivers it is a lost command (new plan). **Do not run the worker in a lab without 018b unless you want `ready` rows piling up.**
+- `when` and `{output: ...}` parameters are still refused at creation (`runtime_params_unsupported`).
 - A plan starts one run. A cancelled or finished run does not free the plan.
-- `unknown` is terminal. No resolution path exists; the 018b design must decide how a late agent result is treated (owner decision).
-- Per-host lock only (no group or fleet locks; `host_runs_one_running_per_host`). A host run holds its host from claim until it is finished.
-- The worker role has no audit grant: run state changes by the worker are visible in the tables, not in `audit_events`.
-- A worker on a database without the signer, or a signer that is down, retries and then fails host runs (`signer_unavailable`).
-- Failure of the **hub** between creation commit and the notification is harmless: the outbox row is the signal that cannot be lost.
-- No metrics endpoint: counters (`claimed`, `signed`, `stale`, `refused`, `retried`, `fence_lost`, `errors`) are in the log at shutdown.
-
-## What NEXT-018b adds
-
-Gateway delivery of `ready` commands (`outbox command.deliver`, `offered`/`acked`), result and event ingestion into `command_events` with
-sequence dedup and `ResultAck`, step progression (next step only after the previous result, stop on failure, `when`/`skipped` and output
-parameters with a run-time signer), cancel (`run.cancel`: request distinct from final state, signed cancel), timeouts, `unknown` after crash,
-SSE and the run UI. Its migration adds the grants the gateway and the worker need on `commands`/`command_events`; this one gives them none.
+- `unknown` is terminal; resolving it needs an owner decision (open question).
+- Per-host lock only (no group or fleet locks). A host run holds its host from claim until it is finished.
+- The worker role has no audit grant: state changes by the worker are visible in the tables, not in `audit_events`.
+- One command in flight per agent; the gateway considers only the oldest open command.
+- Typed result schemas: NEXT-022; the provisional `{"code","outputs"}` is checked against the contract's outputs.
+- No metrics endpoint: counters are in the log at shutdown and in `Stats`.
+- A cancel of a command the agent never received is not acknowledged by anyone; the command expires (`command_expired_undelivered`, step `failed`, run reports it) unless an agent result arrives first.
 
 ## Live events (NEXT-018b2)
 

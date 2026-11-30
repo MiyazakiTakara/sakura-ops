@@ -4,7 +4,8 @@
 	// down the page says so and polls. A queued run says it is queued: nothing here pretends something executed.
 	import { onMount } from 'svelte';
 	import { formatDate } from '../account/format';
-	import { cancelRun, CANCEL_AVAILABLE, type Run } from '../api/runs';
+	import ConfirmDialog from '../account/ConfirmDialog.svelte';
+	import { cancelRun, canRequestCancel, type Run } from '../api/runs';
 	import type { AuthStore } from '../auth/store.svelte';
 	import NotAvailable from '../shell/NotAvailable.svelte';
 	import ResourceNotice from '../shell/ResourceNotice.svelte';
@@ -30,6 +31,8 @@
 	const live = new LiveRun(auth, id, { hostName: hostNames.name });
 	let cancelProblem = $state<string | null>(null);
 	let cancelling = $state(false);
+	let confirming = $state(false);
+	let said = $state<string | null>(null);
 
 	const run = $derived(live.run);
 	const stale = $derived(live.state.kind === 'stale' ? live.state : null);
@@ -62,8 +65,14 @@
 		cancelProblem = null;
 		const res = await cancelRun(auth, id);
 		cancelling = false;
-		if (res.ok) await live.refresh();
-		else cancelProblem = runFailureMessage(res, 'run_cancel');
+		if (res.ok) {
+			confirming = false;
+			said =
+				res.status === 202
+					? 'Zażądano anulowania uruchomienia.'
+					: 'Anulowanie było już zażądane albo uruchomienie jest zakończone.';
+			await live.refresh();
+		} else cancelProblem = runFailureMessage(res, 'run_cancel');
 	}
 
 	const when = (v: string | undefined): string => (v ? formatDate(v) : '—');
@@ -128,24 +137,36 @@
 				</dl>
 				<div class="acc-actions">
 					<button type="button" class="acc-btn" onclick={() => live.refresh()}>Odśwież</button>
-					{#if CANCEL_AVAILABLE && !isTerminalRun(run.state)}
+					{#if canRequestCancel(run)}
 						<button
 							type="button"
 							class="acc-btn acc-btn-danger"
 							disabled={cancelling}
-							onclick={cancel}
+							onclick={() => {
+								cancelProblem = null;
+								confirming = true;
+							}}
 							data-testid="run-cancel"
 						>
-							{cancelling ? 'Anulowanie…' : 'Anuluj uruchomienie'}
+							Anuluj uruchomienie
 						</button>
 					{/if}
 				</div>
-				{#if !CANCEL_AVAILABLE && !isTerminalRun(run.state)}
-					<p class="acc-hint" data-testid="run-cancel-unavailable">
-						Anulowanie uruchomień nie jest jeszcze dostępne w tej wersji huba.
+				{#if run.cancelRequestedAt && !isTerminalRun(run.state)}
+					<p class="acc-notice warn" data-testid="run-cancel-requested">
+						Zażądano anulowania ({when(run.cancelRequestedAt)}). To prośba, nie koniec: serwery w
+						kolejce kończą od razu, a polecenia, które agent już ma, kończą się wynikiem zgłoszonym
+						przez agenta (anulowanie albo zwykły wynik).
 					</p>
 				{/if}
-				{#if cancelProblem}<p class="acc-notice err" role="alert">{cancelProblem}</p>{/if}
+				{#if said}<p class="acc-hint" role="status" data-testid="run-cancel-said">{said}</p>{/if}
+				{#if cancelProblem && !confirming}<p
+						class="acc-notice err"
+						role="alert"
+						data-testid="run-cancel-error"
+					>
+						{cancelProblem}
+					</p>{/if}
 			</section>
 
 			{#each run.hostRuns ?? [] as h (h.hostId)}
@@ -192,7 +213,12 @@
 										<td data-label="Polecenie">
 											{#if s.command}
 												{COMMAND_STATUS_LABEL[s.command.status]}
-												<span class="acc-hint">ważne do {formatDate(s.command.expiresAt)}</span>
+												{#if s.command.reason}<span class="acc-hint" data-testid="command-reason">
+														{reasonLabel(s.command.reason)}
+														<span class="rn-code">({s.command.reason})</span>
+													</span>{:else}<span class="acc-hint">
+														ważne do {formatDate(s.command.expiresAt)}
+													</span>{/if}
 											{:else}<span class="hs-none">jeszcze nie podpisane</span>{/if}
 										</td>
 										<td data-label="Przyczyna">
@@ -211,4 +237,16 @@
 			{/each}
 		{/if}
 	</div>
+
+	{#if confirming}
+		<ConfirmDialog
+			title="Anulować uruchomienie?"
+			message="Anulowanie nie cofa tego, co już się wykonało. Serwery w kolejce zostaną anulowane od razu; polecenia, które agent już ma, kończą się wynikiem zgłoszonym przez agenta."
+			confirmLabel="Anuluj uruchomienie"
+			pending={cancelling}
+			error={cancelProblem}
+			onconfirm={cancel}
+			oncancel={() => (confirming = false)}
+		/>
+	{/if}
 {/if}

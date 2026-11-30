@@ -117,6 +117,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"GET /api/v1/plans/{plan_id}/check host.read any-scope hidden",
 		"POST /api/v1/plans/{plan_id}/cancel host.read any-scope hidden",
 		"POST /api/v1/plans/{plan_id}/runs run.plan any-scope",
+		"POST /api/v1/runs/{run_id}/cancel host.read any-scope hidden",
 		"GET /api/v1/runs host.read any-scope",
 		"GET /api/v1/runs/{run_id} host.read any-scope hidden",
 		"GET /api/v1/runs/{run_id}/events host.read any-scope hidden",

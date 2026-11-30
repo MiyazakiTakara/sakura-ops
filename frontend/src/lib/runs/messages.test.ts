@@ -58,18 +58,55 @@ describe('drift against the contract and the Go codes', () => {
 		}
 	});
 
-	it('reason codes the worker writes have wording', () => {
-		const go = read('internal/worker/worker.go');
-		const used = [
-			...go.matchAll(/"((?:plan_stale|signer_[a-z_]+|command_expired_unstored))"/g)
-		].map((m) => m[1] as string);
-		expect(used.length).toBeGreaterThan(2);
-		for (const c of used) if (c !== 'signer_') expect(KNOWN_REASONS.has(c), c).toBe(true);
-		const sql = read('internal/worker/sqlstore/sqlstore.go');
-		expect(sql).toContain('"host_run_" + state'); // the prefix the three labels below derive from
-		for (const c of ['host_run_blocked', 'host_run_failed', 'host_run_cancelled']) {
-			expect(KNOWN_REASONS.has(c), c).toBe(true);
+	// Reason codes of delivery, results, timeouts and cancel come from several packages: each source is read here.
+	const codesOf = (path: string, re: RegExp): string[] =>
+		[...read(path).matchAll(re)].map((m) => m[1] as string);
+	const CONST = /^\s*(?:Code|Reason)\w*\s+(?:[A-Za-z]+\s+)?=\s*"([a-z_]+)"/gm;
+
+	it.each([
+		['internal/worker/decide.go'],
+		['internal/gateway/server/resultcheck.go'],
+		['internal/agent/core/types.go'],
+		['internal/signing/errors.go']
+	])('every reason code declared in %s has wording', (path) => {
+		const codes = codesOf(path, CONST);
+		expect(codes.length).toBeGreaterThan(0);
+		for (const c of codes) expect(KNOWN_REASONS.has(c), `${path}: ${c}`).toBe(true);
+	});
+
+	it('literal reasons of the gateway and the worker have wording', () => {
+		const lit = [
+			...codesOf(
+				'internal/gateway/server/resultcheck.go',
+				/(?:sanitizeCode\([^,]+,|Reason:)\s*"([a-z_]+)"/g
+			),
+			...codesOf('internal/worker/decide.go', /(?:stepReason\s*=\s*)"([a-z_]+)"/g),
+			...codesOf(
+				'internal/worker/worker.go',
+				/"((?:plan_stale|signer_[a-z_]+|command_expired_unstored))"/g
+			)
+		].filter((c) => !c.endsWith('_')); // prefixes ("signer_", "command_") are the families below
+		expect(lit).toEqual(
+			expect.arrayContaining(['timed_out', 'agent_reported_unknown', 'plan_stale'])
+		);
+		for (const c of lit) expect(KNOWN_REASONS.has(c), c).toBe(true);
+	});
+
+	it('the host_run_<state> and command_<status> families resolve', () => {
+		for (const c of [
+			'host_run_blocked',
+			'host_run_failed',
+			'host_run_cancelled',
+			'host_run_unknown',
+			'command_failed',
+			'command_rejected',
+			'command_expired'
+		]) {
+			expect(reasonLabel(c), c).not.toContain('nieznana');
 		}
+		// the prefixes the worker builds really exist in its sources
+		expect(read('internal/worker/decide.go')).toContain('"command_" + status');
+		expect(read('internal/worker/sqlstore/sqlstore.go')).toContain('"host_run_" + ');
 	});
 });
 

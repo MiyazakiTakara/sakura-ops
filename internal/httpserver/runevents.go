@@ -125,7 +125,7 @@ func (c *sseConn) closed(id int64, reason apitypes.RunEventClosedReason) {
 func toAPIRunEvent(runID string, e runs.Event) (any, bool) {
 	switch e.Type {
 	case runs.EventRunStatus:
-		return apitypes.RunEventRunStatus{RunId: runID, State: apitypes.RunState(e.Run.State), StartedAt: e.Run.StartedAt, FinishedAt: e.Run.FinishedAt}, true
+		return apitypes.RunEventRunStatus{RunId: runID, State: apitypes.RunState(e.Run.State), StartedAt: e.Run.StartedAt, FinishedAt: e.Run.FinishedAt, CancelRequestedAt: e.Run.CancelRequestedAt}, true
 	case runs.EventHostStatus:
 		h := e.Host
 		out := apitypes.RunEventHostStatus{RunId: runID, HostId: h.HostID, State: apitypes.HostRunState(h.State), CurrentStep: h.CurrentStep,
@@ -144,6 +144,10 @@ func toAPIRunEvent(runID string, e runs.Event) (any, bool) {
 		}
 		if st.Command != nil {
 			out.Command = &apitypes.RunCommand{CommandId: st.Command.CommandID, Status: apitypes.CommandStatus(st.Command.Status), KeyId: st.Command.KeyID, ExpiresAt: st.Command.ExpiresAt}
+			if st.Command.Reason != "" {
+				cr := st.Command.Reason
+				out.Command.Reason = &cr
+			}
 		}
 		return out, true
 	}

@@ -138,3 +138,24 @@ func TestEveryStateHasARank(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelRequestIsAVisibleChange(t *testing.T) {
+	a := mk("running", "running", "running", "running", 0)
+	now := time.Now()
+	b := a
+	b.CancelRequestedAt = &now
+	if Revision(b) <= Revision(a) {
+		t.Error("a cancel request must raise the revision")
+	}
+	got := Diff(a, b)
+	if len(got) != 1 || got[0].Type != EventRunStatus || got[0].Run.CancelRequestedAt == nil {
+		t.Fatalf("cancel request: %+v", got)
+	}
+	// A command that ends with a reason is a change even at the same status.
+	c := mk("running", "running", "running", "failed", 0)
+	d := mk("running", "running", "running", "failed", 0)
+	d.HostRuns[0].Steps[0].Command.Reason = "result_timeout"
+	if got := Diff(c, d); len(got) != 1 || got[0].Type != EventStepStatus {
+		t.Fatalf("command reason: %+v", got)
+	}
+}

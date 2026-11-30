@@ -128,3 +128,42 @@ describe('announcement', () => {
 		expect(announcement(null, a, lab, lab, (x) => x)).toBeNull();
 	});
 });
+
+describe('cancel request and command reason', () => {
+	it('a run.status with cancel_requested_at is applied and announced; the reason of a command travels with its step', () => {
+		const run = first();
+		const a = applyEvent(run, 5, {
+			type: 'run.status',
+			id: 6,
+			state: 'queued',
+			cancelRequestedAt: '2026-03-04T05:07:00Z'
+		});
+		expect(a?.run.cancelRequestedAt).toBe('2026-03-04T05:07:00Z');
+		expect(
+			announcement(
+				run,
+				a!.run,
+				(s) => s,
+				(s) => s,
+				(x) => x
+			)
+		).toBe('Zażądano anulowania uruchomienia.');
+		const b = applyEvent(a!.run, 6, {
+			type: 'step.status',
+			id: 7,
+			hostId: 'h1',
+			index: 0,
+			stepId: 'one',
+			state: 'failed',
+			reason: 'command_failed',
+			command: {
+				commandId: 'c',
+				status: 'failed',
+				keyId: 'k',
+				expiresAt: 'x',
+				reason: 'result_timeout'
+			}
+		});
+		expect(b?.run.hostRuns?.[0]?.steps[0]?.command?.reason).toBe('result_timeout');
+	});
+});

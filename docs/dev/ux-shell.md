@@ -278,8 +278,13 @@ routes `/plans/[id]`, `/runs`, `/runs/[id]`, the "Zaplanuj" section of `/tasks/[
   (`data-link`). A terminal state is always confirmed by a fresh GET before the link is declared ended. The polite live
   region says only changes of the run state and finished hosts (changes that arrive together are said together), never
   every tick. Reasons come from `lib/runs/messages.ts`; a drift test reads the OpenAPI enums, the signer wire codes and the
-  worker's reason strings and fails when one has no Polish wording. Cancel: the typed call exists, the button is shown
-  only when `CANCEL_AVAILABLE` is true (false until NEXT-018b part 1 brings `POST /runs/{id}/cancel`); until then the page
-  says cancelling is not available.
+  worker's reason strings and fails when one has no Polish wording. Cancel: "Anuluj uruchomienie" (a run that is queued or
+  running and has no request yet) opens a confirmation whose safe choice is focused first and says that cancelling does not
+  undo what already ran; it calls `POST /runs/{id}/cancel` (202 recorded, 200 nothing to record). A recorded request is
+  shown as a request ("To prośba, nie koniec"), the run keeps its state until the worker and the agents settle it, and the
+  button is gone. Reasons of delivery, results, timeouts and cancel (`result_timeout`, `command_expired_undelivered`,
+  `host_run_<state>`, the agent's rejection codes ...) are worded from `lib/runs/messages.ts`; the drift test reads the
+  constants of `internal/worker/decide.go`, `internal/gateway/server/resultcheck.go`, `internal/agent/core/types.go`,
+  `internal/signing/errors.go` and `internal/signerwire/wire.go`.
 - **Accessibility.** Real tables with captions and `scope`, labelled fieldsets, 44 px targets, reflow to stacked rows at
   360 px (tested on the phone project), focus moves to errors, axe in e2e.
