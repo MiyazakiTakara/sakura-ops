@@ -419,3 +419,43 @@ func TestSignerClientLinksNoSignerLogic(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerBoundaries (NEXT-018a, ADR 0001/0002): the run worker is its own process. It links the signer's wire types and client
+// and the verification-only side of internal/signing, but no signer logic, key code, issuer code, gateway server code or HTTP
+// server; and no other binary links the worker.
+func TestWorkerBoundaries(t *testing.T) {
+	root := moduleRoot(t)
+	wk := linked(deps(t, root, "./cmd/sakuraops-worker"))
+	if len(wk) < 20 {
+		t.Fatalf("suspiciously small dependency list for the worker: %d", len(wk))
+	}
+	for _, f := range []string{
+		"internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "cmd/sakuraops-signer",
+		"internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore", "cmd/sakuraops-issuer",
+		"internal/gateway/server", "internal/gateway/sqlstore", "internal/gateway/servertls", "cmd/sakuraops-gateway",
+		"internal/httpserver", "internal/webui", "cmd/sakuraops-server", "cmd/sakuraops-migrate", "cmd/sakuraops-agent",
+		"internal/agent/core", "internal/agent/transport", "internal/agent/action",
+	} {
+		if wk[mod+f] {
+			t.Errorf("the worker links %s", f)
+		}
+	}
+	for _, want := range []string{"internal/signerwire", "internal/signerclient", "internal/worker", "internal/worker/sqlstore", "internal/signing", "internal/store"} {
+		if !wk[mod+want] {
+			t.Errorf("the worker no longer links %s: the guard is out of date", want)
+		}
+	}
+	for _, bin := range []string{"./cmd/sakuraops-server", "./cmd/sakuraops-migrate", "./cmd/sakuraops-signer", "./cmd/sakuraops-issuer", "./cmd/sakuraops-gateway", "./cmd/sakuraops-agent"} {
+		set := linked(deps(t, root, bin))
+		for _, f := range []string{"internal/worker", "internal/worker/sqlstore", "cmd/sakuraops-worker"} {
+			if set[mod+f] {
+				t.Errorf("%s links %s: only the worker process may hold worker code", bin, f)
+			}
+		}
+	}
+	// The hub creates runs (internal/runs) and must still never sign or call the signer.
+	hub := linked(deps(t, root, "./cmd/sakuraops-server"))
+	if !hub[mod+"internal/runs"] {
+		t.Error("the hub no longer links internal/runs: the guard is out of date")
+	}
+}
