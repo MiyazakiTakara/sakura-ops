@@ -155,6 +155,23 @@ func (q *Queries) GetSignerJournalByStep(ctx context.Context, arg GetSignerJourn
 	return i, err
 }
 
+const getSignerRunOfPlan = `-- name: GetSignerRunOfPlan :one
+SELECT id, state FROM sakuraops.runs WHERE plan_id = $1::uuid
+`
+
+type GetSignerRunOfPlanRow struct {
+	ID    pgtype.UUID
+	State string
+}
+
+// The run a plan started, if any (UNIQUE plan_id). Column grant of 00018: id, plan_id, state. The envelope's run_id comes from here.
+func (q *Queries) GetSignerRunOfPlan(ctx context.Context, planID pgtype.UUID) (GetSignerRunOfPlanRow, error) {
+	row := q.db.QueryRow(ctx, getSignerRunOfPlan, planID)
+	var i GetSignerRunOfPlanRow
+	err := row.Scan(&i.ID, &i.State)
+	return i, err
+}
+
 const insertSignerCancel = `-- name: InsertSignerCancel :exec
 INSERT INTO sakuraops.signer_cancels (nonce, command_id, host_id, reason_code, envelope, envelope_digest, signature, key_id, issued_at, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)

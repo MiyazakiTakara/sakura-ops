@@ -40,6 +40,7 @@ const (
 	CodeInternal         = "internal_error"
 	CodeAgentNotEnrolled = "agent_not_enrolled"
 	CodeAgentChanged     = "agent_changed"
+	CodeRunNotActive     = "run_not_active" // the plan has a run and it is not running (cancelled or finished)
 )
 
 // ErrFrame is a frame the protocol refuses (too large, empty, truncated).

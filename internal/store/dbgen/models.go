@@ -88,23 +88,34 @@ type SakuraopsAuditEvent struct {
 }
 
 type SakuraopsCommand struct {
-	CommandID      pgtype.UUID
-	StepRunID      pgtype.UUID
-	HostRunID      pgtype.UUID
-	PlanID         pgtype.UUID
-	HostID         pgtype.UUID
-	AgentID        pgtype.UUID
-	Fence          int64
-	Envelope       []byte
-	Signature      []byte
-	KeyID          string
-	EnvelopeDigest string
-	ExpiresAt      pgtype.Timestamptz
-	Status         string
-	CreatedAt      pgtype.Timestamptz
-	OfferedAt      pgtype.Timestamptz
-	AckedAt        pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
+	CommandID         pgtype.UUID
+	StepRunID         pgtype.UUID
+	HostRunID         pgtype.UUID
+	PlanID            pgtype.UUID
+	HostID            pgtype.UUID
+	AgentID           pgtype.UUID
+	Fence             int64
+	Envelope          []byte
+	Signature         []byte
+	KeyID             string
+	EnvelopeDigest    string
+	ExpiresAt         pgtype.Timestamptz
+	Status            string
+	CreatedAt         pgtype.Timestamptz
+	OfferedAt         pgtype.Timestamptz
+	AckedAt           pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	OfferEpoch        pgtype.Int8
+	OfferAttempts     int32
+	NextOfferAt       pgtype.Timestamptz
+	StartedAt         pgtype.Timestamptz
+	DeadlineAt        pgtype.Timestamptz
+	Reason            pgtype.Text
+	CancelRequestedAt pgtype.Timestamptz
+	CancelEnvelope    []byte
+	CancelSignature   []byte
+	CancelKeyID       pgtype.Text
+	CancelExpiresAt   pgtype.Timestamptz
 }
 
 type SakuraopsCommandEvent struct {
@@ -289,6 +300,13 @@ type SakuraopsRun struct {
 	CreatedAt      pgtype.Timestamptz
 	StartedAt      pgtype.Timestamptz
 	FinishedAt     pgtype.Timestamptz
+}
+
+type SakuraopsRunCancel struct {
+	RunID       pgtype.UUID
+	RequestedBy pgtype.UUID
+	ReasonCode  string
+	RequestedAt pgtype.Timestamptz
 }
 
 type SakuraopsSession struct {
