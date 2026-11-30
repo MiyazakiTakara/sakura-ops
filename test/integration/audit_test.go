@@ -482,3 +482,114 @@ func TestAuditPruneCommand(t *testing.T) {
 		t.Errorf("api: %+v", p.Items)
 	}
 }
+
+func permName(i int) string { return "perm_" + string(rune('a'+i/26)) + string(rune('a'+i%26)) }
+
+func (e *authEnv) denyEvent(actor string, at time.Time, code, perm, addr string) {
+	e.t.Helper()
+	ev := auth.AuditEvent{OccurredAt: at, ActorUserID: actor, Action: "authz.denied", Result: auth.ResultFailure, Code: code,
+		ClientAddr: addr, RequestID: "rid", Details: map[string]string{"permission": perm, "method": "POST"}}
+	if actor == "" {
+		ev = auth.AuditEvent{OccurredAt: at, Action: "auth.login", Result: auth.ResultFailure, Code: "login_throttled", ClientAddr: addr, RequestID: "rid"}
+	}
+	if err := e.st.RecordAudit(context.Background(), ev); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// The forensic cap: exactly 60 individual rows per actor and hour, the overflow counted exactly, other actors unaffected,
+// a later hour starts fresh (the clock is the event time).
+func TestForensicCapOverflowIsCountedExactly(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	bob, carol := e.userID("bob"), e.userID("carol")
+	base := e.clock.Now().UTC().Truncate(time.Hour)
+	rows := func(actor string) int {
+		return e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'authz.denied' AND code = 'explicit_deny' AND actor_user_id = $1`, actor)
+	}
+	counted := func(actor string) int {
+		return e.bucketSum(`actor_user_id = $1 AND code = 'explicit_deny'`, actor)
+	}
+	for i := 0; i < 100; i++ {
+		e.denyEvent(bob, base.Add(time.Duration(i)*time.Second), "explicit_deny", "host.read", "198.51.100.7")
+	}
+	if rows(bob) != 60 || counted(bob) != 40 {
+		t.Fatalf("hour 1: %d individual, %d counted; want 60 and 40", rows(bob), counted(bob))
+	}
+	for i := 0; i < 30; i++ {
+		e.denyEvent(carol, base.Add(time.Duration(i)*time.Second), "explicit_deny", "host.read", "198.51.100.8")
+	}
+	if rows(carol) != 30 || counted(carol) != 0 || rows(bob) != 60 {
+		t.Fatalf("a second actor: carol %d rows %d counted, bob %d rows", rows(carol), counted(carol), rows(bob))
+	}
+	// Two hours later the window is empty again: 60 more individual rows, the rest counted.
+	for i := 0; i < 70; i++ {
+		e.denyEvent(bob, base.Add(2*time.Hour+time.Duration(i)*time.Second), "explicit_deny", "host.read", "198.51.100.7")
+	}
+	if rows(bob) != 120 || counted(bob) != 50 {
+		t.Fatalf("hour 3: %d individual, %d counted; want 120 and 50", rows(bob), counted(bob))
+	}
+	if rows(bob)+counted(bob) != 170 {
+		t.Fatal("every refusal must be accounted exactly once")
+	}
+}
+
+// 30 distinct buckets per subject and hour, then one suppressed row that keeps counting; the next hour starts fresh.
+func TestBucketCapPerSubjectIsExact(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	bob, carol := e.userID("bob"), e.userID("carol")
+	base := e.clock.Now().UTC().Truncate(time.Hour)
+	for i := 0; i < 100; i++ {
+		e.denyEvent(bob, base.Add(time.Duration(i)*time.Second), "no_grant", permName(i), "198.51.100.7")
+	}
+	if n := e.bucketRows(`actor_user_id = $1 AND kind = 'denial'`, bob); n != 30 {
+		t.Fatalf("denial buckets = %d, want the cap 30", n)
+	}
+	if n := e.bucketSum(`actor_user_id = $1 AND kind = 'suppressed'`, bob); n != 70 {
+		t.Fatalf("suppressed count = %d, want 70", n)
+	}
+	if e.bucketRows(`actor_user_id = $1 AND kind = 'suppressed'`, bob) != 1 {
+		t.Fatal("exactly one suppressed row per subject and hour")
+	}
+	// Another subject has its own budget.
+	for i := 0; i < 5; i++ {
+		e.denyEvent(carol, base.Add(time.Duration(i)*time.Second), "no_grant", permName(i), "198.51.100.8")
+	}
+	if e.bucketRows(`actor_user_id = $1 AND kind = 'denial'`, carol) != 5 || e.bucketRows(`actor_user_id = $1 AND kind = 'suppressed'`, carol) != 0 {
+		t.Fatal("a second subject must not share the cap")
+	}
+	// Next hour: fresh budget.
+	for i := 0; i < 40; i++ {
+		e.denyEvent(bob, base.Add(time.Hour+time.Duration(i)*time.Second), "no_grant", permName(i), "198.51.100.7")
+	}
+	if n := e.bucketRows(`actor_user_id = $1 AND kind = 'denial'`, bob); n != 60 {
+		t.Fatalf("after the next hour: %d denial buckets, want 60", n)
+	}
+	if n := e.bucketSum(`actor_user_id = $1`, bob); n != 140 {
+		t.Fatalf("total counted = %d, want 140", n)
+	}
+}
+
+// 200 distinct anonymous buckets per hour over all sources, then the global overflow row; exact totals.
+func TestAnonymousGlobalCapIsExact(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	base := e.clock.Now().UTC().Truncate(time.Hour)
+	for i := 0; i < 600; i++ {
+		e.denyEvent("", base.Add(time.Duration(i)*time.Second), "login_throttled", "", fmt.Sprintf("10.%d.%d.9", i/200, i%200))
+	}
+	if n := e.bucketRows(`actor_user_id IS NULL AND kind = 'denial'`); n != 200 {
+		t.Fatalf("anonymous denial buckets = %d, want the cap 200", n)
+	}
+	if n := e.bucketSum(`subject = 'n:*' AND kind = 'suppressed'`); n != 400 {
+		t.Fatalf("global overflow count = %d, want 400", n)
+	}
+	if e.bucketSum(`actor_user_id IS NULL`) != 600 {
+		t.Fatal("every anonymous refusal must be accounted")
+	}
+	// One source alone is capped at 30 per hour too (distinct minutes of one network).
+	for i := 0; i < 50; i++ {
+		e.denyEvent("", base.Add(2*time.Hour+time.Duration(i)*time.Minute), "login_throttled", "", "172.16.5.9")
+	}
+	if n := e.bucketRows(`subject = 'n:172.16.5.0/24' AND kind = 'denial'`); n != 30 {
+		t.Fatalf("one network: %d buckets, want 30 in the hour", n)
+	}
+}

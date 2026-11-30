@@ -102,12 +102,12 @@ sakuraops-server admin audit-prune ... -older-than 500 -denied-older-than 60 -co
   earlier with a clear message.
 * Nothing references `audit_events` (no inbound foreign key), so retention cannot break active runs, plans, nonces or
   recovery; a future table that references audit would make the delete fail closed (foreign key), not silently dangle.
-* Before a large prune keep a backup or an export of the history (an external export is a later feature); the delete is
-  not reversible except by restore.
+* Recommendation (no feature): export or back up the audit tables before the first real prune; the delete is not
+  reversible except by restore. There is no prune scheduler in the MVP.
 
 ## Limitations
 
-* Group-scoped history readers and per-host history for non-administrators: not implemented (see above).
+* Group-scoped history readers and per-host history for non-administrators: not implemented (follow-up issue).
 * Anonymous refusals other than throttled logins are logged only.
 * `client_addr` is the proxy address behind a reverse proxy until #36.
 * `audit_events` is one table; partitioning is deferred until measured need (docs/22). Indexes: `(occurred_at, seq)`,
