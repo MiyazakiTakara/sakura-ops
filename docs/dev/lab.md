@@ -103,6 +103,7 @@ Implemented in `labkit.CheckProcesses` / `CheckFiles` from `/proc` and the lab d
 - **signer, issuer, worker**: any listening TCP/UDP socket or any TCP connection at all; the signer and issuer must listen on their Unix socket, mode **0660**, owned by the lab user;
 - **PostgreSQL**: any TCP/UDP socket, listening or not;
 - any listener that is not bound to a loopback address, any UDP socket anywhere;
+- no generated password in any component log or in the command line or environment of any lab process, no private key material in a log;
 - modes: the lab directory, `secrets/`, `run/`, `logs/`, key and state directories, `pg/`, `pg/sock`, `pg/data` and every agent directory and state directory 0700; `signer.key`, `ca.key`, `server.key`, every
   secret and DSN file, every `agent.key` and `agent.json` 0600.
 

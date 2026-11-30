@@ -599,6 +599,11 @@ func checkBoundary(t *testing.T, extra map[string]int) {
 		t.Fatal(err)
 	}
 	files := lab.CheckFiles()
+	leak, err := lab.CheckNoSecretLeak()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files.Facts, files.Problems = append(files.Facts, leak.Facts...), append(files.Problems, leak.Problems...)
 	for _, f := range rep.Facts {
 		t.Log("PASS  " + f)
 	}

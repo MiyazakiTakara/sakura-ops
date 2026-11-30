@@ -435,3 +435,53 @@ func (l *Lab) CheckFiles() *Report {
 	}
 	return rep
 }
+
+// CheckNoSecretLeak verifies that no generated password appears in any component log, command line or environment of a lab
+// process, and that no log holds private key material. Only the verdict is reported, never a value.
+func (l *Lab) CheckNoSecretLeak() (*Report, error) {
+	rep := &Report{}
+	files, _ := filepath.Glob(l.Path("secrets", "*_password"))
+	var values []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return rep, err
+		}
+		if v := strings.TrimSpace(string(b)); len(v) >= 16 {
+			values = append(values, v)
+		}
+	}
+	scan := func(what string, data []byte) {
+		for _, v := range values {
+			if strings.Contains(string(data), v) {
+				rep.bad("%s contains a generated password", what)
+			}
+		}
+		if strings.Contains(string(data), "PRIVATE KEY") {
+			rep.bad("%s contains private key material", what)
+		}
+	}
+	logs, _ := filepath.Glob(l.Path("logs", "*.log"))
+	for _, f := range logs {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return rep, err
+		}
+		scan("log "+filepath.Base(f), b)
+	}
+	procs, err := l.Procs()
+	if err != nil {
+		return rep, err
+	}
+	for _, p := range procs {
+		for _, pid := range Descendants(p.PID) {
+			for _, name := range []string{"cmdline", "environ"} {
+				if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, name)); err == nil {
+					scan(fmt.Sprintf("%s pid %d %s", p.Name, pid, name), b)
+				}
+			}
+		}
+	}
+	rep.fact("%d generated passwords and no private key material in %d logs and in the command line and environment of every lab process", len(values), len(logs))
+	return rep, nil
+}
