@@ -64,14 +64,33 @@ func (s *Store) Open(ctx context.Context, p server.OpenParams) (server.OpenResul
 			outcome = server.ErrNonceReused
 			return q.GatewayRecordReject(ctx, dbgen.GatewayRecordRejectParams{AgentID: aid, Reason: string(server.RejectNonceReuse)})
 		}
-		if cur.IsLive && cur.BootID != p.BootID {
-			// Two concurrent streams that are not the same process: freeze, close the newcomer, do not evict the old one.
-			outcome = server.ErrDuplicate
-			return q.GatewayFreezeDuplicate(ctx, aid)
+		probe := ""
+		if cur.IsLive {
+			switch {
+			case cur.CertKeyFingerprint == "" || cur.CertKeyFingerprint != p.KeyFingerprint:
+				// Another key (or none recorded): never an automatic takeover, never an automatic unfreeze.
+				outcome = server.ErrKeyConflict
+				return q.GatewayFreeze(ctx, dbgen.GatewayFreezeParams{AgentID: aid, Reason: string(server.RejectKeyConflict)})
+			case cur.BootID == p.BootID:
+				// The same process reconnecting before its old connection was noticed dead: take over (the old one is fenced).
+			case p.Probe == nil:
+				outcome = &server.ProbeNeeded{Epoch: uint64(cur.Epoch), InstanceID: cur.GatewayInstanceID}
+				return nil
+			case p.Probe.Outcome == server.ProbeDead && (uint64(cur.Epoch) != p.Probe.Epoch || cur.GatewayInstanceID != p.Probe.InstanceID):
+				// The picture changed while the old stream was probed: look again.
+				outcome = &server.ProbeNeeded{Epoch: uint64(cur.Epoch), InstanceID: cur.GatewayInstanceID}
+				return nil
+			case p.Probe.Outcome == server.ProbeDead:
+				probe = string(server.ProbeDead) // proven dead: take over below
+			default:
+				// A live clone (the old stream answered) or a stream that cannot be proven dead: freeze, close the newcomer.
+				outcome = server.ErrDuplicate
+				return q.GatewayFreeze(ctx, dbgen.GatewayFreezeParams{AgentID: aid, Reason: string(server.RejectDuplicate), ProbeOutcome: string(p.Probe.Outcome)})
+			}
 		}
 		row, err := q.GatewayOpenStream(ctx, dbgen.GatewayOpenStreamParams{
 			AgentID: aid, InstanceID: pgtype.Text{String: p.InstanceID, Valid: true}, IssuerKeyID: pgtype.Text{String: p.IssuerKeyID, Valid: true},
-			Serial: pgtype.Text{String: p.Serial, Valid: true}, BootID: pgtype.Text{String: p.BootID, Valid: true},
+			Serial: pgtype.Text{String: p.Serial, Valid: true}, KeyFingerprint: pgtype.Text{String: p.KeyFingerprint, Valid: true}, ProbeOutcome: probe, BootID: pgtype.Text{String: p.BootID, Valid: true},
 			AgentVersion: pgtype.Text{String: p.AgentVersion, Valid: true}, BuildDigest: pgtype.Text{String: p.BuildDigest, Valid: true},
 			ProtocolMajor: pgtype.Int4{Int32: int32(p.ProtoMajor), Valid: true}, ProtocolMinor: pgtype.Int4{Int32: int32(p.ProtoMinor), Valid: true},
 			NonceDigest: digest,

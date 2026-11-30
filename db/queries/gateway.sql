@@ -10,6 +10,7 @@ ON CONFLICT (agent_id) DO NOTHING;
 -- live: a stream is recorded open AND the last authenticated contact is younger than the offline window.
 SELECT agent_id, epoch, state, stream_open, coalesce(gateway_instance_id, '')::text AS gateway_instance_id,
        coalesce(boot_id, '')::text AS boot_id, nonce_digest,
+       coalesce(cert_key_fingerprint, '')::text AS cert_key_fingerprint,
        CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => @offline_secs::int) AS boolean) AS is_live
 FROM sakuraops.agent_connections WHERE agent_id = @agent_id FOR UPDATE;
 
@@ -22,6 +23,9 @@ UPDATE sakuraops.agent_connections SET
     gateway_instance_id = @instance_id,
     cert_issuer_key_id = @issuer_key_id,
     cert_serial = @serial,
+    cert_key_fingerprint = @key_fingerprint,
+    last_probe_outcome = CASE WHEN @probe_outcome::text = '' THEN last_probe_outcome ELSE @probe_outcome::text END,
+    last_probe_at = CASE WHEN @probe_outcome::text = '' THEN last_probe_at ELSE now() END,
     boot_changed_at = CASE WHEN boot_id IS NOT NULL AND boot_id <> @boot_id THEN now() ELSE boot_changed_at END,
     boot_id = @boot_id,
     agent_version = @agent_version,
@@ -34,13 +38,16 @@ UPDATE sakuraops.agent_connections SET
 WHERE agent_id = @agent_id
 RETURNING epoch, state;
 
--- name: GatewayFreezeDuplicate :exec
+-- name: GatewayFreeze :exec
+-- A frozen agent keeps its original reason and time; the rejection and the probe outcome (when there was one) are recorded.
 UPDATE sakuraops.agent_connections SET
     state = 'frozen',
-    frozen_reason = 'duplicate_stream',
+    frozen_reason = CASE WHEN state = 'frozen' THEN frozen_reason ELSE @reason::text END,
     frozen_at = CASE WHEN state = 'frozen' THEN frozen_at ELSE now() END,
-    last_reject_reason = 'duplicate_stream',
-    last_reject_at = now()
+    last_reject_reason = @reason::text,
+    last_reject_at = now(),
+    last_probe_outcome = CASE WHEN @probe_outcome::text = '' THEN last_probe_outcome ELSE @probe_outcome::text END,
+    last_probe_at = CASE WHEN @probe_outcome::text = '' THEN last_probe_at ELSE now() END
 WHERE agent_id = @agent_id;
 
 -- name: GatewayRecordReject :exec
@@ -83,11 +90,14 @@ SELECT agent_id, host_id, epoch, state, coalesce(frozen_reason, '')::text AS fro
        connected_at, last_heartbeat_at,
        coalesce(last_close_reason, '')::text AS last_close_reason, last_close_at,
        coalesce(last_reject_reason, '')::text AS last_reject_reason, last_reject_at,
+       coalesce(last_probe_outcome, '')::text AS last_probe_outcome, last_probe_at,
        CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => @offline_secs::int) AS boolean) AS is_online
 FROM sakuraops.agent_connections WHERE agent_id = @agent_id;
 
 -- name: GetAgentConnectionForUpdate :one
-SELECT agent_id, host_id, state FROM sakuraops.agent_connections WHERE agent_id = @agent_id FOR UPDATE;
+SELECT agent_id, host_id, state,
+       CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => @offline_secs::int) AS boolean) AS is_online
+FROM sakuraops.agent_connections WHERE agent_id = @agent_id FOR UPDATE;
 
 -- name: ClearAgentFreeze :execrows
 -- The state a cleared freeze returns to follows the liveness fact. The guard trigger accepts nothing else from the hub.

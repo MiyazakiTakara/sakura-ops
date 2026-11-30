@@ -112,6 +112,10 @@ func (s *Store) RevokeIdentity(ctx context.Context, c admin.Check, agentID, reas
 		if err != nil {
 			return err
 		}
+		if conn, err := q.GetAgentConnection(ctx, dbgen.GetAgentConnectionParams{AgentID: aid, OfflineSecs: int32(agents.OfflineWindow.Seconds())}); err == nil && conn.State == "frozen" {
+			ev.Details["cause"] = "freeze_recovery_revoke" // the operator's decision for a frozen agent: revoke and re-enrol
+			ev.Details["freeze_reason"] = conn.FrozenReason
+		}
 		out = agents.RevokeResult{
 			Identity: agents.Identity{AgentID: aid.String(), HostID: hid.String(), State: agents.StateRevoked, CreatedAt: tsOut(cur.CreatedAt),
 				RevokedAt: tsPtr(ts(c.Now)), RevokedReason: reason},
@@ -210,7 +214,7 @@ func (s *Store) LookupAgentCertificate(ctx context.Context, issuerKeyID, serial 
 func connectionView(r dbgen.GetAgentConnectionRow) *agents.Connection {
 	c := &agents.Connection{Status: "offline", FrozenReason: r.FrozenReason, Epoch: r.Epoch, ConnectedAt: tsPtr(r.ConnectedAt), LastHeartbeatAt: tsPtr(r.LastHeartbeatAt),
 		BootChangedAt: tsPtr(r.BootChangedAt), AgentVersion: r.AgentVersion, LastCloseReason: r.LastCloseReason, LastCloseAt: tsPtr(r.LastCloseAt),
-		LastRejectReason: r.LastRejectReason, LastRejectAt: tsPtr(r.LastRejectAt)}
+		LastRejectReason: r.LastRejectReason, LastRejectAt: tsPtr(r.LastRejectAt), LastProbeOutcome: r.LastProbeOutcome, LastProbeAt: tsPtr(r.LastProbeAt)}
 	if r.ProtocolMajor.Valid {
 		v, w := int(r.ProtocolMajor.Int32), int(r.ProtocolMinor.Int32)
 		c.ProtocolMajor, c.ProtocolMinor = &v, &w
@@ -243,7 +247,7 @@ func (s *Store) ClearFreeze(ctx context.Context, c admin.Check, agentID string, 
 		if _, err := lockHost(ctx, q, sub, hid); err != nil {
 			return err
 		}
-		cur, err := q.GetAgentConnectionForUpdate(ctx, aid)
+		cur, err := q.GetAgentConnectionForUpdate(ctx, dbgen.GetAgentConnectionForUpdateParams{AgentID: aid, OfflineSecs: int32(agents.OfflineWindow.Seconds())})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return agents.ErrNotFrozen
 		}
@@ -252,6 +256,17 @@ func (s *Store) ClearFreeze(ctx context.Context, c admin.Check, agentID string, 
 		}
 		if cur.State != "frozen" {
 			return agents.ErrNotFrozen
+		}
+		// Safe recovery: a freeze is lifted only while NO stream of this agent is live. The row lock serialises this with the
+		// gateway's Open, so a stream cannot slip in between the check and the update; a clone that connects afterwards meets
+		// the (now unfrozen) first stream and freezes the agent again. With a live stream the operator stops the agent first,
+		// or revokes the identity (docs/dev/gateway.md "Freeze and recovery").
+		if cur.IsOnline {
+			return agents.ErrStreamLive
+		}
+		frozenReason := ""
+		if pre, err := q.GetAgentConnection(ctx, dbgen.GetAgentConnectionParams{AgentID: aid, OfflineSecs: int32(agents.OfflineWindow.Seconds())}); err == nil {
+			frozenReason = pre.FrozenReason
 		}
 		if n, err := q.ClearAgentFreeze(ctx, aid); err != nil || n != 1 {
 			if err == nil {
@@ -266,7 +281,8 @@ func (s *Store) ClearFreeze(ctx context.Context, c admin.Check, agentID string, 
 		out = *connectionView(row)
 		ev.Details["agent_id"] = aid.String()
 		ev.Details["host_id"] = hid.String()
-		ev.Details["freeze_reason"] = "duplicate_stream"
+		ev.Details["freeze_reason"] = frozenReason
+		ev.Details["cause"] = "clear_freeze" // the operator's decision (the other one is agent.revoke with cause freeze_recovery_revoke)
 		return audit(ctx, q, ev)
 	})
 	return out, err

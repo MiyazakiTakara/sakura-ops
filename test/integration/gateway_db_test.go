@@ -171,7 +171,7 @@ func TestSQLStoreSemantics(t *testing.T) {
 	e := w.e
 	ctx := context.Background()
 	s := gwsql.New(openGateway(t, e.c, e.db))
-	p := server.OpenParams{AgentID: w.id.AgentId, HostID: w.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'),
+	p := server.OpenParams{AgentID: w.id.AgentId, HostID: w.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'), KeyFingerprint: "sha256:" + hex64('c'),
 		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, OfflineAfter: 90 * time.Second}
 
 	r, err := s.Open(ctx, p)
@@ -209,10 +209,26 @@ func TestSQLStoreSemantics(t *testing.T) {
 	}
 	// A different boot id while the stream is live: duplicate, frozen, the old stream stays and is NOT evicted.
 	p.NonceDigest, p.BootID, p.InstanceID = nonce(3), "boot-2", "gw-c"
+	var pn *server.ProbeNeeded
+	if _, err := s.Open(ctx, p); !errors.As(err, &pn) || pn.Epoch != 2 || pn.InstanceID != "gw-b" {
+		t.Fatalf("a live stream of the same key and another boot id must be probed first: %v", err)
+	}
+	if got := e.scalar(`SELECT state || ',' || epoch FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "connected,2" {
+		t.Fatalf("asking for a probe changed the row: %s", got)
+	}
+	// The probe found the old stream alive (or could not prove it dead): duplicate and frozen. Not an outcome that was proven for
+	// another epoch: a stale 'dead' finding is not honoured either.
+	stale := p
+	stale.Probe = &server.Probe{Outcome: server.ProbeDead, Epoch: 1, InstanceID: "gw-b"}
+	if _, err := s.Open(ctx, stale); !errors.As(err, &pn) {
+		t.Fatalf("a finding about an older epoch must not be honoured: %v", err)
+	}
+	p.Probe = &server.Probe{Outcome: server.ProbeAnswered, Epoch: 2, InstanceID: "gw-b"}
 	if _, err := s.Open(ctx, p); !errors.Is(err, server.ErrDuplicate) {
 		t.Fatalf("duplicate: %v", err)
 	}
-	if got := e.scalar(`SELECT state || ',' || epoch || ',' || stream_open || ',' || frozen_reason || ',' || boot_id || ',' || last_reject_reason FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "frozen,2,true,duplicate_stream,boot-1,duplicate_stream" {
+	p.Probe = nil
+	if got := e.scalar(`SELECT state || ',' || epoch || ',' || stream_open || ',' || frozen_reason || ',' || boot_id || ',' || last_reject_reason || ',' || last_probe_outcome FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "frozen,2,true,duplicate_stream,boot-1,duplicate_stream,answered" {
 		t.Fatalf("row %s", got)
 	}
 	if frozen, err := s.Heartbeat(ctx, p.AgentID, 2, "gw-b"); err != nil || !frozen {
@@ -286,7 +302,7 @@ func TestClearFreezeThroughTheAPI(t *testing.T) {
 	e := w.e
 	ctx := context.Background()
 	s := gwsql.New(openGateway(t, e.c, e.db))
-	p := server.OpenParams{AgentID: w.id.AgentId, HostID: w.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'),
+	p := server.OpenParams{AgentID: w.id.AgentId, HostID: w.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'), KeyFingerprint: "sha256:" + hex64('c'),
 		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, OfflineAfter: 90 * time.Second}
 	// Never connected: nothing to clear (409), and no connection in the read.
 	url := "/api/v1/agents/" + w.id.AgentId + "/clear-freeze"
@@ -297,6 +313,7 @@ func TestClearFreezeThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.NonceDigest, p.BootID = nonce(2), "boot-2"
+	p.Probe = &server.Probe{Outcome: server.ProbeAnswered, Epoch: 1, InstanceID: "gw-a"}
 	if _, err := s.Open(ctx, p); !errors.Is(err, server.ErrDuplicate) {
 		t.Fatal(err)
 	}
@@ -327,6 +344,24 @@ func TestClearFreezeThroughTheAPI(t *testing.T) {
 		t.Fatalf("a refused request changed the state: %s", got)
 	}
 	a2 := e.adminSession()
+	// A stream is live (the first one is still open and was heard from just now): safe recovery refuses. Audited as a failure,
+	// the freeze stays, nothing changes.
+	if r := e.as(a2, "POST", url, nil); r.code != 409 || r.errCode() != "stream_live" {
+		t.Fatalf("clear-freeze with a live stream: %d %s", r.code, r.body)
+	}
+	if got := e.scalar(`SELECT state FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId); got != "frozen" {
+		t.Fatalf("a refused clear changed the state: %s", got)
+	}
+	if e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'failure' AND code = 'stream_live'`) != 1 {
+		t.Fatal("the refusal is not audited")
+	}
+	if e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'success'`) != 0 {
+		t.Fatal("nothing was cleared")
+	}
+	// The operator stops the agent: its stream closes, nothing is live, the clear is allowed.
+	if err := s.Close(ctx, p.AgentID, 1, "gw-a", server.CloseClient); err != nil {
+		t.Fatal(err)
+	}
 	r := e.as(a2, "POST", url, nil)
 	if r.code != 200 {
 		t.Fatalf("%d %s", r.code, r.body)
@@ -338,6 +373,23 @@ func TestClearFreezeThroughTheAPI(t *testing.T) {
 	if e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'success'`) != 1 {
 		t.Fatal("clearing a freeze is not audited")
 	}
+	if got := e.scalar(`SELECT details->>'cause' || ',' || (details->>'freeze_reason') FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'success'`); got != "clear_freeze,duplicate_stream" {
+		t.Fatalf("the audit row must carry the operator's decision and the reason: %s", got)
+	}
+	// A clone that connects after the clear meets the legitimate stream and freezes the agent again.
+	p.NonceDigest, p.BootID = nonce(3), "boot-3"
+	p.Probe = nil
+	if _, err := s.Open(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	p.NonceDigest, p.BootID = nonce(4), "boot-clone"
+	p.Probe = &server.Probe{Outcome: server.ProbeAnswered, Epoch: 2, InstanceID: "gw-a"}
+	if _, err := s.Open(ctx, p); !errors.Is(err, server.ErrDuplicate) {
+		t.Fatalf("clone after clear: %v", err)
+	}
+	if got := e.scalar(`SELECT state FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId); got != "frozen" {
+		t.Fatalf("a clone after a clear must freeze the agent again: %s", got)
+	}
 	if r := e.as(a2, "POST", url, nil); r.code != 409 {
 		t.Fatalf("second clear: %d", r.code)
 	}
@@ -347,5 +399,61 @@ func TestClearFreezeThroughTheAPI(t *testing.T) {
 	}
 	if r := e.as(a2, "POST", "/api/v1/agents/nope/clear-freeze", nil); r.code != 404 {
 		t.Fatalf("malformed: %d", r.code)
+	}
+}
+
+// Probe outcomes in the real database: dead -> takeover (epoch+1, not frozen, outcome recorded); another key -> frozen as
+// key_conflict even when the stream is silent-but-recorded-live; and a hub clear never happens implicitly.
+func TestSQLStoreProbeDeadTakeoverAndKeyConflict(t *testing.T) {
+	w := newIssuerWorld(t, issuerOpts{})
+	e := w.e
+	ctx := context.Background()
+	s := gwsql.New(openGateway(t, e.c, e.db))
+	p := server.OpenParams{AgentID: w.id.AgentId, HostID: w.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'), KeyFingerprint: "sha256:" + hex64('c'),
+		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, ProtoMinor: 1, OfflineAfter: 90 * time.Second}
+	if r, err := s.Open(ctx, p); err != nil || r.Epoch != 1 {
+		t.Fatal(r, err)
+	}
+	// The restarted process (new boot id, same key): probe needed, then proven dead -> takeover with a higher epoch.
+	p.NonceDigest, p.BootID = nonce(2), "boot-2"
+	var pn *server.ProbeNeeded
+	if _, err := s.Open(ctx, p); !errors.As(err, &pn) {
+		t.Fatalf("%v", err)
+	}
+	p.Probe = &server.Probe{Outcome: server.ProbeDead, Epoch: pn.Epoch, InstanceID: pn.InstanceID}
+	r, err := s.Open(ctx, p)
+	if err != nil || r.Epoch != 2 || r.Frozen || !r.TookOver || !r.BootChanged {
+		t.Fatalf("takeover: %+v %v", r, err)
+	}
+	if got := e.scalar(`SELECT state || ',' || epoch || ',' || boot_id || ',' || last_probe_outcome || ',' || cert_key_fingerprint FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "connected,2,boot-2,dead,sha256:"+hex64('c') {
+		t.Fatalf("row %s", got)
+	}
+	// Another key while the stream is live: key_conflict, frozen, no takeover, whatever the boot id and the probe finding.
+	k := p
+	k.NonceDigest, k.KeyFingerprint, k.Serial = nonce(3), "sha256:"+hex64('d'), hex32('2')
+	k.Probe = &server.Probe{Outcome: server.ProbeDead, Epoch: 2, InstanceID: "gw-a"}
+	if _, err := s.Open(ctx, k); !errors.Is(err, server.ErrKeyConflict) {
+		t.Fatalf("another key: %v", err)
+	}
+	if got := e.scalar(`SELECT state || ',' || epoch || ',' || frozen_reason || ',' || last_reject_reason || ',' || boot_id FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "frozen,2,key_conflict,key_conflict,boot-2" {
+		t.Fatalf("row %s", got)
+	}
+	// A later duplicate keeps the original frozen reason.
+	p.NonceDigest, p.BootID = nonce(4), "boot-3"
+	p.Probe = &server.Probe{Outcome: server.ProbeAnswered, Epoch: 2, InstanceID: "gw-a"}
+	if _, err := s.Open(ctx, p); !errors.Is(err, server.ErrDuplicate) {
+		t.Fatal(err)
+	}
+	if got := e.scalar(`SELECT frozen_reason FROM sakuraops.agent_connections WHERE agent_id = $1`, p.AgentID); got != "key_conflict" {
+		t.Fatalf("the first freeze reason is kept: %s", got)
+	}
+	// The gateway role has no way to lift a freeze (no unfreeze query exists; the trigger would not forbid it for the gateway,
+	// but nothing in the store does it): a fresh Open of a stopped stream stays frozen.
+	if err := s.Close(ctx, p.AgentID, 2, "gw-a", server.CloseClient); err != nil {
+		t.Fatal(err)
+	}
+	p.NonceDigest, p.Probe = nonce(5), nil
+	if r, err := s.Open(ctx, p); err != nil || !r.Frozen {
+		t.Fatalf("a freeze is sticky: %+v %v", r, err)
 	}
 }
