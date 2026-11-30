@@ -28,7 +28,6 @@ func optTime(t pgtype.Timestamptz) *time.Time {
 	return &v
 }
 
-
 // CreateRun implements runs.Store: one transaction (read committed, host rows share-locked by the recheck).
 func (s *Store) CreateRun(ctx context.Context, c admin.Check, in runs.NewRun, policy runs.StepPolicy, ev auth.AuditEvent) (runs.Run, bool, error) {
 	var lastErr error
