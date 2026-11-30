@@ -156,6 +156,12 @@ func (e *authEnv) denials() int {
 	     + (SELECT COALESCE(sum(count), 0) FROM sakuraops.audit_denied_buckets WHERE action = 'authz.denied' OR kind = 'suppressed')`)
 }
 
+// countedDenial is the number of refusals counted (audit_denied_buckets) for an action and code.
+func (e *authEnv) countedDenial(action, code string) int {
+	e.t.Helper()
+	return e.count(`SELECT COALESCE(sum(count), 0) FROM sakuraops.audit_denied_buckets WHERE action = $1 AND code = $2`, action, code)
+}
+
 func hasAudit(rows []auditRow, action, result, code string) bool {
 	for _, r := range rows {
 		if r.Action == action && r.Result == result && r.Code == code {

@@ -432,7 +432,8 @@ func TestPlanNeedsRunPlanOnEveryTarget(t *testing.T) {
 		t.Errorf("csrf: %d %s", r.code, r.body)
 	}
 	// Failures are audited.
-	if rows := e.audit("plan.create"); !hasAudit(rows, "plan.create", "failure", "no_grant") && !hasAudit(rows, "plan.create", "failure", "explicit_deny") {
+	// no_grant is counted (audit_denied_buckets), explicit_deny is an individual row.
+	if rows := e.audit("plan.create"); e.countedDenial("plan.create", "no_grant") == 0 && !hasAudit(rows, "plan.create", "failure", "explicit_deny") {
 		t.Errorf("denial not audited: %+v", rows)
 	}
 }
@@ -1146,8 +1147,8 @@ func TestPlanCancelNeedsPermissionOnEveryTarget(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM sakuraops.plans WHERE id = $1 AND status = 'cancelled'`, p.Id); n != 0 {
 		t.Fatal("a refused cancel changed the plan")
 	}
-	if rows := e.audit("plan.cancel"); !hasAudit(rows, "plan.cancel", "failure", "no_grant") {
-		t.Fatalf("denied cancel not audited: %+v", rows)
+	if e.countedDenial("plan.cancel", "no_grant") != 1 {
+		t.Fatalf("denied cancel not counted: %d", e.countedDenial("plan.cancel", "no_grant"))
 	}
 }
 

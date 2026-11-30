@@ -380,7 +380,7 @@ func TestSettingsUpdateRechecksReauthInsideTransaction(t *testing.T) {
 	if g := getSettings(t, e, a); g.InstanceName != "SakuraOps" || g.Revision != 1 {
 		t.Fatalf("settings changed: %+v", g)
 	}
-	if !hasAudit(e.audit("settings.update"), "settings.update", "failure", "reauth_required") {
-		t.Errorf("refusal not audited: %+v", e.audit("settings.update"))
+	if e.countedDenial("settings.update", "reauth_required") != 1 {
+		t.Errorf("refusal not counted: %d", e.countedDenial("settings.update", "reauth_required"))
 	}
 }
