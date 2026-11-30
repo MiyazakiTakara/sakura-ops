@@ -10,7 +10,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"regexp"
 	"sync"
 	"time"
@@ -374,8 +373,6 @@ func eventPayload(e *pb.CommandEvent) []byte {
 	}
 	return b
 }
-
-var errInvalidResult = errors.New("invalid result")
 
 var codeRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 

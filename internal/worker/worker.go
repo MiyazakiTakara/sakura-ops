@@ -133,13 +133,13 @@ var ErrSimulatedCrash = errors.New("worker: simulated crash")
 
 // Config of a Worker.
 type Config struct {
-	InstanceID   string
-	Concurrency  int
-	Lease        time.Duration
-	Poll         time.Duration
-	MaxAttempts  int
+	InstanceID  string
+	Concurrency int
+	Lease       time.Duration
+	Poll        time.Duration
+	MaxAttempts int
 	// Grace is added to a command's expiry before it is declared expired or lost (default DefaultGrace = the agent's clock skew).
-	Grace time.Duration
+	Grace        time.Duration
 	Now          func() time.Time
 	Availability plans.AvailabilityFunc
 	Logger       *slog.Logger
@@ -149,7 +149,7 @@ type Config struct {
 // Stats are monotonically increasing counters (the process exposes them in its log; there is no metrics endpoint yet).
 type Stats struct {
 	RunsStarted, Claimed, Signed, Stale, Refused, Retried, FenceLost, Errors uint64
-	Reconciled, CancelsSigned                                                  uint64
+	Reconciled, CancelsSigned                                                uint64
 }
 
 // Worker claims and processes host runs.

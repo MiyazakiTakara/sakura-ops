@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
@@ -127,7 +126,7 @@ func checkOutputs(c task.ActionContract, out map[string]any) string {
 				return "output_type_mismatch"
 			}
 			i, err := n.Int64()
-			if err != nil || i > 1<<53-1 || i < -(1<<53-1) || math.IsNaN(float64(i)) {
+			if err != nil || i > 1<<53-1 || i < -(1<<53-1) {
 				return "output_type_mismatch"
 			}
 		default:
