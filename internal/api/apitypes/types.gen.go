@@ -7,24 +7,6 @@ import (
 	"time"
 )
 
-// Defines values for AgentConnectionFrozenReason.
-const (
-	DuplicateStream AgentConnectionFrozenReason = "duplicate_stream"
-	KeyConflict     AgentConnectionFrozenReason = "key_conflict"
-)
-
-// Valid indicates whether the value is a known member of the AgentConnectionFrozenReason enum.
-func (e AgentConnectionFrozenReason) Valid() bool {
-	switch e {
-	case DuplicateStream:
-		return true
-	case KeyConflict:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for AgentConnectionLastProbeOutcome.
 const (
 	Answered     AgentConnectionLastProbeOutcome = "answered"
@@ -824,9 +806,11 @@ type AgentConnection struct {
 	ConnectedAt   *time.Time `json:"connected_at"`
 
 	// Epoch Fencing epoch of the most recent accepted connection.
-	Epoch        int                          `json:"epoch"`
-	FrozenReason *AgentConnectionFrozenReason `json:"frozen_reason,omitempty"`
-	LastCloseAt  *time.Time                   `json:"last_close_at"`
+	Epoch int `json:"epoch"`
+
+	// FrozenReason Why the agent is frozen; new values may be added (treat an unknown one as frozen).
+	FrozenReason *string    `json:"frozen_reason,omitempty"`
+	LastCloseAt  *time.Time `json:"last_close_at"`
 
 	// LastCloseReason Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout).
 	LastCloseReason *string    `json:"last_close_reason,omitempty"`
@@ -846,9 +830,6 @@ type AgentConnection struct {
 	ProtocolMinor    *int                  `json:"protocol_minor"`
 	Status           AgentConnectionStatus `json:"status"`
 }
-
-// AgentConnectionFrozenReason defines model for AgentConnection.FrozenReason.
-type AgentConnectionFrozenReason string
 
 // AgentConnectionLastProbeOutcome What the gateway's liveness probe of an older stream found when a second connection of the same certificate arrived.
 // `dead`: no answer within the bound, the old stream was closed and fenced and the new one took over (a crashed agent

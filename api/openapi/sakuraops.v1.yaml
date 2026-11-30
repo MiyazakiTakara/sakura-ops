@@ -3527,7 +3527,8 @@ components:
           enum: [online, offline, frozen]
         frozen_reason:
           type: string
-          enum: [duplicate_stream, key_conflict]
+          x-extensible-enum: [duplicate_stream, key_conflict]
+          description: Why the agent is frozen; new values may be added (treat an unknown one as frozen).
         epoch:
           type: integer
           minimum: 0

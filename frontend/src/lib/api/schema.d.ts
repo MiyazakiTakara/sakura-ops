@@ -1797,8 +1797,8 @@ export interface components {
         AgentConnection: {
             /** @enum {string} */
             status: "online" | "offline" | "frozen";
-            /** @enum {string} */
-            frozen_reason?: "duplicate_stream" | "key_conflict";
+            /** @description Why the agent is frozen; new values may be added (treat an unknown one as frozen). */
+            frozen_reason?: string;
             /** @description Fencing epoch of the most recent accepted connection. */
             epoch: number;
             /** Format: date-time */
