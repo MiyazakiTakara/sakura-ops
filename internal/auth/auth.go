@@ -307,7 +307,10 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		return LoginResult{}, fmt.Errorf("auth: reserve attempt: %w", err)
 	}
 	if retry > 0 {
-		// Throttled attempts are logged, not audited: an unbounded flood must not grow the audit table.
+		// Throttled attempts are COUNTED (audit_denied_buckets, per network and minute), never written one row each: an
+		// unbounded flood must not grow the audit table (docs/dev/audit.md).
+		s.audit(ctx, AuditEvent{OccurredAt: now, Action: ActionLogin, Result: ResultFailure, Code: "login_throttled",
+			ClientAddr: in.ClientAddr, RequestID: in.RequestID})
 		s.log.Warn("login throttled", "request_id", in.RequestID)
 		return LoginResult{}, &ThrottledError{RetryAfter: retry}
 	}

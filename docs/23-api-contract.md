@@ -33,7 +33,7 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 | GET/POST/PATCH /schedules; /pause,/resume | after MVP; task/version/grant/rule/timezone |
 | POST /console/execute; /console/complete | bounded command/mode, result and allowed suggestions; same services, no PTY |
 | GET/PUT /workspace/:file_id | safe workspace IDs/ETag, max bytes, no arbitrary filesystem |
-| GET /audit | scoped redacted history |
+| GET /audit | scoped redacted history. Implemented (NEXT-019): `GET /api/v1/audit` and `GET /api/v1/audit/denied`, global administrator only (`rbac.manage` globally, session only; group-scoped readers 403), filters `action` prefix, `result`, `actor_id`, `target_user_id`, `host_id`, `since`/`until`, keyset cursor on `(occurred_at, seq)`, `details` from an allow-list, client address reduced to its network; refusals are counted in `/audit/denied`. See docs/dev/audit.md |
 | POST /sessions/plan, /:id/approve, /:id/connect, /:id/revoke; GET /sessions | later SSH, grant bound to user/host/account, WSS same-origin |
  
 ## Przykład planu (fikcyjny)

@@ -17,6 +17,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/agents"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
+	"github.com/MiyazakiTakara/sakura-ops/internal/audit"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
@@ -56,6 +57,11 @@ func WithSettings(svc *settings.Service) Option {
 // WithTasks enables the task catalog API (needs WithAuth).
 func WithTasks(t *catalog.Service) Option {
 	return func(s *server) { s.tasks = t }
+}
+
+// WithAudit enables the audit history API (needs WithAuth).
+func WithAudit(a *audit.Service) Option {
+	return func(s *server) { s.audit = a }
 }
 
 // WithProfiles enables the profile API and the effective host configuration (needs WithAuth).
@@ -125,6 +131,7 @@ type server struct {
 	hosts    *hosts.Service
 	tasks    *catalog.Service
 	profiles *profiles.Service
+	audit    *audit.Service
 	plans    *plans.Service
 	runs     *runs.Service
 	agents   *agents.Service

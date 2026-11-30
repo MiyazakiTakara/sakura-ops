@@ -319,8 +319,8 @@ func TestTaskAuthorisation(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM sakuraops.task_drafts`); n != 0 {
 		t.Errorf("denied requests stored %d drafts", n)
 	}
-	if rows := e.audit("authz.denied"); len(rows) == 0 {
-		t.Error("denied mutations are not audited")
+	if e.denials() == 0 {
+		t.Error("denied mutations are not counted")
 	}
 
 	// Admin: CSRF and Origin are enforced, a token can never mutate.

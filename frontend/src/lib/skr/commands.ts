@@ -4,6 +4,7 @@
 // logout: the other API mutations need re-authentication and are not offered here yet.
 import {
 	failure,
+	getAuditPage,
 	getGroup,
 	getGroupPage,
 	getHostPage,
@@ -29,6 +30,7 @@ import {
 	type OutLine
 } from './registry';
 import type { Host } from '../api/hosts';
+import { actionLabel } from '../audit/model';
 import { ALIAS_RE, ENV_LABEL, REASON_LABEL, STATE_LABEL } from '../hosts/model';
 import {
 	checkQuery,
@@ -62,6 +64,8 @@ const NEEDS_LOGIN: CommandOutput = {
 };
 
 const HOST_ROWS = 50;
+const AUDIT_ROWS = 20;
+const AUDIT_PREFIX = /^[a-z_]{1,32}(\.[a-z_]{0,32})?$/;
 const BAD_ALIAS: CommandOutput = {
 	ok: false,
 	lines: [
@@ -376,6 +380,62 @@ const specs: CommandSpec<SkrContext>[] = [
 				});
 			}
 			return ok(lines, `Serwery: ${live.length}.`);
+		}
+	},
+	{
+		path: ['audit'],
+		summary:
+			'Ostatnie zdarzenia audytu, opcjonalnie od początku nazwy zdarzenia, np. host. albo auth.login (GET /api/v1/audit). Tylko dla administratora, tylko odczyt, najwyżej 20 wierszy.',
+		args: [
+			{
+				name: 'filtr',
+				help: 'początek nazwy zdarzenia: małe litery, kropka, podkreślenie',
+				required: false,
+				kind: 'word'
+			}
+		],
+		permission: 'rbac.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const q = (a.filtr ?? '').toLowerCase();
+			if (q !== '' && !AUDIT_PREFIX.test(q)) {
+				return {
+					ok: false,
+					lines: [
+						{
+							text: 'Filtr: początek nazwy zdarzenia, małe litery ASCII, kropka lub podkreślenie (np. host. albo auth.login).',
+							tone: 'error'
+						}
+					],
+					summary: 'Nieprawidłowy filtr audytu.'
+				};
+			}
+			const r = await getAuditPage(ctx, q, AUDIT_ROWS);
+			if (!r.ok) return failure('audit', r);
+			if (r.data.items.length === 0) {
+				return ok(
+					[{ text: 'Brak zdarzeń audytu pasujących do filtra.', tone: 'muted' }],
+					'Brak zdarzeń.'
+				);
+			}
+			const lines = table(
+				['CZAS (UTC)', 'ZDARZENIE', 'WYNIK', 'UŻYTKOWNIK', 'KOD'],
+				r.data.items.map((e) => [
+					e.occurredAt.replace('T', ' ').replace(/(\.\d+)?Z$/, ''),
+					`${e.action} (${actionLabel(e.action)})`,
+					e.result === 'success' ? 'ok' : 'odmowa',
+					e.actor?.username ?? '-',
+					e.code
+				])
+			);
+			if (r.data.nextCursor !== undefined) {
+				lines.push({
+					text: `Lista skrócona do ${AUDIT_ROWS} zdarzeń; użyj widoku Audyt, żeby przejrzeć starsze.`,
+					tone: 'warn'
+				});
+			}
+			return ok(lines, `Zdarzenia audytu: ${r.data.items.length}.`);
 		}
 	},
 	{
