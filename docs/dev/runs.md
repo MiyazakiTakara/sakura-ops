@@ -242,10 +242,10 @@ migration and cannot disagree with the API:
    resync, so there is no retention window and no "gap" to detect.
 2. Then the server reads the run about once a second (`Poll`; PostgreSQL `NOTIFY` is deliberately not used as even a
    wake-up, a notification would add a second code path for a 1 s saving) and sends only the difference: `run.status`,
-   `host.status`, `step.status` (state, reason, command status; never the envelope, the signature or agent output). The
+   `host.status`, `step.status` (state, reason, command status and its reason; `run.status` also carries `cancel_requested_at`; never the envelope, the signature or agent output). The
    data of every event is a schema in the OpenAPI file; a test decodes each frame with unknown fields disallowed.
 3. **Event ids** are a revision computed from the state: `1 +` the sum of progress ranks of the run, its host runs,
-   steps and commands (queued/pending 0 ... terminal 2/2/4/5) plus every host's current step. Because the state machines
+   steps and commands (queued/pending 0 ... terminal 2/2/4/5) plus every host's current step, plus 1 once a cancel was requested (a request moves no state but is a visible change). Because the state machines
    above only move forward, the revision grows with every change the API shows, equal state gives equal ids, and the
    events of one change share an id. `TestRevisionGrowsAlongEveryTransition` walks a whole progression;
    `TestEveryStateHasARank` reads the OpenAPI enums and fails when a state is added (018b part 1 may add some) without
