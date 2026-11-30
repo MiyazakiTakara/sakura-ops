@@ -99,3 +99,4 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 Docker Compose, PostgreSQL, Goose migrations and sqlc queries, OpenAPI and generated
 clients, Playwright, SBOM and license scanning in CI, chi router, auth,
 real agent protocol, any task execution.
+- [manual-qa.md](manual-qa.md) — ręczny odbiór UI na fizycznych urządzeniach (właściciel, #26)
