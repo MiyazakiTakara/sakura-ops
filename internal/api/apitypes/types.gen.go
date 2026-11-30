@@ -10,12 +10,36 @@ import (
 // Defines values for AgentConnectionFrozenReason.
 const (
 	DuplicateStream AgentConnectionFrozenReason = "duplicate_stream"
+	KeyConflict     AgentConnectionFrozenReason = "key_conflict"
 )
 
 // Valid indicates whether the value is a known member of the AgentConnectionFrozenReason enum.
 func (e AgentConnectionFrozenReason) Valid() bool {
 	switch e {
 	case DuplicateStream:
+		return true
+	case KeyConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentConnectionLastProbeOutcome.
+const (
+	Answered     AgentConnectionLastProbeOutcome = "answered"
+	Dead         AgentConnectionLastProbeOutcome = "dead"
+	NotProbeable AgentConnectionLastProbeOutcome = "not_probeable"
+)
+
+// Valid indicates whether the value is a known member of the AgentConnectionLastProbeOutcome enum.
+func (e AgentConnectionLastProbeOutcome) Valid() bool {
+	switch e {
+	case Answered:
+		return true
+	case Dead:
+		return true
+	case NotProbeable:
 		return true
 	default:
 		return false
@@ -807,9 +831,16 @@ type AgentConnection struct {
 	// LastCloseReason Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout).
 	LastCloseReason *string    `json:"last_close_reason,omitempty"`
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
-	LastRejectAt    *time.Time `json:"last_reject_at"`
+	LastProbeAt     *time.Time `json:"last_probe_at"`
 
-	// LastRejectReason Why the last Hello was refused (for example version_incompatible, duplicate_stream).
+	// LastProbeOutcome What the gateway's liveness probe of an older stream found when a second connection of the same certificate arrived.
+	// `dead`: no answer within the bound, the old stream was closed and fenced and the new one took over (a crashed agent
+	// that restarted). `answered`: a real duplicate, the agent is frozen. `not_probeable`: the old stream could not be
+	// proven dead, the agent is frozen.
+	LastProbeOutcome *AgentConnectionLastProbeOutcome `json:"last_probe_outcome,omitempty"`
+	LastRejectAt     *time.Time                       `json:"last_reject_at"`
+
+	// LastRejectReason Why the last Hello was refused (for example version_incompatible, duplicate_stream, key_conflict).
 	LastRejectReason *string               `json:"last_reject_reason,omitempty"`
 	ProtocolMajor    *int                  `json:"protocol_major"`
 	ProtocolMinor    *int                  `json:"protocol_minor"`
@@ -818,6 +849,12 @@ type AgentConnection struct {
 
 // AgentConnectionFrozenReason defines model for AgentConnection.FrozenReason.
 type AgentConnectionFrozenReason string
+
+// AgentConnectionLastProbeOutcome What the gateway's liveness probe of an older stream found when a second connection of the same certificate arrived.
+// `dead`: no answer within the bound, the old stream was closed and fenced and the new one took over (a crashed agent
+// that restarted). `answered`: a real duplicate, the agent is frozen. `not_probeable`: the old stream could not be
+// proven dead, the agent is frozen.
+type AgentConnectionLastProbeOutcome string
 
 // AgentConnectionStatus defines model for AgentConnection.Status.
 type AgentConnectionStatus string

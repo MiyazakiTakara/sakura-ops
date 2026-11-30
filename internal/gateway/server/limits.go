@@ -9,7 +9,7 @@ const (
 	// ProtocolMajor and ProtocolMinor are what this gateway speaks. A different major is incompatible; the negotiated minor
 	// is the smaller of the two.
 	ProtocolMajor uint32 = 1
-	ProtocolMinor uint32 = 0
+	ProtocolMinor uint32 = 1 // 1: LivenessProbe/LivenessReply (freeze recovery)
 
 	DefaultHelloTimeout      = 10 * time.Second
 	DefaultHeartbeatInterval = 30 * time.Second
@@ -20,7 +20,16 @@ const (
 	// hard limit the process refuses to exceed.
 	DefaultRecheckInterval = 15 * time.Second
 	MaxRecheckInterval     = 30 * time.Second
-	DefaultLookupTimeout   = 5 * time.Second
+	// MinRecheckInterval is the shortest interval the server accepts (a hot loop against the registry is a denial of service);
+	// the gateway binary refuses anything below MinOperatorRecheckInterval.
+	MinRecheckInterval         = 100 * time.Millisecond
+	MinOperatorRecheckInterval = time.Second
+	// DefaultProbeTimeout bounds the liveness probe of an older stream when a second connection of the same key arrives:
+	// within it the old stream answers (a real duplicate: freeze) or is closed and fenced (a half-open connection: takeover).
+	DefaultProbeTimeout  = 3 * time.Second
+	MinProbeTimeout      = 100 * time.Millisecond
+	MaxProbeTimeout      = 10 * time.Second
+	DefaultLookupTimeout = 5 * time.Second
 	// DefaultMaxConnectionAge forces a long connection to re-handshake (and so to be verified again from scratch).
 	DefaultMaxConnectionAge   = 24 * time.Hour
 	DefaultConnectionAgeGrace = 30 * time.Second

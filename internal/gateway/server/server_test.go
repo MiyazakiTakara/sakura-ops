@@ -486,7 +486,7 @@ func TestFencedStreamIsClosedOnItsNextHeartbeat(t *testing.T) {
 	c := r.dial(a)
 	c.hello(agentA, hostA, "b", 1)
 	// Another gateway instance takes over the connection (epoch 2): the state is shared, this process never sees a Hello.
-	if _, err := r.st.Open(context.Background(), server.OpenParams{AgentID: agentA, HostID: hostA, InstanceID: "gw-other", BootID: "b", OfflineAfter: time.Minute}); err != nil {
+	if _, err := r.st.Open(context.Background(), server.OpenParams{AgentID: agentA, HostID: hostA, InstanceID: "gw-other", BootID: "b", KeyFingerprint: a.Fingerprint(), OfflineAfter: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	// The old stream has no way to learn of it except the fence: its heartbeat is refused.
@@ -502,9 +502,10 @@ func TestFencedStreamIsClosedOnItsNextHeartbeat(t *testing.T) {
 
 func TestFencedStreamIsClosedByTheRecheck(t *testing.T) {
 	r := newRig(t)
-	c := r.dial(r.agent(agentA, hostA))
+	a := r.agent(agentA, hostA)
+	c := r.dial(a)
 	c.hello(agentA, hostA, "b", 1)
-	if _, err := r.st.Open(context.Background(), server.OpenParams{AgentID: agentA, HostID: hostA, InstanceID: "gw-other", BootID: "b", OfflineAfter: time.Minute}); err != nil {
+	if _, err := r.st.Open(context.Background(), server.OpenParams{AgentID: agentA, HostID: hostA, InstanceID: "gw-other", BootID: "b", KeyFingerprint: a.Fingerprint(), OfflineAfter: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := c.drain(3 * time.Second)

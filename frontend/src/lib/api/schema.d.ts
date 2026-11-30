@@ -1116,7 +1116,11 @@ export interface paths {
          * Clear the duplicate-stream freeze of an agent
          * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
          *     confirmation; session only, no request body. Lifts the freeze the gateway set when a second concurrent stream of one
-         *     certificate appeared; audited as `agent.freeze_clear`. 409 `not_frozen` when there is nothing to clear.
+         *     certificate appeared (or a live stream of the same agent id with another key); audited as `agent.freeze_clear` with the
+         *     cause `clear_freeze`. 409 `not_frozen` when there is nothing to clear, 409 `stream_live` while any stream of the agent
+         *     is live (open with authenticated contact within 90 seconds): stop the agent first, or revoke the identity
+         *     (`POST /api/v1/agents/{agent_id}/revoke`, audited with the cause `freeze_recovery_revoke`) and re-enrol. Safe recovery
+         *     never clears a freeze on its own: a clone that connects after the clear freezes the agent again.
          */
         post: operations["clearAgentFreeze"];
         delete?: never;
@@ -1794,7 +1798,7 @@ export interface components {
             /** @enum {string} */
             status: "online" | "offline" | "frozen";
             /** @enum {string} */
-            frozen_reason?: "duplicate_stream";
+            frozen_reason?: "duplicate_stream" | "key_conflict";
             /** @description Fencing epoch of the most recent accepted connection. */
             epoch: number;
             /** Format: date-time */
@@ -1810,10 +1814,20 @@ export interface components {
             last_close_reason?: string;
             /** Format: date-time */
             last_close_at?: string | null;
-            /** @description Why the last Hello was refused (for example version_incompatible, duplicate_stream). */
+            /** @description Why the last Hello was refused (for example version_incompatible, duplicate_stream, key_conflict). */
             last_reject_reason?: string;
             /** Format: date-time */
             last_reject_at?: string | null;
+            /**
+             * @description What the gateway's liveness probe of an older stream found when a second connection of the same certificate arrived.
+             *     `dead`: no answer within the bound, the old stream was closed and fenced and the new one took over (a crashed agent
+             *     that restarted). `answered`: a real duplicate, the agent is frozen. `not_probeable`: the old stream could not be
+             *     proven dead, the agent is frozen.
+             * @enum {string}
+             */
+            last_probe_outcome?: "dead" | "answered" | "not_probeable";
+            /** Format: date-time */
+            last_probe_at?: string | null;
         };
         HostAgent: {
             host_id: components["schemas"]["UUID"];

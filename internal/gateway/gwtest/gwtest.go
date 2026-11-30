@@ -27,6 +27,9 @@ type Row struct {
 	Rejects     []string
 	Heartbeats  int
 	Opens       int
+	FrozenWhy   string // duplicate_stream | key_conflict
+	Key         string // key fingerprint of the current stream
+	Probe       string // last probe outcome
 
 	nonce   [32]byte
 	contact time.Time
@@ -63,16 +66,39 @@ func (f *FakeState) Open(_ context.Context, p server.OpenParams) (server.OpenRes
 		return server.OpenResult{}, server.ErrNonceReused
 	}
 	live := r.Open && time.Since(r.contact) < p.OfflineAfter
-	if live && r.Boot != p.BootID {
+	freeze := func(why string, err error) (server.OpenResult, error) {
 		r.Frozen = true
-		r.Rejects = append(r.Rejects, "duplicate_stream")
-		r.RejectWhy = "duplicate_stream"
-		return server.OpenResult{}, server.ErrDuplicate
+		if r.FrozenWhy == "" {
+			r.FrozenWhy = why
+		}
+		r.Rejects = append(r.Rejects, why)
+		r.RejectWhy = why
+		if p.Probe != nil {
+			r.Probe = string(p.Probe.Outcome)
+		}
+		return server.OpenResult{}, err
+	}
+	probe := ""
+	if live {
+		switch {
+		case r.Key == "" || r.Key != p.KeyFingerprint:
+			return freeze("key_conflict", server.ErrKeyConflict)
+		case r.Boot == p.BootID:
+		case p.Probe == nil, p.Probe.Outcome == server.ProbeDead && (p.Probe.Epoch != r.Epoch || p.Probe.InstanceID != r.Instance):
+			return server.OpenResult{}, &server.ProbeNeeded{Epoch: r.Epoch, InstanceID: r.Instance}
+		case p.Probe.Outcome == server.ProbeDead:
+			probe = string(server.ProbeDead)
+		default:
+			return freeze("duplicate_stream", server.ErrDuplicate)
+		}
+	}
+	if probe != "" {
+		r.Probe = probe
 	}
 	res := server.OpenResult{BootChanged: r.Boot != "" && r.Boot != p.BootID, TookOver: live}
 	r.Epoch++
 	r.Opens++
-	r.Open, r.Instance, r.Boot, r.nonce, r.contact = true, p.InstanceID, p.BootID, p.NonceDigest, time.Now()
+	r.Open, r.Instance, r.Boot, r.Key, r.nonce, r.contact = true, p.InstanceID, p.BootID, p.KeyFingerprint, p.NonceDigest, time.Now()
 	res.Epoch, res.Frozen = r.Epoch, r.Frozen
 	return res, nil
 }
@@ -158,11 +184,12 @@ func (f *FakeState) Snapshot(id string) Row {
 	return c
 }
 
-// ClearFreeze is what the hub's operator action does.
+// ClearFreeze is what the hub's operator action does (here without the live-stream check, which the hub's store makes).
 func (f *FakeState) ClearFreeze(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.row(id).Frozen = false
+	r := f.row(id)
+	r.Frozen, r.FrozenWhy = false, ""
 }
 
 // FakeChecker implements server.Checker from a table.

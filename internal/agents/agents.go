@@ -32,6 +32,8 @@ var (
 	ErrIdentityExists = errors.New("agents: the host already has an active identity")
 	ErrAlreadyRevoked = errors.New("agents: the identity is already revoked")
 	ErrNotFrozen      = errors.New("agents: the agent is not frozen")
+	// ErrStreamLive: a freeze is cleared only while no stream of the agent is live.
+	ErrStreamLive = errors.New("agents: a stream of the agent is live")
 )
 
 // Identity is one agent identity.
@@ -65,6 +67,8 @@ type Connection struct {
 	LastCloseAt                  *time.Time
 	LastRejectReason             string
 	LastRejectAt                 *time.Time
+	LastProbeOutcome             string // dead | answered | not_probeable: what the gateway's liveness probe of an older stream found
+	LastProbeAt                  *time.Time
 }
 
 // OfflineWindow is docs/13's offline threshold: no authenticated contact for this long means offline.
@@ -178,6 +182,8 @@ func failureCode(err error) string {
 		return "already_revoked"
 	case errors.Is(err, ErrNotFrozen):
 		return "not_frozen"
+	case errors.Is(err, ErrStreamLive):
+		return "stream_live"
 	case errors.Is(err, hosts.ErrRetired):
 		return "host_retired"
 	case errors.Is(err, hosts.ErrInvalidState):

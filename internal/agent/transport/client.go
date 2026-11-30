@@ -33,7 +33,7 @@ import (
 const (
 	MaxFrame      = 256 << 10
 	ProtocolMajor = 1
-	ProtocolMinor = 0
+	ProtocolMinor = 1
 
 	helloTimeout    = 10 * time.Second
 	maxHeartbeatSec = 45
@@ -248,6 +248,8 @@ func (c *Client) msg(body any) *pb.AgentMessage {
 		m.Body = &pb.AgentMessage_CommandResult{CommandResult: b}
 	case *pb.ProtocolError:
 		m.Body = &pb.AgentMessage_ProtocolError{ProtocolError: b}
+	case *pb.LivenessReply:
+		m.Body = &pb.AgentMessage_LivenessReply{LivenessReply: b}
 	}
 	return m
 }
@@ -469,6 +471,13 @@ func (s *stream) handle(ctx context.Context, m *pb.HubMessage) error {
 			}
 		}
 		return nil
+	case *pb.HubMessage_LivenessProbe:
+		// The gateway asks whether this stream is alive (another connection of the same certificate arrived). Answer at once,
+		// from the read loop; this touches no command state.
+		if len(b.LivenessProbe.GetNonce()) > 64 {
+			return errors.New("the gateway sent an over-long liveness nonce")
+		}
+		return s.send(s.c.msg(&pb.LivenessReply{Nonce: b.LivenessProbe.GetNonce()}))
 	case *pb.HubMessage_Drain:
 		s.c.cfg.Core.Drain()
 		s.c.log.Info("drain requested by the gateway", "reason_code", b.Drain.GetReasonCode())

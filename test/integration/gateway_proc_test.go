@@ -17,6 +17,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -353,21 +355,192 @@ func TestGatewayDuplicateStreamFreezeAndOperatorClear(t *testing.T) {
 	if o := w.e.scalar(`SELECT stream_open::text || ',' || epoch FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId); o != "true,1" {
 		t.Fatalf("the old stream was disturbed: %s", o)
 	}
-	a2.stop() // the operator found and stopped the copy
-	a1ok := a1.cmd.ProcessState == nil
-	if !a1ok {
-		t.Fatal("the first agent died")
-	}
+	// Safe recovery: while any stream of the agent is live the hub refuses to clear the freeze (the first agent is still connected).
 	a := w.e.adminSession()
-	if r := w.e.as(a, "POST", "/api/v1/agents/"+w.id.AgentId+"/clear-freeze", nil); r.code != 200 {
+	clearURL := "/api/v1/agents/" + w.id.AgentId + "/clear-freeze"
+	if r := w.e.as(a, "POST", clearURL, nil); r.code != 409 || r.errCode() != "stream_live" {
+		t.Fatalf("clear with a live stream: %d %s", r.code, r.body)
+	}
+	if got := w.connection(t); got["status"] != "frozen" {
+		t.Fatalf("a refused clear changed the state: %v", got)
+	}
+	// The operator stops every copy of the agent and waits until nothing is live; only then may the freeze be cleared.
+	a2.stop()
+	a1.stop()
+	w.waitConn(t, 15*time.Second, "no stream", func(c map[string]any) bool {
+		return c["last_close_reason"] != nil && w.e.scalar(`SELECT stream_open::text FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId) == "false"
+	})
+	if r := w.e.as(a, "POST", clearURL, nil); r.code != 200 {
 		t.Fatalf("clear: %d %s", r.code, r.body)
 	}
-	got = w.waitConn(t, 10*time.Second, "online again", status("online"))
+	if w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'success'`) != 1 ||
+		w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear' AND result = 'failure' AND code = 'stream_live'`) != 1 {
+		t.Fatal("the refusal and the clear are not both audited")
+	}
+	// The legitimate agent comes back and runs unfrozen; the copy that is still around freezes it again.
+	w.startAgent(t, cfg1)
+	got = w.waitConn(t, 30*time.Second, "online again", status("online"))
 	if got["frozen_reason"] != nil {
 		t.Fatalf("%v", got)
 	}
-	if w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.freeze_clear'`) != 1 {
-		t.Fatal("not audited")
+	w.startAgent(t, cfg2)
+	got = w.waitConn(t, 30*time.Second, "frozen again", status("frozen"))
+	if got["frozen_reason"] != "duplicate_stream" || got["last_probe_outcome"] != "answered" {
+		t.Fatalf("a clone after a clear must freeze the agent again: %v", got)
+	}
+}
+
+// Revoke and re-enrol is the other way out of a freeze: the identity and all its certificates die everywhere at once.
+func TestGatewayFreezeRecoveryByRevocation(t *testing.T) {
+	w := newGWWorld(t)
+	f1, cfg1 := w.agentDir(t, nil)
+	_, cfg2 := w.agentDir(t, f1)
+	w.startGateway(t)
+	w.startAgent(t, cfg1)
+	w.waitConn(t, 30*time.Second, "online", status("online"))
+	w.startAgent(t, cfg2)
+	w.waitConn(t, 30*time.Second, "frozen", status("frozen"))
+	if r := w.e.revokeAgent(w.a, w.id.AgentId, "key_compromise"); r.code != 200 {
+		t.Fatalf("revoke: %d %s", r.code, r.body)
+	}
+	if got := w.e.scalar(`SELECT details->>'cause' || ',' || (details->>'freeze_reason') FROM sakuraops.audit_events WHERE action = 'agent.revoke' AND result = 'success'`); got != "freeze_recovery_revoke,duplicate_stream" {
+		t.Fatalf("the revocation must be audited with the recovery decision: %s", got)
+	}
+	// Both streams die within the recheck bound and neither copy can come back (the certificate is useless everywhere).
+	end := time.Now().Add(15 * time.Second)
+	for w.e.scalar(`SELECT stream_open::text FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId) != "false" {
+		if time.Now().After(end) {
+			t.Fatal("the stream outlived the revocation")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	epoch := w.e.scalar(`SELECT epoch::text FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId)
+	time.Sleep(4 * time.Second)
+	if now := w.e.scalar(`SELECT epoch::text || ',' || stream_open::text FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId); now != epoch+",false" {
+		t.Fatalf("a revoked identity connected again: %s", now)
+	}
+	// Re-enrolment needs the revoked identity replaced: a clear-freeze of a revoked identity is of no use, and a new identity can be created.
+	if r := w.e.as(w.a, "POST", "/api/v1/hosts/"+w.host.Id+"/agent-identity", nil); r.code != 201 {
+		t.Fatalf("a new identity for the host after the revocation: %d %s", r.code, r.body)
+	}
+}
+
+// blackhole is a TCP forwarder that can swallow the traffic of the connections that exist at that moment without closing them:
+// the gateway sees an established connection that never answers, as after a crash behind a NAT or a lost network path.
+type blackhole struct {
+	l     net.Listener
+	to    string
+	mu    sync.Mutex
+	conns []*bhConn
+}
+type bhConn struct {
+	dead atomic.Bool
+	a, b net.Conn
+}
+
+func newBlackhole(t *testing.T, to string) *blackhole {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &blackhole{l: l, to: to}
+	t.Cleanup(func() { _ = l.Close(); b.closeAll() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", to)
+			if err != nil {
+				_ = c.Close()
+				continue
+			}
+			bc := &bhConn{a: c, b: up}
+			b.mu.Lock()
+			b.conns = append(b.conns, bc)
+			b.mu.Unlock()
+			pipe := func(dst, src net.Conn) {
+				buf := make([]byte, 32<<10)
+				for {
+					n, err := src.Read(buf)
+					if n > 0 && !bc.dead.Load() {
+						if _, werr := dst.Write(buf[:n]); werr != nil {
+							return
+						}
+					}
+					if err != nil {
+						return
+					}
+				}
+			}
+			go pipe(up, c)
+			go pipe(c, up)
+		}
+	}()
+	return b
+}
+
+func (b *blackhole) addr() string { return b.l.Addr().String() }
+
+// swallow makes every connection that exists now drop all traffic in both directions (still reading, never closing).
+func (b *blackhole) swallow() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, c := range b.conns {
+		c.dead.Store(true)
+	}
+}
+
+func (b *blackhole) closeAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, c := range b.conns {
+		_ = c.a.Close()
+		_ = c.b.Close()
+	}
+}
+
+// A crashed agent restarts (new boot id, same key) while the gateway still holds the old, half-open stream: the gateway probes
+// the old stream, gets no answer within the bound, closes and fences it and accepts the new one with a higher epoch: no freeze,
+// no operator.
+func TestGatewayHalfOpenOldStreamIsTakenOverAfterTheAgentRestarts(t *testing.T) {
+	w := newGWWorld(t)
+	_, cfg := w.agentDir(t, nil)
+	bh := newBlackhole(t, "127.0.0.1:"+w.port)
+	_, bhPort, _ := net.SplitHostPort(bh.addr())
+	viaForwarder, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(strings.Replace(string(viaForwarder), "127.0.0.1:"+w.port, "127.0.0.1:"+bhPort, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Heartbeat 5 s: the offline window is 15 s, so the old stream is still "live" in the registry when the new agent arrives.
+	gw := w.startGateway(t, "-heartbeat-interval", "5s", "-probe-timeout", "2s")
+	ag := w.startAgent(t, cfg)
+	w.waitConn(t, 30*time.Second, "online", status("online"))
+	bh.swallow() // the network path dies silently; the gateway's connection stays open
+	ag.kill()    // the agent process crashes (SIGKILL: no clean close)
+	t0 := time.Now()
+	w.startAgent(t, cfg)
+	got := w.waitConn(t, 30*time.Second, "taken over", func(c map[string]any) bool { return c["status"] == "online" && c["epoch"].(float64) >= 2 })
+	took := time.Since(t0)
+	if got["frozen_reason"] != nil || got["status"] == "frozen" {
+		t.Fatalf("the restarted agent must not be frozen: %v", got)
+	}
+	if got["last_probe_outcome"] != "dead" || got["boot_changed_at"] == nil {
+		t.Fatalf("%v", got)
+	}
+	if took > 20*time.Second {
+		t.Fatalf("the takeover took %s", took)
+	}
+	t.Logf("freeze recovery: half-open old stream proven dead by the liveness probe (bound 2 s), takeover after %s, epoch %v, no freeze", took.Round(10*time.Millisecond), got["epoch"])
+	if !strings.Contains(gw.logs.String(), "did not answer the liveness probe") {
+		t.Fatalf("gateway log:\n%s", gw.logs.String())
+	}
+	if w.e.scalar(`SELECT state FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId) == "frozen" {
+		t.Fatal("frozen")
 	}
 }
 
@@ -432,6 +605,12 @@ func TestGatewayServeRefusals(t *testing.T) {
 	// Out-of-range timings and a missing instance id.
 	if code, _ := run(with("-recheck-interval", "45s")); code != 2 {
 		t.Fatalf("recheck above 30s: %d", code)
+	}
+	if code, _ := run(with("-recheck-interval", "500ms")); code != 2 {
+		t.Fatalf("recheck below 1s: %d", code)
+	}
+	if code, _ := run(with("-probe-timeout", "11s")); code != 2 {
+		t.Fatalf("probe timeout above 10s: %d", code)
 	}
 	if code, _ := run(with("-max-connection-age", "48h")); code != 2 {
 		t.Fatalf("age above 24h: %d", code)

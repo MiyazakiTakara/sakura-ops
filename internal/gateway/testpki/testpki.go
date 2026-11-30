@@ -89,6 +89,9 @@ func (a *Agent) TLS() tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{a.Cert.Raw}, PrivateKey: a.Key, Leaf: a.Cert}
 }
 
+// Fingerprint is the SPKI fingerprint of the agent's key (agentident.Identity.KeyFingerprint).
+func (a *Agent) Fingerprint() string { return agentident.SPKIFingerprint(a.Cert.RawSubjectPublicKeyInfo) }
+
 // CertPEM and KeyPEM serialise for files (tests only).
 func (a *Agent) CertPEM() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.Cert.Raw})

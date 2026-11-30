@@ -95,18 +95,27 @@ func (q *Queries) GatewayEnsureConnection(ctx context.Context, arg GatewayEnsure
 	return err
 }
 
-const gatewayFreezeDuplicate = `-- name: GatewayFreezeDuplicate :exec
+const gatewayFreeze = `-- name: GatewayFreeze :exec
 UPDATE sakuraops.agent_connections SET
     state = 'frozen',
-    frozen_reason = 'duplicate_stream',
+    frozen_reason = CASE WHEN state = 'frozen' THEN frozen_reason ELSE $1::text END,
     frozen_at = CASE WHEN state = 'frozen' THEN frozen_at ELSE now() END,
-    last_reject_reason = 'duplicate_stream',
-    last_reject_at = now()
-WHERE agent_id = $1
+    last_reject_reason = $1::text,
+    last_reject_at = now(),
+    last_probe_outcome = CASE WHEN $2::text = '' THEN last_probe_outcome ELSE $2::text END,
+    last_probe_at = CASE WHEN $2::text = '' THEN last_probe_at ELSE now() END
+WHERE agent_id = $3
 `
 
-func (q *Queries) GatewayFreezeDuplicate(ctx context.Context, agentID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, gatewayFreezeDuplicate, agentID)
+type GatewayFreezeParams struct {
+	Reason       string
+	ProbeOutcome string
+	AgentID      pgtype.UUID
+}
+
+// A frozen agent keeps its original reason and time; the rejection and the probe outcome (when there was one) are recorded.
+func (q *Queries) GatewayFreeze(ctx context.Context, arg GatewayFreezeParams) error {
+	_, err := q.db.Exec(ctx, gatewayFreeze, arg.Reason, arg.ProbeOutcome, arg.AgentID)
 	return err
 }
 
@@ -133,6 +142,7 @@ func (q *Queries) GatewayHeartbeat(ctx context.Context, arg GatewayHeartbeatPara
 const gatewayLockConnection = `-- name: GatewayLockConnection :one
 SELECT agent_id, epoch, state, stream_open, coalesce(gateway_instance_id, '')::text AS gateway_instance_id,
        coalesce(boot_id, '')::text AS boot_id, nonce_digest,
+       coalesce(cert_key_fingerprint, '')::text AS cert_key_fingerprint,
        CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => $1::int) AS boolean) AS is_live
 FROM sakuraops.agent_connections WHERE agent_id = $2 FOR UPDATE
 `
@@ -143,14 +153,15 @@ type GatewayLockConnectionParams struct {
 }
 
 type GatewayLockConnectionRow struct {
-	AgentID           pgtype.UUID
-	Epoch             int64
-	State             string
-	StreamOpen        bool
-	GatewayInstanceID string
-	BootID            string
-	NonceDigest       []byte
-	IsLive            bool
+	AgentID            pgtype.UUID
+	Epoch              int64
+	State              string
+	StreamOpen         bool
+	GatewayInstanceID  string
+	BootID             string
+	NonceDigest        []byte
+	CertKeyFingerprint string
+	IsLive             bool
 }
 
 // live: a stream is recorded open AND the last authenticated contact is younger than the offline window.
@@ -165,6 +176,7 @@ func (q *Queries) GatewayLockConnection(ctx context.Context, arg GatewayLockConn
 		&i.GatewayInstanceID,
 		&i.BootID,
 		&i.NonceDigest,
+		&i.CertKeyFingerprint,
 		&i.IsLive,
 	)
 	return i, err
@@ -178,30 +190,35 @@ UPDATE sakuraops.agent_connections SET
     gateway_instance_id = $1,
     cert_issuer_key_id = $2,
     cert_serial = $3,
-    boot_changed_at = CASE WHEN boot_id IS NOT NULL AND boot_id <> $4 THEN now() ELSE boot_changed_at END,
-    boot_id = $4,
-    agent_version = $5,
-    build_digest = $6,
-    protocol_major = $7,
-    protocol_minor = $8,
-    nonce_digest = $9,
+    cert_key_fingerprint = $4,
+    last_probe_outcome = CASE WHEN $5::text = '' THEN last_probe_outcome ELSE $5::text END,
+    last_probe_at = CASE WHEN $5::text = '' THEN last_probe_at ELSE now() END,
+    boot_changed_at = CASE WHEN boot_id IS NOT NULL AND boot_id <> $6 THEN now() ELSE boot_changed_at END,
+    boot_id = $6,
+    agent_version = $7,
+    build_digest = $8,
+    protocol_major = $9,
+    protocol_minor = $10,
+    nonce_digest = $11,
     connected_at = now(),
     last_heartbeat_at = now()
-WHERE agent_id = $10
+WHERE agent_id = $12
 RETURNING epoch, state
 `
 
 type GatewayOpenStreamParams struct {
-	InstanceID    pgtype.Text
-	IssuerKeyID   pgtype.Text
-	Serial        pgtype.Text
-	BootID        pgtype.Text
-	AgentVersion  pgtype.Text
-	BuildDigest   pgtype.Text
-	ProtocolMajor pgtype.Int4
-	ProtocolMinor pgtype.Int4
-	NonceDigest   []byte
-	AgentID       pgtype.UUID
+	InstanceID     pgtype.Text
+	IssuerKeyID    pgtype.Text
+	Serial         pgtype.Text
+	KeyFingerprint pgtype.Text
+	ProbeOutcome   string
+	BootID         pgtype.Text
+	AgentVersion   pgtype.Text
+	BuildDigest    pgtype.Text
+	ProtocolMajor  pgtype.Int4
+	ProtocolMinor  pgtype.Int4
+	NonceDigest    []byte
+	AgentID        pgtype.UUID
 }
 
 type GatewayOpenStreamRow struct {
@@ -215,6 +232,8 @@ func (q *Queries) GatewayOpenStream(ctx context.Context, arg GatewayOpenStreamPa
 		arg.InstanceID,
 		arg.IssuerKeyID,
 		arg.Serial,
+		arg.KeyFingerprint,
+		arg.ProbeOutcome,
 		arg.BootID,
 		arg.AgentVersion,
 		arg.BuildDigest,
@@ -267,6 +286,7 @@ SELECT agent_id, host_id, epoch, state, coalesce(frozen_reason, '')::text AS fro
        connected_at, last_heartbeat_at,
        coalesce(last_close_reason, '')::text AS last_close_reason, last_close_at,
        coalesce(last_reject_reason, '')::text AS last_reject_reason, last_reject_at,
+       coalesce(last_probe_outcome, '')::text AS last_probe_outcome, last_probe_at,
        CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => $1::int) AS boolean) AS is_online
 FROM sakuraops.agent_connections WHERE agent_id = $2
 `
@@ -295,6 +315,8 @@ type GetAgentConnectionRow struct {
 	LastCloseAt      pgtype.Timestamptz
 	LastRejectReason string
 	LastRejectAt     pgtype.Timestamptz
+	LastProbeOutcome string
+	LastProbeAt      pgtype.Timestamptz
 	IsOnline         bool
 }
 
@@ -321,24 +343,39 @@ func (q *Queries) GetAgentConnection(ctx context.Context, arg GetAgentConnection
 		&i.LastCloseAt,
 		&i.LastRejectReason,
 		&i.LastRejectAt,
+		&i.LastProbeOutcome,
+		&i.LastProbeAt,
 		&i.IsOnline,
 	)
 	return i, err
 }
 
 const getAgentConnectionForUpdate = `-- name: GetAgentConnectionForUpdate :one
-SELECT agent_id, host_id, state FROM sakuraops.agent_connections WHERE agent_id = $1 FOR UPDATE
+SELECT agent_id, host_id, state,
+       CAST(stream_open AND coalesce(last_heartbeat_at, connected_at) > now() - make_interval(secs => $1::int) AS boolean) AS is_online
+FROM sakuraops.agent_connections WHERE agent_id = $2 FOR UPDATE
 `
 
-type GetAgentConnectionForUpdateRow struct {
-	AgentID pgtype.UUID
-	HostID  pgtype.UUID
-	State   string
+type GetAgentConnectionForUpdateParams struct {
+	OfflineSecs int32
+	AgentID     pgtype.UUID
 }
 
-func (q *Queries) GetAgentConnectionForUpdate(ctx context.Context, agentID pgtype.UUID) (GetAgentConnectionForUpdateRow, error) {
-	row := q.db.QueryRow(ctx, getAgentConnectionForUpdate, agentID)
+type GetAgentConnectionForUpdateRow struct {
+	AgentID  pgtype.UUID
+	HostID   pgtype.UUID
+	State    string
+	IsOnline bool
+}
+
+func (q *Queries) GetAgentConnectionForUpdate(ctx context.Context, arg GetAgentConnectionForUpdateParams) (GetAgentConnectionForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getAgentConnectionForUpdate, arg.OfflineSecs, arg.AgentID)
 	var i GetAgentConnectionForUpdateRow
-	err := row.Scan(&i.AgentID, &i.HostID, &i.State)
+	err := row.Scan(
+		&i.AgentID,
+		&i.HostID,
+		&i.State,
+		&i.IsOnline,
+	)
 	return i, err
 }
