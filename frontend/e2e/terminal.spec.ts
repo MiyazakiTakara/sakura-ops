@@ -37,7 +37,7 @@ test.describe('skr terminal input', () => {
 		await expect.poll(() => termText(page)).toContain('Skróty:');
 		const t = await termText(page);
 		// The list is longer than the terminal viewport, so its tail is what is on screen.
-		for (const c of ['hosts', 'users list', 'logout', 'edit']) {
+		for (const c of ['run-watch', 'users list', 'logout', 'edit']) {
 			expect(t).toContain(c);
 		}
 		await run(page, 'help groups show');
@@ -202,7 +202,7 @@ test.describe('skr terminal input', () => {
 		await page.keyboard.press('Tab');
 		await expect.poll(() => lastLine(page)).toBe('skr > groups show');
 		await page.keyboard.press('Control+U');
-		await page.keyboard.type('go u');
+		await page.keyboard.type('go us'); // "go u" is ambiguous since Uruchomienia exists
 		await page.keyboard.press('Tab');
 		await expect.poll(() => lastLine(page)).toBe('skr > go ustawienia');
 	});

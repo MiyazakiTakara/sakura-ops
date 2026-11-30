@@ -48,6 +48,16 @@ async function withApi<T>(
 	}
 }
 
+/**
+ * Waits until the terminal has asked its n-th confirmation. Text typed before the question exists is dropped on purpose
+ * (it must never answer it), so the answer is typed only after the question is on screen.
+ */
+async function questionsAsked(page: Page, n: number): Promise<void> {
+	await expect
+		.poll(async () => ((await outputText(page)).match(/Wpisz\s*„tak”/g) ?? []).length)
+		.toBeGreaterThanOrEqual(n);
+}
+
 /** Fills the plan form of the task and creates the plan; returns the plan page URL. */
 async function planOn(
 	page: Page,
@@ -284,13 +294,14 @@ test.describe('cancel', () => {
 		const runId = idFrom(page.url());
 		await openShellTerminal(page, '/');
 		await termRun(page, `run-cancel ${runId}`);
-		await expect.poll(() => outputText(page)).toContain('Wpisz „tak”');
+		await questionsAsked(page, 1);
 		await termRun(page, 'nie');
 		await expect.poll(() => outputText(page)).toContain('Uruchomienie trwa dalej');
 		expect(ownerSql(`SELECT count(*) FROM sakuraops.run_cancels WHERE run_id='${runId}'`)).toBe(
 			'0'
 		);
 		await termRun(page, `run-cancel ${runId}`);
+		await questionsAsked(page, 2);
 		await termRun(page, 'tak');
 		await expect.poll(() => outputText(page)).toContain('Anulowanie zlecone');
 		driveCancelled(runId);
@@ -447,7 +458,7 @@ test.describe('skr', () => {
 		await expect.poll(() => outputText(page)).toContain(`${w.slug}@1`);
 
 		await termRun(page, `run ${planId}`);
-		await expect.poll(() => outputText(page)).toContain('Wpisz „tak”');
+		await questionsAsked(page, 1);
 		await termRun(page, 'tak');
 		await expect.poll(() => outputText(page)).toContain('Uruchomienie jest w kolejce');
 		const runId = /Uruchomienie:\s+([0-9a-f-]{36})/.exec(await outputText(page))![1]!;
@@ -468,7 +479,7 @@ test.describe('skr', () => {
 
 		// The same plan cannot be run twice.
 		await termRun(page, `run ${planId}`);
-		await expect.poll(() => outputText(page)).toContain('tak');
+		await questionsAsked(page, 2);
 		await termRun(page, 'tak');
 		await expect.poll(() => outputText(page)).toMatch(/Uruchomienie:\s+[0-9a-f-]{36}/);
 		expect(ownerSql(`SELECT count(*) FROM sakuraops.runs WHERE plan_id='${planId}'`)).toBe('1');

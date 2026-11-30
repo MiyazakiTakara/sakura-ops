@@ -332,6 +332,8 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 		}
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "Authentication required.")
 		return nil, false
+	case err != nil && r.Context().Err() != nil:
+		return nil, false // the client went away (a navigation, a closed stream): nothing to answer and no fault to log
 	case err != nil:
 		s.log.Error("session lookup failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is temporarily unavailable.")

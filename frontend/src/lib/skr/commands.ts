@@ -803,7 +803,13 @@ const ALIASES: Record<string, string> = {
 	'show tokens': 'tokens list'
 };
 
-export const registry = new Registry<SkrContext>([...specs, ...RUN_SPECS], ALIASES);
+/** The plan and run commands sit after the task commands (the help list follows the order of the registry). */
+function withRunCommands(list: CommandSpec<SkrContext>[]): CommandSpec<SkrContext>[] {
+	const at = list.findIndex((s) => s.path.join(' ') === 'users list');
+	return [...list.slice(0, at), ...RUN_SPECS, ...list.slice(at)];
+}
+
+export const registry = new Registry<SkrContext>(withRunCommands(specs), ALIASES);
 
 /** Commands whose usage the user may see as available (permission hint only; the server decides). */
 export function helpFor(topic: readonly string[], ctx: SkrContext): CommandOutput {
