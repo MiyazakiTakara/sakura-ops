@@ -16,9 +16,9 @@ const (
 	DefaultOfflineAfter      = 90 * time.Second
 	// DefaultRecheckInterval is how often every open stream's certificate is looked up again (revocation, retire, expiry)
 	// and its fence checked. It is the upper bound of the time between a committed revocation and the closed stream, plus
-	// one lookup (the revocation checker's cache is off), documented in docs/dev/gateway.md. MaxRecheckInterval is the
+	// one lookup (the revocation checker's cache is off), documented in docs/dev/gateway.md. 5 s (was 15 s) since the measurement of 2026-11-30 (docs/dev/gateway.md "Revocation recheck: measurement", ADR 0003). MaxRecheckInterval is the
 	// hard limit the process refuses to exceed.
-	DefaultRecheckInterval = 15 * time.Second
+	DefaultRecheckInterval = 5 * time.Second
 	MaxRecheckInterval     = 30 * time.Second
 	// MinRecheckInterval is the shortest interval the server accepts (a hot loop against the registry is a denial of service);
 	// the gateway binary refuses anything below MinOperatorRecheckInterval.

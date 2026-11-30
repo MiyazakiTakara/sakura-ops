@@ -259,7 +259,7 @@ func TestGatewayRealProcessesConnectHeartbeatAndRevoke(t *testing.T) {
 	}
 
 	// Gate 3d: revoke through the hub API while the real agent is connected: the gateway closes the stream within the recheck
-	// bound (1 s here; the production default is 15 s, at most 30 s) plus a lookup.
+	// bound (1 s here; the production default is 5 s, at most 30 s) plus a lookup.
 	t0 := time.Now()
 	if r := w.e.revokeAgent(w.a, w.id.AgentId, "key_compromise"); r.code != 200 {
 		t.Fatalf("revoke: %d %s", r.code, r.body)

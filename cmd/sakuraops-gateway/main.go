@@ -5,7 +5,7 @@
 //	sakuraops-gateway version
 //	sakuraops-gateway init-tls -out-dir DIR -name NAME[,NAME...] [-valid-days N]      (lab: server CA + certificate, CA key discarded)
 //	sakuraops-gateway serve -listen ADDR -tls-cert F -tls-key F -client-ca F -database-url-file F -instance-id ID
-//	                        [-heartbeat-interval 30s] [-recheck-interval 15s] [-probe-timeout 3s] [-max-streams N] [-max-connection-age 24h]
+//	                        [-heartbeat-interval 30s] [-recheck-interval 5s] [-probe-timeout 3s] [-max-streams N] [-max-connection-age 24h]
 //
 // serve refuses to start (exit 3) when it runs as root, when the server key is group- or world-accessible or not owned by the
 // current user, when the server certificate is not valid or does not match its key, when the agent CA bundle is not a clean

@@ -679,7 +679,7 @@ func TestConfigValidation(t *testing.T) {
 	if _, err := server.New(base); err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if server.DefaultRecheckInterval > server.MaxRecheckInterval || server.DefaultHelloTimeout != 10*time.Second ||
+	if server.DefaultRecheckInterval != 5*time.Second || server.DefaultRecheckInterval > server.MaxRecheckInterval || server.DefaultHelloTimeout != 10*time.Second ||
 		server.DefaultHeartbeatInterval != 30*time.Second || server.DefaultOfflineAfter != 90*time.Second || server.MaxFrame != 256<<10 ||
 		server.DefaultMaxConnectionAge > 24*time.Hour {
 		t.Fatal("production defaults changed: docs/13 and docs/dev/gateway.md name these values")
