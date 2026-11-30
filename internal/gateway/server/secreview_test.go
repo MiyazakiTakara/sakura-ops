@@ -152,3 +152,44 @@ func TestForgedAgentCertificatesNeverGetAStream(t *testing.T) {
 		t.Errorf("an unknown identity got an epoch (%d)", got)
 	}
 }
+
+// An agent controls event_seq of what it reports. The stored column is a 32-bit integer and a ResultAck is computed by
+// scanning 1..max(seq) of the command, so an unbounded value was a truncating conversion and an expensive query for the
+// database. The gateway refuses a sequence number beyond what any real command produces.
+func TestEventSequenceNumbersAreBounded(t *testing.T) {
+	id := "11111111-1111-4111-8111-111111111111"
+	event := func(seq uint64) *pb.AgentMessage {
+		return &pb.AgentMessage{Version: ver(), Body: &pb.AgentMessage_CommandEvent{CommandEvent: &pb.CommandEvent{CommandId: id, EventSeq: seq, Kind: "started"}}}
+	}
+	result := func(seq uint64) *pb.AgentMessage {
+		return &pb.AgentMessage{Version: ver(), Body: &pb.AgentMessage_CommandResult{CommandResult: &pb.CommandResult{CommandId: id, EventSeq: seq, Outcome: pb.CommandResult_OUTCOME_SUCCEEDED}}}
+	}
+	// The control: small numbers pass and do not close the stream.
+	r := newRig(t)
+	c := r.dial(r.agent(agentA, hostA))
+	c.hello(agentA, hostA, "b", 1)
+	for _, m := range []*pb.AgentMessage{event(1), event(2), result(3), event(4096), result(4096)} {
+		if err := c.st.Send(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if r.st.Snapshot(agentA).CloseReason != "" {
+		t.Fatal("a valid sequence number closed the stream")
+	}
+	for name, m := range map[string]*pb.AgentMessage{
+		"event past the bound":         event(4097),
+		"result past the bound":        result(4097),
+		"event that wraps an int32":    event(1<<32 + 1),
+		"event at the int32 sign bit":  event(1 << 31),
+		"result at the uint64 maximum": result(^uint64(0)),
+	} {
+		r := newRig(t)
+		c := r.dial(r.agent(agentA, hostA))
+		c.hello(agentA, hostA, "b", 1)
+		_ = c.st.Send(m)
+		if ms, err := c.drain(3 * time.Second); err == nil || !hasCode(ms, pb.ProtocolError_CODE_INVALID_FIELD) {
+			t.Errorf("%s accepted: %v %v", name, ms, err)
+		}
+	}
+}

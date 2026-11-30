@@ -9,6 +9,8 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -222,6 +224,9 @@ func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.Even
 		// A command that was never offered cannot have events: nothing is stored for it.
 		if cmd.Status == server.StatusReady {
 			return nil
+		}
+		if e.Seq == 0 || e.Seq > math.MaxInt32 { // the server bounds it far lower; this keeps the conversion below honest
+			return fmt.Errorf("gateway: event sequence number %d out of range", e.Seq)
 		}
 		n, err := q.GatewayInsertEvent(ctx, dbgen.GatewayInsertEventParams{CommandID: cid, Seq: int32(e.Seq), Kind: e.Kind, Payload: e.Payload})
 		if err != nil {
