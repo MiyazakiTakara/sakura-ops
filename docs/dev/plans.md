@@ -4,7 +4,7 @@ Migration `00010_plans.sql`; code in `internal/plans` (document, rules, recheck,
 `internal/httpserver/plans.go` (routes), `task.Compiler.BindInputs` (input binding). Design: docs/14-workflow-engine.md ("Plan"),
 docs/21-profiles.md (plan pins), docs/15-permissions.md, docs/22-data-model.md, API in `api/openapi/sakuraops.v1.yaml` (tag `plans`).
 
-A plan is a frozen intent. **Nothing here runs anything**: no signer, no commands, no runs, no approvals (NEXT-015b, P07, post-MVP for D1+).
+A plan is a frozen intent. **Nothing here runs anything**: no commands, no runs, no approvals (the signer is NEXT-015b/015c, docs/dev/signing.md; dispatch is P07, post-MVP for D1+).
 
 ## What exists
 

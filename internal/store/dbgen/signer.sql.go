@@ -48,6 +48,31 @@ func (q *Queries) GetLatestSignerCancel(ctx context.Context, commandID pgtype.UU
 	return i, err
 }
 
+const getSignerActiveAgent = `-- name: GetSignerActiveAgent :many
+SELECT id FROM sakuraops.agent_identities WHERE host_id = $1::uuid AND state = 'active' ORDER BY id LIMIT 2
+`
+
+// The active identities of a host (at most one: partial unique index). Column grant of 00014: id, host_id, state.
+func (q *Queries) GetSignerActiveAgent(ctx context.Context, hostID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, getSignerActiveAgent, hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getSignerJournal = `-- name: GetSignerJournal :one
 SELECT command_id, nonce, plan_id, host_id, step_id, envelope, envelope_digest, signature, key_id, issued_at, expires_at
 FROM sakuraops.signer_journal WHERE command_id = $1::uuid

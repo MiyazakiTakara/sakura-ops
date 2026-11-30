@@ -18,3 +18,7 @@ ORDER BY issued_at DESC, nonce DESC LIMIT 1;
 -- name: InsertSignerCancel :exec
 INSERT INTO sakuraops.signer_cancels (nonce, command_id, host_id, reason_code, envelope, envelope_digest, signature, key_id, issued_at, expires_at)
 VALUES (@nonce, @command_id, @host_id, @reason_code, @envelope, @envelope_digest, @signature, @key_id, @issued_at, @expires_at);
+
+-- name: GetSignerActiveAgent :many
+-- The active identities of a host (at most one: partial unique index). Column grant of 00014: id, host_id, state.
+SELECT id FROM sakuraops.agent_identities WHERE host_id = @host_id::uuid AND state = 'active' ORDER BY id LIMIT 2;

@@ -53,6 +53,9 @@ type signerEnv struct {
 	pub    ed25519.PublicKey
 	trust  signing.TrustSet
 	st     *store.Store
+	mu     sync.Mutex
+	seen   map[string]bool // hosts whose identity this helper already looked at
+	bare   map[string]bool // hosts that must stay without an identity
 }
 
 type signerOpts struct {
@@ -127,7 +130,35 @@ func newSignerEnv(t *testing.T, w *planWorld, o signerOpts) *signerEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &signerEnv{t: t, w: w, svc: svc, srv: srv, sock: sock, client: signerclient.Client{Socket: sock, Timeout: 20 * time.Second}, pub: pub, trust: trust, st: st}
+	s := &signerEnv{t: t, w: w, svc: svc, srv: srv, sock: sock, client: signerclient.Client{Socket: sock, Timeout: 20 * time.Second}, pub: pub, trust: trust, st: st,
+		seen: map[string]bool{}, bare: map[string]bool{}}
+	s.ensureAgent(w.host.Id)
+	return s
+}
+
+// ensureAgent gives a host its agent identity the first time the helper sees it (the signer refuses a host without one), unless
+// the test declared the host bare. A host that already has any identity row (active or revoked) is left alone, and a host the
+// hub refuses an identity for (retired, suspended) stays without one: the signer's plan recheck comes first for those.
+func (s *signerEnv) ensureAgent(host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen[host] || s.bare[host] {
+		return
+	}
+	s.seen[host] = true
+	if s.w.e.count(`SELECT count(*) FROM sakuraops.agent_identities WHERE host_id = $1`, host) == 0 {
+		_ = s.w.e.as(s.w.a, "POST", "/api/v1/hosts/"+host+"/agent-identity", nil)
+	}
+}
+
+// agentOf is the id of the host's active identity.
+func (s *signerEnv) agentOf(host string) string {
+	s.t.Helper()
+	var id string
+	if err := s.w.e.c.superConn(s.t, s.w.e.db).QueryRow(context.Background(), `SELECT id::text FROM sakuraops.agent_identities WHERE host_id = $1 AND state = 'active'`, host).Scan(&id); err != nil {
+		s.t.Fatal(err)
+	}
+	return id
 }
 
 func newCommandID(t testing.TB) string {
@@ -151,6 +182,7 @@ func newUUID() (string, error) {
 }
 
 func (s *signerEnv) sign(cmd, plan, host, step string) (signerclient.Signed, error) {
+	s.ensureAgent(host)
 	sg, err := s.client.SignCommand(context.Background(), cmd, plan, host, step)
 	var r *signer.Refusal
 	if errors.As(err, &r) && r.Code == signer.CodeInternal {
@@ -232,8 +264,18 @@ func TestSignerSignsAndVerifies(t *testing.T) {
 	if c.Params["message"] != "hi there" || len(c.Params) != 1 {
 		t.Fatalf("params %v", c.Params)
 	}
-	if c.RunID != nil || c.AgentID != nil || c.AdapterID != nil || c.AdapterVersion != nil {
-		t.Fatal("run, agent and adapter are null until P07, P08 and the host facts exist")
+	if c.RunID != nil || c.AdapterID != nil || c.AdapterVersion != nil {
+		t.Fatal("run and adapter are null until P07 and the host facts exist")
+	}
+	// The command is bound to the host's active agent identity, inside the signed bytes.
+	if c.AgentID == nil || *c.AgentID != s.agentOf(w.host.Id) {
+		t.Fatalf("agent_id %v, want %s", c.AgentID, s.agentOf(w.host.Id))
+	}
+	if _, err := signing.VerifyCommand(sg.Envelope, sg.Signature, s.trust, e.clock.Now(), signing.Options{ExpectAgentID: *c.AgentID, RequireAgentID: true}); err != nil {
+		t.Fatalf("the agent's own options refuse it: %v", err)
+	}
+	if _, err := signing.VerifyCommand(sg.Envelope, sg.Signature, s.trust, e.clock.Now(), signing.Options{ExpectAgentID: newCommandID(t)}); signing.CodeOf(err) != signing.CodeWrongAgent {
+		t.Fatalf("another agent accepted it: %v", err)
 	}
 	var policyRev int64
 	if err := e.c.superConn(t, e.db).QueryRow(context.Background(), `SELECT host_policy_rev FROM sakuraops.plan_targets WHERE plan_id = $1`, p.Id).Scan(&policyRev); err != nil {
@@ -494,6 +536,12 @@ func TestSignerCancel(t *testing.T) {
 	c, err := signing.VerifyCancel(cn.Envelope, cn.Signature, s.trust, e.clock.Now(), signing.Options{ExpectHostID: w.host.Id})
 	if err != nil || c.CommandID != cmdID || c.ReasonCode != "operator_cancel" {
 		t.Fatalf("verify cancel: %v", err)
+	}
+	if c.AgentID == nil || *c.AgentID != s.agentOf(w.host.Id) {
+		t.Fatalf("the cancel is not bound to the journalled agent: %v", c.AgentID)
+	}
+	if _, err := signing.VerifyCancel(cn.Envelope, cn.Signature, s.trust, e.clock.Now(), signing.Options{ExpectAgentID: *c.AgentID, RequireAgentID: true}); err != nil {
+		t.Fatalf("the agent's own options refuse the cancel: %v", err)
 	}
 	// Domain separation against the real signer: a cancel never verifies as a command, a command never as a cancel.
 	if _, err := signing.VerifyCommand(cn.Envelope, cn.Signature, s.trust, e.clock.Now(), signing.Options{}); err == nil {
@@ -758,6 +806,7 @@ func TestSignerRoleGrants(t *testing.T) {
 		`SELECT id, user_id, role, effect, group_id, created_at, revoked_at FROM sakuraops.user_role_grants`, `SELECT count(*) FROM sakuraops.signer_journal`,
 		`SELECT id, task_id, version, digest, canonical, risk, actions FROM sakuraops.task_versions`, `SELECT id, slug, retired_at FROM sakuraops.tasks`,
 		`SELECT host_id, group_id FROM sakuraops.host_group_members`, `SELECT id, revision FROM sakuraops.host_groups`,
+		`SELECT id, host_id, state FROM sakuraops.agent_identities`,
 	} {
 		if _, err := sg.Exec(ctx, q); err != nil {
 			t.Errorf("signer must read: %s: %s", q, describe(err))
@@ -777,6 +826,11 @@ func TestSignerRoleGrants(t *testing.T) {
 		`UPDATE sakuraops.signer_cancels SET key_id = key_id`, `DELETE FROM sakuraops.signer_cancels`,
 		`CREATE ROLE it_x`, `CREATE TABLE sakuraops.it_x (i int)`, `CREATE TABLE public.it_x (i int)`, `CREATE TEMP TABLE it_x (i int)`,
 		`SET ROLE sakuraops_migrator`, `SET ROLE sakuraops_app`, `SELECT sakuraops.schema_version()`,
+		`SELECT * FROM sakuraops.agent_identities`, `SELECT created_by FROM sakuraops.agent_identities`, `SELECT revoked_reason FROM sakuraops.agent_identities`,
+		`SELECT count(*) FROM sakuraops.agent_certificates`, `SELECT count(*) FROM sakuraops.issuer_journal`, `SELECT count(*) FROM sakuraops.agent_connections`,
+		`INSERT INTO sakuraops.agent_identities (host_id) VALUES (gen_random_uuid())`, `UPDATE sakuraops.agent_identities SET state = 'active'`,
+		`UPDATE sakuraops.agent_identities SET state = 'revoked'`, `DELETE FROM sakuraops.agent_identities`, `TRUNCATE sakuraops.agent_identities`,
+		`SELECT 1 FROM sakuraops.agent_identities FOR SHARE`,
 		`SELECT 1 FROM sakuraops.plans FOR UPDATE`, `SELECT 1 FROM sakuraops.hosts FOR SHARE`,
 	}
 	for _, q := range signerDenied {
@@ -940,6 +994,7 @@ func TestSignerProcessEndToEnd(t *testing.T) {
 	w := newPlanWorld(t, authOpts{})
 	e := w.e
 	p := e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id))
+	agent := e.identityOf(w.a, w.host.Id)
 	dir := shortDir(t)
 	key := filepath.Join(dir, "k.pem")
 	code, out := runSigner(t, "keygen", "-out", key)
@@ -994,7 +1049,7 @@ func TestSignerProcessEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, logs.String())
 	}
-	c, err := signing.VerifyCommand(sg.Envelope, sg.Signature, trust, time.Now(), signing.Options{ExpectHostID: w.host.Id})
+	c, err := signing.VerifyCommand(sg.Envelope, sg.Signature, trust, time.Now(), signing.Options{ExpectHostID: w.host.Id, ExpectAgentID: agent.AgentId, RequireAgentID: true})
 	if err != nil || c.PlanDigest != p.Digest {
 		t.Fatalf("verify: %v", err)
 	}
@@ -1016,4 +1071,215 @@ func TestSignerProcessEndToEnd(t *testing.T) {
 	if _, err := os.Stat(sock); err == nil {
 		t.Fatal("the socket was left behind")
 	}
+}
+
+// --- agent identity binding (NEXT-015c) ----------------------------------------------------------
+
+func TestSignerRefusesAHostWithoutAnActiveAgentIdentity(t *testing.T) {
+	w := newPlanWorld(t, authOpts{})
+	e := w.e
+	bare := e.activeHost(w.a, "lab-bare", "lab")
+	gone := e.activeHost(w.a, "lab-gone", "lab")
+	// The revoke happens before the plan: revoking bumps the host's policy revision, which would make an earlier plan stale
+	// (plan_stale, host_policy_changed) before the identity is even looked at.
+	gid := e.identityOf(w.a, gone.Id)
+	if r := e.revokeAgent(w.a, gid.AgentId, "decommissioned"); r.code != 200 {
+		t.Fatalf("revoke: %d %s", r.code, r.body)
+	}
+	p := e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id, bare.Id, gone.Id))
+	s := newSignerEnv(t, w, signerOpts{})
+	s.bare[bare.Id] = true
+	s.seen[gone.Id] = true
+
+	// No identity at all, and only a revoked identity: refused, nothing journalled, and the step stays signable later.
+	refusal(t, errOf(s.sign(newCommandID(t), p.Id, bare.Id, "one")), signer.CodeAgentNotEnrolled)
+	refusal(t, errOf(s.sign(newCommandID(t), p.Id, gone.Id, "one")), signer.CodeAgentNotEnrolled)
+	if n := s.journalRows(); n != 0 {
+		t.Fatalf("a refusal journalled %d rows", n)
+	}
+	// Enrolling afterwards (a new identity for the same host) makes the same step signable, bound to the NEW identity.
+	fresh := e.identityOf(w.a, gone.Id)
+	sg, err := s.sign(newCommandID(t), p.Id, gone.Id, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s.verify(sg); c.AgentID == nil || *c.AgentID != fresh.AgentId || *c.AgentID == gid.AgentId {
+		t.Fatalf("bound to %v, want the new identity %s", c.AgentID, fresh.AgentId)
+	}
+	// The healthy host in the same plan is unaffected.
+	if _, err := s.sign(newCommandID(t), p.Id, w.host.Id, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.journalRows(); n != 2 {
+		t.Fatalf("rows %d", n)
+	}
+}
+
+func TestSignerRepeatAfterTheIdentityChangedIsRefused(t *testing.T) {
+	w := newPlanWorld(t, authOpts{})
+	e := w.e
+	p := e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id))
+	s := newSignerEnv(t, w, signerOpts{})
+	old := s.agentOf(w.host.Id)
+	cmdID := newCommandID(t)
+	first, err := s.sign(cmdID, p.Id, w.host.Id, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Journal contents: the stored envelope carries the agent id, byte for byte what was returned.
+	var env []byte
+	if err := e.c.superConn(t, e.db).QueryRow(context.Background(), `SELECT envelope FROM sakuraops.signer_journal WHERE command_id = $1`, cmdID).Scan(&env); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := signing.ParseCommand(env)
+	if err != nil || stored.AgentID == nil || *stored.AgentID != old || !bytes.Equal(env, first.Envelope) {
+		t.Fatalf("journal agent %v: %v", stored.AgentID, err)
+	}
+	// Still active: the repeat is the same bytes.
+	if again, err := s.sign(cmdID, p.Id, w.host.Id, "one"); err != nil || !again.Replay || !bytes.Equal(again.Envelope, first.Envelope) {
+		t.Fatalf("repeat: %v", err)
+	}
+	// Revoked through the hub API: that bumps the host's policy revision, so the plan recheck refuses first.
+	// (Revoking in the same transaction as the check, or any change of identity that leaves the revision alone, is what the
+	// signer's own identity comparison is for: the revocation below is done in SQL, as the owner, without the bump.)
+	if r := e.revokeAgent(w.a, old, "key_compromise"); r.code != 200 {
+		t.Fatalf("revoke: %d %s", r.code, r.body)
+	}
+	if r := refusal(t, errOf(s.sign(cmdID, p.Id, w.host.Id, "one")), signer.CodePlanStale); len(r.Reasons) != 1 || r.Reasons[0] != "host_policy_changed" {
+		t.Fatalf("reasons %v", r.Reasons)
+	}
+	if n := s.journalRows(); n != 1 {
+		t.Fatalf("rows %d", n)
+	}
+	// Same, without the policy bump: a second world where only the identity row changes.
+	w2 := newPlanWorld(t, authOpts{})
+	e2 := w2.e
+	p2 := e2.mustPlan(w2.bob, planBody("echo-plan", inputs(nil), w2.host.Id))
+	s2 := newSignerEnv(t, w2, signerOpts{})
+	old2 := s2.agentOf(w2.host.Id)
+	cmd2 := newCommandID(t)
+	_, err = s2.sign(cmd2, p2.Id, w2.host.Id, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	su := e2.c.superConn(t, e2.db)
+	if _, err := su.Exec(context.Background(), `UPDATE sakuraops.agent_identities SET state = 'revoked', revoked_at = now(), revoked_reason = 'replaced' WHERE id = $1`, old2); err != nil {
+		t.Fatal(describe(err))
+	}
+	// Revoked and nobody replaced it: the repeat is refused, not served from the journal.
+	refusal(t, errOf(s2.sign(cmd2, p2.Id, w2.host.Id, "one")), signer.CodeAgentChanged)
+	// Replaced by a new identity: still refused (never re-signed under another identity with the same command id), and
+	// the same step under a new command id stays refused (one command per step, ever).
+	if _, err := su.Exec(context.Background(), `INSERT INTO sakuraops.agent_identities (host_id) VALUES ($1)`, w2.host.Id); err != nil {
+		t.Fatal(describe(err))
+	}
+	refusal(t, errOf(s2.sign(cmd2, p2.Id, w2.host.Id, "one")), signer.CodeAgentChanged)
+	refusal(t, errOf(s2.sign(newCommandID(t), p2.Id, w2.host.Id, "one")), signer.CodeStepAlreadyDone)
+	if n := s2.journalRows(); n != 1 {
+		t.Fatalf("rows %d", n)
+	}
+	// A cancel of the journalled command is still signed, and carries the journalled (old) agent id: it cannot be replayed
+	// to another identity.
+	cn, err := s.client.SignCancel(context.Background(), cmdID, "operator_cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cv, err := signing.VerifyCancel(cn.Envelope, cn.Signature, s.trust, e.clock.Now(), signing.Options{})
+	if err != nil || cv.AgentID == nil || *cv.AgentID != old {
+		t.Fatalf("cancel agent %v: %v", cv.AgentID, err)
+	}
+}
+
+func TestSignerAgentLookupIsInTheSameSnapshotAsTheRecheck(t *testing.T) {
+	// Two hosts, two identities: each command carries its own host's identity, never another's.
+	w := newPlanWorld(t, authOpts{})
+	e := w.e
+	other := e.activeHost(w.a, "lab-02", "lab")
+	p := e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id, other.Id))
+	s := newSignerEnv(t, w, signerOpts{})
+	a1, err := s.sign(newCommandID(t), p.Id, w.host.Id, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := s.sign(newCommandID(t), p.Id, other.Id, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, c2 := s.verify(a1), s.verify(a2)
+	if *c1.AgentID != s.agentOf(w.host.Id) || *c2.AgentID != s.agentOf(other.Id) || *c1.AgentID == *c2.AgentID {
+		t.Fatalf("agent ids %s %s", *c1.AgentID, *c2.AgentID)
+	}
+}
+
+func TestMigration00014Upgrade(t *testing.T) {
+	c := sharedPG
+	db := c.newDB(t)
+	ctx := context.Background()
+	if _, err := newRunner(t, c, db, migrationsUpTo(t, 13)).Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sg := mustConnect(t, c.signerDSN(db))
+	if _, err := sg.Exec(ctx, `SELECT id FROM sakuraops.agent_identities`); pgCode(err) != "42501" {
+		t.Fatalf("the signer must not read identities before 00014: %v", describeOrNil(err))
+	}
+	applied, err := newRunner(t, c, db, migrationsUpTo(t, 14)).Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Version != 14 {
+		t.Fatalf("upgrade must apply only 00014: %v %v", applied, err)
+	}
+	if _, err := sg.Exec(ctx, `SELECT id, host_id, state FROM sakuraops.agent_identities`); err != nil {
+		t.Fatalf("the signer must read identities after 00014: %s", describe(err))
+	}
+	if _, err := sg.Exec(ctx, `SELECT created_by FROM sakuraops.agent_identities`); pgCode(err) != "42501" {
+		t.Fatalf("only three columns: %v", describeOrNil(err))
+	}
+	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 14)).Up(ctx); err != nil || len(applied) != 0 {
+		t.Fatalf("second up: %v %v", applied, err)
+	}
+}
+
+// startSignerProcess runs the real sakuraops-signer binary against the test database as the signer role, on a private Unix
+// socket that allows this process's own uid, and returns its client and public key.
+func startSignerProcess(t *testing.T, e *authEnv) (signerclient.Client, ed25519.PublicKey, *syncBuffer) {
+	t.Helper()
+	dir := shortDir(t)
+	key := filepath.Join(dir, "k.pem")
+	code, out := runSigner(t, "keygen", "-out", key)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	var pub []byte
+	for _, l := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(l, "public_key_hex="); ok {
+			pub, _ = hex.DecodeString(v)
+		}
+	}
+	if len(pub) != 32 {
+		t.Fatalf("public key from keygen: %q", out)
+	}
+	sock := filepath.Join(dir, "s.sock")
+	cmd := exec.Command(signerBin, "serve", "-key", key, "-database-url-file", writeDSNFile(t, e.c.signerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()))
+	cmd.Env = []string{}
+	logs := &syncBuffer{}
+	cmd.Stdout, cmd.Stderr = logs, logs
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the signer did not start: %s", logs.String())
+		}
+		select {
+		case err := <-exited:
+			t.Fatalf("the signer exited: %v %s", err, logs.String())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return signerclient.Client{Socket: sock, Timeout: 20 * time.Second}, ed25519.PublicKey(pub), logs
 }

@@ -1,10 +1,10 @@
-# Signed commands, the signer process and the nonce journal (NEXT-015b)
+# Signed commands, the signer process and the nonce journal (NEXT-015b, agent binding NEXT-015c)
 
 Code: `internal/signing` (envelopes, **verification only**: what the hub and the agent may link), `internal/signing/signkey` (the Ed25519
 signer and private key files: signer process only), `internal/signer` (policy and socket server), `internal/signer/sqlstore` (the signer's
 PostgreSQL adapter, on the narrow `store.Tx` API of `internal/store/readtx.go`), `internal/signerclient` (client, tests only until P07;
 it imports `internal/signer`, so a binary that uses it links the signer logic: split the wire types before P07 wires it into a worker),
-`cmd/sakuraops-signer` (the process), migration `00011_signer_journal.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
+`cmd/sakuraops-signer` (the process), migrations `00011_signer_journal.sql` and `00014_signer_agent_identity.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
 docs/20-threat-model.md. Golden fixtures: `api/fixtures/signing/`.
 
 **Nothing here executes anything.** There is no agent yet (P06), no run (P07) and no enrollment (P08). What exists is the format, the
@@ -21,7 +21,7 @@ all always present, no others:
 | `command_id` | uuid | idempotency key; lower-case canonical form |
 | `run_id` | uuid or `null` | `null` until runs exist (P07) |
 | `step_id` | string | step id of the task (`^[a-z][a-z0-9_-]{0,62}$`) |
-| `agent_id` | uuid or `null` | `null` until enrollment (P08). **The agent of P06 must require it non-null and equal to its own id** (`Options.RequireAgentID`, `ExpectAgentID`) |
+| `agent_id` | uuid or `null` | **Always set by the signer (NEXT-015c)**: the id of the host's single ACTIVE agent identity (`agent_identities`, migration 00012), read in the same snapshot as the plan recheck; `null` is only possible in a legacy journal row. The agent requires it non-null and equal to its own id (`Options.RequireAgentID`, `ExpectAgentID`) |
 | `host_id` | uuid | the target host of the plan |
 | `action_id`, `action_version` | string, integer | from the immutable task version, never from the caller |
 | `adapter_id`, `adapter_version` | string or `null` (both or neither) | `null` until the host reports facts (NEXT-018); the signer refuses a plan target that already names an adapter (`adapter_unsupported`) because the plan carries no adapter version |
@@ -39,7 +39,7 @@ all always present, no others:
 
 ## Cancel envelope
 
-Members: `protocol_version`, `command_id`, `host_id`, `agent_id` (nullable, copied from the command), `reason_code`
+Members: `protocol_version`, `command_id`, `host_id`, `agent_id` (copied from the journalled command, so a cancel names the identity the command was signed for, even if that identity was revoked since), `reason_code`
 (`operator_cancel`, `plan_cancelled`, `plan_stale`, `host_suspended`, `policy_changed`; the verifier checks only the format), `issued_at`,
 `expires_at`, `nonce`, `key_id`. A cancel starts nothing: it has no params, no action and no plan.
 
@@ -107,7 +107,7 @@ request decoding; every member not listed for the operation is `invalid_request`
 
 A refusal is `{ok:false, code, reasons?}`; codes: `invalid_request`, `plan_not_found`, `host_not_in_plan`, `step_not_found`, `plan_stale`
 (with the recheck reasons of docs/dev/plans.md), `runtime_params_unsupported`, `risk_not_allowed`, `action_unsupported`, `adapter_unsupported`,
-`command_id_conflict`, `step_already_signed`, `expired`, `unknown_command`, `reason_not_allowed`, `internal_error` (never a database message).
+`command_id_conflict`, `step_already_signed`, `expired`, `unknown_command`, `reason_not_allowed`, `agent_not_enrolled`, `agent_changed`, `internal_error` (never a database message).
 
 **Why it is not a signing oracle.** The caller names a command, a plan, a host and a step and nothing else: no params, action, version, time,
 nonce, key id or risk can be passed (they are rejected as unknown members). The signer derives the rest itself, in one repeatable-read database
@@ -117,6 +117,7 @@ transaction under its own role:
 2. the host must be a frozen target of the plan;
 3. **recheck** (plans.Evaluate, docs/dev/plans.md): plan-level reasons and this host's reasons stop the command (`plan_stale` + reasons); a stale
    *other* host of the plan does not;
+3b. **agent identity** (NEXT-015c): the host's single ACTIVE identity is read (`agent_identities (id, host_id, state)`, the only columns the signer role may read, migration 00014). None, or only revoked ones: `agent_not_enrolled`, no journal row, nothing signed. That id becomes `agent_id`, inside the signed bytes;
 4. compile the stored task version, require its digest to equal the plan's, find the step;
 5. a step with a `when`, or a parameter that references `{output: ...}`, is refused (`runtime_params_unsupported`) until P07 has step results;
    parameters that are literals or `{input: ...}` take the plan's **bound** inputs;
@@ -125,14 +126,14 @@ transaction under its own role:
 8. insert the journal row, then return the signature. The row is written in the same transaction that decided.
 
 **Idempotency and one command per step.** `command_id` is the idempotency key. The same id for the same (plan, host, step) returns the stored
-envelope and signature byte for byte (`replay: true`, no new nonce) while it is valid and the plan still passes the recheck; the same id
+envelope and signature byte for byte (`replay: true`, no new nonce) while it is valid, the plan still passes the recheck **and the journalled `agent_id` is still the host's active identity** (otherwise `agent_changed`: the stored envelope is never returned for a revoked or replaced identity, and the same command id is never signed again under another identity); the same id
 for a different (plan, host, step) is `command_id_conflict`; after `expires_at` it is `expired`. There is also a database UNIQUE on
 `(plan_id, host_id, step_id)`: a *second* command id for the same step is `step_already_signed`, so a caller cannot mint many commands for one step
 (docs/13: a new D0 attempt needs its own plan or retry policy). A lost command therefore needs a new plan. Concurrent requests are serialised by
 the unique constraints; the loser retries on a fresh snapshot and sees the committed row (race-tested).
 
 **Cancels.** `sign_cancel` works only for a `command_id` in the journal, also after the command expired (an agent may still be running it).
-A repeat with the same reason while the previous cancel is valid returns it; otherwise a new cancel (new nonce) is signed. Several cancels per
+A cancel carries the `agent_id` of the journalled command (it is not re-resolved: a cancel for a revoked identity is still signed, the agent that no longer exists simply never receives it, and it cannot be redirected to a replacement identity). A repeat with the same reason while the previous cancel is valid returns it; otherwise a new cancel (new nonce) is signed. Several cancels per
 command are allowed because a cancel starts nothing and the first one may expire undelivered.
 
 ## Journal (migration 00011)
@@ -181,10 +182,12 @@ message when the role is missing. `scripts/dev-secrets.sh` creates `signer_passw
   snapshot is not seen by that command. The window is bounded by the TTL (<= 300 s, default 120 s) and by the plan expiry; the agent and the
   next recheck still apply. P07 must recheck again before dispatch.
 - Steps with `when` or `{output: ...}` parameters, multi-step data flow and run state: not signable until P07 (`runtime_params_unsupported`).
-- `run_id`, `agent_id` and the adapter fields are `null` until P07, P08 and NEXT-018.
+- `run_id` and the adapter fields are `null` until P07 and NEXT-018. `agent_id` is set (NEXT-015c).
+- **Revocation order.** Revoking an identity through the hub bumps the host's policy revision, so the plan recheck refuses first (`plan_stale`, `host_policy_changed`) for plans made before the revocation; a plan made after it reaches the identity check and gets `agent_not_enrolled` (until a new identity is created). `agent_changed` is the signer's own comparison and covers a change of identity that leaves the policy revision alone (SQL by an owner, a future code path): defence in depth, tested with SQL.
 - A command lost before delivery needs a new plan (one command per step).
 - No rate limit beyond the uid allow-list and 16 concurrent connections; the allow-list is the control.
 - No container for the signer in the dev Compose stack yet (deferred to P06, which is the first consumer); the role and its secrets exist.
+- The signer-to-gateway-to-agent chain is proven end to end with the real binaries (`TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent`, docs/dev/gateway.md); only the dispatcher (P07) is a lab stand-in.
 - The nonce journal on the signer side is for audit and uniqueness; replay protection is the **agent's** durable nonce record (implemented in NEXT-016, docs/dev/agent.md: it pins the trust set, requires `host_id` and a non-null `agent_id` equal to its configuration, journals before the ack and keeps nonces 1 h past expiry).
 
 ## Tests

@@ -3,8 +3,10 @@
 package integration
 
 import (
+	"context"
 	crand "crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net"
 	"path/filepath"
 	"sync"
@@ -17,8 +19,8 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/servertls"
 	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signer"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
-	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 )
 
 type e2eSink struct {
@@ -52,18 +54,23 @@ func (s *e2eSink) result(id string) *pb.CommandResult {
 	return s.results[id]
 }
 
-// The end-to-end proof of NEXT-017b: a command signed with the real signing library goes through the real gateway stream (real
-// PostgreSQL state, real revocation lookup) into the real agent PROCESS, which verifies, journals, executes the simulator action and
-// answers; the "worker" (a lab sink) commits and the ResultAck travels back.
-//
-// Finding recorded in docs/dev/gateway.md: the real signer process (NEXT-015b) still emits agent_id = null (identity binding
-// is P07/P08), which the agent core refuses by design (wrong/missing agent id). This test therefore signs with the signing
-// library (signkey.Signer, the same code the signer process uses) and fills agent_id itself; proving signer -> agent needs the
-// signer to learn the active identity (a P07/P08 change that needs its own grant), so it is NOT claimed here.
+// The end-to-end proof of NEXT-017b and NEXT-015c, with no test-side signing: a plan made through the hub API is signed by the REAL
+// sakuraops-signer process (the signer role, the real database, a Unix socket with a peer-uid allow-list); the envelope carries the
+// host's active agent identity; it goes through the real gateway stream (real PostgreSQL state, real revocation lookup) into the
+// real sakuraops-agent PROCESS, which pins the signer's public key, verifies, journals, executes the simulator action and answers;
+// the "worker" (a lab sink) commits and the ResultAck travels back. Then the identity is revoked and the signer refuses a command
+// for the host. Only the push into the stream (the lab seam; the dispatcher is P07) and the sink (the worker's store) are lab stand-ins.
 func TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent(t *testing.T) {
 	w := newGWWorld(t)
-	_, cfg := w.agentDir(t, nil)
 	e := w.e
+	e.give("bob", "operator", "allow", "")
+	bob := e.mustLogin("bob", bobPW)
+	e.mustPublish(w.a, planTaskDoc("echo-plan"))
+	plan := e.mustPlan(bob, planBody("echo-plan", inputs(map[string]any{"message": "end to end"}), w.host.Id))
+
+	signerCl, signerPub, signerLogs := startSignerProcess(t, e)
+	w.trustPub = signerPub // the agent pins the real signer's key
+	_, cfg := w.agentDir(t, nil)
 	st := openGateway(t, e.c, e.db)
 	roots, err := agentident.ParseRootsPEM([]byte(mustRead(t, w.caFile)))
 	if err != nil {
@@ -92,25 +99,18 @@ func TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent(t *testing.T) {
 	w.waitConn(t, 30*time.Second, "online", status("online"))
 	eventually2(t, 10*time.Second, func() bool { return srv.LabEpoch(w.id.AgentId) == 1 })
 
-	sg, err := signkey.NewSigner(w.trust)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().Truncate(time.Second)
-	aid := w.id.AgentId
-	params := map[string]any{"message": "end to end"}
-	d, _ := signing.ParamsDigestOf(params)
-	nonceB := make([]byte, 16)
-	_, _ = netRand(nonceB)
 	cmdID := newCommandID(t)
-	cmd := signing.Command{ProtocolVersion: 1, CommandID: cmdID, StepID: "one", AgentID: &aid, HostID: w.host.Id, ActionID: "sakura.simulator.echo", ActionVersion: 1,
-		Params: params, ParamsDigest: d, PlanID: newCommandID(t), PlanDigest: "sha256:" + hex64('c'), PolicyRevision: 2, IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute),
-		Nonce: hexOf(nonceB), ApprovalClass: "D0", TimeoutSeconds: 10, KeyID: sg.KeyID()}
-	signed, err := sg.SignCommand(cmd)
+	sg, err := signerCl.SignCommand(context.Background(), cmdID, plan.Id, w.host.Id, "one")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the real signer refused: %v\n%s", err, signerLogs.String())
 	}
-	if err := srv.LabPushOffer(w.id.AgentId, signed.Envelope, signed.Signature, signed.KeyID); err != nil {
+	// The signed bytes carry the host's active identity, and nothing but the signer's key vouches for them.
+	trust, _ := signing.NewTrustSet(signerPub)
+	c, err := signing.VerifyCommand(sg.Envelope, sg.Signature, trust, time.Now(), signing.Options{ExpectHostID: w.host.Id, ExpectAgentID: w.id.AgentId, RequireAgentID: true})
+	if err != nil || c.PlanDigest != plan.Digest {
+		t.Fatalf("verify: %v", err)
+	}
+	if err := srv.LabPushOffer(w.id.AgentId, sg.Envelope, sg.Signature, sg.KeyID); err != nil {
 		t.Fatal(err)
 	}
 	eventually2(t, 15*time.Second, func() bool { return sink.result(cmdID) != nil })
@@ -128,9 +128,9 @@ func TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent(t *testing.T) {
 	if !accepted || started < 1 {
 		t.Fatalf("ack %v events %d", accepted, started)
 	}
-	t.Logf("GATE 3d/3e lab proof: signed command -> real gateway stream (real PostgreSQL) -> real agent process -> CommandAck, started event, result (%s) -> ResultAck", r.ResultSchema)
+	t.Logf("GATE 3d/3e lab proof: plan -> real signer process (agent_id bound) -> real gateway stream (real PostgreSQL) -> real agent process -> CommandAck, started event, result (%s) -> ResultAck", r.ResultSchema)
 	// The same offer again is a duplicate, not a second execution.
-	_ = srv.LabPushOffer(w.id.AgentId, signed.Envelope, signed.Signature, signed.KeyID)
+	_ = srv.LabPushOffer(w.id.AgentId, sg.Envelope, sg.Signature, sg.KeyID)
 	eventually2(t, 10*time.Second, func() bool {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
@@ -141,6 +141,21 @@ func TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent(t *testing.T) {
 		}
 		return false
 	})
+
+	// Revoke the identity through the hub API: the real signer refuses to sign for the host, for the old plan (the revocation
+	// changed the host's policy) and for a new plan (no active identity).
+	if rv := e.revokeAgent(w.a, w.id.AgentId, "key_compromise"); rv.code != 200 {
+		t.Fatalf("revoke: %d %s", rv.code, rv.body)
+	}
+	if _, err := signerCl.SignCommand(context.Background(), cmdID, plan.Id, w.host.Id, "one"); err == nil {
+		t.Fatal("the signer repeated a command of a revoked identity")
+	}
+	plan2 := e.mustPlan(bob, planBody("echo-plan", inputs(nil), w.host.Id))
+	_, err = signerCl.SignCommand(context.Background(), newCommandID(t), plan2.Id, w.host.Id, "one")
+	var ref *signer.Refusal
+	if !errors.As(err, &ref) || ref.Code != signer.CodeAgentNotEnrolled {
+		t.Fatalf("want agent_not_enrolled, got %v", err)
+	}
 	ag.stop()
 }
 

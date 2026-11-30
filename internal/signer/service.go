@@ -37,6 +37,11 @@ const (
 	CodeUnknownCommand   = "unknown_command"
 	CodeReasonNotAllowed = "reason_not_allowed"
 	CodeInternal         = "internal_error"
+	// CodeAgentNotEnrolled: the host has no ACTIVE agent identity (none was ever created, or every one is revoked).
+	CodeAgentNotEnrolled = "agent_not_enrolled"
+	// CodeAgentChanged: a repeat of a journalled command whose agent identity is no longer the host's active one
+	// (revoked, or replaced). The stored envelope is never returned and nothing is signed again under another identity.
+	CodeAgentChanged = "agent_changed"
 )
 
 // AllowedCancelReasons are the reason codes a cancel may carry.
@@ -117,6 +122,8 @@ type Tx interface {
 	TaskCanonical(ctx context.Context, p plans.Plan) ([]byte, error)
 	// Recheck compares the plan with the live state (plans.Evaluate), without locks (the signer role cannot lock).
 	Recheck(ctx context.Context, p plans.Plan, now time.Time, avail plans.AvailabilityFunc) (plans.Result, error)
+	// ActiveAgent returns the id of the host's single active agent identity; ok is false when there is none.
+	ActiveAgent(ctx context.Context, hostID string) (agentID string, ok bool, err error)
 	InsertJournal(ctx context.Context, e JournalEntry) error
 	LatestCancel(ctx context.Context, commandID string) (CancelEntry, bool, error)
 	InsertCancel(ctx context.Context, e CancelEntry) error
@@ -269,12 +276,26 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 		if rs := hostReasons(res, req.HostID); len(rs) > 0 {
 			return &Refusal{Code: CodePlanStale, Reasons: rs}
 		}
-		if found { // same command, same step, still valid, plan still sound: the same bytes again
+		agentID, enrolled, err := tx.ActiveAgent(ctx, req.HostID)
+		if err != nil {
+			return err
+		}
+		if found { // same command, same step, still valid, plan still sound, same agent: the same bytes again
+			orig, perr := signing.ParseCommand(stored.Envelope)
+			if perr != nil {
+				return perr
+			}
+			if !enrolled || orig.AgentID == nil || *orig.AgentID != agentID {
+				return refuse(CodeAgentChanged)
+			}
 			out = Response{Envelope: stored.Envelope, Signature: stored.Signature, KeyID: stored.KeyID, ExpiresAt: stored.ExpiresAt, Replay: true}
 			return nil
 		}
 
-		cmd, err := s.build(ctx, tx, p, *target, req, now)
+		if !enrolled {
+			return refuse(CodeAgentNotEnrolled)
+		}
+		cmd, err := s.build(ctx, tx, p, *target, req, agentID, now)
 		if err != nil {
 			return err
 		}
@@ -299,7 +320,7 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 
 // build derives the command from the frozen plan. Nothing in it comes from the caller except the ids that select
 // the plan, the host and the step.
-func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Target, req CommandRequest, now time.Time) (signing.Command, error) {
+func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Target, req CommandRequest, agentID string, now time.Time) (signing.Command, error) {
 	if task.Risk(p.Risk).Rank() > plans.MaxRunnableRisk.Rank() {
 		return signing.Command{}, refuse(CodeRiskNotAllowed)
 	}
@@ -373,7 +394,7 @@ func (s *Service) build(ctx context.Context, tx Tx, p plans.Plan, tg plans.Targe
 		timeout = 1
 	}
 	return signing.Command{
-		ProtocolVersion: signing.ProtocolVersion, CommandID: req.CommandID, StepID: step.ID, HostID: req.HostID,
+		ProtocolVersion: signing.ProtocolVersion, CommandID: req.CommandID, StepID: step.ID, AgentID: &agentID, HostID: req.HostID,
 		ActionID: step.Action, ActionVersion: int64(step.Version), Params: params, ParamsDigest: digest,
 		PlanID: p.ID, PlanDigest: p.Digest, PolicyRevision: tg.PolicyRev, IssuedAt: now, ExpiresAt: exp, Nonce: nonce,
 		ApprovalClass: signing.ApprovalD0, TimeoutSeconds: timeout,

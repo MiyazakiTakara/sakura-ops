@@ -673,8 +673,8 @@ func TestAgentIdentityRoleGrantsAndTriggers(t *testing.T) {
 			t.Errorf("app must be denied (42501): %s: %v", q, describeOrNil(err))
 		}
 	}
-	// The signer reads nothing of it.
-	for _, q := range []string{`SELECT count(*) FROM sakuraops.agent_certificates`, `SELECT count(*) FROM sakuraops.agent_identities`, `SELECT count(*) FROM sakuraops.issuer_journal`,
+	// The signer reads nothing of it, except three identity columns since 00014 (NEXT-015c; the rest is in TestSignerRoleGrants).
+	for _, q := range []string{`SELECT count(*) FROM sakuraops.agent_certificates`, `SELECT created_by FROM sakuraops.agent_identities`, `SELECT count(*) FROM sakuraops.issuer_journal`,
 		`INSERT INTO sakuraops.agent_certificates (serial) VALUES ('x')`} {
 		if _, err := sg.Exec(ctx, q); pgCode(err) != "42501" {
 			t.Errorf("signer must be denied (42501): %s: %v", q, describeOrNil(err))
