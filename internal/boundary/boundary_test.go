@@ -40,7 +40,7 @@ func moduleRoot(t *testing.T) string {
 func TestHubLinksNoSigningCode(t *testing.T) {
 	root := moduleRoot(t)
 	forbidden := []string{
-		"internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "internal/signerclient", "cmd/sakuraops-signer",
+		"internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "internal/signerclient", "internal/signerwire", "cmd/sakuraops-signer",
 	}
 	for _, bin := range []string{"./cmd/sakuraops-server", "./cmd/sakuraops-migrate"} {
 		ds := deps(t, root, bin)
@@ -401,6 +401,21 @@ func TestGatewayLabSeamNotInProduction(t *testing.T) {
 			if strings.Contains(line, "gatewaylab") && strings.Contains(line, "go build") {
 				t.Errorf("%s builds with the lab tag: %s", f, line)
 			}
+		}
+	}
+}
+
+// TestSignerClientLinksNoSignerLogic (NEXT-018a): the signer client imports only the wire package, so a process that calls the
+// signer (the worker) links no signer policy, key code or database adapter.
+func TestSignerClientLinksNoSignerLogic(t *testing.T) {
+	root := moduleRoot(t)
+	set := linked(deps(t, root, "./internal/signerclient"))
+	if !set[mod+"internal/signerwire"] {
+		t.Fatal("the signer client no longer links internal/signerwire: the guard is out of date")
+	}
+	for _, f := range []string{"internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "cmd/sakuraops-signer"} {
+		if set[mod+f] {
+			t.Errorf("internal/signerclient links %s", f)
 		}
 	}
 }
