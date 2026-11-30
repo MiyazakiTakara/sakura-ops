@@ -28,7 +28,7 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 | POST /plans/:id/approve | exact plan digest, reason, reauth, approval object |
 | POST /runs; GET /runs; GET /runs/:id | plan_id + idempotency, 202; history/detail |
 | POST /runs/:id/cancel | request cancel, 202, eventual outcome |
-| GET /runs/:id/events | SSE with id and Last-Event-ID, scope recheck; replay from DB or resync code |
+| GET /runs/:id/events | SSE with id and Last-Event-ID, scope recheck; replay from DB or resync code. Implemented (NEXT-018b2) as **resync, not replay**: session only, snapshot first, then `run.status`/`host.status`/`step.status` changes; ids derived from the state; `step.result` waits for the result contract of NEXT-018b1. `GET /runs?state=` filter. See docs/dev/runs.md "Live events" |
 | GET /runs/:id/results | per-host/step typed results, paging |
 | GET/POST/PATCH /schedules; /pause,/resume | after MVP; task/version/grant/rule/timezone |
 | POST /console/execute; /console/complete | bounded command/mode, result and allowed suggestions; same services, no PTY |
@@ -40,7 +40,7 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 
 POST /plans: task_id=system-health, version=1, inputs={}, targets={host_ids:[UUID]}. Group selector mutually exclusive with host_ids. Response plan_id, digest, state=ready/blocked/pending_approval, expires_at, risk, effects, targets [{host_id, alias, capability_status, profile_version, adapter_versions, blockers}], approval_required. Nie przyjmować role/risk/sudo/adapter from user. Zmiana target/inputs wymaga nowego planu. POST /runs z plan_id nie zmienia payloadu.
 
-SSE: event id persisted, event type run.status/host.status/step.status/step.result, JSON sanitized; reconnect Last-Event-ID, brak gwarancji dostawy dokładnie raz, UI dedup. Heartbeat comments, bounds, reauth/revoke, if gap beyond retention request snapshot. Nie streamować sekretów. Status offline jest obserwacją kontaktu agenta, nie awarią OS.
+SSE (decyzja NEXT-018b2: brak tabeli zdarzeń; id wyliczane ze stanu, a Last-Event-ID wymusza snapshot, patrz docs/dev/runs.md): event id persisted, event type run.status/host.status/step.status/step.result, JSON sanitized; reconnect Last-Event-ID, brak gwarancji dostawy dokładnie raz, UI dedup. Heartbeat comments, bounds, reauth/revoke, if gap beyond retention request snapshot. Nie streamować sekretów. Status offline jest obserwacją kontaktu agenta, nie awarią OS.
 
 ## Kontrakty bezpieczeństwa
 

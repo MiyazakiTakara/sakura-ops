@@ -95,5 +95,15 @@ typowanych poleceń, polecenia tylko do odczytu oparte na istniejących API (`he
 żądanie, maksymalizacja, zapamiętana pozycja i rozmiar, klawisz wyjścia Ctrl+] (Escape wychodzi tylko w
 karcie skr; w przyszłej karcie SSH trafia do PTY). Nie ma jeszcze trybów `configure terminal`/`config`,
 komend `show tasks/jobs`, `task plan|validate|import` i mutacji hostów i zadań (`hosts`/`host`/`tasks`/`task` tylko czytają; zmiany wymagają reauth i są w GUI), plików i Git: brak odpowiednich API; nie są udawane.
-Mutacje z skr ograniczono do `logout`, bo pozostałe wymagają ponownego potwierdzenia hasła i sekretów.
+Mutacje z skr: `logout` oraz (NEXT-018b2) `plan`, `run`; pozostałe wymagają ponownego potwierdzenia hasła i sekretów i nie są oferowane.
+
+### Plany i uruchomienia w skr (NEXT-018b2)
+
+Te same endpointy REST co widoki Zadania i Uruchomienia; żadnej innej drogi do wykonania nie ma.
+
+- `plan <zadanie> [wersja] --host <alias[,alias]> [--input nazwa=wartość]… [--ttl sekundy]` tworzy plan (POST /plans) i pokazuje sumę kontrolną i wygaśnięcie; niczego nie uruchamia. Opcje są deklarowane w rejestrze poleceń (`--nazwa wartość` albo `--nazwa=wartość`); nieznana opcja jest błędem, nic nie jest przekazywane dalej. Wartości `--input` są typowane według deklaracji wejść wersji zadania (liczba, true/false, lista po przecinku), a aliasy serwerów są rozwiązywane do identyfikatorów przez API (widoczne serwery).
+- `plans` – własne plany. `runs [stan]` – własne uruchomienia, filtr po stanie po stronie serwera. `run-status <id>` – jednorazowy stan: serwery i kroki.
+- `run <plan-id>` – pokazuje plan i **pyta o potwierdzenie** (`tak`); wysyła POST /plans/{id}/runs z `Idempotency-Key` wyprowadzonym z identyfikatora planu (`ui-<plan-id>`), więc ponowienie polecenia, drugie okno albo przeładowanie nigdy nie utworzy drugiego uruchomienia (plan startuje najwyżej jedno). Wynik `201` oznacza „w kolejce”: nic nie zostało wykonane.
+- `run-watch <id>` – śledzi zdarzenia na żywo (SSE przez ten sam klient z sesją). **Ctrl+C kończy śledzenie, nie anuluje uruchomienia**; stan końcowy jest potwierdzany odczytem API. Anulowanie uruchomień w skr pojawi się razem z endpointem anulowania (NEXT-018b część 1).
+- Tab uzupełnia nazwy poleceń, nazwy opcji (`--host`, `--input`, `--ttl`) i stany w `runs`. Wyjście przechodzi przez `sanitizeLine`; opisy powodów są po polsku, nieznany kod jest pokazywany jako kod, nigdy jako tekst serwera.
 Gramatyka, limity, bezpieczeństwo wyjścia, historia i znane ograniczenia: `docs/dev/terminal.md`.

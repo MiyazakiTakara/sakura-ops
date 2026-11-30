@@ -9,7 +9,7 @@ API: `api/openapi/sakuraops.v1.yaml`, tag `runs`.
 **What NEXT-018a does:** queues a run of a ready plan (hub, one transaction), has a separate worker start it, claim each host with a lease
 and a fence, recheck the plan for that host, ask the signer for the **first** command of the host and store it `ready`.
 **It executes nothing.** Delivery through the gateway, result ingestion, the next steps of a host, cancel, timeout and unknown-after-crash
-handling, SSE and the UI are NEXT-018b. A `201` from `POST .../runs` means *queued*.
+handling, SSE and the UI are NEXT-018b part 2 (below). A `201` from `POST .../runs` means *queued*.
 
 ## Processes and roles
 
@@ -164,6 +164,56 @@ Gateway delivery of `ready` commands (`outbox command.deliver`, `offered`/`acked
 sequence dedup and `ResultAck`, step progression (next step only after the previous result, stop on failure, `when`/`skipped` and output
 parameters with a run-time signer), cancel (`run.cancel`: request distinct from final state, signed cancel), timeouts, `unknown` after crash,
 SSE and the run UI. Its migration adds the grants the gateway and the worker need on `commands`/`command_events`; this one gives them none.
+
+## Live events (NEXT-018b2)
+
+`GET /api/v1/runs/{id}/events` (`text/event-stream`), code `internal/httpserver/runevents.go`, pure logic in
+`internal/runs/events.go`, client `frontend/src/lib/runs/stream.ts`, contract in the OpenAPI file (tag `runs`).
+
+**Design: resync, not replay.** There is no event log. The first design question was an append-only `run_events`
+table written in the same transactions as every state change; that couples this gate to NEXT-018b part 1 (delivery,
+results, cancel all change state) and would need a migration that part 1 also needs. The chosen design needs no
+migration and cannot disagree with the API:
+
+1. Every connection starts with a `snapshot` event: the whole run exactly as `GET /runs/{id}` returns it (one
+   repeatable-read read, the same visibility rule). `Last-Event-ID` is accepted and **ignored**: a reconnect is a
+   resync, so there is no retention window and no "gap" to detect.
+2. Then the server reads the run about once a second (`Poll`; PostgreSQL `NOTIFY` is deliberately not used as even a
+   wake-up, a notification would add a second code path for a 1 s saving) and sends only the difference: `run.status`,
+   `host.status`, `step.status` (state, reason, command status; never the envelope, the signature or agent output). The
+   data of every event is a schema in the OpenAPI file; a test decodes each frame with unknown fields disallowed.
+3. **Event ids** are a revision computed from the state: `1 +` the sum of progress ranks of the run, its host runs,
+   steps and commands (queued/pending 0 ... terminal 2/2/4/5) plus every host's current step. Because the state machines
+   above only move forward, the revision grows with every change the API shows, equal state gives equal ids, and the
+   events of one change share an id. `TestRevisionGrowsAlongEveryTransition` walks a whole progression;
+   `TestEveryStateHasARank` reads the OpenAPI enums and fails when a state is added (018b part 1 may add some) without
+   deciding its rank. A client ignores events whose id is lower than the newest it applied and re-reads the API after a
+   terminal state (the UI does both).
+4. **No exactly-once.** Delivery is at-least-once in order within one connection; across connections the snapshot is the
+   truth. `step.result` is **not sent yet**: no result exists before part 1, and the contract says only typed fields of the
+   action outputs may be streamed. It is added there, with its own schema.
+
+**Security.** Session cookie only (EventSource/fetch send it; a bearer token is 403 `token_not_allowed`, tested). Gate:
+`host.read` in some scope, then the visibility of the run (404 before the first byte otherwise, the same answer as for a
+missing run). Every `Recheck` (15 s) the session is validated again with `auth.Service.Peek` (same checks as
+`Authenticate`, **without** extending the idle expiry, so an open stream cannot keep an idle session alive) and every read
+uses the subject as it is now; logout, revocation, expiry, a disabled user or any change of the user's grants (revision)
+end the stream with `closed: session_ended`; losing visibility is `not_visible`, losing the permission `forbidden`. A
+stream also ends at `MaxLife` (30 min, `lifetime`; the client reconnects) and `Quiesce` (5 s) after the run is terminal
+and unchanged (`end`). CSP and the other headers are those of every response (tested); `connect-src 'self'` covers it.
+Bounds: 5 streams per user and 100 per hub (429 `too_many_streams`, `Retry-After`), counters released on every exit
+(tested under churn), one poll per stream per second (about 5 queries), heartbeat comment `: hb` after 15 s of silence.
+
+**Server details.** `WriteTimeout` (30 s) would end any stream and `ReadTimeout` (15 s) would cancel the request
+context of a long response, so the handler clears the read deadline and gives every write its own 10 s deadline
+(`TestRunEventsOutliveServerTimeouts` runs behind the real timeouts and fails without either). `cmd/sakuraops-server`
+gives every request context a base context that is cancelled first on shutdown, otherwise `Shutdown` would wait for the
+streams. A first-read failure after the client left is not logged as a fault.
+
+`GET /runs?state=` (additive) filters before paging (a bad value is 400).
+
+**Limits.** Polling, not push: a change appears within about a second. A run with many hosts is re-read whole each tick.
+Per-host sub-selection and `NOTIFY` are possible later without changing the contract.
 
 ## Threats and mitigations
 
