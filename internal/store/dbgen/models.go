@@ -22,6 +22,33 @@ type SakuraopsAgentCertificate struct {
 	RevokedReason  pgtype.Text
 }
 
+type SakuraopsAgentConnection struct {
+	AgentID           pgtype.UUID
+	HostID            pgtype.UUID
+	Epoch             int64
+	State             string
+	FrozenReason      pgtype.Text
+	FrozenAt          pgtype.Timestamptz
+	StreamOpen        bool
+	GatewayInstanceID pgtype.Text
+	CertIssuerKeyID   pgtype.Text
+	CertSerial        pgtype.Text
+	BootID            pgtype.Text
+	BootChangedAt     pgtype.Timestamptz
+	AgentVersion      pgtype.Text
+	BuildDigest       pgtype.Text
+	ProtocolMajor     pgtype.Int4
+	ProtocolMinor     pgtype.Int4
+	NonceDigest       []byte
+	ConnectedAt       pgtype.Timestamptz
+	LastHeartbeatAt   pgtype.Timestamptz
+	LastCloseReason   pgtype.Text
+	LastCloseAt       pgtype.Timestamptz
+	LastRejectReason  pgtype.Text
+	LastRejectAt      pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+}
+
 type SakuraopsAgentIdentity struct {
 	ID            pgtype.UUID
 	HostID        pgtype.UUID

@@ -82,7 +82,7 @@ check "hub /readyz is 200 at the latest schema version (${latest})" bash -c "cur
 secret_files() { docker cp "$1:/run/secrets" - 2>/dev/null | tar -t 2>/dev/null | grep -v '/$' | sed 's#.*/##' | sort | tr '\n' ' '; }
 check "hub holds only app_database_url" test "$(secret_files "${hub}")" = "app_database_url "
 check "migrate holds only migrator_database_url" test "$(secret_files "${mig}")" = "migrator_database_url "
-check "db-bootstrap holds only admin and the four role passwords" test "$(secret_files "${boot}")" = "app_password issuer_password migrator_password postgres_password signer_password "
+check "db-bootstrap holds only admin and the five role passwords" test "$(secret_files "${boot}")" = "app_password gateway_password issuer_password migrator_password postgres_password signer_password "
 check "postgres holds only the admin password" test "$(secret_files "${pg}")" = "postgres_password "
 check "hub has no migrator or admin secret path" bash -c '! docker cp "$1:/run/secrets/migrator_database_url" - >/dev/null 2>&1 && ! docker cp "$1:/run/secrets/postgres_password" - >/dev/null 2>&1' _ "${hub}"
 dsn_user() { docker cp "$1:/run/secrets/$2" - 2>/dev/null | tar -xO 2>/dev/null | sed -n 's#^postgres://\([^:]*\):.*#\1#p'; }
@@ -94,7 +94,7 @@ check "hub DSN file is owned by the hub uid, mode 0600" bash -c 'docker cp "$1:/
 # No secret value in inspect output (env, args) or in any container log.
 leak=0
 logs="$(for c in "${hub}" "${mig}" "${boot}" "${pg}"; do docker logs "$c" 2>&1; done)"
-for f in postgres_password migrator_password app_password signer_password issuer_password; do
+for f in postgres_password migrator_password app_password signer_password issuer_password gateway_password; do
   # grep -F -f takes the secret as the pattern; nothing is printed.
   if docker inspect "${hub}" "${mig}" "${boot}" "${pg}" | grep -qFf "${secdir}/${f}"; then leak=1; fi
   if grep -qFf "${secdir}/${f}" <<<"${logs}"; then leak=1; fi
@@ -114,11 +114,11 @@ denied() { # role password-file sql: must fail with a permission error
   grep -qiE 'permission denied|must be owner' <<<"${out}"
 }
 allowed() { as_role "$1" "$2" "$3" >/dev/null 2>&1; }
-app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"; sig_pw="${secdir}/signer_password"; iss_pw="${secdir}/issuer_password"
+app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"; sig_pw="${secdir}/signer_password"; iss_pw="${secdir}/issuer_password"; gw_pw="${secdir}/gateway_password"
 
-check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
-check "all four roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer')")" = 4
-check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer'))")" = 0
+check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
+check "all five roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway')")" = 5
+check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway'))")" = 0
 check "app role logs in with its DSN password and reads settings" allowed sakuraops_app "${app_pw}" "SELECT instance_name FROM sakuraops.instance_settings"
 check "app role reads the schema version through the function" allowed sakuraops_app "${app_pw}" "SELECT sakuraops.schema_version()"
 check "app role cannot CREATE in schema sakuraops" denied sakuraops_app "${app_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
@@ -181,6 +181,32 @@ check "app role reads identities and certificates" allowed sakuraops_app "${app_
 check "app role cannot INSERT a certificate" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.agent_certificates (serial) VALUES ('x')"
 check "app role cannot INSERT into the issuer journal" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.issuer_journal (serial) VALUES ('x')"
 check "app role cannot rewrite a certificate serial" denied sakuraops_app "${app_pw}" "UPDATE sakuraops.agent_certificates SET serial = serial"
+
+# --- The gateway role (NEXT-017b): column-level reads of the revocation lookup, its own connection table, nothing else ---
+check "gateway role reads certificate revocation columns" allowed sakuraops_gateway "${gw_pw}" "SELECT issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_after, revoked_at, revoked_reason FROM sakuraops.agent_certificates LIMIT 1"
+check "gateway role cannot read certificate DER" denied sakuraops_gateway "${gw_pw}" "SELECT cert_der FROM sakuraops.agent_certificates LIMIT 1"
+check "gateway role reads identity state and host state" allowed sakuraops_gateway "${gw_pw}" "SELECT i.state, h.state FROM sakuraops.agent_identities i, sakuraops.hosts h LIMIT 1"
+check "gateway role cannot read host aliases" denied sakuraops_gateway "${gw_pw}" "SELECT alias FROM sakuraops.hosts LIMIT 1"
+check "gateway role cannot read host env" denied sakuraops_gateway "${gw_pw}" "SELECT env FROM sakuraops.hosts LIMIT 1"
+check "gateway role cannot read password hashes" denied sakuraops_gateway "${gw_pw}" "SELECT password_hash FROM sakuraops.users LIMIT 1"
+check "gateway role cannot read the signer journal" denied sakuraops_gateway "${gw_pw}" "SELECT count(*) FROM sakuraops.signer_journal"
+check "gateway role cannot read plans" denied sakuraops_gateway "${gw_pw}" "SELECT count(*) FROM sakuraops.plans"
+check "gateway role reads its connection table" allowed sakuraops_gateway "${gw_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
+check "gateway role cannot DELETE connection rows" denied sakuraops_gateway "${gw_pw}" "DELETE FROM sakuraops.agent_connections"
+check "gateway role cannot TRUNCATE connection rows" denied sakuraops_gateway "${gw_pw}" "TRUNCATE sakuraops.agent_connections"
+check "gateway role cannot rebind a connection row" denied sakuraops_gateway "${gw_pw}" "UPDATE sakuraops.agent_connections SET host_id = gen_random_uuid()"
+check "gateway role cannot UPDATE certificates (no revoke, no un-revoke)" denied sakuraops_gateway "${gw_pw}" "UPDATE sakuraops.agent_certificates SET revoked_at = NULL"
+check "gateway role cannot UPDATE identities" denied sakuraops_gateway "${gw_pw}" "UPDATE sakuraops.agent_identities SET state = 'active'"
+check "gateway role cannot UPDATE hosts" denied sakuraops_gateway "${gw_pw}" "UPDATE sakuraops.hosts SET state = 'active'"
+check "gateway role cannot write audit events" denied sakuraops_gateway "${gw_pw}" "INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'auth.login', 'success', 'ok')"
+check "gateway role cannot INSERT certificates" denied sakuraops_gateway "${gw_pw}" "INSERT INTO sakuraops.agent_certificates (serial) VALUES ('x')"
+check "gateway role cannot CREATE in schema sakuraops" denied sakuraops_gateway "${gw_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
+check "gateway role cannot SET ROLE to migrator" denied sakuraops_gateway "${gw_pw}" "SET ROLE sakuraops_migrator"
+check "issuer role cannot read connections" denied sakuraops_issuer "${iss_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
+check "signer role cannot read connections" denied sakuraops_signer "${sig_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
+check "app role reads connections" allowed sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
+check "app role cannot INSERT a connection row" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.agent_connections (agent_id, host_id) VALUES (gen_random_uuid(), gen_random_uuid())"
+check "app role cannot change a connection epoch" denied sakuraops_app "${app_pw}" "UPDATE sakuraops.agent_connections SET epoch = epoch + 1"
 
 check "hub holds no admin connection (only the app role)" test "$(admin_sql "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE application_name = 'sakuraops-hub'")" = sakuraops_app
 

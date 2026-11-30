@@ -270,21 +270,25 @@ const (
 	ProtocolError_CODE_HANDSHAKE_TIMEOUT    ProtocolError_Code = 7
 	ProtocolError_CODE_RATE_LIMITED         ProtocolError_Code = 8
 	ProtocolError_CODE_INTERNAL             ProtocolError_Code = 9
+	// A second concurrent stream for the same agent identity (NEXT-017b): the new stream is closed and the
+	// agent is frozen for new tasks until an operator reviews it.
+	ProtocolError_CODE_DUPLICATE_STREAM ProtocolError_Code = 10
 )
 
 // Enum value maps for ProtocolError_Code.
 var (
 	ProtocolError_Code_name = map[int32]string{
-		0: "CODE_UNSPECIFIED",
-		1: "CODE_UNKNOWN_MESSAGE",
-		2: "CODE_INCOMPATIBLE_VERSION",
-		3: "CODE_FRAME_TOO_LARGE",
-		4: "CODE_INVALID_FIELD",
-		5: "CODE_UNAUTHENTICATED",
-		6: "CODE_STALE_EPOCH",
-		7: "CODE_HANDSHAKE_TIMEOUT",
-		8: "CODE_RATE_LIMITED",
-		9: "CODE_INTERNAL",
+		0:  "CODE_UNSPECIFIED",
+		1:  "CODE_UNKNOWN_MESSAGE",
+		2:  "CODE_INCOMPATIBLE_VERSION",
+		3:  "CODE_FRAME_TOO_LARGE",
+		4:  "CODE_INVALID_FIELD",
+		5:  "CODE_UNAUTHENTICATED",
+		6:  "CODE_STALE_EPOCH",
+		7:  "CODE_HANDSHAKE_TIMEOUT",
+		8:  "CODE_RATE_LIMITED",
+		9:  "CODE_INTERNAL",
+		10: "CODE_DUPLICATE_STREAM",
 	}
 	ProtocolError_Code_value = map[string]int32{
 		"CODE_UNSPECIFIED":          0,
@@ -297,6 +301,7 @@ var (
 		"CODE_HANDSHAKE_TIMEOUT":    7,
 		"CODE_RATE_LIMITED":         8,
 		"CODE_INTERNAL":             9,
+		"CODE_DUPLICATE_STREAM":     10,
 	}
 )
 
@@ -704,7 +709,10 @@ type Hello struct {
 	// Supported capabilities, e.g. "action/<id>@<version>". Bounded by the implementation.
 	Capabilities []string `protobuf:"bytes,6,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// Bounded resume summary: commands that the agent still holds (journal or spool).
-	Resume        []*ResumeEntry `protobuf:"bytes,7,rep,name=resume,proto3" json:"resume,omitempty"`
+	Resume []*ResumeEntry `protobuf:"bytes,7,rep,name=resume,proto3" json:"resume,omitempty"`
+	// The host id the agent believes it belongs to (NEXT-017b). Identity is the certificate's; the hub
+	// only checks that this equals the host id in the certificate and the registry, never trusts it.
+	HostId        string `protobuf:"bytes,8,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -786,6 +794,13 @@ func (x *Hello) GetResume() []*ResumeEntry {
 		return x.Resume
 	}
 	return nil
+}
+
+func (x *Hello) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
 }
 
 type ResumeEntry struct {
@@ -1582,7 +1597,7 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"result_ack\x18\r \x01(\v2\x1d.sakuraops.agent.v1.ResultAckH\x00R\tresultAck\x121\n" +
 	"\x05drain\x18\x0e \x01(\v2\x19.sakuraops.agent.v1.DrainH\x00R\x05drain\x12J\n" +
 	"\x0eprotocol_error\x18\x0f \x01(\v2!.sakuraops.agent.v1.ProtocolErrorH\x00R\rprotocolErrorB\x06\n" +
-	"\x04body\"\x8b\x02\n" +
+	"\x04body\"\xa4\x02\n" +
 	"\x05Hello\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12!\n" +
@@ -1590,7 +1605,8 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\aboot_id\x18\x04 \x01(\tR\x06bootId\x12)\n" +
 	"\x10connection_nonce\x18\x05 \x01(\fR\x0fconnectionNonce\x12\"\n" +
 	"\fcapabilities\x18\x06 \x03(\tR\fcapabilities\x127\n" +
-	"\x06resume\x18\a \x03(\v2\x1f.sakuraops.agent.v1.ResumeEntryR\x06resume\"y\n" +
+	"\x06resume\x18\a \x03(\v2\x1f.sakuraops.agent.v1.ResumeEntryR\x06resume\x12\x17\n" +
+	"\ahost_id\x18\b \x01(\tR\x06hostId\"y\n" +
 	"\vResumeEntry\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12$\n" +
@@ -1676,10 +1692,10 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\x15highest_committed_seq\x18\x02 \x01(\x04R\x13highestCommittedSeq\"(\n" +
 	"\x05Drain\x12\x1f\n" +
 	"\vreason_code\x18\x01 \x01(\tR\n" +
-	"reasonCode\"\xf2\x02\n" +
+	"reasonCode\"\x8d\x03\n" +
 	"\rProtocolError\x12:\n" +
 	"\x04code\x18\x01 \x01(\x0e2&.sakuraops.agent.v1.ProtocolError.CodeR\x04code\x12%\n" +
-	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\"\xfd\x01\n" +
+	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\"\x98\x02\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14CODE_UNKNOWN_MESSAGE\x10\x01\x12\x1d\n" +
@@ -1690,7 +1706,9 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\x10CODE_STALE_EPOCH\x10\x06\x12\x1a\n" +
 	"\x16CODE_HANDSHAKE_TIMEOUT\x10\a\x12\x15\n" +
 	"\x11CODE_RATE_LIMITED\x10\b\x12\x11\n" +
-	"\rCODE_INTERNAL\x10\t2[\n" +
+	"\rCODE_INTERNAL\x10\t\x12\x19\n" +
+	"\x15CODE_DUPLICATE_STREAM\x10\n" +
+	"2[\n" +
 	"\bAgentHub\x12O\n" +
 	"\aConnect\x12 .sakuraops.agent.v1.AgentMessage\x1a\x1e.sakuraops.agent.v1.HubMessage(\x010\x01BJZHgithub.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1;agentv1b\x06proto3"
 

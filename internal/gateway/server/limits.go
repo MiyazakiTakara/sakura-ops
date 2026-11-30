@@ -1,0 +1,51 @@
+package server
+
+import "time"
+
+// Protocol constants (docs/13-agent-protocol.md).
+const (
+	// MaxFrame is the largest gRPC message in either direction.
+	MaxFrame = 256 << 10
+	// ProtocolMajor and ProtocolMinor are what this gateway speaks. A different major is incompatible; the negotiated minor
+	// is the smaller of the two.
+	ProtocolMajor uint32 = 1
+	ProtocolMinor uint32 = 0
+
+	DefaultHelloTimeout      = 10 * time.Second
+	DefaultHeartbeatInterval = 30 * time.Second
+	DefaultOfflineAfter      = 90 * time.Second
+	// DefaultRecheckInterval is how often every open stream's certificate is looked up again (revocation, retire, expiry)
+	// and its fence checked. It is the upper bound of the time between a committed revocation and the closed stream, plus
+	// one lookup (the revocation checker's cache is off), documented in docs/dev/gateway.md. MaxRecheckInterval is the
+	// hard limit the process refuses to exceed.
+	DefaultRecheckInterval = 15 * time.Second
+	MaxRecheckInterval     = 30 * time.Second
+	DefaultLookupTimeout   = 5 * time.Second
+	// DefaultMaxConnectionAge forces a long connection to re-handshake (and so to be verified again from scratch).
+	DefaultMaxConnectionAge   = 24 * time.Hour
+	DefaultConnectionAgeGrace = 30 * time.Second
+	MaxMaxConnectionAge       = 24 * time.Hour
+
+	DefaultMaxStreams = 4096
+	// outQueue bounds the messages waiting to be written to one agent; a full queue closes the stream (backpressure).
+	outQueue = 16
+	// MaxHandshakes bounds the revocation lookups in flight at once during TLS handshakes.
+	MaxHandshakes = 64
+
+	// Field bounds of the messages an agent sends.
+	maxActiveCommands = 64
+	maxCommandIDLen   = 64
+	maxCapabilities   = 128
+	maxCapabilityLen  = 256
+	maxResume         = 64
+	maxStringField    = 128
+	minNonce          = 16
+	maxNonce          = 64
+	maxEventKind      = 64
+	maxEventPayload   = 200 << 10
+
+	// Inbound message budget per stream: a burst after a reconnect (a spool of results) plus a sustained rate far above
+	// anything a heartbeat/ack/result stream needs.
+	inBurst = 256
+	inRate  = 50.0 // messages per second
+)

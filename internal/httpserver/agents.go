@@ -21,6 +21,7 @@ func (s *server) registerAgents(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/hosts/{host_id}/agent",
 		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().Hidden().WithToken().NeedsAgentService(), s.getHostAgent))
 	s.route(mux, "/api/v1/agents/{agent_id}/revoke", ep(http.MethodPost, manage, s.revokeAgent))
+	s.route(mux, "/api/v1/agents/{agent_id}/clear-freeze", ep(http.MethodPost, manage, s.clearAgentFreeze))
 }
 
 func toAPIIdentity(i agents.Identity) apitypes.AgentIdentity {
@@ -46,6 +47,8 @@ func (s *server) writeAgentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, agents.ErrIdentityExists):
 		writeError(w, http.StatusConflict, "identity_exists", "The host already has an active agent identity.")
+	case errors.Is(err, agents.ErrNotFrozen):
+		writeError(w, http.StatusConflict, "not_frozen", "The agent is not frozen.")
 	case errors.Is(err, agents.ErrAlreadyRevoked):
 		writeError(w, http.StatusConflict, "already_revoked", "The identity is already revoked.")
 	case errors.Is(err, hosts.ErrRetired):
@@ -90,6 +93,7 @@ func (s *server) getHostAgent(w http.ResponseWriter, r *http.Request, p *princip
 		for _, c := range d.Certificates {
 			item.Certificates = append(item.Certificates, toAPICert(c))
 		}
+		item.Connection = toAPIConnection(d.Connection)
 		out.Identities = append(out.Identities, item)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -111,4 +115,40 @@ func (s *server) revokeAgent(w http.ResponseWriter, r *http.Request, p *principa
 		return
 	}
 	writeJSON(w, http.StatusOK, apitypes.RevokeAgentResult{Identity: toAPIIdentity(res.Identity), CertificatesRevoked: res.CertificatesRevoked, HostPolicyRev: int(res.HostPolicyRev)})
+}
+
+func toAPIConnection(c *agents.Connection) *apitypes.AgentConnection {
+	if c == nil {
+		return nil
+	}
+	out := &apitypes.AgentConnection{Status: apitypes.AgentConnectionStatus(c.Status), Epoch: int(c.Epoch), ConnectedAt: c.ConnectedAt, LastHeartbeatAt: c.LastHeartbeatAt,
+		BootChangedAt: c.BootChangedAt, LastCloseAt: c.LastCloseAt, LastRejectAt: c.LastRejectAt, ProtocolMajor: c.ProtocolMajor, ProtocolMinor: c.ProtocolMinor}
+	if c.FrozenReason != "" {
+		v := apitypes.AgentConnectionFrozenReason(c.FrozenReason)
+		out.FrozenReason = &v
+	}
+	if c.AgentVersion != "" {
+		out.AgentVersion = &c.AgentVersion
+	}
+	if c.LastCloseReason != "" {
+		out.LastCloseReason = &c.LastCloseReason
+	}
+	if c.LastRejectReason != "" {
+		out.LastRejectReason = &c.LastRejectReason
+	}
+	return out
+}
+
+func (s *server) clearAgentFreeze(w http.ResponseWriter, r *http.Request, p *principal) {
+	id := r.PathValue("agent_id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	c, err := s.agents.ClearFreeze(r.Context(), s.actor(r, p, w), id)
+	if err != nil {
+		s.writeAgentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIConnection(&c))
 }

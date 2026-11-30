@@ -2034,6 +2034,42 @@ paths:
           $ref: "#/components/responses/Invalid"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/agents/{agent_id}/clear-freeze:
+    parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [agents]
+      operationId: clearAgentFreeze
+      summary: Clear the duplicate-stream freeze of an agent
+      description: |
+        Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+        confirmation; session only, no request body. Lifts the freeze the gateway set when a second concurrent stream of one
+        certificate appeared; audited as `agent.freeze_clear`. 409 `not_frozen` when there is nothing to clear.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The connection after clearing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentConnection"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/plans:
     get:
       tags: [plans]
@@ -3470,6 +3506,55 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentCertificate"
+        connection:
+          $ref: "#/components/schemas/AgentConnection"
+    AgentConnection:
+      type: object
+      additionalProperties: false
+      description: |
+        What the agent gateway recorded about this identity (absent when the agent never reached the gateway). `online` means a
+        stream is open and the last authenticated contact (Hello or heartbeat) is at most 90 seconds old; `frozen` means two
+        concurrent streams of one certificate were seen and no new task may be dispatched until an operator clears it
+        (`POST /api/v1/agents/{agent_id}/clear-freeze`); otherwise `offline`. A missing heartbeat does not prove the host is off.
+      required: [status, epoch]
+      properties:
+        status:
+          type: string
+          enum: [online, offline, frozen]
+        frozen_reason:
+          type: string
+          enum: [duplicate_stream]
+        epoch:
+          type: integer
+          minimum: 0
+          description: Fencing epoch of the most recent accepted connection.
+        connected_at:
+          type: [string, "null"]
+          format: date-time
+        last_heartbeat_at:
+          type: [string, "null"]
+          format: date-time
+        boot_changed_at:
+          type: [string, "null"]
+          format: date-time
+        agent_version:
+          type: string
+        protocol_major:
+          type: [integer, "null"]
+        protocol_minor:
+          type: [integer, "null"]
+        last_close_reason:
+          type: string
+          description: Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout).
+        last_close_at:
+          type: [string, "null"]
+          format: date-time
+        last_reject_reason:
+          type: string
+          description: Why the last Hello was refused (for example version_incompatible, duplicate_stream).
+        last_reject_at:
+          type: [string, "null"]
+          format: date-time
     HostAgent:
       type: object
       additionalProperties: false

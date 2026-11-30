@@ -1,0 +1,66 @@
+# EXAMPLE ONLY (NEXT-017b). Nothing in this repository installs it.
+#
+# The agent gateway terminates agent connections itself (TLS 1.3 + client certificates + HTTP/2): put NOTHING that terminates TLS in
+# front of it (an L4 passthrough is fine, an L7 proxy is unsupported and insecure for agents: docs/dev/gateway.md "Topology").
+# Account: a system user without login, created by the administrator, e.g.
+#   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sakuraops-gateway
+# Files (owner sakuraops-gateway): /etc/sakuraops/gateway/server.key mode 0600; server.crt, agent-ca.crt (the issuer's ca.crt) mode 0644;
+# /etc/sakuraops/gateway/database_url mode 0600 with the DSN of the sakuraops_gateway role (and no other role).
+# The gateway refuses to run as root and refuses a server key that is group- or world-accessible.
+[Unit]
+Description=SakuraOps agent gateway (example)
+Documentation=https://github.com/MiyazakiTakara/sakura-ops/blob/v2/native-agent-blueprint/docs/dev/gateway.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sakuraops-gateway
+Group=sakuraops-gateway
+ExecStart=/usr/lib/sakuraops/gateway/sakuraops-gateway serve \
+  -listen 0.0.0.0:8443 \
+  -tls-cert /etc/sakuraops/gateway/server.crt \
+  -tls-key /etc/sakuraops/gateway/server.key \
+  -client-ca /etc/sakuraops/gateway/agent-ca.crt \
+  -database-url-file /etc/sakuraops/gateway/database_url \
+  -instance-id gateway-1
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=15
+
+# No writable paths: the gateway keeps no state on disk (the state is in PostgreSQL).
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Port 8443 is unprivileged; no CAP_NET_BIND_SERVICE is granted (use a port above 1024).
+
+# Bounded resources (the gateway also bounds its own streams and connections).
+LimitNOFILE=16384
+MemoryMax=1G
+TasksMax=2048
+
+[Install]
+WantedBy=multi-user.target

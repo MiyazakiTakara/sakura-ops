@@ -5,7 +5,7 @@ Code: `cmd/sakuraops-agent` (binary), `internal/agent/core` (verification, polic
 Design: docs/13-agent-protocol.md, docs/dev/signing.md, docs/05-enrollment.md ("Lokalny układ"), docs/20-threat-model.md.
 
 **What exists:** the logic that decides whether a signed command may run, runs the one simulator action, and remembers everything durably.
-**What does not:** no network (no gRPC, no mTLS, no listener: NEXT-017b), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no real adapters (NEXT-018, P10),
+**What does not:** no listener, ever (since NEXT-017b the agent dials the gateway outbound only, docs/dev/gateway.md), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no real adapters (NEXT-018, P10),
 no installer or update (P08), no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
 
 ## Binary
@@ -35,6 +35,7 @@ writable by group or others, owned by root or the agent user. It holds no secret
 | `host_id` | the host's UUID (required); commands for another host are refused (`wrong_host`) |
 | `agent_id` | the agent's UUID, empty until enrollment (P08). **Empty = not enrolled = every command and cancel is refused (`not_enrolled`).** Set = the envelope's `agent_id` must equal it (`wrong_agent`), a null `agent_id` is refused |
 | `cert_file`, `ca_bundle` | NEXT-017a, optional until enrollment: absolute paths of the agent's client certificate and the pinned CA bundle. Both need `agent_id`; at start the certificate must chain to the bundle, satisfy the agent profile, name exactly this `agent_id` and `host_id`, belong to `<state_dir>/agent.key` and be valid now, otherwise exit 3 before the journal is opened (docs/dev/issuer.md) |
+| `gateway` | NEXT-017b, optional (needs `cert_file`): `{"address":"host:port","server_name":"...","server_ca":"/abs/path"}`. The agent connects there over TLS 1.3 with its client certificate, pinned server CA and verified name; no insecure option (docs/dev/gateway.md) |
 | `trust_keys` | 1 to 8 pinned public keys: `key_id` (`ed25519:` + 32 hex) and `public_key` (hex of 32 bytes); the key id must match the key. Never taken from the network |
 | `allow` | local allow-list of `{action_id, version}`; absent = only `sakura.simulator.echo@1`; present and empty = nothing. An entry the binary does not implement stops the start |
 | `max_concurrent` | 1 (the only value in this release) |
@@ -152,7 +153,7 @@ The `key_id` of `CommandOffer` is informational: the verifier reads the key id f
 
 ## Limitations and deferred
 
-- No transport (NEXT-017), no `agent_id` source (P08: it is configured by hand), no key rotation procedure beyond editing `trust_keys` (docs/dev/signing.md), no real adapters or capabilities facts (NEXT-018, P10).
+- The transport is `internal/agent/transport` (NEXT-017b, docs/dev/gateway.md), no `agent_id` source (P08: it is configured by hand), no key rotation procedure beyond editing `trust_keys` (docs/dev/signing.md), no real adapters or capabilities facts (NEXT-018, P10).
 - `internal/task` is linked for the contract and the strict decoder; a verification-only package without YAML and JSON Schema would shrink the binary (168 packages today) and is a later refactor.
 - A cancel is verified but not journaled; a cancel nonce is not recorded (it is idempotent and starts nothing).
 - Compaction runs under the core lock and rewrites the file; fine at 1000 commands, to be revisited for larger spools.

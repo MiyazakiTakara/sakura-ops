@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -26,6 +28,10 @@ func (l *Loaded) KeyPath() string { return filepath.Join(l.StateDir, KeyFileName
 type Identity struct {
 	agentident.Identity
 	Roots *agentident.Roots
+	// Cert and Key are the certificate and private key that passed every check, read once: the transport presents exactly these
+	// (no second read that could see a different file).
+	Cert *x509.Certificate
+	Key  *ecdsa.PrivateKey
 }
 
 // LoadIdentity verifies the configured certificate: it chains to the pinned CA bundle and satisfies the agent profile at
@@ -69,5 +75,5 @@ func LoadIdentity(l *Loaded, now time.Time) (*Identity, error) {
 	if err := agentkey.Matches(priv, cert); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
-	return &Identity{Identity: id, Roots: roots}, nil
+	return &Identity{Identity: id, Roots: roots, Cert: cert, Key: priv}, nil
 }

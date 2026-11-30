@@ -171,6 +171,13 @@ func (s *Store) ForHost(ctx context.Context, vis authz.Visibility, hostID string
 	out := make([]agents.Detail, 0, len(ids))
 	for _, r := range ids {
 		d := agents.Detail{Identity: identityView(r.ID, r.HostID, r.State, r.CreatedAt, r.RevokedAt, r.RevokedReason), Certificates: []agents.Certificate{}}
+		conn, err := s.q.GetAgentConnection(ctx, dbgen.GetAgentConnectionParams{AgentID: r.ID, OfflineSecs: int32(agents.OfflineWindow.Seconds())})
+		switch {
+		case err == nil:
+			d.Connection = connectionView(conn)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, err
+		}
 		cs, err := s.q.ListAgentCertificatesOfAgent(ctx, r.ID)
 		if err != nil {
 			return nil, err
@@ -198,4 +205,69 @@ func (s *Store) LookupAgentCertificate(ctx context.Context, issuerKeyID, serial 
 	}
 	return revocation.Row{AgentID: r.AgentID.String(), HostID: r.HostID.String(), KeyFingerprint: r.KeyFingerprint, NotAfter: tsOut(r.NotAfter),
 		CertRevokedAt: tsPtr(r.RevokedAt), CertRevokedReason: r.RevokedReason.String, IdentityState: r.IdentityState, HostState: r.HostState}, true, nil
+}
+
+func connectionView(r dbgen.GetAgentConnectionRow) *agents.Connection {
+	c := &agents.Connection{Status: "offline", FrozenReason: r.FrozenReason, Epoch: r.Epoch, ConnectedAt: tsPtr(r.ConnectedAt), LastHeartbeatAt: tsPtr(r.LastHeartbeatAt),
+		BootChangedAt: tsPtr(r.BootChangedAt), AgentVersion: r.AgentVersion, LastCloseReason: r.LastCloseReason, LastCloseAt: tsPtr(r.LastCloseAt),
+		LastRejectReason: r.LastRejectReason, LastRejectAt: tsPtr(r.LastRejectAt)}
+	if r.ProtocolMajor.Valid {
+		v, w := int(r.ProtocolMajor.Int32), int(r.ProtocolMinor.Int32)
+		c.ProtocolMajor, c.ProtocolMinor = &v, &w
+	}
+	switch {
+	case r.State == "frozen":
+		c.Status = "frozen"
+	case r.IsOnline:
+		c.Status = "online"
+	}
+	return c
+}
+
+// ClearFreeze lifts a duplicate-stream freeze under the host row lock (the same order as every writer: host first), with the
+// audit row in the same transaction. The database trigger accepts nothing else from the hub's role on this table.
+func (s *Store) ClearFreeze(ctx context.Context, c admin.Check, agentID string, ev auth.AuditEvent) (agents.Connection, error) {
+	aid, err := parseUUID(agentID)
+	if err != nil || !aid.Valid {
+		return agents.Connection{}, admin.ErrNotFound
+	}
+	var out agents.Connection
+	err = s.permTx(ctx, c, authz.EnrollmentManage, true, func(q *dbgen.Queries, actor pgtype.UUID, sub authz.Subject) error {
+		hid, err := q.GetAgentIdentityHost(ctx, aid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return admin.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := lockHost(ctx, q, sub, hid); err != nil {
+			return err
+		}
+		cur, err := q.GetAgentConnectionForUpdate(ctx, aid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return agents.ErrNotFrozen
+		}
+		if err != nil {
+			return err
+		}
+		if cur.State != "frozen" {
+			return agents.ErrNotFrozen
+		}
+		if n, err := q.ClearAgentFreeze(ctx, aid); err != nil || n != 1 {
+			if err == nil {
+				err = agents.ErrNotFrozen
+			}
+			return err
+		}
+		row, err := q.GetAgentConnection(ctx, dbgen.GetAgentConnectionParams{AgentID: aid, OfflineSecs: int32(agents.OfflineWindow.Seconds())})
+		if err != nil {
+			return err
+		}
+		out = *connectionView(row)
+		ev.Details["agent_id"] = aid.String()
+		ev.Details["host_id"] = hid.String()
+		ev.Details["freeze_reason"] = "duplicate_stream"
+		return audit(ctx, q, ev)
+	})
+	return out, err
 }

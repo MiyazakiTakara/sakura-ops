@@ -49,6 +49,8 @@ Nothing here connects to a real instance: tests start a throwaway container.
 
 - **UPGRADE STEP (NEXT-017a): existing deployments must re-run `db/bootstrap/roles.sql` with an issuer password (`SAKURAOPS_ISSUER_PASSWORD_FILE` or `-v issuer_password=...`) BEFORE applying migration 00012.** Idempotent; without the role, 00012 fails with `role sakuraops_issuer does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. A fourth role, `sakuraops_issuer`, reads the identity and the minimum of a host and inserts certificates and its journal (docs/dev/issuer.md). The bootstrap now refuses to run without the issuer password.
 
+- **UPGRADE STEP (NEXT-017b): existing deployments must re-run `db/bootstrap/roles.sql` with a gateway password (`SAKURAOPS_GATEWAY_PASSWORD_FILE` or `-v gateway_password=...`) BEFORE applying migration 00013.** Idempotent; without the role, 00013 fails with `role sakuraops_gateway does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. A fifth role, `sakuraops_gateway`, reads the columns of the revocation lookup and writes only `agent_connections` (docs/dev/gateway.md). The bootstrap now refuses to run without the gateway password.
+
 ## Transport security (TLS)
 
 Dev and CI connect to a local throwaway container without TLS (`sslmode=disable` on loopback).

@@ -38,6 +38,8 @@ staticcheck:
 
 test:
 	$(GO) test -race -count=1 $(GOLANG_PKGS)
+	# The lab push seam (build tag gatewaylab) is compiled ONLY for these tests, never for a binary (TestGatewayLabSeamNotInProduction).
+	$(GO) test -race -count=1 -tags gatewaylab ./internal/gateway/... ./internal/agent/transport
 
 ## fuzz-short: every Fuzz target found under cmd/ and internal/, 10 s each (scripts/fuzz-short.sh).
 fuzz-short:

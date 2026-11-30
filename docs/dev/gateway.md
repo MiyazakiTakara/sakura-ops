@@ -1,0 +1,230 @@
+# Agent gateway (NEXT-017b)
+
+The gateway is the endpoint agents connect to: a gRPC bidirectional stream (`AgentHub.Connect`) over mutual TLS 1.3. It is its
+own process (`cmd/sakuraops-gateway`), with its own database role (`sakuraops_gateway`), and holds no signing or CA key
+(ADR 0001/0002). Wire format: `proto/sakuraops/agent/v1/agent.proto`; semantics: `docs/13-agent-protocol.md`.
+
+What this release does and does not do:
+
+- Does: authenticate each connection, Hello/ServerHello with version negotiation, heartbeat and offline detection, fencing epoch,
+  duplicate-stream freeze, closing streams on revocation, retirement, certificate expiry and fencing, bounded resources.
+- Does NOT: send any command from a queue. The queue and worker are P07. Inbound `CommandAck/Event/Result` are validated and handed
+  to an optional `Sink` (none in the production binary), so no `ResultAck` is sent and an agent keeps its spool. The only way
+  to push an offer is the lab seam, which is compiled only with `-tags gatewaylab` (below).
+
+## Topology and ports (Gate 3i)
+
+Decision: **agents connect to a dedicated TCP port on which the gateway itself terminates TLS.** A load balancer or firewall may
+forward that port at L4 (TCP passthrough); the gateway must see the client's TLS handshake. Reasons: the agent's identity is its
+client certificate, and mTLS cannot survive an L7 (TLS-terminating) proxy unless the proxy forwards the client certificate in a
+header, which would make the proxy's header the identity and the gateway's certificate checks (chain, profile, registry, expiry)
+unenforceable. **L7 termination in front of the agent endpoint is unsupported and insecure.** The browser/API listener and the
+agent listener are different processes on different ports. ALPN `h2` is required; a client offering only `http/1.1` is refused.
+
+Evidence (see "Gate evidence"): direct connection with ALPN `h2` and TLS 1.3 (`TestALPNNegotiatesH2`), HTTP/2 over the real agent.
+Not run: an actual proxy in front (none exists in this repository; tied to NEXT-047, #36).
+
+## Certificates
+
+Two independent trust roots, deliberately:
+
+| Direction | Signed by | Pinned by | Checked |
+| --- | --- | --- | --- |
+| agent -> gateway (client certificate) | the issuer's agent CA (`ca.crt`, docs/dev/issuer.md) | the gateway (`-client-ca`, 1-4 CAs) | chain to exactly the pinned CA, agent profile (CN, 2 URI SANs, clientAuth only, P-256, <= 30 days), the registry row (issuer key id + serial + agent id), not revoked, identity active, host not retired, not expired |
+| gateway -> agent (server certificate) | a separate server CA | each agent (`gateway.server_ca` in `agent.json`) | chain to the pinned server CA, serverAuth, and the name in `gateway.server_name` (DNS name or IP SAN). No insecure mode, no wildcard in the configuration, no default |
+
+A leaked client CA cannot impersonate the gateway and the server CA cannot sign agents.
+
+Lab server certificate: `sakuraops-gateway init-tls -out-dir DIR -name gateway.lab.test,127.0.0.1 [-valid-days 30]` writes
+`server-ca.crt` (pin this), `server.crt`, `server.key` (0600). It creates a fresh P-256 CA, signs the certificate and **discards the
+CA key** (rotation = run again and re-pin). Production deployments bring their own PKI; the gateway accepts any serverAuth leaf
+with a SAN that matches its key and is valid now.
+
+TLS: 1.3 only, `RequireAndVerifyClientCert`, session resumption off (every connection is verified from scratch), ALPN `h2`. The
+verification runs in `tls.Config.VerifyConnection`: `agentident.VerifyPeer` (exactly one certificate), then
+`revocation.Lookup` (no cache), then the host id of the registry must equal the host id in the certificate. A registry error
+refuses the handshake (fail closed). Lookups during handshakes are limited to 64 in flight (a storm queues, it does not exhaust
+the database). In TLS 1.3 the client considers the handshake complete before the server's verdict, so a refused agent sees the
+failure on its first read (the agent logs `Unavailable`).
+
+## Process: `sakuraops-gateway serve`
+
+```
+sakuraops-gateway serve -listen ADDR -tls-cert F -tls-key F -client-ca F -database-url-file F -instance-id ID
+    [-heartbeat-interval 30s] [-recheck-interval 15s] [-max-streams 4096] [-max-connection-age 24h]
+```
+
+Refuses (exit 3) when: run as root; the server key is not 0600 / not owned by the user; the server certificate is invalid or does
+not match its key; the agent CA bundle is not 1-4 clean agent CAs; the database role is not `sakuraops_gateway`; the connection
+table is not usable (migration 00013 missing). Exit 2 for a missing flag or an out-of-range timing.
+
+`-instance-id` must be unique among running gateways and **stable across restarts of the same instance**: at start and at stop the
+gateway marks every stream its instance id left open as closed, so a crashed instance does not leave agents looking live.
+
+| Parameter | Default | Limit | Meaning |
+| --- | --- | --- | --- |
+| Hello deadline | 10 s | fixed | no Hello in time: `ProtocolError(HANDSHAKE_TIMEOUT)`, close, rejection recorded |
+| heartbeat interval | 30 s | 1-45 s | advertised in `ServerHello`; agents jitter it 0.8-1.2x |
+| offline after | 90 s (3 intervals) | | no heartbeat for this long: the stream is closed (`heartbeat_timeout`); the API shows `offline` |
+| revocation recheck | 15 s (jittered 0.8-1x) | <= 30 s | every open stream's certificate is looked up again and its fence checked |
+| max frame | 256 KiB | fixed | gRPC max message size, both directions |
+| max connection age | 24 h (+30 s grace) | <= 24 h | forces a re-handshake: full re-verification |
+| max streams | 4096 | | over the limit: `ResourceExhausted`, nothing else changes |
+| max TCP connections | streams * 1.25 + 16 | | surplus closed before any TLS work |
+| per-stream inbound budget | burst 256, 50 msg/s | fixed | beyond it: `ProtocolError(RATE_LIMITED)`, close |
+| outbound queue | 16 messages | fixed | a full queue (slow reader) closes the stream (`backpressure`) |
+| keepalive | server pings every 20 s (timeout 10 s); minimum client ping interval 10 s | | detects dead peers |
+
+### When a stream is closed (reason recorded in `agent_connections.last_close_reason`)
+
+| Event | Reason | gRPC status | Bound |
+| --- | --- | --- | --- |
+| certificate `NotAfter` reached | `certificate_expired` | `Unauthenticated` | a timer set to NotAfter (to the second) |
+| certificate / identity revoked, host retired, certificate unknown | `certificate_revoked`, `identity_revoked`, `host_retired` | `Unauthenticated` | recheck interval (<= 30 s, default 15 s) plus one lookup; the revocation cache is off, so nothing adds to it |
+| registry unreachable at a recheck | `lookup_failed` | `Unavailable` | same (deny on error) |
+| a newer epoch owns the agent (reconnect with the same boot id, or another gateway took over) | `fenced` | `Aborted` | local takeover: immediately; another instance: next heartbeat write or recheck |
+| no heartbeat for 90 s | `heartbeat_timeout` | `DeadlineExceeded` | offline window |
+| protocol violation (unknown message, bad field, stale epoch, oversized frame...) | `protocol_error` | `InvalidArgument` / `ResourceExhausted` | immediate. For an oversized frame the gRPC server answers `ResourceExhausted` itself and no `ProtocolError` follows |
+| outbound queue full | `backpressure` | `ResourceExhausted` | immediate |
+| gateway stop | `gateway_shutdown` | `Unavailable` | graceful, 10 s |
+
+There is no push channel from the hub to the gateway: the hub commits a revocation to PostgreSQL and the gateway polls. That keeps
+the gateway stateless and every replica consistent; the price is the recheck interval. A suspended host is not revoked: the stream
+stays and the (lab) dispatcher refuses to send tasks to a suspended host.
+
+## Hello, versions, identity
+
+`Hello` carries `agent_id` and `host_id` (field 8, added in this change; additive) which are only CHECKED against the certificate and
+the registry: identity comes from the certificate alone. A mismatch closes the stream (`ServerHello(REJECTED)`,
+`ProtocolError(UNAUTHENTICATED)`, `last_reject_reason = identity_mismatch`). A protocol major other than 1 gets
+`ServerHello(INCOMPATIBLE_VERSION, reason)` plus `ProtocolError(INCOMPATIBLE_VERSION)`, close, `version_incompatible` recorded, and
+**no epoch is assigned**. The negotiated minor is the smaller of the two (this gateway speaks 1.0). Fields are validated (lengths,
+character set, counts: capabilities <= 128, resume <= 64, nonce 16-64 bytes); the connection nonce must differ from the previous
+accepted one. A changed `boot_id` is recorded (`boot_changed_at`). An unknown message type (oneof unset) is a protocol error and
+closes the stream: fail closed. The first frame must be Hello; an envelope with another major is refused.
+
+## Epoch, fencing and duplicate streams
+
+`agent_connections` (migration 00013) has one row per agent identity, changed only under a row lock. Every accepted Hello increments
+`epoch` (the trigger refuses any other change). The stream remembers its epoch; heartbeats must carry it; the heartbeat write
+(`UPDATE ... WHERE epoch = $e AND gateway_instance_id = $i AND stream_open`) updates no row when the stream is no longer the owner,
+and the stream is closed (`fenced`). Offers carry the epoch of the stream they are sent on and the agent drops one with any other
+epoch (`ProtocolError(STALE_EPOCH)`, never executed).
+
+Two streams for one certificate (docs/13): a Hello arrives while the row says a stream is live (open and authenticated contact within
+90 s):
+
+- same `boot_id` (the same agent process reconnecting before the gateway noticed its old connection died): not a duplicate. The
+  epoch increases and the old stream is fenced and closed.
+- different `boot_id` (another process using the same certificate): **the new stream is closed** (`ServerHello(REJECTED)`,
+  `ProtocolError(DUPLICATE_STREAM)`, status `AlreadyExists`), the agent is **frozen**
+  (`state = frozen`, `frozen_reason = duplicate_stream`), and the old stream is NOT evicted. A frozen agent receives no tasks (the dispatcher
+  must check; the lab seam does) until an operator reviews it and calls `POST /api/v1/agents/{agent_id}/clear-freeze`
+  (`enrollment.manage`, fresh password confirmation, audited as `agent.freeze_clear`). If the certificate really is on two hosts,
+  revoke the identity instead. A freeze survives reconnects and gateway restarts.
+
+Restrictive consequence: an agent that crashes and restarts (new `boot_id`) within 90 s of a half-open old connection that the gateway
+has not yet noticed is frozen and needs the operator. A TCP RST (process death) is noticed at once; a network partition is noticed by
+keepalive within ~30 s. Accepted, listed in the PR.
+
+## State, API, audit
+
+`GET /api/v1/hosts/{id}/agent` now has `connection` per identity: `status` (`online` = a stream is open and contact within 90 s,
+`offline`, `frozen`), `frozen_reason`, `epoch`, `connected_at`, `last_heartbeat_at`, `boot_changed_at`, `agent_version`,
+`protocol_major/minor`, `last_close_reason/at`, `last_reject_reason/at`. Time is the database's `now()`. `host.read` scoped like the
+rest of the endpoint. Absent when the agent never reached the gateway.
+
+The gateway writes **no audit event** (its role has no grant on `audit_events`); `agent_connections` is its record, including the
+last close and reject reasons. The hub's operator action (clearing a freeze) is audited.
+
+## Database role (UPGRADE STEP)
+
+**Existing deployments must re-run `db/bootstrap/roles.sql` with a gateway password (`SAKURAOPS_GATEWAY_PASSWORD_FILE` or
+`-v gateway_password=...`) BEFORE applying migration 00013.** It is idempotent; without the role 00013 fails with
+`role sakuraops_gateway does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. The bootstrap
+now refuses to run without the gateway password. `make dev-secrets` creates `gateway_password` and `gateway_database_url`.
+
+`sakuraops_gateway` grants:
+
+| Object | Privilege |
+| --- | --- |
+| `agent_certificates` | SELECT `(issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_after, revoked_at, revoked_reason)` (no DER) |
+| `agent_identities` | SELECT `(id, host_id, state)` |
+| `hosts` | SELECT `(id, state)` (no alias, no env) |
+| `agent_connections` | SELECT, INSERT, UPDATE of its columns (not `agent_id`, `host_id`, `created_at`); no DELETE, no TRUNCATE |
+| everything else, `audit_events`, DDL | nothing |
+
+The hub (`sakuraops_app`) may SELECT `agent_connections` and UPDATE `(state, frozen_reason, frozen_at)`; the guard trigger accepts exactly
+one change from it: `frozen` -> not frozen with the reason cleared. The trigger also forbids rebinding, deleting, and any epoch change other
+than +1, and when a stream is opened it takes `FOR SHARE` on the host and the identity (SECURITY DEFINER) and refuses a retired host
+or revoked identity, so no stream opens after a revoke commits. `scripts/dev-smoke.sh` and `TestGatewayRoleGrants` check these.
+
+The gateway links `internal/store` (the typed queries) like the hub; what it may do is bounded by the role, and by the boundary tests:
+it links no hub HTTP server, signer, issuer, signing key or CA key code, and the hub, signer and issuer link no gateway or gRPC code
+(`internal/boundary`).
+
+## Agent side (`internal/agent/transport`, `sakuraops-agent run`)
+
+`agent.json` gains an optional `gateway` object (requires `cert_file`): `address` (host:port), `server_name`, `server_ca` (absolute path).
+Without it the agent runs its core and does not connect. The agent only dials out; it has no listener and never will (boundary test).
+Before every attempt `config.LoadIdentity` re-verifies the certificate (chain, profile, agent_id, host_id, key, validity at that moment):
+an expired, not-yet-valid or mismatched certificate is not presented, and a renewed certificate file is picked up without restart.
+
+Per connection: Hello (capabilities `action/<id>@<v>` and `adapter/<id>@<v>`, resume summary from the core, random 32-byte nonce, the
+process's random boot id) -> ServerHello (status, version, epoch, interval, max frame) -> loop: heartbeat every 0.8-1.2x interval with
+`active_command_ids` from `core.Active()`; `CommandOffer` -> epoch check -> `core.Offer` -> `CommandAck`; `CancelRequest` -> `core.Cancel`;
+`Drain` -> `core.Drain`; `ResultAck` -> `core.AckResult`; pending events and results from `core.Pending` are sent, and **all unacknowledged ones are
+resent on every new connection** (the hub deduplicates on `(command_id, event_seq)`; only a `ResultAck` releases the spool). An unknown hub
+message closes the stream and the agent reconnects.
+
+Reconnect backoff: uniform in `[2 s, cap]`, `cap = min(60 s, 10 s * 2^attempt)` (windows 2-10, 2-20, 2-40, 2-60 s). The counter resets only after a
+stream stayed established for 60 s. A first window of 8 s rather than 2 s is what spreads a fleet that lost its gateway together.
+
+The provisional result payload is JSON `{"code","outputs"}` with `result_schema = sakuraops.agent.core-result/draft1`; typed schemas arrive with NEXT-022.
+
+## Lab runbook (loopback, fictional ids)
+
+```
+# 0. database with migrations 00001..00013 applied and the five roles bootstrapped (see database.md); hub running (any way you like)
+# 1. server certificate for the gateway (CA key is discarded)
+sakuraops-gateway init-tls -out-dir ./tls -name gateway.lab.test,127.0.0.1
+# 2. identity for a lab host (API: POST /api/v1/hosts/{id}/agent-identity), then agent key + certificate through the issuer
+scripts/lab-issue-agent-cert.sh agent.json ./issuer.sock <agent_id> ./agent.crt     # docs/dev/issuer.md
+# 3. agent.json: "cert_file", "ca_bundle" (the issuer's ca.crt) and
+#      "gateway": {"address": "127.0.0.1:8443", "server_name": "gateway.lab.test", "server_ca": "/abs/path/tls/server-ca.crt"}
+# 4. gateway (as the sakuraops_gateway role)
+sakuraops-gateway serve -listen 127.0.0.1:8443 -tls-cert tls/server.crt -tls-key tls/server.key \
+    -client-ca /path/to/issuer/ca.crt -database-url-file ./gateway_database_url -instance-id gateway-lab-1
+# 5. agent
+sakuraops-agent run -config agent.json
+# 6. watch GET /api/v1/hosts/{id}/agent -> connection.status online; revoke -> offline within the recheck interval
+```
+
+Nothing here touches a network beyond 127.0.0.1.
+
+## Lab push seam (tests only)
+
+`internal/gateway/server/labseam.go` (build tag `gatewaylab`) adds `LabPushOffer`, `LabPushCancel`, `LabPushDrain`, `LabPushRaw`, `LabSetSink`.
+It exists so tests can push a pre-signed offer through the real stream into the real agent and have a sink stand in for the worker's
+durable store. It refuses to push to a frozen agent, a host that is not active/pending, or a fenced stream, and grants no authority (the
+agent verifies everything). It is not compiled into any binary: `TestGatewayLabSeamNotInProduction` checks the file set with and without
+the tag, that no untagged source refers to the seam, that the release-style build contains none of its strings and that no Make target
+builds with the tag. `make test` and `make test-integration` pass the tag to tests only.
+
+**Finding.** The real signer process still signs `agent_id = null` (identity binding is P07/P08) and the agent core requires its own agent id.
+The signer-to-agent hop therefore cannot work yet; the end-to-end test signs with the signing library (`signkey.Signer`, the signer's own code)
+and fills `agent_id`. Closing that needs the signer to read the active identity (a new grant), which is a P07/P08 decision and is not done here.
+
+## Gate evidence
+
+See `docs/dev/spike-results.md` (rows 3d, 3e, 3i) for the status with SHA and CI run. Tests: `internal/gateway/server`
+(unit, fake state), `internal/agent/transport` (client, backoff, storm, lab end-to-end with the real core), `test/integration/gateway_*`
+(real PostgreSQL; real `sakuraops-gateway` and `sakuraops-agent` binaries), `internal/boundary`.
+
+## Limits and open items
+
+- No dispatch (P07). Results are not stored (no sink in production). Typed result schemas: NEXT-022.
+- Revocation latency is polling (<= 30 s); a PostgreSQL LISTEN/NOTIFY push is possible later.
+- One database round trip per open stream per recheck interval (fleet of 10 000 at 15 s: about 650 lookups/s): load measurements are NEXT-050.
+- The gateway uses the hub's `internal/store` package; a smaller store split is possible later.
+- No real reverse proxy was run (3i); metrics endpoint: later.

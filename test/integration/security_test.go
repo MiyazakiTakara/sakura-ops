@@ -168,8 +168,8 @@ func TestBootstrapPasswordFiles(t *testing.T) {
 		}
 		return c.copyFile(t, p, name+"-"+randHex(3))
 	}
-	m, a, sg, is := write("m", c.migPW+"\n"), write("a", c.appPW+"\n"), write("s", c.signPW+"\n"), write("i", c.issuePW+"\n")
-	if out, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is}); err != nil {
+	m, a, sg, is, gw := write("m", c.migPW+"\n"), write("a", c.appPW+"\n"), write("s", c.signPW+"\n"), write("i", c.issuePW+"\n"), write("g", c.gwPW+"\n")
+	if out, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + gw}); err != nil {
 		t.Fatalf("bootstrap from files: %v\n%s", err, out)
 	}
 	conn := mustConnect(t, c.migratorDSN(db))
@@ -180,17 +180,23 @@ func TestBootstrapPasswordFiles(t *testing.T) {
 	// Without any password source the script must refuse to run (not create a
 	// passwordless or empty-password role).
 	empty := write("empty", "")
-	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + empty, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is}); err == nil {
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + empty, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + gw}); err == nil {
 		t.Fatal("bootstrap with an empty password must fail")
 	}
-	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + empty, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is}); err == nil {
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + empty, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + gw}); err == nil {
 		t.Fatal("bootstrap with an empty signer password must fail")
 	}
-	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + empty}); err == nil {
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + empty, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + gw}); err == nil {
 		t.Fatal("bootstrap with an empty issuer password must fail")
 	}
-	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg}); err == nil {
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + gw}); err == nil {
 		t.Fatal("bootstrap without an issuer password source must fail (the UPGRADE STEP of 00012)")
+	}
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is, "SAKURAOPS_GATEWAY_PASSWORD_FILE=" + empty}); err == nil {
+		t.Fatal("bootstrap with an empty gateway password must fail")
+	}
+	if _, err := c.bootstrapRaw(db, "", []string{"SAKURAOPS_MIGRATOR_PASSWORD_FILE=" + m, "SAKURAOPS_APP_PASSWORD_FILE=" + a, "SAKURAOPS_SIGNER_PASSWORD_FILE=" + sg, "SAKURAOPS_ISSUER_PASSWORD_FILE=" + is}); err == nil {
+		t.Fatal("bootstrap without a gateway password source must fail (the UPGRADE STEP of 00013)")
 	}
 	if _, err := c.bootstrapRaw(db, "", nil); err == nil {
 		t.Fatal("bootstrap without passwords must fail")
@@ -226,13 +232,13 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 	}
 
 	t.Run("pre-existing privileged roles are demoted", func(t *testing.T) {
-		for _, r := range []string{roleApp, roleMigrator, roleSigner, roleIssuer} {
+		for _, r := range []string{roleApp, roleMigrator, roleSigner, roleIssuer, roleGateway} {
 			if _, err := admin.Exec(ctx, "CREATE ROLE "+r+" LOGIN CREATEDB CREATEROLE REPLICATION BYPASSRLS"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		c.bootstrap(t, newEmptyDB())
-		for _, r := range []string{roleApp, roleMigrator, roleSigner, roleIssuer} {
+		for _, r := range []string{roleApp, roleMigrator, roleSigner, roleIssuer, roleGateway} {
 			super, createdb, createrole, repl, bypass, login := attrs(r)
 			if super || createdb || createrole || repl || bypass || !login {
 				t.Errorf("%s after bootstrap: super=%v createdb=%v createrole=%v repl=%v bypassrls=%v login=%v",
@@ -251,6 +257,8 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 			"signer in migrator":      "GRANT " + roleMigrator + " TO " + roleSigner,
 			"issuer in app":           "GRANT " + roleApp + " TO " + roleIssuer,
 			"signer in issuer":        "GRANT " + roleIssuer + " TO " + roleSigner,
+			"gateway in app":          "GRANT " + roleApp + " TO " + roleGateway,
+			"issuer in gateway":       "GRANT " + roleGateway + " TO " + roleIssuer,
 			"app in privileged group": "",
 		} {
 			if grant == "" {
@@ -266,7 +274,7 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 			if err == nil || !strings.Contains(string(out)+err.Error(), "unexpected role membership") {
 				t.Errorf("%s: bootstrap must fail with a membership error, got err=%v", name, err)
 			}
-			for _, leak := range []string{c.migPW, c.appPW, c.signPW, c.issuePW} {
+			for _, leak := range []string{c.migPW, c.appPW, c.signPW, c.issuePW, c.gwPW} {
 				if strings.Contains(string(out)+err.Error(), leak) {
 					t.Errorf("%s: bootstrap output leaks a password", name)
 				}
@@ -280,6 +288,8 @@ func TestBootstrapHardensExistingRoles(t *testing.T) {
 				"REVOKE " + roleMigrator + " FROM " + roleSigner,
 				"REVOKE " + roleApp + " FROM " + roleIssuer,
 				"REVOKE " + roleIssuer + " FROM " + roleSigner,
+				"REVOKE " + roleApp + " FROM " + roleGateway,
+				"REVOKE " + roleGateway + " FROM " + roleIssuer,
 				"REVOKE it_priv_group FROM " + roleApp,
 			} {
 				_, _ = admin.Exec(ctx, rv)

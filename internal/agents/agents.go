@@ -31,6 +31,7 @@ var Reasons = []string{"key_compromise", "host_compromise", "decommissioned", "r
 var (
 	ErrIdentityExists = errors.New("agents: the host already has an active identity")
 	ErrAlreadyRevoked = errors.New("agents: the identity is already revoked")
+	ErrNotFrozen      = errors.New("agents: the agent is not frozen")
 )
 
 // Identity is one agent identity.
@@ -49,10 +50,31 @@ type Certificate struct {
 	RevokedReason                       string
 }
 
-// Detail is an identity with its certificates.
+// Connection is the gateway's record of one agent (agent_connections, migration 00013), read-only here except for clearing a
+// freeze. Status is derived by the database clock: frozen, online (stream open and authenticated contact within OfflineWindow),
+// offline.
+type Connection struct {
+	Status                       string // online | offline | frozen
+	FrozenReason                 string
+	Epoch                        int64
+	ConnectedAt, LastHeartbeatAt *time.Time
+	BootChangedAt                *time.Time
+	AgentVersion                 string
+	ProtocolMajor, ProtocolMinor *int
+	LastCloseReason              string
+	LastCloseAt                  *time.Time
+	LastRejectReason             string
+	LastRejectAt                 *time.Time
+}
+
+// OfflineWindow is docs/13's offline threshold: no authenticated contact for this long means offline.
+const OfflineWindow = 90 * time.Second
+
+// Detail is an identity with its certificates and, when the gateway has ever seen it, its connection.
 type Detail struct {
 	Identity     Identity
 	Certificates []Certificate
+	Connection   *Connection
 }
 
 // RevokeResult is what a revocation did.
@@ -73,6 +95,9 @@ type Store interface {
 	RevokeIdentity(ctx context.Context, c admin.Check, agentID, reason string, ev auth.AuditEvent) (RevokeResult, error)
 	// ForHost lists the identities of a host the caller may read, newest first, with their certificate summaries.
 	ForHost(ctx context.Context, vis authz.Visibility, hostID string) ([]Detail, error) // admin.ErrNotFound when absent or invisible
+	// ClearFreeze lifts the duplicate-stream freeze of an agent (the operator's review is done). admin.ErrNotFound (unknown agent
+	// or hidden host), ErrNotFrozen.
+	ClearFreeze(ctx context.Context, c admin.Check, agentID string, ev auth.AuditEvent) (Connection, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 }
 
@@ -151,6 +176,8 @@ func failureCode(err error) string {
 		return "identity_exists"
 	case errors.Is(err, ErrAlreadyRevoked):
 		return "already_revoked"
+	case errors.Is(err, ErrNotFrozen):
+		return "not_frozen"
 	case errors.Is(err, hosts.ErrRetired):
 		return "host_retired"
 	case errors.Is(err, hosts.ErrInvalidState):
@@ -217,4 +244,15 @@ func (s *Service) Revoke(ctx context.Context, a admin.Actor, agentID, reason str
 // ForHost reads the identities of a host under the caller's visibility.
 func (s *Service) ForHost(ctx context.Context, vis authz.Visibility, hostID string) ([]Detail, error) {
 	return s.st.ForHost(ctx, vis, hostID)
+}
+
+// ClearFreeze lifts the freeze that two concurrent streams of one certificate caused (docs/13). Needs enrollment.manage globally and
+// a fresh password confirmation; audited as agent.freeze_clear. It does not make the situation safe by itself: the operator
+// reviews first (is the certificate on two hosts? then revoke it instead).
+func (s *Service) ClearFreeze(ctx context.Context, a admin.Actor, agentID string) (Connection, error) {
+	c, err := s.st.ClearFreeze(ctx, s.check(a), agentID, s.event(a, "agent.freeze_clear", nil))
+	if err != nil {
+		return Connection{}, s.fail(ctx, a, "agent.freeze_clear", "agent_id", agentID, err)
+	}
+	return c, nil
 }

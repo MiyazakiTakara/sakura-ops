@@ -99,6 +99,7 @@ const migPW = hex(16);
 const appPW = hex(16);
 const signerPW = hex(16);
 const issuerPW = hex(16);
+const gatewayPW = hex(16);
 const superPW = hex(16);
 // The fixed prefix is a marker: e2e/support/check-no-secrets.mjs searches the reports for it,
 // so any artifact that contains the whole password is caught without keeping the password.
@@ -225,7 +226,7 @@ if (pgBin) {
 /** @param {string} db @param {string} input */
 const psql = (db, input) => run(psqlArgs[0], [...psqlArgs[1], '-d', db], { input, env: psqlEnv });
 psql('postgres', `CREATE DATABASE ${DB};\n`);
-const prelude = `\\set migrator_password '${migPW}'\n\\set app_password '${appPW}'\n\\set signer_password '${signerPW}'\n\\set issuer_password '${issuerPW}'\n`;
+const prelude = `\\set migrator_password '${migPW}'\n\\set app_password '${appPW}'\n\\set signer_password '${signerPW}'\n\\set issuer_password '${issuerPW}'\n\\set gateway_password '${gatewayPW}'\n`;
 psql(DB, prelude + readFileSync(join(root, 'db/bootstrap/roles.sql'), 'utf8'));
 
 /** @param {string} role @param {string} pw */
