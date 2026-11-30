@@ -132,10 +132,12 @@ get a reviewed exception.
 - osv-scanner was not added: Go is covered with better precision by govulncheck, and npm advisories
   come from the GitHub advisory database that `npm audit` uses. A second scanner would add a
   binary to pin without new coverage. Revisit if a language without its own scanner is added.
-- `actions/dependency-review-action` is **not enabled**: it needs the repository dependency
-  graph, which is disabled in this repository (the API answers `Forbidden`). Enabling it is a
-  repository setting for the owner; tracked in #24. Until then, the licence policy over the SBOM,
-  `npm audit` and govulncheck above are the enforced checks.
+- `actions/dependency-review-action` runs on every pull request as the `Dependency review` job
+  (`.github/workflows/supply-chain.yml`) and is a required check on `v2/native-agent-blueprint`.
+  It fails on new dependencies with a known vulnerability of severity high or above and on the
+  denied licences listed in the job. It needs the repository dependency graph, which the owner
+  enabled (#24). Dependabot security updates (automatic PRs) stay disabled by decision. The licence
+  policy over the SBOM, `npm audit` and govulncheck above remain enforced as well.
 
 ## Image scanning
 
@@ -291,8 +293,6 @@ Not covered:
 - Accuracy of licence data: it depends on package metadata and on syft's `LICENSE` detection for
   Go modules; the policy does not prove the identifier is correct.
 - MPL-2.0 modification checks (manual review, see above).
-- GitHub `dependency-review-action` is **not active**: the repository dependency graph is
-  disabled. It stays tracked in issue #24 until the graph is enabled and the check passes.
 
 ## Out of scope here
 
