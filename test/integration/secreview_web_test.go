@@ -305,3 +305,67 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 		t.Fatalf("only %d comparisons", tested)
 	}
 }
+
+// TestHostileInputNeverReachesAServerErrorOrALeak throws malformed path ids, hostile query strings and
+// headers at every route as an authorised caller. The answer may be any 2xx or 4xx, never a 5xx, and
+// never carries a database, driver or Go-runtime message.
+func TestHostileInputNeverReachesAServerErrorOrALeak(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	e.give("alice", "operator", "allow", "")
+	leak := regexp.MustCompile(`(?i)sqlstate|pgx|pgconn|ERROR:|syntax error at|goroutine |runtime error|panic|\.go:\d+|/home/|relation "|column "|violates`)
+	ids := []string{"%00", "..%2f..%2fetc%2fpasswd", strings.Repeat("a", 4000), "%E2%80%AE", "0", "-1", "9223372036854775808", "'%20OR%201=1--", "%25", "*", "latest"}
+	queries := []string{
+		"limit=-1", "limit=0", "limit=999999999999999999999", "limit=abc", "limit=1&limit=2", "after=%00", "after=" + strings.Repeat("A", 5000),
+		"after=not-base64!!", "state=%00", "q=%25%5C", "action=" + strings.Repeat("x", 3000), "since=0000-00-00", "until=%00", "actor_id=%27", "host_id=not-a-uuid",
+		"result=%00&action=%25", "env=%00&tag=" + strings.Repeat("t", 300), "sort=;drop", "&&&&", "a=b=c", strings.Repeat("k=v&", 2000),
+	}
+	n := 0
+	check := func(label string, r resp) {
+		n++
+		if r.code >= 500 && r.code != 503 {
+			t.Errorf("%s: %d %.200s", label, r.code, r.body)
+		}
+		if r.code == 503 {
+			// 503 is a legitimate "not configured" only; none of the services of this environment is missing.
+			t.Errorf("%s: 503 %.200s", label, r.body)
+		}
+		if leak.Match(r.body) {
+			t.Errorf("%s leaks internals: %.200s", label, r.body)
+		}
+	}
+	for _, rt := range httpserver.Routes(e.h) {
+		if rt.Requirement.Kind == httpserver.KindPublic || rt.Pattern == "/api/v1/auth/logout" || rt.Pattern == "/api/v1/auth/password" {
+			continue
+		}
+		s := e.adminSession()
+		var body any
+		if rt.Mutating() {
+			body = map[string]any{"x": strings.Repeat("y", 100)}
+		}
+		get := func(path string) resp {
+			var opts []reqOpt
+			if rt.Mutating() {
+				opts = append(opts, withHeader("Idempotency-Key", "secreview-hostile-1"), ifMatch(`"m1-p1"`))
+			}
+			return e.as(s, rt.Method, path, body, opts...)
+		}
+		key := rt.Method + " " + rt.Pattern
+		for _, id := range ids {
+			p := pathParam.ReplaceAllString(rt.Pattern, id)
+			check(key+" id="+id[:min(len(id), 20)], get(p))
+		}
+		if rt.Method == "GET" {
+			base := fillPath(rt.Pattern)
+			for _, q := range queries {
+				check(key+" ?"+q[:min(len(q), 30)], get(base+"?"+q))
+			}
+		}
+		// Hostile header values on an otherwise good request.
+		for _, h := range [][2]string{{"If-Match", strings.Repeat("\"", 100)}, {"If-Match", "*"}, {"Idempotency-Key", "a b"}, {"Content-Type", "application/json; charset=\""}, {"X-Forwarded-For", "'; --"}} {
+			check(key+" header "+h[0], e.as(s, rt.Method, fillPath(rt.Pattern), body, withHeader(h[0], h[1])))
+		}
+	}
+	if n < 500 {
+		t.Fatalf("only %d probes", n)
+	}
+}

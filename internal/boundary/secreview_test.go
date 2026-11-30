@@ -244,3 +244,67 @@ func exprName(e ast.Expr) string {
 	})
 	return strings.Join(parts, ".")
 }
+
+// TestNoSQLIsBuiltFromStrings: SQL is a constant (hand-written or sqlc) executed with bound
+// parameters. A SQL keyword inside a fmt.Sprintf format or a string concatenation is how
+// injection starts, so none exists in shipped code outside the generated package.
+func TestNoSQLIsBuiltFromStrings(t *testing.T) {
+	root := moduleRoot(t)
+	sql := regexp.MustCompile(`(?i)\b(select\s.+\sfrom|insert\s+into|update\s+\S+\s+set|delete\s+from|alter\s+table|create\s+table)\b`)
+	n := 0
+	for _, f := range goFiles(t, root) {
+		if strings.Contains(f, "/dbgen/") {
+			continue
+		}
+		fset := token.NewFileSet()
+		af, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(af, func(nd ast.Node) bool {
+			switch x := nd.(type) {
+			case *ast.CallExpr:
+				if se, ok := x.Fun.(*ast.SelectorExpr); ok && id(se.X) == "fmt" && strings.HasPrefix(se.Sel.Name, "Sprint") && len(x.Args) > 0 {
+					n++
+					if lit, ok := x.Args[0].(*ast.BasicLit); ok && sql.MatchString(lit.Value) {
+						t.Errorf("%s:%d: SQL inside %s", rel(root, f), fset.Position(x.Pos()).Line, se.Sel.Name)
+					}
+				}
+			case *ast.BinaryExpr:
+				if x.Op == token.ADD {
+					for _, side := range []ast.Expr{x.X, x.Y} {
+						if lit, ok := side.(*ast.BasicLit); ok && lit.Kind == token.STRING && sql.MatchString(lit.Value) {
+							// Concatenating constants (a long query split over lines) is fine; a non-literal operand is not.
+							if _, bothLit := x.X.(*ast.BasicLit); !bothLit || !isLit(x.Y) {
+								t.Errorf("%s:%d: SQL concatenated with a non-constant", rel(root, f), fset.Position(x.Pos()).Line)
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	if n < 20 {
+		t.Fatalf("only %d Sprintf calls seen; the scanner is broken", n)
+	}
+}
+
+func id(e ast.Expr) string {
+	if i, ok := e.(*ast.Ident); ok {
+		return i.Name
+	}
+	return ""
+}
+
+func isLit(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		return true
+	case *ast.BinaryExpr:
+		return isLit(x.X) && isLit(x.Y)
+	case *ast.ParenExpr:
+		return isLit(x.X)
+	}
+	return false
+}
