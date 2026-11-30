@@ -327,27 +327,18 @@ func (q *Queries) GetAgentConnection(ctx context.Context, arg GetAgentConnection
 }
 
 const getAgentConnectionForUpdate = `-- name: GetAgentConnectionForUpdate :one
-SELECT agent_id, host_id, state, coalesce(frozen_reason, '')::text AS frozen_reason, stream_open
-FROM sakuraops.agent_connections WHERE agent_id = $1 FOR UPDATE
+SELECT agent_id, host_id, state FROM sakuraops.agent_connections WHERE agent_id = $1 FOR UPDATE
 `
 
 type GetAgentConnectionForUpdateRow struct {
-	AgentID      pgtype.UUID
-	HostID       pgtype.UUID
-	State        string
-	FrozenReason string
-	StreamOpen   bool
+	AgentID pgtype.UUID
+	HostID  pgtype.UUID
+	State   string
 }
 
 func (q *Queries) GetAgentConnectionForUpdate(ctx context.Context, agentID pgtype.UUID) (GetAgentConnectionForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getAgentConnectionForUpdate, agentID)
 	var i GetAgentConnectionForUpdateRow
-	err := row.Scan(
-		&i.AgentID,
-		&i.HostID,
-		&i.State,
-		&i.FrozenReason,
-		&i.StreamOpen,
-	)
+	err := row.Scan(&i.AgentID, &i.HostID, &i.State)
 	return i, err
 }

@@ -87,8 +87,7 @@ SELECT agent_id, host_id, epoch, state, coalesce(frozen_reason, '')::text AS fro
 FROM sakuraops.agent_connections WHERE agent_id = @agent_id;
 
 -- name: GetAgentConnectionForUpdate :one
-SELECT agent_id, host_id, state, coalesce(frozen_reason, '')::text AS frozen_reason, stream_open
-FROM sakuraops.agent_connections WHERE agent_id = @agent_id FOR UPDATE;
+SELECT agent_id, host_id, state FROM sakuraops.agent_connections WHERE agent_id = @agent_id FOR UPDATE;
 
 -- name: ClearAgentFreeze :execrows
 -- The state a cleared freeze returns to follows the liveness fact. The guard trigger accepts nothing else from the hub.

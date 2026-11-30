@@ -1101,6 +1101,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/clear-freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the duplicate-stream freeze of an agent
+         * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+         *     confirmation; session only, no request body. Lifts the freeze the gateway set when a second concurrent stream of one
+         *     certificate appeared; audited as `agent.freeze_clear`. 409 `not_frozen` when there is nothing to clear.
+         */
+        post: operations["clearAgentFreeze"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans": {
         parameters: {
             query?: never;
@@ -1758,6 +1782,38 @@ export interface components {
         AgentIdentityDetail: {
             identity: components["schemas"]["AgentIdentity"];
             certificates: components["schemas"]["AgentCertificate"][];
+            connection?: components["schemas"]["AgentConnection"];
+        };
+        /**
+         * @description What the agent gateway recorded about this identity (absent when the agent never reached the gateway). `online` means a
+         *     stream is open and the last authenticated contact (Hello or heartbeat) is at most 90 seconds old; `frozen` means two
+         *     concurrent streams of one certificate were seen and no new task may be dispatched until an operator clears it
+         *     (`POST /api/v1/agents/{agent_id}/clear-freeze`); otherwise `offline`. A missing heartbeat does not prove the host is off.
+         */
+        AgentConnection: {
+            /** @enum {string} */
+            status: "online" | "offline" | "frozen";
+            /** @enum {string} */
+            frozen_reason?: "duplicate_stream";
+            /** @description Fencing epoch of the most recent accepted connection. */
+            epoch: number;
+            /** Format: date-time */
+            connected_at?: string | null;
+            /** Format: date-time */
+            last_heartbeat_at?: string | null;
+            /** Format: date-time */
+            boot_changed_at?: string | null;
+            agent_version?: string;
+            protocol_major?: number | null;
+            protocol_minor?: number | null;
+            /** @description Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout). */
+            last_close_reason?: string;
+            /** Format: date-time */
+            last_close_at?: string | null;
+            /** @description Why the last Hello was refused (for example version_incompatible, duplicate_stream). */
+            last_reject_reason?: string;
+            /** Format: date-time */
+            last_reject_at?: string | null;
         };
         HostAgent: {
             host_id: components["schemas"]["UUID"];
@@ -3958,6 +4014,36 @@ export interface operations {
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    clearAgentFreeze: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                agent_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection after clearing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentConnection"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["Unavailable"];
         };
     };

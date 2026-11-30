@@ -7,6 +7,42 @@ import (
 	"time"
 )
 
+// Defines values for AgentConnectionFrozenReason.
+const (
+	DuplicateStream AgentConnectionFrozenReason = "duplicate_stream"
+)
+
+// Valid indicates whether the value is a known member of the AgentConnectionFrozenReason enum.
+func (e AgentConnectionFrozenReason) Valid() bool {
+	switch e {
+	case DuplicateStream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentConnectionStatus.
+const (
+	Frozen  AgentConnectionStatus = "frozen"
+	Offline AgentConnectionStatus = "offline"
+	Online  AgentConnectionStatus = "online"
+)
+
+// Valid indicates whether the value is a known member of the AgentConnectionStatus enum.
+func (e AgentConnectionStatus) Valid() bool {
+	switch e {
+	case Frozen:
+		return true
+	case Offline:
+		return true
+	case Online:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentIdentityState.
 const (
 	AgentIdentityStateActive  AgentIdentityState = "active"
@@ -754,6 +790,38 @@ type AgentCertificate struct {
 	Serial        string             `json:"serial"`
 }
 
+// AgentConnection What the agent gateway recorded about this identity (absent when the agent never reached the gateway). `online` means a
+// stream is open and the last authenticated contact (Hello or heartbeat) is at most 90 seconds old; `frozen` means two
+// concurrent streams of one certificate were seen and no new task may be dispatched until an operator clears it
+// (`POST /api/v1/agents/{agent_id}/clear-freeze`); otherwise `offline`. A missing heartbeat does not prove the host is off.
+type AgentConnection struct {
+	AgentVersion  *string    `json:"agent_version,omitempty"`
+	BootChangedAt *time.Time `json:"boot_changed_at"`
+	ConnectedAt   *time.Time `json:"connected_at"`
+
+	// Epoch Fencing epoch of the most recent accepted connection.
+	Epoch        int                          `json:"epoch"`
+	FrozenReason *AgentConnectionFrozenReason `json:"frozen_reason,omitempty"`
+	LastCloseAt  *time.Time                   `json:"last_close_at"`
+
+	// LastCloseReason Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout).
+	LastCloseReason *string    `json:"last_close_reason,omitempty"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
+	LastRejectAt    *time.Time `json:"last_reject_at"`
+
+	// LastRejectReason Why the last Hello was refused (for example version_incompatible, duplicate_stream).
+	LastRejectReason *string               `json:"last_reject_reason,omitempty"`
+	ProtocolMajor    *int                  `json:"protocol_major"`
+	ProtocolMinor    *int                  `json:"protocol_minor"`
+	Status           AgentConnectionStatus `json:"status"`
+}
+
+// AgentConnectionFrozenReason defines model for AgentConnection.FrozenReason.
+type AgentConnectionFrozenReason string
+
+// AgentConnectionStatus defines model for AgentConnection.Status.
+type AgentConnectionStatus string
+
 // AgentIdentity defines model for AgentIdentity.
 type AgentIdentity struct {
 	// AgentId UUID, lower-case canonical form.
@@ -775,7 +843,13 @@ type AgentIdentityState string
 // AgentIdentityDetail defines model for AgentIdentityDetail.
 type AgentIdentityDetail struct {
 	Certificates []AgentCertificate `json:"certificates"`
-	Identity     AgentIdentity      `json:"identity"`
+
+	// Connection What the agent gateway recorded about this identity (absent when the agent never reached the gateway). `online` means a
+	// stream is open and the last authenticated contact (Hello or heartbeat) is at most 90 seconds old; `frozen` means two
+	// concurrent streams of one certificate were seen and no new task may be dispatched until an operator clears it
+	// (`POST /api/v1/agents/{agent_id}/clear-freeze`); otherwise `offline`. A missing heartbeat does not prove the host is off.
+	Connection *AgentConnection `json:"connection,omitempty"`
+	Identity   AgentIdentity    `json:"identity"`
 }
 
 // AgentRevokeReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
@@ -1857,6 +1931,12 @@ type Unauthenticated = Error
 // Unavailable Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Unavailable = Error
+
+// ClearAgentFreezeParams defines parameters for ClearAgentFreeze.
+type ClearAgentFreezeParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
 
 // RevokeAgentParams defines parameters for RevokeAgent.
 type RevokeAgentParams struct {

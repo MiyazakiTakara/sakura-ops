@@ -196,3 +196,12 @@ func (e *env) cloneAgent() *transport.Client {
 	cl, _ := e.run(e.clientCfg(e.newCore()))
 	return cl
 }
+
+// newEnvFor is newEnv with a registry that knows the given agents (agent id -> host id).
+func newEnvFor(t *testing.T, hosts map[string]string) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.chk = gwtest.NewChecker(hosts)
+	e.cfg.Checker = e.chk
+	return e
+}
