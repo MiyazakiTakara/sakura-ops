@@ -48,6 +48,7 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 	s.registerProfiles(mux)
 	s.registerAudit(mux)
 	s.registerPlans(mux)
+	s.registerRuns(mux)
 	s.registerAgents(mux)
 
 	s.route(mux, "/api/v1/settings",

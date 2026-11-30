@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
+	"github.com/MiyazakiTakara/sakura-ops/internal/signerwire"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
@@ -20,45 +19,32 @@ const (
 	DefaultTTL = 120 * time.Second
 )
 
-// Refusal codes. They are part of the signer's protocol.
+// Refusal codes (see signerwire).
 const (
-	CodeInvalidRequest   = "invalid_request"
-	CodePlanNotFound     = "plan_not_found"
-	CodeHostNotInPlan    = "host_not_in_plan"
-	CodeStepNotFound     = "step_not_found"
-	CodePlanStale        = "plan_stale" // Reasons lists the recheck reasons
-	CodeRuntimeParams    = "runtime_params_unsupported"
-	CodeRiskNotAllowed   = "risk_not_allowed"
-	CodeActionUnsupp     = "action_unsupported"
-	CodeAdapterUnsupp    = "adapter_unsupported"
-	CodeCommandConflict  = "command_id_conflict"
-	CodeStepAlreadyDone  = "step_already_signed"
-	CodeExpired          = "expired"
-	CodeUnknownCommand   = "unknown_command"
-	CodeReasonNotAllowed = "reason_not_allowed"
-	CodeInternal         = "internal_error"
-	// CodeAgentNotEnrolled: the host has no ACTIVE agent identity (none was ever created, or every one is revoked).
-	CodeAgentNotEnrolled = "agent_not_enrolled"
-	// CodeAgentChanged: a repeat of a journalled command whose agent identity is no longer the host's active one
-	// (revoked, or replaced). The stored envelope is never returned and nothing is signed again under another identity.
-	CodeAgentChanged = "agent_changed"
+	CodeInvalidRequest   = signerwire.CodeInvalidRequest
+	CodePlanNotFound     = signerwire.CodePlanNotFound
+	CodeHostNotInPlan    = signerwire.CodeHostNotInPlan
+	CodeStepNotFound     = signerwire.CodeStepNotFound
+	CodePlanStale        = signerwire.CodePlanStale
+	CodeRuntimeParams    = signerwire.CodeRuntimeParams
+	CodeRiskNotAllowed   = signerwire.CodeRiskNotAllowed
+	CodeActionUnsupp     = signerwire.CodeActionUnsupp
+	CodeAdapterUnsupp    = signerwire.CodeAdapterUnsupp
+	CodeCommandConflict  = signerwire.CodeCommandConflict
+	CodeStepAlreadyDone  = signerwire.CodeStepAlreadyDone
+	CodeExpired          = signerwire.CodeExpired
+	CodeUnknownCommand   = signerwire.CodeUnknownCommand
+	CodeReasonNotAllowed = signerwire.CodeReasonNotAllowed
+	CodeInternal         = signerwire.CodeInternal
+	CodeAgentNotEnrolled = signerwire.CodeAgentNotEnrolled
+	CodeAgentChanged     = signerwire.CodeAgentChanged
 )
 
 // AllowedCancelReasons are the reason codes a cancel may carry.
 var AllowedCancelReasons = []string{"operator_cancel", "plan_cancelled", "plan_stale", "host_suspended", "policy_changed"}
 
-// Refusal is a request the signer declines. It carries a stable code and, for a stale plan, the recheck reasons.
-type Refusal struct {
-	Code    string
-	Reasons []string
-}
-
-func (r *Refusal) Error() string {
-	if len(r.Reasons) > 0 {
-		return "signer refused: " + r.Code + " (" + strings.Join(r.Reasons, ",") + ")"
-	}
-	return "signer refused: " + r.Code
-}
+// Refusal is a request the signer declines (see signerwire.Refusal).
+type Refusal = signerwire.Refusal
 
 func refuse(code string) *Refusal { return &Refusal{Code: code} }
 
@@ -187,41 +173,6 @@ func (s *Service) now() time.Time { return s.cfg.Now().UTC().Truncate(time.Secon
 
 var stepRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
-// planLevel are the recheck reasons that are about the plan, not one host.
-var planLevel = map[plans.Reason]bool{
-	plans.ReasonIntegrity: true, plans.ReasonCancelled: true, plans.ReasonExpired: true, plans.ReasonTaskRetired: true,
-	plans.ReasonTaskDigestMismatch: true, plans.ReasonActionUnavailable: true,
-}
-
-// hostReasons returns the recheck reasons that stop a command for one host: plan-level ones and that host's own.
-// A stale sibling host does not stop this one.
-func hostReasons(res plans.Result, host string) []string {
-	set := map[plans.Reason]bool{}
-	for _, r := range res.Reasons {
-		if planLevel[r] {
-			set[r] = true
-		}
-	}
-	found := false
-	for _, t := range res.Targets {
-		if t.HostID == host {
-			found = true
-			for _, r := range t.Reasons {
-				set[r] = true
-			}
-		}
-	}
-	if !found {
-		set[plans.ReasonActorLostPermission] = true
-	}
-	out := make([]string, 0, len(set))
-	for r := range set {
-		out = append(out, string(r))
-	}
-	sort.Strings(out)
-	return out
-}
-
 // SignCommand signs the command for (plan, host, step), or refuses with a *Refusal.
 func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response, error) {
 	if !plans.IsUUID(req.CommandID) || !plans.IsUUID(req.PlanID) || !plans.IsUUID(req.HostID) || !stepRE.MatchString(req.StepID) {
@@ -273,7 +224,7 @@ func (s *Service) SignCommand(ctx context.Context, req CommandRequest) (Response
 		if err != nil {
 			return err
 		}
-		if rs := hostReasons(res, req.HostID); len(rs) > 0 {
+		if rs := plans.HostReasons(res, req.HostID); len(rs) > 0 {
 			return &Refusal{Code: CodePlanStale, Reasons: rs}
 		}
 		agentID, enrolled, err := tx.ActiveAgent(ctx, req.HostID)

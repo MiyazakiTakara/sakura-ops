@@ -16,6 +16,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
+	"github.com/MiyazakiTakara/sakura-ops/internal/runs"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
@@ -91,5 +92,6 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithProfiles(prof),
 		httpserver.WithAudit(audit.New(st)),
 		httpserver.WithPlans(plans.New(st, planComp, plans.Config{}, log)),
+		httpserver.WithRuns(runs.New(st, planComp, runs.Config{}, log)),
 	}, nil
 }

@@ -104,6 +104,34 @@ type SakuraopsAuditEvent struct {
 	Details      []byte
 }
 
+type SakuraopsCommand struct {
+	CommandID      pgtype.UUID
+	StepRunID      pgtype.UUID
+	HostRunID      pgtype.UUID
+	PlanID         pgtype.UUID
+	HostID         pgtype.UUID
+	AgentID        pgtype.UUID
+	Fence          int64
+	Envelope       []byte
+	Signature      []byte
+	KeyID          string
+	EnvelopeDigest string
+	ExpiresAt      pgtype.Timestamptz
+	Status         string
+	CreatedAt      pgtype.Timestamptz
+	OfferedAt      pgtype.Timestamptz
+	AckedAt        pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
+type SakuraopsCommandEvent struct {
+	CommandID  pgtype.UUID
+	Seq        int32
+	Kind       string
+	Payload    []byte
+	ReceivedAt pgtype.Timestamptz
+}
+
 type SakuraopsGooseDbVersion struct {
 	ID        int32
 	VersionID int64
@@ -146,6 +174,24 @@ type SakuraopsHostGroupMember struct {
 	AddedBy pgtype.UUID
 }
 
+type SakuraopsHostRun struct {
+	ID            pgtype.UUID
+	RunID         pgtype.UUID
+	HostID        pgtype.UUID
+	State         string
+	Reason        pgtype.Text
+	CurrentStep   int32
+	StepCount     int32
+	LeaseOwner    pgtype.Text
+	LeaseUntil    pgtype.Timestamptz
+	Fence         int64
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	StartedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type SakuraopsHostTag struct {
 	HostID pgtype.UUID
 	Tag    string
@@ -182,6 +228,17 @@ type SakuraopsLoginThrottle struct {
 	Failures      int32
 	LastFailureAt pgtype.Timestamptz
 	LockedUntil   pgtype.Timestamptz
+}
+
+type SakuraopsOutbox struct {
+	ID            int64
+	Kind          string
+	Ref           pgtype.UUID
+	State         string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	DoneAt        pgtype.Timestamptz
 }
 
 type SakuraopsPlan struct {
@@ -239,6 +296,18 @@ type SakuraopsRole struct {
 	Description string
 }
 
+type SakuraopsRun struct {
+	ID             pgtype.UUID
+	PlanID         pgtype.UUID
+	CreatedBy      pgtype.UUID
+	IdempotencyKey string
+	RequestDigest  string
+	State          string
+	CreatedAt      pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
 type SakuraopsSession struct {
 	ID                pgtype.UUID
 	TokenHash         []byte
@@ -280,6 +349,18 @@ type SakuraopsSignerJournal struct {
 	IssuedAt       pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type SakuraopsStepRun struct {
+	ID        pgtype.UUID
+	HostRunID pgtype.UUID
+	StepIndex int32
+	StepID    string
+	State     string
+	Reason    pgtype.Text
+	CommandID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type SakuraopsTask struct {

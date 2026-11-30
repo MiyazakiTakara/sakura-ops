@@ -53,6 +53,12 @@ tags:
       snapshot of every target host into one digest; it expires by time and is rechecked against the live state
       before use. Needs `run.plan` on every target to create; reads are scoped to hosts the caller may read. Session
       only. Nothing runs: signing and runs are later stages.
+  - name: runs
+    description: |
+      Runs of ready plans (NEXT-018a). `POST /plans/{plan_id}/runs` queues a run (one per plan, `Idempotency-Key`
+      required) and returns at once: nothing has executed. A separate worker process claims the queue, rechecks the plan
+      per host, and has the signer sign the first command of each host; delivery to agents, results, cancellation and
+      streaming are a later stage (NEXT-018b). Session only. Visibility is that of the plan.
   - name: settings
     description: |
       Instance name, default time zone and public URL (NEXT-010). Read needs `host.read` in some
@@ -2371,6 +2377,122 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/plans/{plan_id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/PlanId"
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Queue a run of a ready plan
+      description: |
+        Session only. Needs `Idempotency-Key` (8-128 characters of `A-Za-z0-9._~:-`; 400 `idempotency_key_invalid`). The body is
+        empty or `{}`. The plan must be visible as for `getPlan` (else 404), the caller must be its creator and hold `run.plan`
+        on every target (else 403). In ONE transaction, with the target hosts share-locked: replay by key, one run per plan, the
+        plan recheck, the step check, the run, one host run per target and one step run per step, the outbox row, the work signal
+        and the audit row `run.create`. The same key with the same request returns the existing run with 200 (whatever the plan is
+        now); the same key for another plan is 409 `idempotency_conflict`; a plan that already started a run is 409
+        `plan_already_run`; a plan that fails its recheck is 409 `plan_stale` with the `reasons`; a task with a `when` or an
+        `{output: ...}` parameter is 422 `runtime_params_unsupported` (documented limitation). 201 means the run is QUEUED: nothing
+        has executed and nothing is promised about when it will.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: The existing run (replay of the same key and request).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "201":
+          description: Queued. `Location` names the run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/RunConflict"
+        "422":
+          $ref: "#/components/responses/RunRefused"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: List the caller's own runs
+      description: |
+        Needs `host.read` in at least one scope; session only. Returns the runs the caller created whose EVERY target host the
+        caller may still read, newest first (no host runs; read one run for them).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/runs/{run_id}:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: Read one run with its host runs, step runs and command status
+      description: |
+        Needs `host.read` in some scope; session only. Visible as the plan of the run (every target readable now; the creator or
+        `run.cancel.any` on every target); anything else is 404. The signed envelope and signature are never returned; only the
+        command id, its status, key id and expiry.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api:
     get:
       tags: [system]
@@ -2473,6 +2595,13 @@ components:
       name: plan_id
       in: path
       required: true
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user.
       schema:
         type: string
     IfMatch:
@@ -2609,6 +2738,20 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/PlanRefusedError"
+    RunConflict:
+      description: |
+        `idempotency_conflict` (the key was used for another plan), `plan_already_run` (a plan starts at most one run) or
+        `plan_stale` (the recheck failed; `reasons` lists them as `GET /plans/{id}/check`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RunConflictError"
+    RunRefused:
+      description: "`runtime_params_unsupported`: a step has a `when` or an `{output: ...}` parameter (named in `step_id`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RunRefusedError"
     Unavailable:
       description: Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`).
       content:
@@ -4208,6 +4351,149 @@ components:
           description: With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
           items:
             $ref: "#/components/schemas/TaskIssue"
+    RunState:
+      type: string
+      enum: [queued, running, succeeded, failed, partial, cancelled]
+      description: |
+        `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+        succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+        `blocked`, `failed` and `unknown` host runs count as not succeeded.
+    HostRunState:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled, unknown, blocked]
+      description: |
+        `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+        `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+        plan went stale; `reason` says why).
+    StepRunState:
+      type: string
+      enum: [pending, signing, ready, running, succeeded, failed, skipped, cancelled, unknown, blocked]
+    CommandStatus:
+      type: string
+      enum: [ready, offered, acked, running, succeeded, failed, rejected, expired, cancelled, unknown]
+    RunCommand:
+      type: object
+      additionalProperties: false
+      required: [command_id, status, key_id, expires_at]
+      properties:
+        command_id:
+          $ref: "#/components/schemas/UUID"
+        status:
+          $ref: "#/components/schemas/CommandStatus"
+        key_id:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    RunStep:
+      type: object
+      additionalProperties: false
+      required: [index, step_id, state]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        step_id:
+          type: string
+        state:
+          $ref: "#/components/schemas/StepRunState"
+        reason:
+          type: string
+        command:
+          $ref: "#/components/schemas/RunCommand"
+    RunHost:
+      type: object
+      additionalProperties: false
+      required: [host_id, state, current_step, step_count, steps]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/HostRunState"
+        reason:
+          type: string
+        current_step:
+          type: integer
+        step_count:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunStep"
+    Run:
+      type: object
+      additionalProperties: false
+      required: [id, plan_id, created_by, state, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        plan_id:
+          $ref: "#/components/schemas/UUID"
+        created_by:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/RunState"
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        host_runs:
+          type: array
+          description: Present when one run is read; absent in lists.
+          items:
+            $ref: "#/components/schemas/RunHost"
+    RunPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Run"
+        next_cursor:
+          type: string
+    RunConflictError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum: [idempotency_conflict, plan_already_run, plan_stale]
+        message:
+          type: string
+        request_id:
+          type: string
+        reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanReason"
+    RunRefusedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum: [runtime_params_unsupported]
+        message:
+          type: string
+        request_id:
+          type: string
+        step_id:
+          type: string
     AuditActor:
       type: object
       additionalProperties: false
