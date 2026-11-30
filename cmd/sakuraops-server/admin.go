@@ -77,9 +77,13 @@ func runAdmin(args []string, env adminEnv) int {
 	if len(args) > 0 && args[0] == "restore-admin" {
 		return runRestoreAdmin(args[1:], env)
 	}
+	if len(args) > 0 && args[0] == "audit-prune" {
+		return runAuditPrune(args[1:], env, openPruneStore, time.Now)
+	}
 	if len(args) == 0 || args[0] != "bootstrap" {
 		fmt.Fprintln(env.stderr, "usage: sakuraops-server admin bootstrap -database-url-file PATH -username NAME [-password-file PATH]")
 		fmt.Fprintln(env.stderr, "       sakuraops-server admin restore-admin -database-url-file PATH -username NAME -confirm NAME [-password-file PATH | -set-password]")
+		fmt.Fprintln(env.stderr, "       sakuraops-server admin audit-prune -database-url-file PATH [-older-than DAYS] [-denied-older-than DAYS] [-confirm]  (migrator role)")
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)

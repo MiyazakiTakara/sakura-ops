@@ -25,6 +25,8 @@ tags:
       Users, role grants and host groups (NEXT-008). Users and grants need the `admin` role with a
       global scope (`rbac.manage`); every mutation also needs a password confirmation on the session
       within the last minutes (`POST /api/v1/auth/reauth`), otherwise 403 `reauth_required`.
+  - name: audit
+    description: Audit history and refused-request counters (NEXT-019); global administrators only.
   - name: groups
     description: Host groups visible to the caller (scope-filtered, NEXT-008).
   - name: hosts
@@ -1738,6 +1740,127 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: The audit history (newest first), redacted
+      description: |
+        Needs `rbac.manage` globally (a global administrator); session only (bearer tokens get 403 `token_not_allowed`). The
+        scope is applied in SQL before paging; there is no total. Ordered by `(occurred_at, seq)` descending with an opaque
+        keyset cursor, so a page never repeats or skips rows that were written after the first page was read. `details`
+        holds only allow-listed typed fields; `client_net` is the network of the client address (IPv4 /24, IPv6 /48), never
+        the address. Refused requests (`no_grant`, `reauth_required`, throttled logins) are counted, not listed: see
+        `GET /api/v1/audit/denied`. Reading the history is not itself audited (docs/dev/audit.md).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: action
+          in: query
+          required: false
+          description: Action prefix, e.g. `host.` or `auth.login`.
+          schema:
+            type: string
+            pattern: "^[a-z_]{1,32}(\\.[a-z_]{0,32})?$"
+        - name: result
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [success, failure]
+        - name: actor_id
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/UUID"
+        - name: target_user_id
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/UUID"
+        - name: host_id
+          in: query
+          required: false
+          description: Events that name this host in their typed details.
+          schema:
+            $ref: "#/components/schemas/UUID"
+        - name: since
+          in: query
+          required: false
+          description: Inclusive lower bound of `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          required: false
+          description: Exclusive upper bound of `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: One page of events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/audit/denied:
+    get:
+      tags: [audit]
+      operationId: listAuditDenied
+      summary: Refused requests, counted per subject, route, code and minute
+      description: |
+        Same access rule as `GET /api/v1/audit`. Every refusal is counted exactly once, in a `denial` bucket or, beyond the
+        hourly cap of distinct buckets per subject, in that subject's `suppressed` row of the hour (anonymous sources also
+        share one global overflow row `n:*`). Newest bucket first.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: actor_id
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/UUID"
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: One page of buckets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditDeniedPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/profiles:
@@ -4085,3 +4208,110 @@ components:
           description: With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
           items:
             $ref: "#/components/schemas/TaskIssue"
+    AuditActor:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        username:
+          type: string
+          description: Absent when the account cannot be resolved.
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [seq, occurred_at, action, result, code, client_net, request_id, details]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        occurred_at:
+          type: string
+          format: date-time
+        action:
+          type: string
+          maxLength: 64
+        result:
+          type: string
+          enum: [success, failure]
+        code:
+          type: string
+          maxLength: 64
+        actor:
+          $ref: "#/components/schemas/AuditActor"
+        target_user:
+          $ref: "#/components/schemas/AuditActor"
+        client_net:
+          type: string
+          maxLength: 64
+          description: Network of the client address (IPv4 /24, IPv6 /48), `local` or `unknown`; never a full address.
+        request_id:
+          type: string
+          maxLength: 64
+        details:
+          type: object
+          description: Allow-listed typed fields only (docs/dev/audit.md); every value is a short plain string.
+          additionalProperties:
+            type: string
+            maxLength: 128
+    AuditPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        next_cursor:
+          type: string
+    AuditDeniedBucket:
+      type: object
+      additionalProperties: false
+      required: [id, kind, bucket_start, client_net, action, route_key, method, code, count, first_at, last_at, request_id]
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [denial, suppressed]
+        bucket_start:
+          type: string
+          format: date-time
+        actor:
+          $ref: "#/components/schemas/AuditActor"
+        client_net:
+          type: string
+        action:
+          type: string
+        route_key:
+          type: string
+        method:
+          type: string
+        code:
+          type: string
+        count:
+          type: integer
+          format: int64
+          minimum: 1
+        first_at:
+          type: string
+          format: date-time
+        last_at:
+          type: string
+          format: date-time
+        request_id:
+          type: string
+    AuditDeniedPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditDeniedBucket"
+        next_cursor:
+          type: string

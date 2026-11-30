@@ -46,6 +46,7 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 	s.registerHosts(mux)
 	s.registerTasks(mux)
 	s.registerProfiles(mux)
+	s.registerAudit(mux)
 	s.registerPlans(mux)
 	s.registerAgents(mux)
 
