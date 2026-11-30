@@ -121,6 +121,13 @@
 					>
 						Użytkownicy
 					</a>
+					<a
+						class="account-link"
+						href="/admin/audit"
+						aria-current={page.url.pathname === '/admin/audit' ? 'page' : undefined}
+					>
+						Audyt
+					</a>
 				{/if}
 				<button type="button" class="logout" disabled={auth.loggingOut} onclick={logout}>
 					{auth.loggingOut ? 'Wylogowywanie…' : 'Wyloguj'}

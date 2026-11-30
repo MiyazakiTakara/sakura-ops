@@ -106,6 +106,40 @@ test.describe('phone, touch only', () => {
 		await expect(page.getByRole('button', { name: 'Edytuj' })).toBeVisible();
 	});
 
+	test('Audyt by tap: the history table reflows to stacked rows at 360 px', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const api = await adminApi(playwright, baseURL!);
+		const created = await api.send('POST', '/api/v1/hosts', {
+			alias: `lab-a${Math.random().toString(16).slice(2, 8)}`,
+			description: 'Fictional phone audit host',
+			env: 'lab',
+			tags: []
+		});
+		expect(created.status()).toBe(201);
+		const hostId = ((await created.json()) as { id: string }).id;
+		await api.dispose();
+		await tapLogin(page);
+		await page.goto(`/admin/audit?host=${hostId}`);
+		await expect(page.getByRole('heading', { level: 1, name: 'Historia audytu' })).toBeVisible();
+		const row = page.getByTestId('audit-row');
+		await expect(row).toHaveCount(1);
+		await noOverflow(page);
+		const head = await page.locator('thead').first().boundingBox();
+		expect(head === null || head.height <= 1).toBe(true);
+		const cells = await row
+			.locator('td')
+			.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+		expect(new Set(cells).size).toBe(cells.length);
+		for (const l of [page.getByLabel('Zdarzenie'), page.getByLabel('Wynik')]) {
+			expect((await l.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		}
+		const r = await axeScan(page).analyze();
+		expect(r.violations.map((v) => v.id)).toEqual([]);
+	});
+
 	test('Serwery by tap: the host table reflows to stacked rows at 360 px, targets are 44 px', async ({
 		page,
 		playwright,

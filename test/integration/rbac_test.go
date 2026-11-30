@@ -262,8 +262,8 @@ func TestAdminAPIRequiresAdmin(t *testing.T) {
 	if r := e.as(a, "POST", "/api/v1/users", map[string]string{"username": "x1", "password": "x1 correct horse battery"}, withHeader("Origin", "https://evil.example.test")); r.code != 403 || r.errCode() != "origin_forbidden" {
 		t.Fatalf("admin cross-origin: %d %s", r.code, r.body)
 	}
-	if !hasAudit(e.audit("authz.denied"), "authz.denied", "failure", "no_grant") {
-		t.Fatalf("denials are not audited: %+v", e.audit("authz.denied"))
+	if n := e.count(`SELECT COALESCE(sum(count), 0) FROM sakuraops.audit_denied_buckets WHERE action = 'authz.denied' AND code = 'no_grant'`); n < 1 {
+		t.Fatalf("denials are not counted: %d", n)
 	}
 }
 

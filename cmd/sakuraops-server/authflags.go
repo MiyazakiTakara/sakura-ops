@@ -8,6 +8,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agents"
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
+	"github.com/MiyazakiTakara/sakura-ops/internal/audit"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
@@ -89,6 +90,7 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithAgents(agentsSvc),
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
+		httpserver.WithAudit(audit.New(st)),
 		httpserver.WithPlans(plans.New(st, planComp, plans.Config{}, log)),
 		httpserver.WithRuns(runs.New(st, planComp, runs.Config{}, log)),
 	}, nil

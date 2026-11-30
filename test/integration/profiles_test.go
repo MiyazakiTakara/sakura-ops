@@ -515,7 +515,7 @@ func TestAssignmentPreconditionsAndErrors(t *testing.T) {
 	if _, _, _, p := e.hostRow(h.Id); p != 1 {
 		t.Fatalf("refused calls bumped policy_rev: %d", p)
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'authz.denied'`); n < 3 {
+	if n := e.denials(); n < 3 {
 		t.Errorf("denials must be audited: %d", n)
 	}
 

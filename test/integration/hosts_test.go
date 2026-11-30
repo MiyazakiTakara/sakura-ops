@@ -761,7 +761,7 @@ func TestHostMutationsNeedTheRightPermission(t *testing.T) {
 	if _, _, m, p := e.hostRow(h.Id); m != m0 || p != p0 {
 		t.Fatal("revisions moved")
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'authz.denied'`); n < 20 {
+	if n := e.denials(); n < 20 {
 		t.Fatalf("refusals must be audited: %d", n)
 	}
 	// The administrator needs the second factor for each of the sensitive classes, separately:
@@ -1003,8 +1003,12 @@ func TestHostMutationRecheckInTransaction(t *testing.T) {
 		t.Fatalf("revoked grant: %v", err)
 	}
 	// Failure rows are written for policy refusals, with the fixed code and no request values.
-	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'host.create' AND result = 'failure' AND code IN ('stale_revision', 'no_grant')`); n != 2 {
+	// stale_revision is forensic (an individual row); no_grant is a routine refusal (counted, not listed).
+	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'host.create' AND result = 'failure' AND code = 'stale_revision'`); n != 1 {
 		t.Fatalf("failure audit rows: %d", n)
+	}
+	if n := e.count(`SELECT COALESCE(sum(count), 0) FROM sakuraops.audit_denied_buckets WHERE action = 'host.create' AND code = 'no_grant'`); n != 1 {
+		t.Fatalf("counted refusals: %d", n)
 	}
 	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE details::text LIKE '%rc-revoked%' OR details::text LIKE '%rc-stale%'`); n != 0 {
 		t.Fatal("request values must not reach failure rows")

@@ -906,6 +906,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The audit history (newest first), redacted
+         * @description Needs `rbac.manage` globally (a global administrator); session only (bearer tokens get 403 `token_not_allowed`). The
+         *     scope is applied in SQL before paging; there is no total. Ordered by `(occurred_at, seq)` descending with an opaque
+         *     keyset cursor, so a page never repeats or skips rows that were written after the first page was read. `details`
+         *     holds only allow-listed typed fields; `client_net` is the network of the client address (IPv4 /24, IPv6 /48), never
+         *     the address. Refused requests (`no_grant`, `reauth_required`, throttled logins) are counted, not listed: see
+         *     `GET /api/v1/audit/denied`. Reading the history is not itself audited (docs/dev/audit.md).
+         */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/denied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Refused requests, counted per subject, route, code and minute
+         * @description Same access rule as `GET /api/v1/audit`. Every refusal is counted exactly once, in a `denial` bucket or, beyond the
+         *     hourly cap of distinct buckets per subject, in that subject's `suppressed` row of the hour (anonymous sources also
+         *     share one global overflow row `n:*`). Newest bucket first.
+         */
+        get: operations["listAuditDenied"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profiles": {
         parameters: {
             query?: never;
@@ -2232,6 +2279,59 @@ export interface components {
             message: string;
             request_id: string;
             step_id?: string;
+        };
+        AuditActor: {
+            id: components["schemas"]["UUID"];
+            /** @description Absent when the account cannot be resolved. */
+            username?: string;
+        };
+        AuditEvent: {
+            /** Format: int64 */
+            seq: number;
+            /** Format: date-time */
+            occurred_at: string;
+            action: string;
+            /** @enum {string} */
+            result: "success" | "failure";
+            code: string;
+            actor?: components["schemas"]["AuditActor"];
+            target_user?: components["schemas"]["AuditActor"];
+            /** @description Network of the client address (IPv4 /24, IPv6 /48), `local` or `unknown`; never a full address. */
+            client_net: string;
+            request_id: string;
+            /** @description Allow-listed typed fields only (docs/dev/audit.md); every value is a short plain string. */
+            details: {
+                [key: string]: string;
+            };
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEvent"][];
+            next_cursor?: string;
+        };
+        AuditDeniedBucket: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "denial" | "suppressed";
+            /** Format: date-time */
+            bucket_start: string;
+            actor?: components["schemas"]["AuditActor"];
+            client_net: string;
+            action: string;
+            route_key: string;
+            method: string;
+            code: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: date-time */
+            last_at: string;
+            request_id: string;
+        };
+        AuditDeniedPage: {
+            items: components["schemas"]["AuditDeniedBucket"][];
+            next_cursor?: string;
         };
     };
     responses: {
@@ -3943,6 +4043,78 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listAudit: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Action prefix, e.g. `host.` or `auth.login`. */
+                action?: string;
+                result?: "success" | "failure";
+                actor_id?: components["schemas"]["UUID"];
+                target_user_id?: components["schemas"]["UUID"];
+                /** @description Events that name this host in their typed details. */
+                host_id?: components["schemas"]["UUID"];
+                /** @description Inclusive lower bound of `occurred_at`. */
+                since?: string;
+                /** @description Exclusive upper bound of `occurred_at`. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listAuditDenied: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                actor_id?: components["schemas"]["UUID"];
+                since?: string;
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of buckets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDeniedPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

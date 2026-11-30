@@ -1,0 +1,35 @@
+/* Audit history screens. Builds on hosts.css (hs-*) and account.css (acc-*); DESIGN.md tokens only. */
+.au-filters {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+	gap: var(--space-3);
+	align-items: end;
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-4);
+}
+.au-wide {
+	grid-column: span 2;
+}
+@media (max-width: 30rem) {
+	.au-wide {
+		grid-column: 1 / -1;
+	}
+}
+.au-details {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	color: var(--muted);
+}
+.au-fail {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+.au-note {
+	color: var(--muted);
+	margin: 0;
+	max-width: 60rem;
+}
