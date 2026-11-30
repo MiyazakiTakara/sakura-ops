@@ -684,3 +684,18 @@ func TestConfigValidation(t *testing.T) {
 		t.Fatal("production defaults changed: docs/13 and docs/dev/gateway.md name these values")
 	}
 }
+
+// Shutdown before Serve has started (a race a test cleanup can hit) must leave nothing listening: this hung CI once.
+func TestShutdownBeforeServeDoesNotLeaveAServer(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		r := newRigNoServe(t)
+		r.srv.Shutdown(time.Second)
+		err := r.srv.Serve(r.lis)
+		if err == nil {
+			t.Fatal("Serve after Shutdown returned nil")
+		}
+		if _, derr := net.DialTimeout("tcp", r.addr, 200*time.Millisecond); derr == nil {
+			t.Fatal("the listener is still open after Serve refused")
+		}
+	}
+}

@@ -40,6 +40,28 @@ type rig struct {
 
 type rigOpt func(*server.Config)
 
+type rigNS struct {
+	*rig
+	lis net.Listener
+}
+
+// newRigNoServe builds the server and the listener but does not start Serve.
+func newRigNoServe(t *testing.T) *rigNS {
+	t.Helper()
+	ca := testpki.NewCA(t)
+	ssl := testpki.NewServer(t, srvDNS, net.ParseIP("127.0.0.1"))
+	st, chk := gwtest.NewState(), gwtest.NewChecker(map[string]string{agentA: hostA})
+	srv, err := server.New(server.Config{Roots: ca.Roots(t), Checker: chk, State: st, ServerCert: ssl.Cert, InstanceID: "gw-ns"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &rigNS{rig: &rig{t: t, srv: srv, st: st, chk: chk, addr: lis.Addr().String()}, lis: lis}
+}
+
 func newRig(t *testing.T, opts ...rigOpt) *rig {
 	t.Helper()
 	ca := testpki.NewCA(t)

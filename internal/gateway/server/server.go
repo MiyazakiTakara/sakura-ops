@@ -217,6 +217,12 @@ func (s *Server) authorise(cs tls.ConnectionState) error {
 // Serve runs the gRPC server on lis until Stop or GracefulStop. The listener is wrapped to bound the open connections.
 func (s *Server) Serve(lis net.Listener) error {
 	s.mu.Lock()
+	if s.stopping {
+		// Shutdown won the race against Serve: never start listening afterwards.
+		s.mu.Unlock()
+		_ = lis.Close()
+		return errors.New("gateway: stopped before serving")
+	}
 	if s.grpc != nil {
 		s.mu.Unlock()
 		return errors.New("gateway: already serving")
