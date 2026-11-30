@@ -182,6 +182,7 @@ loop:
 				hbC = ss.hbT.C
 				ss.recheckT = time.NewTimer(jitter(s.cfg.RecheckInterval))
 				recheckC = ss.recheckT.C
+				ss.startDelivery()
 			}
 		}
 	}
