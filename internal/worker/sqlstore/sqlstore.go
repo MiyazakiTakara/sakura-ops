@@ -217,7 +217,10 @@ func (s *Store) Complete(ctx context.Context, c worker.Claim, p worker.Prepared,
 		if err := q.WorkerSetStepState(ctx, dbgen.WorkerSetStepStateParams{ID: step.ID, State: "ready", Now: ts(now)}); err != nil {
 			return err
 		}
-		return q.WorkerReleaseHostRun(ctx, dbgen.WorkerReleaseHostRunParams{ID: hr.ID, Fence: c.Fence, Attempts: 0})
+		if err := q.WorkerReleaseHostRun(ctx, dbgen.WorkerReleaseHostRunParams{ID: hr.ID, Fence: c.Fence, Attempts: 0}); err != nil {
+			return err
+		}
+		return q.WorkerNotifyDeliver(ctx) // wakes the gateway streams; delivered at commit
 	})
 	if pgCode(err) == "23505" {
 		return worker.ErrFenceLost
