@@ -127,6 +127,45 @@ test.describe('skr terminal input', () => {
 		).toBe(false);
 	});
 
+	test('keys typed while a slow navigation runs are queued and replayed in order', async ({
+		page
+	}) => {
+		// Hold every route chunk for a second: `go` stays busy for that long, deterministically.
+		await page.route('**/_app/immutable/**', async (route) => {
+			await new Promise((r) => setTimeout(r, 1000));
+			await route.continue();
+		});
+		await page.keyboard.type('go zadania');
+		await page.keyboard.press('Enter');
+		await page.keyboard.type('help');
+		await page.keyboard.press('Enter');
+		await page.keyboard.type('hist');
+		// Still navigating: nothing of the queued input has been echoed or run yet.
+		await expect(page).not.toHaveURL(/\/tasks$/);
+		expect(await termText(page)).not.toContain('Skróty:');
+		expect(await lastLine(page)).not.toContain('hist');
+		await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('Skróty:');
+		await expect(page).toHaveURL(/\/tasks$/);
+		await expect.poll(() => lastLine(page)).toBe('skr > hist'); // the unfinished line is intact
+		expect(await outputText(page)).not.toContain('Pominięto');
+		await expect(termInput(page)).toBeFocused();
+	});
+
+	test('Ctrl+C while a command runs discards the type-ahead', async ({ page }) => {
+		await page.route('**/_app/immutable/**', async (route) => {
+			await new Promise((r) => setTimeout(r, 1000));
+			await route.continue();
+		});
+		await page.keyboard.type('go ustawienia');
+		await page.keyboard.press('Enter');
+		await page.keyboard.type('help');
+		await page.keyboard.press('Enter');
+		await page.keyboard.press('Control+C');
+		await expect.poll(() => lastLine(page)).toBe('skr >');
+		await page.waitForTimeout(2000); // long enough for a (wrongly) kept queue to run
+		expect(await termText(page)).not.toContain('Skróty:');
+	});
+
 	test('a navigation that is not from skr still moves focus to the page content', async ({
 		page
 	}) => {
@@ -141,7 +180,8 @@ test.describe('skr terminal input', () => {
 	test('Ctrl+R finds an older command; Enter accepts it without running it', async ({ page }) => {
 		await run(page, 'go serwery');
 		await run(page, 'help');
-		// Wait for the command to finish: keys typed while it runs are not part of the next line.
+		// Ctrl+R is a control key: it is ignored while a command runs, so wait for the prompt first
+		// (printable keys and Enter typed earlier are queued, see the type-ahead tests).
 		await expect.poll(() => termText(page)).toContain('Skróty:');
 		await expect.poll(() => lastLine(page)).toBe('skr >');
 		await page.keyboard.press('Control+R');

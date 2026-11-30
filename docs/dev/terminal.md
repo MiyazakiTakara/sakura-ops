@@ -76,6 +76,26 @@ nor complete. A chunk of several characters from xterm (IME) cannot submit or co
 Unit tests: `text.test.ts`, `lineEditor.test.ts`, `session.test.ts`; e2e: `terminal.spec.ts`,
 `skr.spec.ts` (server text with ESC sequences, paste).
 
+## Type-ahead while a command runs
+
+A command stays "busy" until its result arrives (for `go`, until the SvelteKit route has loaded).
+Keys typed in that time are not dropped: `typeahead.ts` keeps them in a bounded buffer and
+`TerminalPane.svelte` replays them in order when the prompt returns, as if typed then (echo only at
+replay, never over running output). An Enter starts the next command and pauses the replay until it
+finishes.
+
+- Queued: printable text (also IME chunks), pasted text (control sequences stripped, line breaks become
+  spaces) and Enter. Limits: 1024 characters, 8 Enter presses. The excess is dropped and one muted line
+  says so: "Pominięto znaki wpisane podczas wykonywania polecenia."
+- Ctrl+C interrupts the command and discards the queue (no notice: the user asked for it).
+- Ignored, never queued: Tab, Ctrl+L, Ctrl+R, Backspace, arrows and every other control key or escape
+  sequence. Ctrl+R and history navigation therefore need the prompt first.
+- Confirmation prompts: when one opens (`logout`), the queue is discarded and the same notice is
+  printed before the question. Text typed before a question existed can never answer it; the answer
+  has to be typed after the prompt is visible.
+- Unit tests: `typeahead.test.ts`; e2e: `terminal.spec.ts` (slow `go` with a held route chunk, Ctrl+C),
+  `skr.spec.ts` (queued `tak` does not confirm `logout`).
+
 ## History
 
 In memory per user; mirrored to `sessionStorage` (cleared when the tab closes, never `localStorage`)

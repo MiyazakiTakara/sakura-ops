@@ -180,6 +180,43 @@ test.describe('skr with a session', () => {
 		}
 	});
 
+	test('type-ahead typed before a logout prompt never answers it', async ({
+		browser,
+		playwright,
+		baseURL
+	}) => {
+		const api = await adminApi(playwright, baseURL!);
+		const u = await api.makeUser('viewer');
+		const { ctx, page } = await userPage(browser, baseURL);
+		try {
+			await signInAndOpen(page, u);
+			await page.route('**/_app/immutable/**', async (route) => {
+				await new Promise((r) => setTimeout(r, 1000));
+				await route.continue();
+			});
+			// While `go` is held, queue the logout command and its confirmation.
+			await page.keyboard.type('go zadania');
+			await page.keyboard.press('Enter');
+			await page.keyboard.type('logout');
+			await page.keyboard.press('Enter');
+			await page.keyboard.type('tak');
+			await page.keyboard.press('Enter');
+			await expect
+				.poll(() => outputText(page), { timeout: 15_000 })
+				.toContain('Wylogować i zakończyć sesję? (tak/nie)');
+			expect(await outputText(page)).toContain('Pominięto znaki wpisane podczas wykonywania');
+			await page.waitForTimeout(500);
+			expect((await page.request.get('/api/v1/auth/session')).status()).toBe(200);
+			expect(await outputText(page)).not.toContain('Anulowano');
+			await run(page, 'nie'); // the prompt is still waiting for a real answer
+			await expect.poll(() => outputText(page)).toContain('Anulowano. Sesja trwa.');
+			expect((await page.request.get('/api/v1/auth/session')).status()).toBe(200);
+		} finally {
+			await ctx.close();
+			await api.dispose();
+		}
+	});
+
 	test('history is per user and never carries mistyped secrets; logout clears it', async ({
 		browser,
 		playwright,
