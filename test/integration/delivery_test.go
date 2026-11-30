@@ -44,7 +44,7 @@ func TestDeliveryTwoStepRunEndToEnd(t *testing.T) {
 		t.Fatalf("fence %s, want 2 (one claim per signed step)", got)
 	}
 	// run_id is in the signed envelope, taken from the database.
-	if n := d.e.count(`SELECT count(*) FROM sakuraops.commands WHERE convert_from(envelope, 'UTF8')::jsonb->>'run_id' = $1`, run.Id); n != 2 {
+	if n := d.count(`SELECT count(*) FROM sakuraops.commands WHERE convert_from(envelope, 'UTF8')::jsonb->>'run_id' = $1`, run.Id); n != 2 {
 		t.Fatalf("%d commands carry the run id, want 2", n)
 	}
 	// Events are stored once each: started (1) and result (2) per command, the ResultAck followed the commit.
@@ -96,7 +96,7 @@ func TestDeliveryGatewayRestartReoffersTheSameBytes(t *testing.T) {
 	if st := d.cmdStatus(run.Id, 1); st != "offered" {
 		t.Fatalf("command %s, want offered (nothing was committed)", st)
 	}
-	if n := d.e.count(`SELECT count(*) FROM sakuraops.command_events`); n != 0 {
+	if n := d.count(`SELECT count(*) FROM sakuraops.command_events`); n != 0 {
 		t.Fatalf("%d events stored by a gateway that lost them", n)
 	}
 	digest := d.q(`SELECT envelope_digest FROM sakuraops.commands WHERE offer_attempts > 0`)
@@ -159,11 +159,11 @@ func TestDeliveryResultAckLostIsResentAndDeduplicated(t *testing.T) {
 	if g1.srv.Stats().ResultAcks.Load() != 0 {
 		t.Fatal("the ResultAck was not lost")
 	}
-	before := d.e.count(`SELECT count(*) FROM sakuraops.command_events`)
+	before := d.count(`SELECT count(*) FROM sakuraops.command_events`)
 	g1.stop()
 	g2, _ := d.lossyGateway(t, "gw-2", func(*lossy) {})
 	d.eventually(t, 60*time.Second, "the resent results to be acknowledged", func() bool { return g2.srv.Stats().ResultAcks.Load() >= 2 })
-	if after := d.e.count(`SELECT count(*) FROM sakuraops.command_events`); after != before || before != 4 {
+	if after := d.count(`SELECT count(*) FROM sakuraops.command_events`); after != before || before != 4 {
 		t.Fatalf("events %d -> %d: a resent result must not create rows (4 = 2 commands x started+result)", before, after)
 	}
 	ag.stop()
@@ -257,8 +257,8 @@ func TestDeliveryPerHostLockHoldsAcrossRuns(t *testing.T) {
 	stop := d.startWorker(t, "w-1", nil)
 	d.waitRun(t, r1.Id, 90*time.Second, "succeeded")
 	d.waitRun(t, r2.Id, 90*time.Second, "succeeded")
-	if d.q(`SELECT ((SELECT started_at FROM sakuraops.host_runs WHERE run_id = $2) >= (SELECT finished_at FROM sakuraops.host_runs WHERE run_id = $1))::text`, r1.Id, r2.Id) != "true" {
-		t.Fatal("the second run started on the host before the first finished")
+	if d.q(`SELECT (a.started_at >= b.finished_at OR b.started_at >= a.finished_at)::text FROM sakuraops.host_runs a, sakuraops.host_runs b WHERE a.run_id = $1 AND b.run_id = $2`, r1.Id, r2.Id) != "true" {
+		t.Fatal("the two runs were on the host at the same time")
 	}
 	stop()
 	ag.stop()

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/revocation"
@@ -34,6 +36,10 @@ type delWorld struct {
 	sg  signerclient.Client
 	wst *store.Store
 	gst *store.Store
+
+	suOnce sync.Once
+	suMu   sync.Mutex
+	suConn *pgx.Conn
 }
 
 func newDelWorld(t *testing.T, signerArgs ...string) *delWorld {
@@ -56,7 +62,7 @@ func newDelWorld(t *testing.T, signerArgs ...string) *delWorld {
 // plan publishes a two-step task (once per slug) and makes a plan for the hosts.
 func (d *delWorld) plan(slug string, hosts ...string) apitypes.Plan {
 	d.e.t.Helper()
-	if d.e.count(`SELECT count(*) FROM sakuraops.tasks WHERE slug = $1`, slug) == 0 {
+	if d.count(`SELECT count(*) FROM sakuraops.tasks WHERE slug = $1`, slug) == 0 {
 		d.e.mustPublish(d.a, twoStepDoc(slug))
 	}
 	return d.e.mustPlan(d.bob, planBody(slug, nil, hosts...))
@@ -201,12 +207,44 @@ func (d *delWorld) startInProcGateway(t *testing.T, instance string, wrap func(s
 	return g
 }
 
+// su is ONE owner connection for the assertions of a test (superConn opens a new one per call, which a polling loop would
+// leak until the cluster refuses connections).
+func (d *delWorld) su() *pgx.Conn {
+	d.suOnce.Do(func() { d.suConn = d.e.c.superConn(d.e.t, d.e.db) })
+	return d.suConn
+}
+
 // q reads one value with the owner connection (assertions only).
-func (d *delWorld) q(sql string, args ...any) string { d.e.t.Helper(); return d.e.scalar(sql, args...) }
+func (d *delWorld) q(sql string, args ...any) string {
+	d.e.t.Helper()
+	d.suMu.Lock()
+	defer d.suMu.Unlock()
+	var v *string
+	if err := d.su().QueryRow(context.Background(), sql, args...).Scan(&v); err != nil {
+		d.e.t.Fatalf("query %q: %s", sql, describe(err))
+	}
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func (d *delWorld) count(sql string, args ...any) int {
+	d.e.t.Helper()
+	d.suMu.Lock()
+	defer d.suMu.Unlock()
+	var n int
+	if err := d.su().QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		d.e.t.Fatalf("query %q: %s", sql, describe(err))
+	}
+	return n
+}
 
 func (d *delWorld) exec(sql string, args ...any) {
 	d.e.t.Helper()
-	if _, err := d.e.c.superConn(d.e.t, d.e.db).Exec(context.Background(), sql, args...); err != nil {
+	d.suMu.Lock()
+	defer d.suMu.Unlock()
+	if _, err := d.su().Exec(context.Background(), sql, args...); err != nil {
 		d.e.t.Fatalf("exec %q: %s", sql, describe(err))
 	}
 }
