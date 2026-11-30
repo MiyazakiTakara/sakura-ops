@@ -8,6 +8,7 @@ import {
 	type InstanceSettings,
 	type ServiceStatus
 } from '../api/settings';
+import { toAuditPage, type AuditPage } from '../api/audit';
 import { toHost, toHostPage, type Host, type HostPage } from '../api/hosts';
 import {
 	toCatalogPage,
@@ -185,6 +186,17 @@ export const getHostPage = (
 	limit: number
 ): Promise<ApiResult<HostPage>> =>
 	apiGet(ctx, `/api/v1/hosts?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`, toHostPage);
+/** Latest audit events (at most `limit`), optionally narrowed by a validated action prefix. Administrators only. */
+export const getAuditPage = (
+	ctx: SkrContext,
+	prefix: string,
+	limit: number
+): Promise<ApiResult<AuditPage>> =>
+	apiGet(
+		ctx,
+		`/api/v1/audit?limit=${limit}${prefix ? `&action=${encodeURIComponent(prefix)}` : ''}`,
+		toAuditPage
+	);
 export const getHostView = (ctx: SkrContext, id: string): Promise<ApiResult<Host>> =>
 	apiGet(ctx, `/api/v1/hosts/${encodeURIComponent(id)}`, toHost);
 /** First page of the task catalog (retired tasks are not listed), narrowed by a validated text. */
