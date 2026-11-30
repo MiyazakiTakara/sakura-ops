@@ -1237,6 +1237,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plans/{plan_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a run of a ready plan
+         * @description Session only. Needs `Idempotency-Key` (8-128 characters of `A-Za-z0-9._~:-`; 400 `idempotency_key_invalid`). The body is
+         *     empty or `{}`. The plan must be visible as for `getPlan` (else 404), the caller must be its creator and hold `run.plan`
+         *     on every target (else 403). In ONE transaction, with the target hosts share-locked: replay by key, one run per plan, the
+         *     plan recheck, the step check, the run, one host run per target and one step run per step, the outbox row, the work signal
+         *     and the audit row `run.create`. The same key with the same request returns the existing run with 200 (whatever the plan is
+         *     now); the same key for another plan is 409 `idempotency_conflict`; a plan that already started a run is 409
+         *     `plan_already_run`; a plan that fails its recheck is 409 `plan_stale` with the `reasons`; a task with a `when` or an
+         *     `{output: ...}` parameter is 422 `runtime_params_unsupported` (documented limitation). 201 means the run is QUEUED: nothing
+         *     has executed and nothing is promised about when it will.
+         */
+        post: operations["createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's own runs
+         * @description Needs `host.read` in at least one scope; session only. Returns the runs the caller created whose EVERY target host the
+         *     caller may still read, newest first (no host runs; read one run for them).
+         */
+        get: operations["listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one run with its host runs, step runs and command status
+         * @description Needs `host.read` in some scope; session only. Visible as the plan of the run (every target readable now; the creator or
+         *     `run.cancel.any` on every target); anything else is 404. The signed envelope and signature are never returned; only the
+         *     command id, its status, key id and expiry.
+         */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -2082,6 +2157,82 @@ export interface components {
             /** @description With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`). */
             issues?: components["schemas"]["TaskIssue"][];
         };
+        /**
+         * @description `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+         *     succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+         *     `blocked`, `failed` and `unknown` host runs count as not succeeded.
+         * @enum {string}
+         */
+        RunState: "queued" | "running" | "succeeded" | "failed" | "partial" | "cancelled";
+        /**
+         * @description `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+         *     `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+         *     plan went stale; `reason` says why).
+         * @enum {string}
+         */
+        HostRunState: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" | "blocked";
+        /** @enum {string} */
+        StepRunState: "pending" | "signing" | "ready" | "running" | "succeeded" | "failed" | "skipped" | "cancelled" | "unknown" | "blocked";
+        /** @enum {string} */
+        CommandStatus: "ready" | "offered" | "acked" | "running" | "succeeded" | "failed" | "rejected" | "expired" | "cancelled" | "unknown";
+        RunCommand: {
+            command_id: components["schemas"]["UUID"];
+            status: components["schemas"]["CommandStatus"];
+            key_id: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        RunStep: {
+            index: number;
+            step_id: string;
+            state: components["schemas"]["StepRunState"];
+            reason?: string;
+            command?: components["schemas"]["RunCommand"];
+        };
+        RunHost: {
+            host_id: components["schemas"]["UUID"];
+            state: components["schemas"]["HostRunState"];
+            reason?: string;
+            current_step: number;
+            step_count: number;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            steps: components["schemas"]["RunStep"][];
+        };
+        Run: {
+            id: components["schemas"]["UUID"];
+            plan_id: components["schemas"]["UUID"];
+            created_by: components["schemas"]["UUID"];
+            state: components["schemas"]["RunState"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** @description Present when one run is read; absent in lists. */
+            host_runs?: components["schemas"]["RunHost"][];
+        };
+        RunPage: {
+            items: components["schemas"]["Run"][];
+            next_cursor?: string;
+        };
+        RunConflictError: {
+            /** @enum {string} */
+            code: "idempotency_conflict" | "plan_already_run" | "plan_stale";
+            message: string;
+            request_id: string;
+            reasons?: components["schemas"]["PlanReason"][];
+        };
+        RunRefusedError: {
+            /** @enum {string} */
+            code: "runtime_params_unsupported";
+            message: string;
+            request_id: string;
+            step_id?: string;
+        };
     };
     responses: {
         /** @description No valid session (`unauthenticated`). */
@@ -2181,6 +2332,27 @@ export interface components {
                 "application/json": components["schemas"]["PlanRefusedError"];
             };
         };
+        /**
+         * @description `idempotency_conflict` (the key was used for another plan), `plan_already_run` (a plan starts at most one run) or
+         *     `plan_stale` (the recheck failed; `reasons` lists them as `GET /plans/{id}/check`).
+         */
+        RunConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RunConflictError"];
+            };
+        };
+        /** @description `runtime_params_unsupported`: a step has a `when` or an `{output: ...}` parameter (named in `step_id`). */
+        RunRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RunRefusedError"];
+            };
+        };
         /** @description Dependency unavailable (`auth_not_configured`, `admin_not_configured`, `auth_unavailable`, `busy`). */
         Unavailable: {
             headers: {
@@ -2255,6 +2427,8 @@ export interface components {
         CsrfToken: string;
         HostId: string;
         PlanId: string;
+        /** @description Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user. */
+        IdempotencyKey: string;
         /** @description The `ETag` of the resource as last read (one strong tag, no list, no `*`): the host's ETag, or `d<revision>` in quotes for a task draft. 428 when missing, 412 when stale. */
         IfMatch: string;
         HostStateFilter: components["schemas"]["HostState"];
@@ -4186,6 +4360,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                plan_id: components["parameters"]["PlanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The existing run (replay of the same key and request). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Queued. `Location` names the run. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["RunConflict"];
+            422: components["responses"]["RunRefused"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

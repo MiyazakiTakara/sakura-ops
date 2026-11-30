@@ -1,0 +1,66 @@
+# EXAMPLE ONLY (NEXT-018a). Nothing in this repository installs it.
+#
+# The run worker claims queued host runs, rechecks the plan, has the signer sign the first command of each host and stores it ready.
+# It delivers nothing (that is NEXT-018b): do not run it against a database with real plans before the delivery stage exists.
+# It is a separate process with its own database role and holds no key. It talks to the signer over the signer's Unix socket, so
+# its uid must be listed in the signer's -allowed-uid (the signer checks SO_PEERCRED) and be able to reach the socket directory.
+# Account: a system user without login, created by the administrator, e.g.
+#   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sakuraops-worker
+# Files (owner sakuraops-worker): /etc/sakuraops/worker/database_url mode 0600 with the DSN of the sakuraops_worker role (and no other role).
+# The worker refuses to run as root, with another database role, or with a DSN file that group or others can read.
+# Run several instances with different -instance-id values (the lease owner); they share the queue safely (SKIP LOCKED + fence).
+[Unit]
+Description=SakuraOps run worker (example)
+Documentation=https://github.com/MiyazakiTakara/sakura-ops/blob/v2/native-agent-blueprint/docs/dev/runs.md
+After=network-online.target postgresql.service sakuraops-signer.service
+Wants=sakuraops-signer.service
+
+[Service]
+Type=simple
+User=sakuraops-worker
+Group=sakuraops-worker
+ExecStart=/usr/lib/sakuraops/worker/sakuraops-worker run \
+  -database-url-file /etc/sakuraops/worker/database_url \
+  -signer-socket /run/sakuraops-signer/signer.sock \
+  -instance-id worker-1 \
+  -concurrency 4 -lease 30s -poll 2s
+# SIGTERM releases the claims in progress and exits 0.
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=30
+
+# No writable paths: the worker keeps no state on disk (the state is in PostgreSQL).
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# PostgreSQL over TCP or a Unix socket, and the signer's Unix socket. No inbound listener at all.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+LimitNOFILE=4096
+MemoryMax=512M
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

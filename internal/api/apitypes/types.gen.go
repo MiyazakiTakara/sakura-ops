@@ -91,6 +91,48 @@ func (e AgentRevokeReason) Valid() bool {
 	}
 }
 
+// Defines values for CommandStatus.
+const (
+	CommandStatusAcked     CommandStatus = "acked"
+	CommandStatusCancelled CommandStatus = "cancelled"
+	CommandStatusExpired   CommandStatus = "expired"
+	CommandStatusFailed    CommandStatus = "failed"
+	CommandStatusOffered   CommandStatus = "offered"
+	CommandStatusReady     CommandStatus = "ready"
+	CommandStatusRejected  CommandStatus = "rejected"
+	CommandStatusRunning   CommandStatus = "running"
+	CommandStatusSucceeded CommandStatus = "succeeded"
+	CommandStatusUnknown   CommandStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the CommandStatus enum.
+func (e CommandStatus) Valid() bool {
+	switch e {
+	case CommandStatusAcked:
+		return true
+	case CommandStatusCancelled:
+		return true
+	case CommandStatusExpired:
+		return true
+	case CommandStatusFailed:
+		return true
+	case CommandStatusOffered:
+		return true
+	case CommandStatusReady:
+		return true
+	case CommandStatusRejected:
+		return true
+	case CommandStatusRunning:
+		return true
+	case CommandStatusSucceeded:
+		return true
+	case CommandStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Effect.
 const (
 	Allow Effect = "allow"
@@ -217,6 +259,39 @@ func (e HostReason) Valid() bool {
 	case HostReasonRegisteredInError:
 		return true
 	case HostReasonReplaced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostRunState.
+const (
+	HostRunStateBlocked   HostRunState = "blocked"
+	HostRunStateCancelled HostRunState = "cancelled"
+	HostRunStateFailed    HostRunState = "failed"
+	HostRunStateQueued    HostRunState = "queued"
+	HostRunStateRunning   HostRunState = "running"
+	HostRunStateSucceeded HostRunState = "succeeded"
+	HostRunStateUnknown   HostRunState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the HostRunState enum.
+func (e HostRunState) Valid() bool {
+	switch e {
+	case HostRunStateBlocked:
+		return true
+	case HostRunStateCancelled:
+		return true
+	case HostRunStateFailed:
+		return true
+	case HostRunStateQueued:
+		return true
+	case HostRunStateRunning:
+		return true
+	case HostRunStateSucceeded:
+		return true
+	case HostRunStateUnknown:
 		return true
 	default:
 		return false
@@ -520,6 +595,72 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for RunConflictErrorCode.
+const (
+	IdempotencyConflict RunConflictErrorCode = "idempotency_conflict"
+	PlanAlreadyRun      RunConflictErrorCode = "plan_already_run"
+	PlanStale           RunConflictErrorCode = "plan_stale"
+)
+
+// Valid indicates whether the value is a known member of the RunConflictErrorCode enum.
+func (e RunConflictErrorCode) Valid() bool {
+	switch e {
+	case IdempotencyConflict:
+		return true
+	case PlanAlreadyRun:
+		return true
+	case PlanStale:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunRefusedErrorCode.
+const (
+	RuntimeParamsUnsupported RunRefusedErrorCode = "runtime_params_unsupported"
+)
+
+// Valid indicates whether the value is a known member of the RunRefusedErrorCode enum.
+func (e RunRefusedErrorCode) Valid() bool {
+	switch e {
+	case RuntimeParamsUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunState.
+const (
+	RunStateCancelled RunState = "cancelled"
+	RunStateFailed    RunState = "failed"
+	RunStatePartial   RunState = "partial"
+	RunStateQueued    RunState = "queued"
+	RunStateRunning   RunState = "running"
+	RunStateSucceeded RunState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the RunState enum.
+func (e RunState) Valid() bool {
+	switch e {
+	case RunStateCancelled:
+		return true
+	case RunStateFailed:
+		return true
+	case RunStatePartial:
+		return true
+	case RunStateQueued:
+		return true
+	case RunStateRunning:
+		return true
+	case RunStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScopeType.
 const (
 	ScopeTypeGlobal ScopeType = "global"
@@ -559,6 +700,48 @@ func (e ServiceStatusDatabaseStatus) Valid() bool {
 	case ServiceStatusDatabaseStatusSchemaOutdated:
 		return true
 	case ServiceStatusDatabaseStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StepRunState.
+const (
+	StepRunStateBlocked   StepRunState = "blocked"
+	StepRunStateCancelled StepRunState = "cancelled"
+	StepRunStateFailed    StepRunState = "failed"
+	StepRunStatePending   StepRunState = "pending"
+	StepRunStateReady     StepRunState = "ready"
+	StepRunStateRunning   StepRunState = "running"
+	StepRunStateSigning   StepRunState = "signing"
+	StepRunStateSkipped   StepRunState = "skipped"
+	StepRunStateSucceeded StepRunState = "succeeded"
+	StepRunStateUnknown   StepRunState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the StepRunState enum.
+func (e StepRunState) Valid() bool {
+	switch e {
+	case StepRunStateBlocked:
+		return true
+	case StepRunStateCancelled:
+		return true
+	case StepRunStateFailed:
+		return true
+	case StepRunStatePending:
+		return true
+	case StepRunStateReady:
+		return true
+	case StepRunStateRunning:
+		return true
+	case StepRunStateSigning:
+		return true
+	case StepRunStateSkipped:
+		return true
+	case StepRunStateSucceeded:
+		return true
+	case StepRunStateUnknown:
 		return true
 	default:
 		return false
@@ -906,6 +1089,9 @@ type ChangePasswordRequest struct {
 	NewPassword string `json:"new_password"`
 }
 
+// CommandStatus defines model for CommandStatus.
+type CommandStatus string
+
 // CopyTaskRequest defines model for CopyTaskRequest.
 type CopyTaskRequest struct {
 	Slug string `json:"slug"`
@@ -1190,6 +1376,11 @@ type HostReasonRequest struct {
 	// Reason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
 	Reason HostReason `json:"reason"`
 }
+
+// HostRunState `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+// `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+// plan went stale; `reason` says why).
+type HostRunState string
 
 // HostState `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
 // sets it). `suspended` is reversible. `retired` is terminal.
@@ -1517,6 +1708,99 @@ type RoleGrant struct {
 	Scope Scope `json:"scope"`
 }
 
+// Run defines model for Run.
+type Run struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy UUID, lower-case canonical form.
+	CreatedBy  UUID       `json:"created_by"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+
+	// HostRuns Present when one run is read; absent in lists.
+	HostRuns *[]RunHost `json:"host_runs,omitempty"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// PlanId UUID, lower-case canonical form.
+	PlanId    UUID       `json:"plan_id"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+	// succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+	// `blocked`, `failed` and `unknown` host runs count as not succeeded.
+	State RunState `json:"state"`
+}
+
+// RunCommand defines model for RunCommand.
+type RunCommand struct {
+	// CommandId UUID, lower-case canonical form.
+	CommandId UUID          `json:"command_id"`
+	ExpiresAt time.Time     `json:"expires_at"`
+	KeyId     string        `json:"key_id"`
+	Status    CommandStatus `json:"status"`
+}
+
+// RunConflictError defines model for RunConflictError.
+type RunConflictError struct {
+	Code      RunConflictErrorCode `json:"code"`
+	Message   string               `json:"message"`
+	Reasons   *[]PlanReason        `json:"reasons,omitempty"`
+	RequestId string               `json:"request_id"`
+}
+
+// RunConflictErrorCode defines model for RunConflictError.Code.
+type RunConflictErrorCode string
+
+// RunHost defines model for RunHost.
+type RunHost struct {
+	CurrentStep int        `json:"current_step"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId    UUID       `json:"host_id"`
+	Reason    *string    `json:"reason,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+	// `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+	// plan went stale; `reason` says why).
+	State     HostRunState `json:"state"`
+	StepCount int          `json:"step_count"`
+	Steps     []RunStep    `json:"steps"`
+}
+
+// RunPage defines model for RunPage.
+type RunPage struct {
+	Items      []Run   `json:"items"`
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// RunRefusedError defines model for RunRefusedError.
+type RunRefusedError struct {
+	Code      RunRefusedErrorCode `json:"code"`
+	Message   string              `json:"message"`
+	RequestId string              `json:"request_id"`
+	StepId    *string             `json:"step_id,omitempty"`
+}
+
+// RunRefusedErrorCode defines model for RunRefusedError.Code.
+type RunRefusedErrorCode string
+
+// RunState `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+// succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+// `blocked`, `failed` and `unknown` host runs count as not succeeded.
+type RunState string
+
+// RunStep defines model for RunStep.
+type RunStep struct {
+	Command *RunCommand  `json:"command,omitempty"`
+	Index   int          `json:"index"`
+	Reason  *string      `json:"reason,omitempty"`
+	State   StepRunState `json:"state"`
+	StepId  string       `json:"step_id"`
+}
+
 // Scope `group_id` is required for `group` and forbidden for `global`.
 type Scope struct {
 	// GroupId UUID, lower-case canonical form.
@@ -1562,6 +1846,9 @@ type SetHostEnvRequest struct {
 	// Env Security property of the host (docs/21); not derived from a profile.
 	Env HostEnv `json:"env"`
 }
+
+// StepRunState defines model for StepRunState.
+type StepRunState string
 
 // Task defines model for Task.
 type Task struct {
@@ -1853,6 +2140,9 @@ type HostStateFilter = HostState
 // HostTagFilter defines model for HostTagFilter.
 type HostTagFilter = string
 
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = string
+
 // IfMatch defines model for IfMatch.
 type IfMatch = string
 
@@ -1923,6 +2213,12 @@ type PreconditionRequired = Error
 // ResourceNotFound Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type ResourceNotFound = Error
+
+// RunConflict defines model for RunConflict.
+type RunConflict = RunConflictError
+
+// RunRefused defines model for RunRefused.
+type RunRefused = RunRefusedError
 
 // Unauthenticated Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
@@ -2086,6 +2382,18 @@ type CancelPlanParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// CreateRunJSONBody defines body for CreateRun for application/json ContentType.
+type CreateRunJSONBody = map[string]any
+
+// CreateRunParams defines parameters for CreateRun.
+type CreateRunParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IdempotencyKey Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ListProfilesParams defines parameters for ListProfiles.
 type ListProfilesParams struct {
 	// Limit Page size, 1 to 200, default 50.
@@ -2094,6 +2402,15 @@ type ListProfilesParams struct {
 	// Cursor Opaque `next_cursor` of the previous page.
 	Cursor         *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	IncludeRetired *bool   `form:"include_retired,omitempty" json:"include_retired,omitempty"`
+}
+
+// ListRunsParams defines parameters for ListRuns.
+type ListRunsParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // PatchSettingsParams defines parameters for PatchSettings.
@@ -2258,6 +2575,9 @@ type SuspendHostJSONRequestBody = HostReasonRequest
 
 // CreatePlanJSONRequestBody defines body for CreatePlan for application/json ContentType.
 type CreatePlanJSONRequestBody = CreatePlanRequest
+
+// CreateRunJSONRequestBody defines body for CreateRun for application/json ContentType.
+type CreateRunJSONRequestBody = CreateRunJSONBody
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = PatchSettingsRequest
