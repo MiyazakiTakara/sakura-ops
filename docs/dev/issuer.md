@@ -177,7 +177,7 @@ cache keeps only "good" answers, at most 30 s (hard limit), never past the certi
 recheck interval** (017b sets and documents the interval; with no cache it is the interval alone). Raising `CacheTTL` is a conscious trade of latency for database load. A flood of
 handshakes with a revoked certificate costs one query each (the gateway must rate-limit by source; not here).
 
-**Two streams for one certificate** (docs/13: freeze new tasks and review, do not evict the old one blindly) is gateway behaviour (017b); the registry gives it the serial to key on.
+**Two streams for one certificate** (docs/13: freeze new tasks and review, do not evict the old one blindly) is gateway behaviour (017b, safe recovery: docs/dev/gateway.md "Freeze and recovery"); the registry gives it the serial to key on. **Production CA**: this document describes the LAB CA only. The separate production CA (offline root, online intermediate in this process, name constraints, rotation, compromise handling) is a decision record for future policy in [ADR 0003](../adr/0003-production-ca-and-agent-identity-recovery.md); production is not enabled and no production credential exists.
 
 ## Agent side
 

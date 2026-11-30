@@ -49,6 +49,8 @@ func (s *server) writeAgentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "identity_exists", "The host already has an active agent identity.")
 	case errors.Is(err, agents.ErrNotFrozen):
 		writeError(w, http.StatusConflict, "not_frozen", "The agent is not frozen.")
+	case errors.Is(err, agents.ErrStreamLive):
+		writeError(w, http.StatusConflict, "stream_live", "A stream of this agent is live. Stop the agent (or revoke its identity and re-enrol) before clearing the freeze.")
 	case errors.Is(err, agents.ErrAlreadyRevoked):
 		writeError(w, http.StatusConflict, "already_revoked", "The identity is already revoked.")
 	case errors.Is(err, hosts.ErrRetired):
@@ -122,16 +124,22 @@ func toAPIConnection(c *agents.Connection) *apitypes.AgentConnection {
 		return nil
 	}
 	out := &apitypes.AgentConnection{Status: apitypes.AgentConnectionStatus(c.Status), Epoch: int(c.Epoch), ConnectedAt: c.ConnectedAt, LastHeartbeatAt: c.LastHeartbeatAt,
-		BootChangedAt: c.BootChangedAt, LastCloseAt: c.LastCloseAt, LastRejectAt: c.LastRejectAt, ProtocolMajor: c.ProtocolMajor, ProtocolMinor: c.ProtocolMinor}
+		BootChangedAt: c.BootChangedAt, LastCloseAt: c.LastCloseAt, LastRejectAt: c.LastRejectAt, LastProbeAt: c.LastProbeAt, ProtocolMajor: c.ProtocolMajor, ProtocolMinor: c.ProtocolMinor}
 	if c.FrozenReason != "" {
-		v := apitypes.AgentConnectionFrozenReason(c.FrozenReason)
-		out.FrozenReason = &v
+		fr := apitypes.AgentConnectionFrozenReasonDuplicateStream
+		out.FrozenReason = &fr
+		fc := apitypes.AgentConnectionFreezeCause(c.FrozenReason)
+		out.FreezeCause = &fc
 	}
 	if c.AgentVersion != "" {
 		out.AgentVersion = &c.AgentVersion
 	}
 	if c.LastCloseReason != "" {
 		out.LastCloseReason = &c.LastCloseReason
+	}
+	if c.LastProbeOutcome != "" {
+		po := apitypes.AgentConnectionLastProbeOutcome(c.LastProbeOutcome)
+		out.LastProbeOutcome = &po
 	}
 	if c.LastRejectReason != "" {
 		out.LastRejectReason = &c.LastRejectReason

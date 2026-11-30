@@ -329,7 +329,7 @@ func (x ProtocolError_Code) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProtocolError_Code.Descriptor instead.
 func (ProtocolError_Code) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{14, 0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{16, 0}
 }
 
 // ProtocolVersion is carried in every envelope. A different major is incompatible.
@@ -398,6 +398,7 @@ type AgentMessage struct {
 	//	*AgentMessage_CommandEvent
 	//	*AgentMessage_CommandResult
 	//	*AgentMessage_ProtocolError
+	//	*AgentMessage_LivenessReply
 	Body          isAgentMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -501,6 +502,15 @@ func (x *AgentMessage) GetProtocolError() *ProtocolError {
 	return nil
 }
 
+func (x *AgentMessage) GetLivenessReply() *LivenessReply {
+	if x != nil {
+		if x, ok := x.Body.(*AgentMessage_LivenessReply); ok {
+			return x.LivenessReply
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Body interface {
 	isAgentMessage_Body()
 }
@@ -529,6 +539,11 @@ type AgentMessage_ProtocolError struct {
 	ProtocolError *ProtocolError `protobuf:"bytes,15,opt,name=protocol_error,json=protocolError,proto3,oneof"`
 }
 
+type AgentMessage_LivenessReply struct {
+	// Minor 1: the answer to a LivenessProbe.
+	LivenessReply *LivenessReply `protobuf:"bytes,16,opt,name=liveness_reply,json=livenessReply,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Body() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Body() {}
@@ -540,6 +555,8 @@ func (*AgentMessage_CommandEvent) isAgentMessage_Body() {}
 func (*AgentMessage_CommandResult) isAgentMessage_Body() {}
 
 func (*AgentMessage_ProtocolError) isAgentMessage_Body() {}
+
+func (*AgentMessage_LivenessReply) isAgentMessage_Body() {}
 
 // HubMessage is the hub -> agent envelope; same fail-closed rule as AgentMessage.
 type HubMessage struct {
@@ -553,6 +570,7 @@ type HubMessage struct {
 	//	*HubMessage_ResultAck
 	//	*HubMessage_Drain
 	//	*HubMessage_ProtocolError
+	//	*HubMessage_LivenessProbe
 	Body          isHubMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -656,6 +674,15 @@ func (x *HubMessage) GetProtocolError() *ProtocolError {
 	return nil
 }
 
+func (x *HubMessage) GetLivenessProbe() *LivenessProbe {
+	if x != nil {
+		if x, ok := x.Body.(*HubMessage_LivenessProbe); ok {
+			return x.LivenessProbe
+		}
+	}
+	return nil
+}
+
 type isHubMessage_Body interface {
 	isHubMessage_Body()
 }
@@ -684,6 +711,11 @@ type HubMessage_ProtocolError struct {
 	ProtocolError *ProtocolError `protobuf:"bytes,15,opt,name=protocol_error,json=protocolError,proto3,oneof"`
 }
 
+type HubMessage_LivenessProbe struct {
+	// Minor 1: the gateway asks whether this stream is alive (freeze recovery, docs/13).
+	LivenessProbe *LivenessProbe `protobuf:"bytes,16,opt,name=liveness_probe,json=livenessProbe,proto3,oneof"`
+}
+
 func (*HubMessage_ServerHello) isHubMessage_Body() {}
 
 func (*HubMessage_CommandOffer) isHubMessage_Body() {}
@@ -695,6 +727,8 @@ func (*HubMessage_ResultAck) isHubMessage_Body() {}
 func (*HubMessage_Drain) isHubMessage_Body() {}
 
 func (*HubMessage_ProtocolError) isHubMessage_Body() {}
+
+func (*HubMessage_LivenessProbe) isHubMessage_Body() {}
 
 // Hello is the first agent frame. Identity is proven by the client certificate; agent_id
 // here is only checked against it, never trusted on its own.
@@ -1468,6 +1502,101 @@ func (x *ResultAck) GetHighestCommittedSeq() uint64 {
 	return 0
 }
 
+// LivenessProbe (minor 1) is a round trip on the application layer: the gateway sends it on an
+// established stream when another connection of the same certificate arrives and the registry
+// still believes this one is live. The agent answers at once with the same nonce, from its read
+// loop, never through the command core. A stream that does not answer within the gateway's bound
+// is closed and fenced (docs/13 "Zamrożenie i odzyskiwanie"); it is never sent to a peer that
+// negotiated minor 0 (that stream is then treated as live).
+type LivenessProbe struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LivenessProbe) Reset() {
+	*x = LivenessProbe{}
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LivenessProbe) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LivenessProbe) ProtoMessage() {}
+
+func (x *LivenessProbe) ProtoReflect() protoreflect.Message {
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LivenessProbe.ProtoReflect.Descriptor instead.
+func (*LivenessProbe) Descriptor() ([]byte, []int) {
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *LivenessProbe) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+// LivenessReply echoes the nonce of the LivenessProbe it answers.
+type LivenessReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LivenessReply) Reset() {
+	*x = LivenessReply{}
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LivenessReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LivenessReply) ProtoMessage() {}
+
+func (x *LivenessReply) ProtoReflect() protoreflect.Message {
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LivenessReply.ProtoReflect.Descriptor instead.
+func (*LivenessReply) Descriptor() ([]byte, []int) {
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *LivenessReply) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
 // Drain: no new offers; finish in-flight work according to local policy.
 type Drain struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1478,7 +1607,7 @@ type Drain struct {
 
 func (x *Drain) Reset() {
 	*x = Drain{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1490,7 +1619,7 @@ func (x *Drain) String() string {
 func (*Drain) ProtoMessage() {}
 
 func (x *Drain) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1503,7 +1632,7 @@ func (x *Drain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Drain.ProtoReflect.Descriptor instead.
 func (*Drain) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Drain) GetReasonCode() string {
@@ -1525,7 +1654,7 @@ type ProtocolError struct {
 
 func (x *ProtocolError) Reset() {
 	*x = ProtocolError{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1537,7 +1666,7 @@ func (x *ProtocolError) String() string {
 func (*ProtocolError) ProtoMessage() {}
 
 func (x *ProtocolError) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1550,7 +1679,7 @@ func (x *ProtocolError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolError.ProtoReflect.Descriptor instead.
 func (*ProtocolError) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ProtocolError) GetCode() ProtocolError_Code {
@@ -1574,7 +1703,7 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\x1esakuraops/agent/v1/agent.proto\x12\x12sakuraops.agent.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"=\n" +
 	"\x0fProtocolVersion\x12\x14\n" +
 	"\x05major\x18\x01 \x01(\rR\x05major\x12\x14\n" +
-	"\x05minor\x18\x02 \x01(\rR\x05minor\"\xeb\x03\n" +
+	"\x05minor\x18\x02 \x01(\rR\x05minor\"\xb7\x04\n" +
 	"\fAgentMessage\x12=\n" +
 	"\aversion\x18\x01 \x01(\v2#.sakuraops.agent.v1.ProtocolVersionR\aversion\x121\n" +
 	"\x05hello\x18\n" +
@@ -1584,8 +1713,9 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"commandAck\x12G\n" +
 	"\rcommand_event\x18\r \x01(\v2 .sakuraops.agent.v1.CommandEventH\x00R\fcommandEvent\x12J\n" +
 	"\x0ecommand_result\x18\x0e \x01(\v2!.sakuraops.agent.v1.CommandResultH\x00R\rcommandResult\x12J\n" +
-	"\x0eprotocol_error\x18\x0f \x01(\v2!.sakuraops.agent.v1.ProtocolErrorH\x00R\rprotocolErrorB\x06\n" +
-	"\x04body\"\xed\x03\n" +
+	"\x0eprotocol_error\x18\x0f \x01(\v2!.sakuraops.agent.v1.ProtocolErrorH\x00R\rprotocolError\x12J\n" +
+	"\x0eliveness_reply\x18\x10 \x01(\v2!.sakuraops.agent.v1.LivenessReplyH\x00R\rlivenessReplyB\x06\n" +
+	"\x04body\"\xb9\x04\n" +
 	"\n" +
 	"HubMessage\x12=\n" +
 	"\aversion\x18\x01 \x01(\v2#.sakuraops.agent.v1.ProtocolVersionR\aversion\x12D\n" +
@@ -1596,7 +1726,8 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"result_ack\x18\r \x01(\v2\x1d.sakuraops.agent.v1.ResultAckH\x00R\tresultAck\x121\n" +
 	"\x05drain\x18\x0e \x01(\v2\x19.sakuraops.agent.v1.DrainH\x00R\x05drain\x12J\n" +
-	"\x0eprotocol_error\x18\x0f \x01(\v2!.sakuraops.agent.v1.ProtocolErrorH\x00R\rprotocolErrorB\x06\n" +
+	"\x0eprotocol_error\x18\x0f \x01(\v2!.sakuraops.agent.v1.ProtocolErrorH\x00R\rprotocolError\x12J\n" +
+	"\x0eliveness_probe\x18\x10 \x01(\v2!.sakuraops.agent.v1.LivenessProbeH\x00R\rlivenessProbeB\x06\n" +
 	"\x04body\"\xa4\x02\n" +
 	"\x05Hello\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12#\n" +
@@ -1689,7 +1820,11 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\tResultAck\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x122\n" +
-	"\x15highest_committed_seq\x18\x02 \x01(\x04R\x13highestCommittedSeq\"(\n" +
+	"\x15highest_committed_seq\x18\x02 \x01(\x04R\x13highestCommittedSeq\"%\n" +
+	"\rLivenessProbe\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"%\n" +
+	"\rLivenessReply\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"(\n" +
 	"\x05Drain\x12\x1f\n" +
 	"\vreason_code\x18\x01 \x01(\tR\n" +
 	"reasonCode\"\x8d\x03\n" +
@@ -1725,7 +1860,7 @@ func file_sakuraops_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_sakuraops_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_sakuraops_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_sakuraops_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_sakuraops_agent_v1_agent_proto_goTypes = []any{
 	(ServerHello_Status)(0),       // 0: sakuraops.agent.v1.ServerHello.Status
 	(CommandAck_Disposition)(0),   // 1: sakuraops.agent.v1.CommandAck.Disposition
@@ -1745,9 +1880,11 @@ var file_sakuraops_agent_v1_agent_proto_goTypes = []any{
 	(*CommandResult)(nil),         // 15: sakuraops.agent.v1.CommandResult
 	(*CancelRequest)(nil),         // 16: sakuraops.agent.v1.CancelRequest
 	(*ResultAck)(nil),             // 17: sakuraops.agent.v1.ResultAck
-	(*Drain)(nil),                 // 18: sakuraops.agent.v1.Drain
-	(*ProtocolError)(nil),         // 19: sakuraops.agent.v1.ProtocolError
-	(*timestamppb.Timestamp)(nil), // 20: google.protobuf.Timestamp
+	(*LivenessProbe)(nil),         // 18: sakuraops.agent.v1.LivenessProbe
+	(*LivenessReply)(nil),         // 19: sakuraops.agent.v1.LivenessReply
+	(*Drain)(nil),                 // 20: sakuraops.agent.v1.Drain
+	(*ProtocolError)(nil),         // 21: sakuraops.agent.v1.ProtocolError
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
 }
 var file_sakuraops_agent_v1_agent_proto_depIdxs = []int32{
 	5,  // 0: sakuraops.agent.v1.AgentMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
@@ -1756,32 +1893,34 @@ var file_sakuraops_agent_v1_agent_proto_depIdxs = []int32{
 	13, // 3: sakuraops.agent.v1.AgentMessage.command_ack:type_name -> sakuraops.agent.v1.CommandAck
 	14, // 4: sakuraops.agent.v1.AgentMessage.command_event:type_name -> sakuraops.agent.v1.CommandEvent
 	15, // 5: sakuraops.agent.v1.AgentMessage.command_result:type_name -> sakuraops.agent.v1.CommandResult
-	19, // 6: sakuraops.agent.v1.AgentMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
-	5,  // 7: sakuraops.agent.v1.HubMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
-	10, // 8: sakuraops.agent.v1.HubMessage.server_hello:type_name -> sakuraops.agent.v1.ServerHello
-	12, // 9: sakuraops.agent.v1.HubMessage.command_offer:type_name -> sakuraops.agent.v1.CommandOffer
-	16, // 10: sakuraops.agent.v1.HubMessage.cancel_request:type_name -> sakuraops.agent.v1.CancelRequest
-	17, // 11: sakuraops.agent.v1.HubMessage.result_ack:type_name -> sakuraops.agent.v1.ResultAck
-	18, // 12: sakuraops.agent.v1.HubMessage.drain:type_name -> sakuraops.agent.v1.Drain
-	19, // 13: sakuraops.agent.v1.HubMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
-	9,  // 14: sakuraops.agent.v1.Hello.resume:type_name -> sakuraops.agent.v1.ResumeEntry
-	0,  // 15: sakuraops.agent.v1.ServerHello.status:type_name -> sakuraops.agent.v1.ServerHello.Status
-	5,  // 16: sakuraops.agent.v1.ServerHello.negotiated:type_name -> sakuraops.agent.v1.ProtocolVersion
-	20, // 17: sakuraops.agent.v1.ServerHello.server_time:type_name -> google.protobuf.Timestamp
-	20, // 18: sakuraops.agent.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	1,  // 19: sakuraops.agent.v1.CommandAck.disposition:type_name -> sakuraops.agent.v1.CommandAck.Disposition
-	20, // 20: sakuraops.agent.v1.CommandEvent.observed_at:type_name -> google.protobuf.Timestamp
-	2,  // 21: sakuraops.agent.v1.CommandResult.outcome:type_name -> sakuraops.agent.v1.CommandResult.Outcome
-	3,  // 22: sakuraops.agent.v1.CommandResult.effect:type_name -> sakuraops.agent.v1.CommandResult.Effect
-	20, // 23: sakuraops.agent.v1.CommandResult.observed_at:type_name -> google.protobuf.Timestamp
-	4,  // 24: sakuraops.agent.v1.ProtocolError.code:type_name -> sakuraops.agent.v1.ProtocolError.Code
-	6,  // 25: sakuraops.agent.v1.AgentHub.Connect:input_type -> sakuraops.agent.v1.AgentMessage
-	7,  // 26: sakuraops.agent.v1.AgentHub.Connect:output_type -> sakuraops.agent.v1.HubMessage
-	26, // [26:27] is the sub-list for method output_type
-	25, // [25:26] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	21, // 6: sakuraops.agent.v1.AgentMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
+	19, // 7: sakuraops.agent.v1.AgentMessage.liveness_reply:type_name -> sakuraops.agent.v1.LivenessReply
+	5,  // 8: sakuraops.agent.v1.HubMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
+	10, // 9: sakuraops.agent.v1.HubMessage.server_hello:type_name -> sakuraops.agent.v1.ServerHello
+	12, // 10: sakuraops.agent.v1.HubMessage.command_offer:type_name -> sakuraops.agent.v1.CommandOffer
+	16, // 11: sakuraops.agent.v1.HubMessage.cancel_request:type_name -> sakuraops.agent.v1.CancelRequest
+	17, // 12: sakuraops.agent.v1.HubMessage.result_ack:type_name -> sakuraops.agent.v1.ResultAck
+	20, // 13: sakuraops.agent.v1.HubMessage.drain:type_name -> sakuraops.agent.v1.Drain
+	21, // 14: sakuraops.agent.v1.HubMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
+	18, // 15: sakuraops.agent.v1.HubMessage.liveness_probe:type_name -> sakuraops.agent.v1.LivenessProbe
+	9,  // 16: sakuraops.agent.v1.Hello.resume:type_name -> sakuraops.agent.v1.ResumeEntry
+	0,  // 17: sakuraops.agent.v1.ServerHello.status:type_name -> sakuraops.agent.v1.ServerHello.Status
+	5,  // 18: sakuraops.agent.v1.ServerHello.negotiated:type_name -> sakuraops.agent.v1.ProtocolVersion
+	22, // 19: sakuraops.agent.v1.ServerHello.server_time:type_name -> google.protobuf.Timestamp
+	22, // 20: sakuraops.agent.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	1,  // 21: sakuraops.agent.v1.CommandAck.disposition:type_name -> sakuraops.agent.v1.CommandAck.Disposition
+	22, // 22: sakuraops.agent.v1.CommandEvent.observed_at:type_name -> google.protobuf.Timestamp
+	2,  // 23: sakuraops.agent.v1.CommandResult.outcome:type_name -> sakuraops.agent.v1.CommandResult.Outcome
+	3,  // 24: sakuraops.agent.v1.CommandResult.effect:type_name -> sakuraops.agent.v1.CommandResult.Effect
+	22, // 25: sakuraops.agent.v1.CommandResult.observed_at:type_name -> google.protobuf.Timestamp
+	4,  // 26: sakuraops.agent.v1.ProtocolError.code:type_name -> sakuraops.agent.v1.ProtocolError.Code
+	6,  // 27: sakuraops.agent.v1.AgentHub.Connect:input_type -> sakuraops.agent.v1.AgentMessage
+	7,  // 28: sakuraops.agent.v1.AgentHub.Connect:output_type -> sakuraops.agent.v1.HubMessage
+	28, // [28:29] is the sub-list for method output_type
+	27, // [27:28] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_sakuraops_agent_v1_agent_proto_init() }
@@ -1796,6 +1935,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 		(*AgentMessage_CommandEvent)(nil),
 		(*AgentMessage_CommandResult)(nil),
 		(*AgentMessage_ProtocolError)(nil),
+		(*AgentMessage_LivenessReply)(nil),
 	}
 	file_sakuraops_agent_v1_agent_proto_msgTypes[2].OneofWrappers = []any{
 		(*HubMessage_ServerHello)(nil),
@@ -1804,6 +1944,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 		(*HubMessage_ResultAck)(nil),
 		(*HubMessage_Drain)(nil),
 		(*HubMessage_ProtocolError)(nil),
+		(*HubMessage_LivenessProbe)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1811,7 +1952,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sakuraops_agent_v1_agent_proto_rawDesc), len(file_sakuraops_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -5,7 +5,7 @@
 //	sakuraops-gateway version
 //	sakuraops-gateway init-tls -out-dir DIR -name NAME[,NAME...] [-valid-days N]      (lab: server CA + certificate, CA key discarded)
 //	sakuraops-gateway serve -listen ADDR -tls-cert F -tls-key F -client-ca F -database-url-file F -instance-id ID
-//	                        [-heartbeat-interval 30s] [-recheck-interval 15s] [-max-streams N] [-max-connection-age 24h]
+//	                        [-heartbeat-interval 30s] [-recheck-interval 5s] [-probe-timeout 3s] [-max-streams N] [-max-connection-age 24h]
 //
 // serve refuses to start (exit 3) when it runs as root, when the server key is group- or world-accessible or not owned by the
 // current user, when the server certificate is not valid or does not match its key, when the agent CA bundle is not a clean
@@ -60,7 +60,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage:\n  sakuraops-gateway version\n"+
 		"  sakuraops-gateway init-tls -out-dir DIR -name NAME[,NAME...] [-valid-days N]\n"+
 		"  sakuraops-gateway serve -listen ADDR -tls-cert FILE -tls-key FILE -client-ca FILE -database-url-file FILE -instance-id ID\n"+
-		"                          [-heartbeat-interval D] [-recheck-interval D] [-max-streams N] [-max-connection-age D]")
+		"                          [-heartbeat-interval D] [-recheck-interval D] [-probe-timeout D] [-max-streams N] [-max-connection-age D]")
 }
 
 func run(args []string, stdout, stderr io.Writer, euid func() int) int {
@@ -114,7 +114,8 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 	urlFile := fs.String("database-url-file", "", "file with the DSN of the sakuraops_gateway role")
 	instance := fs.String("instance-id", "", "stable unique id of this gateway instance ([a-z0-9][a-z0-9._-]{0,63})")
 	hb := fs.Duration("heartbeat-interval", server.DefaultHeartbeatInterval, "heartbeat interval advertised to agents (1s..45s); offline after three intervals")
-	recheck := fs.Duration("recheck-interval", server.DefaultRecheckInterval, "how often every open stream's certificate is looked up again (at most 30s)")
+	recheck := fs.Duration("recheck-interval", server.DefaultRecheckInterval, "how often every open stream's certificate is looked up again (1s..30s): the upper bound of the revocation latency")
+	probe := fs.Duration("probe-timeout", server.DefaultProbeTimeout, "how long an older stream of the same key has to answer a liveness probe before it is closed and fenced (100ms..10s)")
 	maxStreams := fs.Int("max-streams", server.DefaultMaxStreams, "maximum simultaneous streams")
 	maxAge := fs.Duration("max-connection-age", server.DefaultMaxConnectionAge, "a connection is closed after this long so the agent re-handshakes (at most 24h)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *listen == "" || *certFile == "" || *keyFile == "" || *caFile == "" || *urlFile == "" || *instance == "" {
@@ -125,8 +126,8 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		fmt.Fprintln(stderr, "serve: refusing to run as root")
 		return exitConfig
 	}
-	if *hb < time.Second || *hb > 45*time.Second || *recheck <= 0 || *recheck > server.MaxRecheckInterval || *maxStreams < 1 || *maxAge <= 0 || *maxAge > server.MaxMaxConnectionAge {
-		fmt.Fprintln(stderr, "serve: a timing or limit is out of range (heartbeat 1s..45s, recheck 0<d<=30s, streams >= 1, connection age 0<d<=24h)")
+	if *hb < time.Second || *hb > 45*time.Second || *recheck < server.MinOperatorRecheckInterval || *recheck > server.MaxRecheckInterval || *probe < server.MinProbeTimeout || *probe > server.MaxProbeTimeout || *maxStreams < 1 || *maxAge <= 0 || *maxAge > server.MaxMaxConnectionAge {
+		fmt.Fprintln(stderr, "serve: a timing or limit is out of range (heartbeat 1s..45s, recheck 1s..30s, probe timeout 100ms..10s, streams >= 1, connection age 0<d<=24h)")
 		return exitUsage
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
@@ -175,7 +176,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		return exitConfig
 	}
 	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st), ServerCert: cert, InstanceID: *instance, Logger: log,
-		HeartbeatInterval: *hb, OfflineAfter: 3 * *hb, RecheckInterval: *recheck, MaxStreams: *maxStreams, MaxConnectionAge: *maxAge})
+		HeartbeatInterval: *hb, OfflineAfter: 3 * *hb, RecheckInterval: *recheck, ProbeTimeout: *probe, MaxStreams: *maxStreams, MaxConnectionAge: *maxAge})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
@@ -195,7 +196,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		return exitConfig
 	}
 	log.Info("gateway listening", "addr", lis.Addr().String(), "instance_id", *instance, "agent_issuers", len(roots.IssuerKeyIDs()), "server_cert_not_after", leaf.NotAfter.UTC().Format(time.RFC3339),
-		"heartbeat_interval", hb.String(), "offline_after", (3 * *hb).String(), "recheck_interval", recheck.String(), "max_streams", *maxStreams, "released_stale", n)
+		"heartbeat_interval", hb.String(), "offline_after", (3 * *hb).String(), "recheck_interval", recheck.String(), "probe_timeout", probe.String(), "max_streams", *maxStreams, "released_stale", n)
 	// A new ready command or a cancel wakes every stream of this process; polling (2 s) is the source of truth.
 	go func() {
 		_ = st.Listen(ctx, deliverChannel, srv.WakeDelivery, func(err error) { log.Warn("listen failed, polling continues", "err", store.Describe(err)) })

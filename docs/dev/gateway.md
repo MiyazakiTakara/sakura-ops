@@ -68,7 +68,7 @@ failure on its first read (the agent logs `Unavailable`).
 
 ```
 sakuraops-gateway serve -listen ADDR -tls-cert F -tls-key F -client-ca F -database-url-file F -instance-id ID
-    [-heartbeat-interval 30s] [-recheck-interval 15s] [-max-streams 4096] [-max-connection-age 24h]
+    [-heartbeat-interval 30s] [-recheck-interval 5s] [-probe-timeout 3s] [-max-streams 4096] [-max-connection-age 24h]
 ```
 
 Refuses (exit 3) when: run as root; the server key is not 0600 / not owned by the user; the server certificate is invalid or does
@@ -83,13 +83,14 @@ gateway marks every stream its instance id left open as closed, so a crashed ins
 | Hello deadline | 10 s | fixed | no Hello in time: `ProtocolError(HANDSHAKE_TIMEOUT)`, close, rejection recorded |
 | heartbeat interval | 30 s | 1-45 s | advertised in `ServerHello`; agents jitter it 0.8-1.2x |
 | offline after | 90 s (3 intervals) | | no heartbeat for this long: the stream is closed (`heartbeat_timeout`); the API shows `offline` |
-| revocation recheck | 15 s (jittered 0.8-1x) | <= 30 s | every open stream's certificate is looked up again and its fence checked |
+| revocation recheck | 5 s (jittered 0.8-1x; was 15 s until 2026-11-30) | 1 s..30 s (`-recheck-interval`) | every open stream's certificate is looked up again and its fence checked |
 | max frame | 256 KiB | fixed | gRPC max message size, both directions |
 | max connection age | 24 h (+30 s grace) | <= 24 h | forces a re-handshake: full re-verification |
 | max streams | 4096 | | over the limit: `ResourceExhausted`, nothing else changes |
 | max TCP connections | streams * 1.25 + 16 | | surplus closed before any TLS work |
 | per-stream inbound budget | burst 256, 50 msg/s | fixed | beyond it: `ProtocolError(RATE_LIMITED)`, close |
 | outbound queue | 16 messages | fixed | a full queue (slow reader) closes the stream (`backpressure`) |
+| liveness probe | 3 s | 100 ms..10 s (`-probe-timeout`) | how long an older stream of the same key has to answer before it is closed and fenced ("Freeze and recovery") |
 | keepalive | server pings every 20 s (timeout 10 s); minimum client ping interval 10 s | | detects dead peers |
 
 ### When a stream is closed (reason recorded in `agent_connections.last_close_reason`)
@@ -97,7 +98,7 @@ gateway marks every stream its instance id left open as closed, so a crashed ins
 | Event | Reason | gRPC status | Bound |
 | --- | --- | --- | --- |
 | certificate `NotAfter` reached | `certificate_expired` | `Unauthenticated` | a timer set to NotAfter (to the second) |
-| certificate / identity revoked, host retired, certificate unknown | `certificate_revoked`, `identity_revoked`, `host_retired` | `Unauthenticated` | recheck interval (<= 30 s, default 15 s) plus one lookup; the revocation cache is off, so nothing adds to it |
+| certificate / identity revoked, host retired, certificate unknown | `certificate_revoked`, `identity_revoked`, `host_retired` | `Unauthenticated` | recheck interval (1 s..30 s, default 5 s) plus one lookup; the revocation cache is off, so nothing adds to it |
 | registry unreachable at a recheck | `lookup_failed` | `Unavailable` | same (deny on error) |
 | a newer epoch owns the agent (reconnect with the same boot id, or another gateway took over) | `fenced` | `Aborted` | local takeover: immediately; another instance: next heartbeat write or recheck |
 | no heartbeat for 90 s | `heartbeat_timeout` | `DeadlineExceeded` | offline window |
@@ -129,20 +130,59 @@ and the stream is closed (`fenced`). Offers carry the epoch of the stream they a
 epoch (`ProtocolError(STALE_EPOCH)`, never executed).
 
 Two streams for one certificate (docs/13): a Hello arrives while the row says a stream is live (open and authenticated contact within
-90 s):
+90 s). The registry (never the client) decides, in one transaction under the agent's row lock; see "Freeze and recovery" below for the
+full state machine. In short: same key and same `boot_id` = the same process reconnecting, the old stream is fenced; same key and another
+`boot_id` = the old stream is **probed** and either proven dead (taken over) or alive (a clone: the new stream is closed, the agent frozen);
+another key = frozen as `key_conflict`, never taken over.
 
-- same `boot_id` (the same agent process reconnecting before the gateway noticed its old connection died): not a duplicate. The
-  epoch increases and the old stream is fenced and closed.
-- different `boot_id` (another process using the same certificate): **the new stream is closed** (`ServerHello(REJECTED)`,
-  `ProtocolError(DUPLICATE_STREAM)`, status `AlreadyExists`), the agent is **frozen**
-  (`state = frozen`, `frozen_reason = duplicate_stream`), and the old stream is NOT evicted. A frozen agent receives no tasks (the dispatcher
-  must check; the lab seam does) until an operator reviews it and calls `POST /api/v1/agents/{agent_id}/clear-freeze`
-  (`enrollment.manage`, fresh password confirmation, audited as `agent.freeze_clear`). If the certificate really is on two hosts,
-  revoke the identity instead. A freeze survives reconnects and gateway restarts.
+## Freeze and recovery (owner decision 2026-11-30, ADR 0003)
 
-Restrictive consequence: an agent that crashes and restarts (new `boot_id`) within 90 s of a half-open old connection that the gateway
-has not yet noticed is frozen and needs the operator. A TCP RST (process death) is noticed at once; a network partition is noticed by
-keepalive within ~30 s. Accepted, listed in the PR.
+Principle: **the freeze stays fail closed, and nothing automatic ever lifts it.** What changed is that a crashed agent that restarts is no
+longer mistaken for a clone when its old connection is provably dead.
+
+Liveness probe (protocol minor 1, `LivenessProbe` hub->agent, `LivenessReply` agent->hub, docs/13): an application-level round trip with a
+random 16-byte nonce on the old stream. It is answered by the agent's read loop at once, never through the command core. (HTTP/2 PING
+cannot be triggered on demand through grpc-go's server API, and a TCP write to a half-open connection succeeds, so the round trip has to
+be ours.) It is sent only to a stream that negotiated minor >= 1 and is held by THIS gateway process; concurrent askers share one probe.
+`-probe-timeout` (default 3 s, 100 ms..10 s) bounds the wait.
+
+Decision table (`State.Open`; all in `agent_connections` under the row lock, `last_probe_outcome`/`last_probe_at` record the probe):
+
+| Live old stream? | Key (SPKI fingerprint) | `boot_id` | Probe | Result |
+| --- | --- | --- | --- | --- |
+| no (closed, or silent for 90 s) | any | any | - | accepted, epoch+1 (a freeze, if any, stays) |
+| yes | different or unknown | any | none | **frozen** `key_conflict`, new stream closed (`AlreadyExists`), no takeover, ever |
+| yes | same | same | none | the same process reconnecting: accepted, epoch+1, old stream fenced |
+| yes | same | different | no answer within the bound (`dead`) | old stream closed (`fenced`), **new stream accepted with epoch+1, not frozen** |
+| yes | same | different | answered (`answered`) | a real duplicate: **frozen** `duplicate_stream`, new stream closed, old stream kept |
+| yes | same | different | cannot be probed (`not_probeable`: held by another gateway instance, minor 0, full queue, no local stream) | **frozen** `duplicate_stream`, new stream closed |
+
+`dead` is honoured only while the row still shows the probed epoch and instance; if another connection won in the meantime the gateway
+looks again (at most three rounds, then `not_probeable`). Cross-instance probing needs a hub-to-gateway channel and is not built: with several
+gateway instances the safe default (freeze) applies when the old stream lives on another one.
+
+Recovery state machine of an agent:
+
+```
+disconnected --Hello--> connected --(second connection, same key, other boot)--> probe
+probe --no answer--> connected (new epoch; old stream fenced; no freeze)
+probe --answered / unproven--> frozen(duplicate_stream)           connected --(live stream, other key)--> frozen(key_conflict)
+frozen --stream closes--> frozen (sticky; reconnects stay frozen)
+frozen --operator: clear-freeze, only when NO stream is live--> disconnected/connected (audited agent.freeze_clear, cause clear_freeze)
+frozen --operator: revoke identity (audited agent.revoke, cause freeze_recovery_revoke)--> certificates dead everywhere; re-enrol a new identity
+```
+
+Operator runbook for a frozen agent (needs `enrollment.manage` and a fresh password confirmation for both actions):
+
+1. `GET /api/v1/hosts/{id}/agent`: `connection.status = frozen`, `frozen_reason` (coarse), `freeze_cause`, `last_probe_outcome`, `last_reject_*`.
+2. Decide whether a second copy of the key exists. If the key may be copied or stolen: **revoke and re-enrol** (`POST /api/v1/agents/{agent_id}/revoke`, then
+   `POST /api/v1/hosts/{id}/agent-identity` and enrol again). The old certificate is useless on every gateway at the next recheck (<= recheck interval).
+3. If it was a legitimate double start: stop every agent process that uses this identity, wait until the connection is `offline` (stream closed; at most 90 s
+   after a crash), then `POST /api/v1/agents/{agent_id}/clear-freeze`. **While any stream is live the hub answers 409 `stream_live`** and changes nothing (the refusal is
+   audited as a failure with the code `stream_live`). Start the one legitimate agent. If a clone is still running it meets the live stream and freezes the agent again.
+4. `key_conflict` means a second certificate with another key for the same agent id was presented while a stream was live. Treat it as an incident: revoke.
+
+The gateway writes no audit row (no grant on `audit_events`): `agent_connections` (reasons, probe outcome, epochs) is its record; the operator's decision is audited by the hub.
 
 ## State, API, audit
 
@@ -246,7 +286,39 @@ See `docs/dev/spike-results.md` (rows 3d, 3e, 3i) for the status with SHA and CI
 ## Limits and open items
 
 - No dispatch (P07). Results are not stored (no sink in production). Typed result schemas: NEXT-022.
-- Revocation latency is polling (<= 30 s); a PostgreSQL LISTEN/NOTIFY push is possible later.
-- One database round trip per open stream per recheck interval (fleet of 10 000 at 15 s: about 650 lookups/s): load measurements are NEXT-050.
+- Revocation latency is polling (the recheck interval, default 5 s, at most 30 s); a PostgreSQL LISTEN/NOTIFY push is possible later.
+- Two database statements per open stream per recheck interval (lookup + fence check): measured below for 200 and 500 streams; a fleet of 10 000 at 5 s would be about 4 000 statements/s (extrapolation, not measured; NEXT-050 owns the production load model).
 - The gateway uses the hub's `internal/store` package; a smaller store split is possible later.
 - No real third-party reverse proxy was run (3i, owner lab QA item); only in-process stand-ins; metrics endpoint: later.
+
+## Revocation recheck: measurement
+
+Owner decision 2026-11-30: measure at a representative lab load BEFORE changing the default from 15 s to 5 s. Harness:
+`test/integration/gateway_load_test.go` (`TestGatewayRecheckLoad`, build tag `integration`), opt-in because it runs for minutes and a lab number is not a
+gate: `make gateway-load` (or `SAKURAOPS_GATEWAY_LOAD=1`; `SAKURAOPS_GATEWAY_LOAD_WINDOW`, `_N`, `_RECHECKS` override 60 s, `200,500`, `15s,5s`).
+
+Method: N real gRPC/mTLS streams on loopback (test CA, one certificate per agent, rows seeded in the registry) through the REAL `server.Server`, the REAL
+`sqlstore` and revocation checker against a real local PostgreSQL 18 (Unix socket, `fsync=off` test cluster), the gateway's default pool (10 connections).
+Every stream sends a heartbeat every 24-36 s like a real agent. After all streams are connected and every one has been rechecked at least once, a 60 s
+steady-state window counts the gateway's statements through test wrappers around the two database seams (`Checker.Lookup`, `State.Check/Heartbeat`) and
+cross-checks with `pg_stat_database` (`xact_commit + xact_rollback`; `pg_stat_statements` is not available in the local cluster). Then 50 agents are revoked
+in ONE transaction and the time from the commit to each client's closed stream is recorded. CPU is the whole test process (gateway plus the in-process clients,
+so it overstates the gateway). Hardware: 8 vCPU Intel Xeon E5-2640 v4 @ 2.40 GHz, 15 GiB RAM, one machine for clients, gateway and PostgreSQL.
+**This is a lab measurement, not a production SLA**; network latency to a remote database adds to every figure.
+
+| Streams | Recheck | Gateway statements/s (lookup + fence + heartbeat) | PostgreSQL xacts/s | Lookup p50 / p95 / p99 / max | Process CPU | Revoke to closed p50 / p95 / max (50 streams) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 200 | 15 s | 33.8 (13.5 + 13.5 + 6.8) | 36.2 | 0.33 / 0.51 / 0.61 / 3.78 ms | 1.9 % of a core | 5.2 / 8.4 / 13.8 s |
+| 200 | 5 s | 93.8 (43.6 + 43.6 + 6.7) | 96.6 | 0.32 / 0.56 / 0.64 / 2.65 ms | 3.5 % | 1.9 / 3.6 / 4.0 s |
+| 500 | 15 s | 84.4 (33.7 + 33.7 + 17.0) | 85.6 | 0.27 / 0.47 / 0.54 / 2.53 ms | 4.3 % | 5.2 / 9.2 / 14.5 s |
+| 500 | 5 s | 234.1 (108.7 + 108.7 + 16.7) | 238.4 | 0.24 / 0.41 / 0.49 / 4.31 ms | 7.7 % | 2.1 / 4.2 / 4.8 s |
+
+Regression threshold, fixed before the change: lookup p99 > 50 ms, or more than 500 statements/s at 500 agents, or a stream outliving the revocation by more than
+the interval plus 2 s. At 5 s and 500 streams: p99 0.49 ms (100 times below the threshold), 234 statements/s (47 % of the budget), longest revoke-to-closed 4.8 s
+(inside the 5 s interval). **No regression, so the default is 5 s.** The cost is a linear 2.8x increase of database statements (84 to 234/s at 500 agents); the
+benefit is a worst-case window of a stolen, revoked certificate of 5 s instead of 15 s (measured p95 4.2 s instead of 9.2 s). The percentiles are of the revoke
+instant against the next jittered recheck, so they are spread over [0, interval].
+
+Fail closed at 5 s (`TestGatewayDBOutageFailsClosedAtFiveSeconds`, always on): the database stops accepting connections to the gateway's database and its
+backends are terminated; all 20 streams are closed with `lookup_failed` within the bound (recheck + lookup timeout + 1 s; observed 3.9 s), a Hello is not accepted
+meanwhile (the handshake lookup fails: deny), and a new stream is accepted again once the database is back.

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	crand "crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -104,6 +106,11 @@ type session struct {
 
 	hbT, recheckT *time.Timer
 	dl            deliveryState // NEXT-018b: delivery bookkeeping (delivery.go)
+
+	// Liveness probe (freeze recovery): at most one in flight; concurrent askers share it.
+	probeMu    sync.Mutex
+	probeNonce []byte
+	probeDone  chan struct{}
 }
 
 type bucket struct {
@@ -349,6 +356,9 @@ func (ss *session) handle(m *pb.AgentMessage) *closeErr {
 	switch b := m.GetBody().(type) {
 	case *pb.AgentMessage_Heartbeat:
 		return ss.heartbeat(b.Heartbeat)
+	case *pb.AgentMessage_LivenessReply:
+		ss.probeReply(b.LivenessReply.GetNonce())
+		return nil
 	case *pb.AgentMessage_CommandAck, *pb.AgentMessage_CommandEvent, *pb.AgentMessage_CommandResult:
 		return ss.report(m)
 	case *pb.AgentMessage_ProtocolError:
@@ -420,15 +430,33 @@ func (ss *session) hello(v *pb.ProtocolVersion, h *pb.Hello) *closeErr {
 	ss.negMinor = min(v.GetMinor(), ProtocolMinor)
 
 	p := OpenParams{AgentID: ss.id.AgentID, HostID: ss.id.HostID, InstanceID: s.cfg.InstanceID, IssuerKeyID: ss.id.IssuerKeyID, Serial: ss.id.Serial,
-		BootID: h.BootId, AgentVersion: h.AgentVersion, BuildDigest: h.BuildDigest, ProtoMajor: v.GetMajor(), ProtoMinor: v.GetMinor(),
+		KeyFingerprint: ss.id.KeyFingerprint, BootID: h.BootId, AgentVersion: h.AgentVersion, BuildDigest: h.BuildDigest, ProtoMajor: v.GetMajor(), ProtoMinor: v.GetMinor(),
 		NonceDigest: sha256.Sum256(h.ConnectionNonce), OfflineAfter: s.cfg.OfflineAfter}
-	ctx, cancel = s.opCtx()
-	r, err := s.cfg.State.Open(ctx, p)
-	cancel()
+	var r OpenResult
+	for attempt := 0; ; attempt++ {
+		ctx, cancel = s.opCtx()
+		r, err = s.cfg.State.Open(ctx, p)
+		cancel()
+		var pn *ProbeNeeded
+		if !errors.As(err, &pn) {
+			break
+		}
+		// A live stream of the same key but another boot id: prove it dead (a half-open connection of a crashed process) or
+		// alive (a clone). After the third round without a stable picture, fail closed.
+		out := ProbeNotProbeable
+		if attempt < 2 {
+			out = ss.probeOld(pn)
+		}
+		p.Probe = &Probe{Outcome: out, Epoch: pn.Epoch, InstanceID: pn.InstanceID}
+	}
 	switch {
 	case errors.Is(err, ErrDuplicate):
 		s.log.Warn("duplicate stream: the agent is frozen and the new stream closed", "agent_id", ss.id.AgentID, "serial", ss.id.Serial)
 		return &closeErr{reason: CloseDuplicate, reject: RejectDuplicate, code: codes.AlreadyExists, msg: "another stream of this agent is live; the agent is frozen pending review",
+			pe: pb.ProtocolError_CODE_DUPLICATE_STREAM, hello: pb.ServerHello_STATUS_REJECTED}
+	case errors.Is(err, ErrKeyConflict):
+		s.log.Warn("key conflict: a live stream of this agent id uses another key; the agent is frozen and the new stream closed", "agent_id", ss.id.AgentID, "serial", ss.id.Serial)
+		return &closeErr{reason: CloseDuplicate, reject: RejectKeyConflict, code: codes.AlreadyExists, msg: "another stream of this agent id with another key is live; the agent is frozen pending review",
 			pe: pb.ProtocolError_CODE_DUPLICATE_STREAM, hello: pb.ServerHello_STATUS_REJECTED}
 	case errors.Is(err, ErrNonceReused):
 		return &closeErr{reason: CloseProtocolError, reject: RejectNonceReuse, code: codes.InvalidArgument, msg: "connection_nonce was already used", pe: pb.ProtocolError_CODE_INVALID_FIELD,
@@ -439,6 +467,10 @@ func (ss *session) hello(v *pb.ProtocolVersion, h *pb.Hello) *closeErr {
 	case err != nil:
 		s.log.Error("opening the stream failed", "agent_id", ss.id.AgentID, "err", err)
 		return &closeErr{reason: CloseLookupFailed, code: codes.Unavailable, msg: "the registry is unavailable", pe: pb.ProtocolError_CODE_INTERNAL}
+	}
+	if p.Probe != nil && p.Probe.Outcome == ProbeDead {
+		s.log.Warn("the previous stream of this key did not answer the liveness probe: closed and fenced, the new stream took over",
+			"agent_id", ss.id.AgentID, "serial", ss.id.Serial, "old_epoch", p.Probe.Epoch, "epoch", r.Epoch)
 	}
 	ss.opened, ss.epoch, ss.bootID = true, r.Epoch, h.BootId
 	ss.frozen.Store(r.Frozen)
@@ -588,4 +620,80 @@ func verdictClose(res revocation.Result) *closeErr {
 		reason = CloseCertificateExpired
 	}
 	return &closeErr{reason: reason, code: codes.Unauthenticated, msg: "the certificate is no longer valid", pe: pb.ProtocolError_CODE_UNAUTHENTICATED}
+}
+
+// probeOld proves the stream that the registry reports live either dead or alive. Only a stream held by THIS process can be
+// probed (there is no channel between gateway instances): anything else, and any stream that cannot take a probe, is
+// ProbeNotProbeable, which freezes (fail closed). The result is counted; the registry records it in Open.
+func (ss *session) probeOld(pn *ProbeNeeded) ProbeOutcome {
+	s := ss.s
+	out := ProbeNotProbeable
+	if old := s.localSession(ss.id.AgentID); old != nil && old != ss && pn.InstanceID == s.cfg.InstanceID && old.epoch == pn.Epoch {
+		out = old.liveness(ss.ctx, s.cfg.ProbeTimeout)
+	}
+	switch out {
+	case ProbeDead:
+		s.stats.ProbesDead.Add(1)
+	case ProbeAnswered:
+		s.stats.ProbesAnswered.Add(1)
+	default:
+		s.stats.ProbesUnproven.Add(1)
+	}
+	return out
+}
+
+// liveness sends a LivenessProbe on this (older) stream and waits for the echo for at most bound. No answer in time is ProbeDead:
+// the caller then closes this stream (fenced by the new epoch). A stream that negotiated minor 0 or whose outbound queue is full
+// cannot be probed. Concurrent askers share one probe, so a flood of Hellos cannot flood the old stream.
+func (ss *session) liveness(ctx context.Context, bound time.Duration) ProbeOutcome {
+	if ss.negMinor < 1 {
+		return ProbeNotProbeable
+	}
+	ss.probeMu.Lock()
+	if ss.probeDone == nil {
+		nonce := make([]byte, 16)
+		if _, err := crand.Read(nonce); err != nil {
+			ss.probeMu.Unlock()
+			return ProbeNotProbeable
+		}
+		m := ss.hubMsg()
+		m.Body = &pb.HubMessage_LivenessProbe{LivenessProbe: &pb.LivenessProbe{Nonce: nonce}}
+		if !ss.enqueue(m) {
+			ss.probeMu.Unlock()
+			return ProbeNotProbeable
+		}
+		ss.probeNonce, ss.probeDone = nonce, make(chan struct{})
+	}
+	done := ss.probeDone
+	ss.probeMu.Unlock()
+	t := time.NewTimer(bound)
+	defer t.Stop()
+	select {
+	case <-done:
+		return ProbeAnswered
+	case <-t.C:
+		ss.probeMu.Lock()
+		select {
+		case <-done: // answered at the last moment
+			ss.probeMu.Unlock()
+			return ProbeAnswered
+		default:
+		}
+		if ss.probeDone == done {
+			ss.probeNonce, ss.probeDone = nil, nil
+		}
+		ss.probeMu.Unlock()
+		return ProbeDead
+	case <-ctx.Done():
+		return ProbeNotProbeable
+	}
+}
+
+func (ss *session) probeReply(nonce []byte) {
+	ss.probeMu.Lock()
+	defer ss.probeMu.Unlock()
+	if ss.probeDone != nil && subtle.ConstantTimeCompare(nonce, ss.probeNonce) == 1 {
+		close(ss.probeDone)
+		ss.probeNonce, ss.probeDone = nil, nil
+	}
 }

@@ -55,7 +55,8 @@ type Config struct {
 	HelloTimeout      time.Duration
 	HeartbeatInterval time.Duration // advertised to agents in ServerHello
 	OfflineAfter      time.Duration // no heartbeat for this long closes the stream
-	RecheckInterval   time.Duration // at most MaxRecheckInterval
+	RecheckInterval   time.Duration // MinRecheckInterval..MaxRecheckInterval
+	ProbeTimeout      time.Duration // MinProbeTimeout..MaxProbeTimeout
 	LookupTimeout     time.Duration
 	MaxStreams        int
 	MaxConns          int
@@ -102,6 +103,9 @@ type Stats struct {
 	ResultAcks      atomic.Int64
 	ReportsIgnored  atomic.Int64 // reports for a command that is not this agent's
 	IngestErrors    atomic.Int64
+	ProbesDead      atomic.Int64 // liveness probes that got no answer: the old stream was closed and fenced
+	ProbesAnswered  atomic.Int64 // liveness probes the old stream answered: a real duplicate
+	ProbesUnproven  atomic.Int64 // streams that could not be probed (fail closed)
 	peakStreams     atomic.Int64
 	currentConns    atomic.Int64
 	peakConnections atomic.Int64
@@ -125,6 +129,7 @@ func New(cfg Config) (*Server, error) {
 	def(&cfg.OfflineAfter, DefaultOfflineAfter)
 	def(&cfg.RecheckInterval, DefaultRecheckInterval)
 	def(&cfg.LookupTimeout, DefaultLookupTimeout)
+	def(&cfg.ProbeTimeout, DefaultProbeTimeout)
 	def(&cfg.MaxConnectionAge, DefaultMaxConnectionAge)
 	def(&cfg.ConnectionGrace, DefaultConnectionAgeGrace)
 	if cfg.MaxStreams == 0 {
@@ -136,8 +141,10 @@ func New(cfg Config) (*Server, error) {
 	switch {
 	case cfg.HelloTimeout < 0 || cfg.HeartbeatInterval < 0 || cfg.OfflineAfter < 0 || cfg.LookupTimeout < 0 || cfg.MaxStreams < 0 || cfg.MaxConns < 0:
 		return nil, errors.New("gateway: negative limit")
-	case cfg.RecheckInterval < 0 || cfg.RecheckInterval > MaxRecheckInterval:
-		return nil, fmt.Errorf("gateway: RecheckInterval must be at most %s", MaxRecheckInterval)
+	case cfg.RecheckInterval < MinRecheckInterval || cfg.RecheckInterval > MaxRecheckInterval:
+		return nil, fmt.Errorf("gateway: RecheckInterval must be between %s and %s", MinRecheckInterval, MaxRecheckInterval)
+	case cfg.ProbeTimeout < MinProbeTimeout || cfg.ProbeTimeout > MaxProbeTimeout:
+		return nil, fmt.Errorf("gateway: ProbeTimeout must be between %s and %s", MinProbeTimeout, MaxProbeTimeout)
 	case cfg.MaxConnectionAge < 0 || cfg.MaxConnectionAge > MaxMaxConnectionAge:
 		return nil, fmt.Errorf("gateway: MaxConnectionAge must be at most %s", MaxMaxConnectionAge)
 	case cfg.OfflineAfter < 2*cfg.HeartbeatInterval:
@@ -322,6 +329,13 @@ func (s *Server) register(ss *session) *session {
 	old := s.sessions[ss.id.AgentID]
 	s.sessions[ss.id.AgentID] = ss
 	return old
+}
+
+// localSession is the established stream of an agent in this process, if any.
+func (s *Server) localSession(agentID string) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[agentID]
 }
 
 func (s *Server) unregister(ss *session) {
