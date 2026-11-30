@@ -16,7 +16,7 @@ UPDATE sakuraops.runs SET state = 'running', started_at = @now::timestamptz WHER
 UPDATE sakuraops.runs SET state = @state::text, finished_at = @now::timestamptz WHERE id = @id::uuid AND state = 'running';
 
 -- name: WorkerRunAggregate :one
-SELECT sakuraops.run_aggregate(@id::uuid)::text AS state;
+SELECT COALESCE(sakuraops.run_aggregate(@id::uuid), '')::text AS state;
 
 -- name: WorkerDoneOutbox :exec
 UPDATE sakuraops.outbox SET state = 'done', done_at = @now::timestamptz WHERE id = @id::bigint AND state = 'pending';
@@ -83,3 +83,8 @@ VALUES (@command_id, @step_run_id, @host_run_id, @plan_id, @host_id, @agent_id, 
 
 -- name: WorkerGetPlanIDOfRun :one
 SELECT plan_id FROM sakuraops.runs WHERE id = @id::uuid;
+
+-- name: WorkerCancelPendingSteps :exec
+-- The steps that will never start because their host run ended.
+UPDATE sakuraops.step_runs SET state = 'cancelled', reason = @reason::text, updated_at = @now::timestamptz
+WHERE host_run_id = @host_run_id::uuid AND state = 'pending';

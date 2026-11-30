@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const workerCancelPendingSteps = `-- name: WorkerCancelPendingSteps :exec
+UPDATE sakuraops.step_runs SET state = 'cancelled', reason = $1::text, updated_at = $2::timestamptz
+WHERE host_run_id = $3::uuid AND state = 'pending'
+`
+
+type WorkerCancelPendingStepsParams struct {
+	Reason    string
+	Now       pgtype.Timestamptz
+	HostRunID pgtype.UUID
+}
+
+// The steps that will never start because their host run ended.
+func (q *Queries) WorkerCancelPendingSteps(ctx context.Context, arg WorkerCancelPendingStepsParams) error {
+	_, err := q.db.Exec(ctx, workerCancelPendingSteps, arg.Reason, arg.Now, arg.HostRunID)
+	return err
+}
+
 const workerClaimOutbox = `-- name: WorkerClaimOutbox :one
 SELECT id, ref FROM sakuraops.outbox
 WHERE kind = 'run.start' AND state = 'pending' AND next_attempt_at <= $1::timestamptz
@@ -315,7 +332,7 @@ func (q *Queries) WorkerReleaseHostRun(ctx context.Context, arg WorkerReleaseHos
 }
 
 const workerRunAggregate = `-- name: WorkerRunAggregate :one
-SELECT sakuraops.run_aggregate($1::uuid)::text AS state
+SELECT COALESCE(sakuraops.run_aggregate($1::uuid), '')::text AS state
 `
 
 func (q *Queries) WorkerRunAggregate(ctx context.Context, id pgtype.UUID) (string, error) {

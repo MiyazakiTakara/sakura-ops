@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,4 +84,48 @@ func (s *Store) ReadCommitted(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+var channelForm = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// Listen subscribes to a PostgreSQL notification channel on a dedicated connection and calls onNotify for every notification
+// until ctx ends. It reconnects after a connection error. A notification is only a wake-up signal (docs/10-stack.md): the
+// caller's source of truth is a table it polls, so a lost notification costs at most one polling interval.
+func (s *Store) Listen(ctx context.Context, channel string, onNotify func(), onError func(error)) error {
+	if !channelForm.MatchString(channel) {
+		return errors.New("store: invalid channel name")
+	}
+	for ctx.Err() == nil {
+		err := s.listenOnce(ctx, channel, onNotify)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if onError != nil {
+			onError(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Store) listenOnce(ctx context.Context, channel string, onNotify func()) error {
+	pc, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	conn := pc.Hijack() // never returned to the pool: a LISTEN session must not be reused
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
+		return err
+	}
+	for {
+		if _, err := conn.WaitForNotification(ctx); err != nil {
+			return err
+		}
+		onNotify()
+	}
 }
