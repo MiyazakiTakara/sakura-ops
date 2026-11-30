@@ -313,12 +313,6 @@ func (s *Server) unregister(ss *session) {
 	}
 }
 
-func (s *Server) session(agentID string) *session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sessions[agentID]
-}
-
 // limitListener bounds the open TCP connections: the surplus is closed before any TLS work.
 type limitListener struct {
 	net.Listener

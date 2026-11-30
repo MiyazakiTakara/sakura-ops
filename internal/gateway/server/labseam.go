@@ -30,15 +30,21 @@ func (s *Server) LabSetSink(sk Sink) { s.sink.Store(&sk) }
 
 // LabEpoch is the epoch of the agent's established stream in this process, 0 when there is none.
 func (s *Server) LabEpoch(agentID string) uint64 {
-	if ss := s.session(agentID); ss != nil {
+	if ss := s.labFind(agentID); ss != nil {
 		return ss.epoch
 	}
 	return 0
 }
 
-// guard performs the checks a dispatcher must make before it sends a task.
+func (s *Server) labFind(agentID string) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[agentID]
+}
+
+// labSession performs the checks a dispatcher must make before it sends a task.
 func (s *Server) labSession(agentID string) (*session, error) {
-	ss := s.session(agentID)
+	ss := s.labFind(agentID)
 	if ss == nil {
 		return nil, ErrLabNoStream
 	}
@@ -86,7 +92,7 @@ func (s *Server) LabPushOfferEpoch(agentID string, envelope, signature []byte, k
 
 // LabPushCancel sends a signed cancel (cancel works on a frozen agent too: it never starts anything).
 func (s *Server) LabPushCancel(agentID string, envelope, signature []byte, keyID string) error {
-	ss := s.session(agentID)
+	ss := s.labFind(agentID)
 	if ss == nil {
 		return ErrLabNoStream
 	}
@@ -97,7 +103,7 @@ func (s *Server) LabPushCancel(agentID string, envelope, signature []byte, keyID
 
 // LabPushDrain sends Drain.
 func (s *Server) LabPushDrain(agentID, reason string) error {
-	ss := s.session(agentID)
+	ss := s.labFind(agentID)
 	if ss == nil {
 		return ErrLabNoStream
 	}
@@ -108,7 +114,7 @@ func (s *Server) LabPushDrain(agentID, reason string) error {
 
 // LabPushRaw sends an arbitrary hub message (tests of an agent's fail-closed handling).
 func (s *Server) LabPushRaw(agentID string, m *pb.HubMessage) error {
-	ss := s.session(agentID)
+	ss := s.labFind(agentID)
 	if ss == nil {
 		return ErrLabNoStream
 	}

@@ -41,7 +41,7 @@ func (h *hub) Connect(stream pb.AgentHub_ConnectServer) error {
 	if err != nil {
 		return status.Error(codes.Unauthenticated, "certificate refused")
 	}
-	ss := &session{s: s, stream: stream, id: id, out: make(chan *pb.HubMessage, outQueue), writerDone: make(chan struct{}),
+	ss := &session{s: s, stream: stream, id: id, out: make(chan *pb.HubMessage, outQueue), writerDone: make(chan struct{}), readerDone: make(chan struct{}),
 		bucket: bucket{tokens: inBurst, last: time.Now()}}
 	ss.hostState.Store("")
 	return ss.run()
@@ -88,6 +88,7 @@ type session struct {
 	outMu      sync.Mutex
 	outClosed  bool
 	writerDone chan struct{}
+	readerDone chan struct{} // closed when the Recv loop has ended (so its verdict, e.g. tooLarge, is known)
 
 	opened    bool
 	epoch     uint64
@@ -192,6 +193,11 @@ func jitter(d time.Duration) time.Duration { return d - time.Duration(rand.Float
 // cause is why the session context ended. The gRPC server answers an oversized frame itself (ResourceExhausted) and tears the
 // stream down, which can cancel the context before our own cause is recorded; the flag keeps the reason.
 func (ss *session) cause() *closeErr {
+	// The Recv loop ends as soon as the stream context does; wait for it so that its verdict is not missed (a race otherwise).
+	select {
+	case <-ss.readerDone:
+	case <-time.After(time.Second):
+	}
 	var ce *closeErr
 	if errors.As(context.Cause(ss.ctx), &ce) {
 		return ce
@@ -203,6 +209,7 @@ func (ss *session) cause() *closeErr {
 }
 
 func (ss *session) reader(in chan<- *pb.AgentMessage) {
+	defer close(ss.readerDone)
 	for {
 		m, err := ss.stream.Recv()
 		if err != nil {
