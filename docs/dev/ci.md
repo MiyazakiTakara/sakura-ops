@@ -70,5 +70,4 @@ The owner should mark these exact job names as required on `v2/native-agent-blue
 ## Not covered yet
 
 - Image scanning covers the images listed in `compose.dev.yaml` only; see docs/dev/supply-chain.md.
-- dependency-review: the repository dependency graph is disabled; tracked in #24.
 - Release signing and provenance: #30 and #36. There is no release workflow.
