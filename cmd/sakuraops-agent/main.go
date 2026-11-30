@@ -7,8 +7,9 @@
 //	sakuraops-agent keygen-csr  -config PATH                                  (new key in the state dir, CSR on stdout)
 //
 // It refuses to run as root (uid or euid 0); there is no override. It sets umask 077, requires the state directory to be
-// owned by the agent user, mode 0700 and not a symlink, and takes a lock on it. There is NO network code in this
-// build: `run` starts the core and idles until SIGINT/SIGTERM; the gRPC/mTLS gateway is NEXT-017. `offer-file` feeds one
+// owned by the agent user, mode 0700 and not a symlink, and takes a lock on it. `run` starts the core and, when the
+// configuration names a gateway, connects to it (outbound gRPC over TLS 1.3 with the agent's client certificate, NEXT-017b;
+// the agent never listens); without a gateway it idles until SIGINT/SIGTERM. `offer-file` feeds one
 // signed command (envelope and signature as files) to the core and prints the non-secret outcome; it exists for lab
 // tests, grants no authority (the same verification applies) and fails while an agent holds the state directory.
 //
@@ -31,6 +32,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/action"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/config"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/core"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agent/transport"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/agentkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/secretfile"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
@@ -140,6 +142,15 @@ func check(cfg *config.Loaded, ident *config.Identity, e env) int {
 	for _, a := range cfg.Allow {
 		fmt.Fprintf(e.stdout, "allow: %s@%d\n", a.ID, a.Version)
 	}
+	if g := cfg.Gateway; g != nil {
+		fmt.Fprintf(e.stdout, "gateway: %s\ngateway_server_name: %s\ngateway_server_ca: %s\n", g.Address, g.ServerName, g.ServerCA)
+		if _, err := transport.LoadServerCAs(g.ServerCA); err != nil {
+			fmt.Fprintln(e.stderr, "sakuraops-agent: gateway server CA:", err)
+			return exitConfig
+		}
+	} else {
+		fmt.Fprintln(e.stdout, "gateway: none configured (the agent will not connect)")
+	}
 	fmt.Fprintf(e.stdout, "max_concurrent: %d\nmax_skew_seconds: %d\nclock_synchronised: %t\n", cfg.MaxConcurrent, cfg.MaxSkewSecs, e.clockSynced())
 	if ident != nil {
 		fmt.Fprintf(e.stdout, "identity: ok\ncert_serial: %s\ncert_issuer_key_id: %s\ncert_not_after: %s\n", ident.Serial, ident.IssuerKeyID, ident.NotAfter.Format(time.RFC3339))
@@ -156,7 +167,18 @@ func serve(c *core.Core, cfg *config.Loaded, e env) int {
 	log := slog.New(slog.NewTextHandler(e.stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("agent core started; this build has no network transport (NEXT-017)", "enrolled", cfg.AgentID != "", "capabilities", len(c.Capabilities()))
+	if cfg.Gateway == nil {
+		log.Info("agent core started without a gateway (no gateway configured: not enrolled or offline-only)", "enrolled", cfg.AgentID != "", "capabilities", len(c.Capabilities()))
+	} else {
+		bi := buildinfo.Get()
+		cl, err := transport.FromConfig(cfg, c, bi.Version, bi.Commit, log)
+		if err != nil {
+			fmt.Fprintln(e.stderr, "sakuraops-agent:", err)
+			return exitConfig
+		}
+		log.Info("agent started; connecting to the gateway (outbound only, no listener)", "gateway", cfg.Gateway.Address, "server_name", cfg.Gateway.ServerName, "boot_id", cl.BootID(), "capabilities", len(c.Capabilities()))
+		go func() { _ = cl.Run(ctx) }()
+	}
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {

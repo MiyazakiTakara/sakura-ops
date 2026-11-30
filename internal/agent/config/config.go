@@ -17,6 +17,8 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/core"
@@ -58,6 +60,16 @@ type File struct {
 	// LoadIdentity cross-checks the certificate with agent_id, host_id and the private key in the state directory.
 	CertFile string `json:"cert_file"`
 	CABundle string `json:"ca_bundle"`
+	// Gateway is where the agent connects (NEXT-017b). Absent: the agent runs its core and does not connect (not enrolled yet).
+	Gateway *Gateway `json:"gateway"`
+}
+
+// Gateway names the agent gateway. The server certificate must chain to ServerCA (a pinned file, a CA SEPARATE from the agent
+// CA) and carry ServerName (a DNS name or an IP address); there is no insecure option and no default.
+type Gateway struct {
+	Address    string `json:"address"`     // host:port
+	ServerName string `json:"server_name"` // verified against the server certificate
+	ServerCA   string `json:"server_ca"`   // absolute path of the pinned server CA bundle
 }
 
 // Loaded is a validated configuration.
@@ -133,6 +145,27 @@ func Parse(b []byte) (*Loaded, error) {
 	}
 	if fl.CertFile == "" && fl.CABundle != "" {
 		return nil, errors.New("config: ca_bundle without cert_file")
+	}
+	if g := fl.Gateway; g != nil {
+		if fl.CertFile == "" {
+			return nil, errors.New("config: gateway needs cert_file (an enrolled agent)")
+		}
+		// host:port, split by hand: the configuration package imports no network package.
+		i := strings.LastIndex(g.Address, ":")
+		host, port := "", ""
+		if i > 0 {
+			host, port = strings.Trim(g.Address[:i], "[]"), g.Address[i+1:]
+		}
+		pn, perr := strconv.Atoi(port)
+		if host == "" || strings.ContainsAny(host, " /\\") || perr != nil || pn < 1 || pn > 65535 {
+			return nil, errors.New("config: gateway.address must be host:port")
+		}
+		if g.ServerName == "" || len(g.ServerName) > 253 || strings.ContainsAny(g.ServerName, " /\\*") {
+			return nil, errors.New("config: gateway.server_name must be a DNS name or IP address without wildcards")
+		}
+		if g.ServerCA == "" || g.ServerCA[0] != '/' {
+			return nil, errors.New("config: gateway.server_ca must be an absolute path")
+		}
 	}
 	if fl.MaxConcurrent == 0 {
 		fl.MaxConcurrent = 1

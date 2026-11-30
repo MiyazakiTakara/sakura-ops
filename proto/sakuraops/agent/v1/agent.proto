@@ -76,6 +76,9 @@ message Hello {
   repeated string capabilities = 6;
   // Bounded resume summary: commands that the agent still holds (journal or spool).
   repeated ResumeEntry resume = 7;
+  // The host id the agent believes it belongs to (NEXT-017b). Identity is the certificate's; the hub
+  // only checks that this equals the host id in the certificate and the registry, never trusts it.
+  string host_id = 8;
 }
 
 message ResumeEntry {
@@ -219,5 +222,8 @@ message ProtocolError {
     CODE_HANDSHAKE_TIMEOUT = 7;
     CODE_RATE_LIMITED = 8;
     CODE_INTERNAL = 9;
+    // A second concurrent stream for the same agent identity (NEXT-017b): the new stream is closed and the
+    // agent is frozen for new tasks until an operator reviews it.
+    CODE_DUPLICATE_STREAM = 10;
   }
 }
