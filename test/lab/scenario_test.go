@@ -1,0 +1,609 @@
+//go:build lab
+
+package lab
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/MiyazakiTakara/sakura-ops/test/lab/labkit"
+)
+
+// world is the state the ordered scenarios share.
+type world struct {
+	ctx   context.Context
+	admin *labkit.Client
+	op    *labkit.Client
+	nodes []labkit.Node
+	slug  string
+}
+
+// runOne plans slug for the hosts as the operator, starts a run and waits for its end.
+func (w *world) runOne(t *testing.T, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
+	t.Helper()
+	ids := make([]string, len(hosts))
+	for i, h := range hosts {
+		ids[i] = h.HostID
+	}
+	plan, r, err := w.op.CreatePlan(w.ctx, w.slug, ids)
+	if err != nil || plan == "" {
+		t.Fatalf("plan: %v %s", err, r)
+	}
+	run, r, err := w.op.StartRun(w.ctx, plan)
+	if err != nil || run == "" {
+		t.Fatalf("run: %v %s", err, r)
+	}
+	v, err := w.op.WaitRun(w.ctx, run, bound)
+	if err != nil {
+		t.Fatalf("%v (host runs %+v)", err, v.HostRuns)
+	}
+	return v
+}
+
+func assertSucceeded(t *testing.T, v labkit.RunView, hosts int) {
+	t.Helper()
+	if v.State != "succeeded" || len(v.HostRuns) != hosts {
+		t.Fatalf("run %s: %s with %d host runs, want succeeded with %d: %+v", v.ID, v.State, len(v.HostRuns), hosts, v.HostRuns)
+	}
+	for _, h := range v.HostRuns {
+		if h.State != "succeeded" || len(h.Steps) != 2 {
+			t.Fatalf("host run %s: %s, %d steps", h.HostID, h.State, len(h.Steps))
+		}
+		for _, s := range h.Steps {
+			if s.State != "succeeded" || s.Command == nil || s.Command.Status != "succeeded" {
+				t.Fatalf("host %s step %s: %s", h.HostID, s.StepID, s.State)
+			}
+		}
+	}
+}
+
+func int64Of(t *testing.T, sql string, args ...any) int64 {
+	t.Helper()
+	n, err := lab.SQLInt(context.Background(), sql, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// journalRunning counts, in an agent's journal, how many times each command moved to "running" (the start of an execution).
+func journalRunning(t *testing.T, n labkit.Node) map[string]int {
+	t.Helper()
+	f, err := os.Open(filepath.Join(n.State(), "journal.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out := map[string]int{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		_, js, ok := strings.Cut(sc.Text(), " ")
+		if !ok || !strings.HasPrefix(js, "{") {
+			continue
+		}
+		var rec struct {
+			K     string `json:"k"`
+			C     string `json:"c"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal([]byte(js), &rec) == nil && rec.K == "st" && rec.State == "running" {
+			out[rec.C]++
+		}
+	}
+	return out
+}
+
+func (w *world) restart(t *testing.T, comp string) {
+	t.Helper()
+	if out, err := labsh("start", "-dir", labDir, comp); err != nil {
+		t.Fatalf("start %s: %v\n%s", comp, err, out)
+	}
+}
+
+func (w *world) agentComp(n labkit.Node) string { return "agent-" + n.Alias }
+
+func (w *world) waitOnline(t *testing.T, n labkit.Node, bound time.Duration) labkit.Connection {
+	t.Helper()
+	c, err := w.admin.WaitConnection(w.ctx, n.HostID, bound, labkit.Online)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (w *world) pid(t *testing.T, comp string) int {
+	t.Helper()
+	pid, err := lab.PIDFile(comp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// TestLab is one ordered story on one lab: later scenarios rely on the state earlier ones leave (which agent was revoked, which
+// groups exist), so they are subtests of one test. Run a single one with -run 'TestLab/name'.
+func TestLab(t *testing.T) {
+	w := &world{ctx: ctxT(t, 25*time.Minute), slug: "lab-echo2-" + strings.ToLower(labkit.UUID()[:8])}
+	if lab.Agents < 3 {
+		t.Skipf("the lab has %d real agents, the scenarios need 3 (scripts/lab.sh up -agents 3)", lab.Agents)
+	}
+	var err error
+	if w.admin, err = lab.AdminClient(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w.op, err = lab.OperatorClient(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w.nodes, err = lab.Nodes("agents"); err != nil || len(w.nodes) < 3 {
+		t.Fatalf("nodes: %v %v", w.nodes, err)
+	}
+	w.nodes = w.nodes[:3]
+	n1, n2, n3 := w.nodes[0], w.nodes[1], w.nodes[2]
+
+	t.Run("setup_agents_online_and_custom_task_published", func(t *testing.T) {
+		if err := lab.WaitOnline(w.ctx, w.admin, w.nodes, 60*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.admin.Publish(w.ctx, labkit.TwoStepDoc(w.slug)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+
+	t.Run("happy_path_three_real_agents", func(t *testing.T) {
+		start := time.Now()
+		v := w.runOne(t, 90*time.Second, w.nodes...)
+		took := time.Since(start)
+		assertSucceeded(t, v, 3)
+		t.Logf("RESULT run with 2 steps on 3 real agent processes: succeeded in %s", took.Round(time.Millisecond))
+		// Outputs: the public API shows states and command status; the agent's output values are in the stored result events.
+		for _, echo := range []string{"first", "second"} {
+			n := int64Of(t, `SELECT count(*) FROM sakuraops.command_events e JOIN sakuraops.commands c USING (command_id) JOIN sakuraops.host_runs h ON h.id = c.host_run_id
+				WHERE h.run_id = $1 AND e.kind = 'result' AND e.payload->>'outcome' = 'succeeded' AND e.payload->'outputs'->>'echo' = $2`, v.ID, echo)
+			if n != 3 {
+				t.Fatalf("result events with echo=%q: %d, want 3", echo, n)
+			}
+		}
+		// skr-equivalent reads: the terminal uses these same endpoints.
+		for _, p := range []string{"/api/v1/runs", "/api/v1/runs/" + v.ID, "/api/v1/hosts", "/api/v1/plans", "/api/v1/tasks/" + w.slug} {
+			if r, err := w.op.Do(w.ctx, "GET", p, nil); err != nil || r.Code != 200 {
+				t.Fatalf("GET %s: %v %s", p, err, r)
+			}
+		}
+		// Audit rows through the audit API (admin) and the table.
+		for _, a := range []string{"task.publish", "plan.create", "run.create"} {
+			r, err := w.admin.Do(w.ctx, "GET", "/api/v1/audit?action="+a+"&limit=50", nil)
+			if err != nil || r.Code != 200 {
+				t.Fatalf("audit %s: %v %s", a, err, r)
+			}
+			var page struct {
+				Items []struct {
+					Action string `json:"action"`
+					Result string `json:"result"`
+				} `json:"items"`
+			}
+			if err := r.JSON(&page); err != nil || len(page.Items) == 0 || page.Items[0].Action != a || page.Items[0].Result != "success" {
+				t.Fatalf("audit %s: %v %+v", a, err, page.Items)
+			}
+		}
+	})
+
+	t.Run("network_boundary_and_no_root_real_processes", func(t *testing.T) { checkBoundary(t, nil) })
+
+	t.Run("rbac_negatives", func(t *testing.T) {
+		suffix := strings.ToLower(labkit.UUID()[:6])
+		mk := func(name, role string, group string) *labkit.Client {
+			pw := labkit.UUID() + "x"
+			r, err := w.admin.Do(w.ctx, "POST", "/api/v1/users", map[string]string{"username": name, "password": pw})
+			if err != nil || r.Code != 201 {
+				t.Fatalf("create %s: %v %s", name, err, r)
+			}
+			var u struct {
+				ID string `json:"id"`
+			}
+			_ = r.JSON(&u)
+			scope := map[string]string{"type": "global"}
+			if group != "" {
+				scope = map[string]string{"type": "group", "group_id": group}
+			}
+			if _, err := w.admin.Must(w.ctx, "POST", "/api/v1/users/"+u.ID+"/grants", map[string]any{"role": role, "scope": scope}, 201); err != nil {
+				t.Fatal(err)
+			}
+			c := labkit.NewClient(lab.HubURL())
+			if err := c.Login(w.ctx, name, pw); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		group := func(name string, hosts ...labkit.Node) string {
+			r, err := w.admin.Do(w.ctx, "POST", "/api/v1/groups", map[string]string{"name": name})
+			if err != nil || r.Code != 201 {
+				t.Fatalf("group %s: %v %s", name, err, r)
+			}
+			var g struct {
+				ID string `json:"id"`
+			}
+			_ = r.JSON(&g)
+			for _, h := range hosts {
+				if _, err := w.admin.Must(w.ctx, "PUT", "/api/v1/hosts/"+h.HostID+"/groups/"+g.ID, nil, 200, 204); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return g.ID
+		}
+		if err := w.admin.Reauth(w.ctx); err != nil {
+			t.Fatal(err)
+		}
+		viewer := mk("lab-viewer-"+suffix, "viewer", "")
+		g1 := group("lab-grp-a-"+suffix, n1)
+		_ = group("lab-grp-b-"+suffix, n2)
+		grpOp := mk("lab-grpop-"+suffix, "operator", g1)
+
+		if _, r, err := viewer.CreatePlan(w.ctx, w.slug, []string{n1.HostID}); err != nil || r.Code != 403 {
+			t.Fatalf("a viewer must not plan: %v %s", err, r)
+		}
+		if id, r, err := grpOp.CreatePlan(w.ctx, w.slug, []string{n1.HostID}); err != nil || r.Code != 201 || id == "" {
+			t.Fatalf("a group operator plans a host of its group: %v %s", err, r)
+		}
+		if _, r, err := grpOp.CreatePlan(w.ctx, w.slug, []string{n2.HostID}); err != nil || r.Code != 404 {
+			t.Fatalf("a host outside the group must be 404: %v %s", err, r)
+		}
+		if _, r, err := grpOp.CreatePlan(w.ctx, w.slug, []string{n1.HostID, n2.HostID}); err != nil || r.Code != 404 {
+			t.Fatalf("a mixed target list is all-or-nothing, 404: %v %s", err, r)
+		}
+		// The viewer cannot start a run of someone else's plan either; an anonymous client has no session.
+		anon := labkit.NewClient(lab.HubURL())
+		if r, err := anon.Do(w.ctx, "GET", "/api/v1/runs", nil); err != nil || r.Code != 401 {
+			t.Fatalf("anonymous: %v %s", err, r)
+		}
+		t.Logf("RESULT viewer plan=403, group operator inside=201, outside=404, mixed=404, anonymous=401")
+	})
+
+	t.Run("replay_tamper_and_foreign_envelope_rejected_by_the_real_agent", func(t *testing.T) {
+		ctx := context.Background()
+		get := func(host string) (id string, env, sig []byte) {
+			c, err := lab.SuperConn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(ctx)
+			if err := c.QueryRow(ctx, `SELECT command_id::text, envelope, signature FROM sakuraops.commands WHERE host_id = $1 AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1`, host).Scan(&id, &env, &sig); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		ownID, env, sig := get(n1.HostID)
+		_, fenv, fsig := get(n2.HostID)
+		dir := lab.Path("run", "offers")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write := func(name string, b []byte) string {
+			p := filepath.Join(dir, name)
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		bad := append([]byte(nil), sig...)
+		bad[0] ^= 0xff
+		tampered := append([]byte(nil), env...)
+		tampered[len(tampered)/2] ^= 0x01
+		w.stop(t, w.agentComp(n1))
+		offer := func(name string, e, s []byte) (map[string]any, int) {
+			cmd := exec.Command(lab.Path("bin", "sakuraops-agent"), "offer-file", "-config", n1.Config(), "-envelope", write(name+".env", e), "-signature", write(name+".sig", s))
+			var out, errb bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &errb
+			err := cmd.Run()
+			code := 0
+			if ee, ok := err.(*exec.ExitError); ok {
+				code = ee.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+				t.Fatalf("offer-file %s: %v\n%s\n%s", name, err, out.String(), errb.String())
+			}
+			return m, code
+		}
+		before := journalRunning(t, n1)
+		if before[ownID] != 1 {
+			t.Fatalf("the command ran %d times before the replay", before[ownID])
+		}
+		m, code := offer("replay", env, sig)
+		if m["status"] != "duplicate" || m["state"] != "succeeded" || code != 0 {
+			t.Fatalf("replay of a finished command must be a duplicate with the stored state, not an execution: %v exit %d", m, code)
+		}
+		m2, code2 := offer("badsig", env, bad)
+		m3, code3 := offer("tampered", tampered, sig)
+		m4, code4 := offer("foreign", fenv, fsig)
+		for name, r := range map[string]struct {
+			m    map[string]any
+			code int
+		}{"bad signature": {m2, code2}, "tampered envelope": {m3, code3}, "envelope of another host": {m4, code4}} {
+			if r.m["status"] != "rejected" || r.code == 0 {
+				t.Fatalf("%s must be rejected: %v exit %d", name, r.m, r.code)
+			}
+		}
+		if after := journalRunning(t, n1); after[ownID] != 1 || len(after) != len(before) {
+			t.Fatalf("an offer executed something: before %v after %v", before, after)
+		}
+		t.Logf("RESULT replay=%v/%v  bad signature=%v  tampered=%v  other host's envelope=%v (all rejected by the real agent core; journal unchanged)",
+			m["status"], m["state"], m2["code"], m3["code"], m4["code"])
+		w.restart(t, w.agentComp(n1))
+		w.waitOnline(t, n1, 60*time.Second)
+	})
+
+	t.Run("revoke_identity_mid_lab", func(t *testing.T) {
+		w.waitOnline(t, n2, 30*time.Second)
+		if err := w.admin.Reauth(w.ctx); err != nil {
+			t.Fatal(err)
+		}
+		t0 := time.Now()
+		if _, err := w.admin.Must(w.ctx, "POST", "/api/v1/agents/"+n2.AgentID+"/revoke", map[string]string{"reason": "key_compromise"}, 200); err != nil {
+			t.Fatal(err)
+		}
+		c, err := w.admin.WaitConnection(w.ctx, n2.HostID, 15*time.Second, func(c labkit.Connection) bool { return c.Status == "offline" })
+		took := time.Since(t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The gateway's default recheck interval is 5 s: the stream must close within that bound plus a lookup.
+		if took > 8*time.Second {
+			t.Fatalf("the stream outlived the revocation by %s (recheck interval 5 s)", took)
+		}
+		t.Logf("RESULT revoke -> stream closed after %s (reason %s; recheck bound 5 s)", took.Round(time.Millisecond), c.LastCloseReason)
+		// A new plan for the revoked host: refused or blocked, never executed; the others are unaffected.
+		plan, r, err := w.op.CreatePlan(w.ctx, w.slug, []string{n2.HostID})
+		switch {
+		case err != nil:
+			t.Fatal(err)
+		case plan == "":
+			t.Logf("RESULT plan for the revoked host refused at planning: %s", r)
+		default:
+			run, r, err := w.op.StartRun(w.ctx, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run == "" {
+				if r.Code != 409 && r.Code != 422 {
+					t.Fatalf("run for the revoked host: %s", r)
+				}
+				t.Logf("RESULT run for the revoked host refused: %d %s", r.Code, r.ErrCode())
+			} else {
+				v, err := w.op.WaitRun(w.ctx, run, 60*time.Second)
+				if err != nil || v.State == "succeeded" || len(v.HostRuns) != 1 || v.HostRuns[0].State != "blocked" {
+					t.Fatalf("a revoked host must be blocked, never succeed: %v %+v", err, v)
+				}
+				t.Logf("RESULT run for the revoked host: host run %s (%s)", v.HostRuns[0].State, v.HostRuns[0].Reason)
+			}
+		}
+		assertSucceeded(t, w.runOne(t, 90*time.Second, n1, n3), 2)
+	})
+
+	t.Run("kill9_stopped_agent_before_it_answers_then_restart", func(t *testing.T) {
+		// Deterministic: freeze the agent (SIGSTOP) so the offer reaches the stream but is never processed, wait until the gateway
+		// marked it offered, kill -9 and restart. The journal is empty, so the gateway offers the same bytes on the new epoch and
+		// the command executes exactly once.
+		pid := w.pid(t, w.agentComp(n3))
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		plan, r, err := w.op.CreatePlan(w.ctx, w.slug, []string{n3.HostID})
+		if err != nil || plan == "" {
+			t.Fatalf("%v %s", err, r)
+		}
+		run, r, err := w.op.StartRun(w.ctx, plan)
+		if err != nil || run == "" {
+			t.Fatalf("%v %s", err, r)
+		}
+		waitDB(t, 30*time.Second, "the first command to be offered", func() bool {
+			return int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1 AND c.status = 'offered'`, run) == 1
+		})
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		w.restart(t, w.agentComp(n3))
+		v, err := w.op.WaitRun(w.ctx, run, 120*time.Second)
+		if err != nil {
+			t.Fatalf("%v %+v", err, v.HostRuns)
+		}
+		assertSucceeded(t, v, 1)
+		for id, n := range journalRunning(t, n3) {
+			if n != 1 {
+				t.Fatalf("command %s started %d times", id, n)
+			}
+		}
+		attempts := int64Of(t, `SELECT max(c.offer_attempts) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run)
+		t.Logf("RESULT kill -9 before the agent answered: command re-offered on the new epoch (max offer attempts %d), run succeeded, every command started exactly once", attempts)
+	})
+
+	t.Run("kill9_agent_racing_a_run_never_double_executes", func(t *testing.T) {
+		// Not deterministic by nature: kill -9 as soon as the agent has accepted or started a command, restart, and assert the
+		// invariants of the contract whatever window was hit: succeeded via resend, or unknown when it died while running (never
+		// success without execution), and no command ever has two starts in the journal.
+		outcomes := map[string]int{}
+		for i := 0; i < 5; i++ {
+			plan, _, err := w.op.CreatePlan(w.ctx, w.slug, []string{n3.HostID})
+			if err != nil || plan == "" {
+				t.Fatal("plan", err)
+			}
+			run, r, err := w.op.StartRun(w.ctx, plan)
+			if err != nil || run == "" {
+				t.Fatalf("%v %s", err, r)
+			}
+			pid := w.pid(t, w.agentComp(n3))
+			killed := false
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) && !killed {
+				n := int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1 AND c.status IN ('acked','running')`, run)
+				if n > 0 {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					killed = true
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			if killed {
+				w.restart(t, w.agentComp(n3))
+			}
+			v, err := w.op.WaitRun(w.ctx, run, 150*time.Second)
+			if err != nil {
+				t.Fatalf("iteration %d: %v %+v", i, err, v.HostRuns)
+			}
+			key := v.State
+			if len(v.HostRuns) == 1 {
+				key += "/" + v.HostRuns[0].State
+				if v.HostRuns[0].State == "unknown" {
+					key += ":" + v.HostRuns[0].Steps[0].Reason
+				}
+			}
+			if !killed {
+				key += " (agent finished before the kill)"
+			}
+			outcomes[key]++
+			switch {
+			case v.State == "succeeded":
+				assertSucceeded(t, v, 1)
+			case len(v.HostRuns) == 1 && v.HostRuns[0].State == "unknown":
+				// Died while running: the agent reports unknown on restart; the outcome is never success.
+			default:
+				t.Fatalf("iteration %d: unexpected final state %s %+v", i, v.State, v.HostRuns)
+			}
+			for id, n := range journalRunning(t, n3) {
+				if n != 1 {
+					t.Fatalf("iteration %d: command %s started %d times (double execution)", i, id, n)
+				}
+			}
+			w.waitOnline(t, n3, 60*time.Second)
+		}
+		t.Logf("RESULT 5 runs killed at accept/start: %v; no command started twice", outcomes)
+	})
+
+	t.Run("gateway_down_runs_wait_then_complete", func(t *testing.T) {
+		if out, err := labsh("stop", "-dir", labDir, "gateway"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		plan, _, err := w.op.CreatePlan(w.ctx, w.slug, []string{n1.HostID, n3.HostID})
+		if err != nil || plan == "" {
+			t.Fatal("plan", err)
+		}
+		run, r, err := w.op.StartRun(w.ctx, plan)
+		if err != nil || run == "" {
+			t.Fatalf("%v %s", err, r)
+		}
+		t0 := time.Now()
+		time.Sleep(8 * time.Second)
+		v, err := w.op.GetRun(w.ctx, run)
+		if err != nil || labkit.IsTerminalRun(v.State) {
+			t.Fatalf("with the gateway down the run must wait: %v %s", err, v.State)
+		}
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1 AND c.status IN ('acked','running','succeeded')`, run); n != 0 {
+			t.Fatalf("%d commands advanced without a gateway", n)
+		}
+		w.restart(t, "gateway")
+		v, err = w.op.WaitRun(w.ctx, run, 150*time.Second)
+		if err != nil {
+			t.Fatalf("%v %+v", err, v.HostRuns)
+		}
+		assertSucceeded(t, v, 2)
+		t.Logf("RESULT gateway stopped 8+ s with a run queued: run waited (non-terminal), agents reconnected after the restart, run succeeded %s after the stop", time.Since(t0).Round(time.Second))
+	})
+
+	t.Run("simulated_fleet", func(t *testing.T) {
+		m := 50
+		if v := os.Getenv("SAKURAOPS_LAB_FLEET"); v != "" {
+			if _, err := fmtSscan(v, &m); err != nil || m < 1 || m > 100 {
+				t.Fatalf("SAKURAOPS_LAB_FLEET must be 1..100: %q", v)
+			}
+		}
+		t0 := time.Now()
+		fleet, err := lab.StartFleet(w.ctx, w.admin, m, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fleet.Stop()
+		if err := lab.WaitOnline(w.ctx, w.admin, fleet.Nodes, 120*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		online := time.Since(t0)
+		stat := dbCounters(t)
+		start := time.Now()
+		v := w.runOne(t, 300*time.Second, fleet.Nodes...)
+		took := time.Since(start)
+		after := dbCounters(t)
+		assertSucceeded(t, v, m)
+		secs := took.Seconds()
+		t.Logf("RESULT %d simulated agents (real core + transport, in-process) + 3 real agent processes on one gateway: all online after %s; a 2-step run across %d hosts succeeded in %s",
+			m, online.Round(time.Millisecond), m, took.Round(time.Millisecond))
+		t.Logf("RESULT database during that run (lab number, not an SLA): %.0f transactions/s (%d commits+rollbacks in %.1f s)%s",
+			float64(after.xacts-stat.xacts)/secs, after.xacts-stat.xacts, secs, stmtLine(stat, after, secs))
+		t.Run("network_boundary_and_no_root_with_the_fleet_connected", func(t *testing.T) {
+			checkBoundary(t, map[string]int{"sim-fleet(test process)": os.Getpid()})
+		})
+	})
+}
+
+func (w *world) stop(t *testing.T, comp string) {
+	t.Helper()
+	if out, err := labsh("stop", "-dir", labDir, comp); err != nil {
+		t.Fatalf("stop %s: %v\n%s", comp, err, out)
+	}
+}
+
+func waitDB(t *testing.T, bound time.Duration, what string, f func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for !f() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+type counters struct{ xacts, stmts int64 }
+
+func dbCounters(t *testing.T) counters {
+	t.Helper()
+	c := counters{xacts: int64Of(t, `SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = current_database()`), stmts: -1}
+	if lab.PGStat {
+		c.stmts = int64Of(t, `SELECT COALESCE(sum(calls), 0)::bigint FROM pg_stat_statements`)
+	}
+	return c
+}
+
+func stmtLine(a, b counters, secs float64) string {
+	if a.stmts < 0 {
+		return "; pg_stat_statements is not available in this PostgreSQL build"
+	}
+	return "; " + trimFloat(float64(b.stmts-a.stmts)/secs) + " statements/s (" + itoa(b.stmts-a.stmts) + " calls)"
+}
+
+// checkBoundary runs the process and file checks and fails on any problem; the facts go to the log.
+func checkBoundary(t *testing.T, extra map[string]int) {
+	t.Helper()
+	rep, err := lab.CheckProcesses(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := lab.CheckFiles()
+	for _, f := range rep.Facts {
+		t.Log("PASS  " + f)
+	}
+	t.Logf("PASS  %d file and directory mode checks (keys, secrets, configs 0600; state, run, secret and database directories 0700)", len(files.Facts))
+	for _, p := range append(rep.Problems, files.Problems...) {
+		t.Error("FAIL  " + p)
+	}
+}

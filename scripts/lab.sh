@@ -6,6 +6,7 @@
 #   scripts/lab.sh logs [-f] [-dir DIR] COMPONENT
 #   scripts/lab.sh smoke [-dir DIR]
 #   scripts/lab.sh down [-dir DIR] [-purge]
+#   scripts/lab.sh stop|start|kill [-dir DIR] COMPONENT
 #
 # Starts the WHOLE stack as separate non-root processes on 127.0.0.1 and Unix sockets only: a throwaway PostgreSQL cluster
 # (Unix socket, no TCP), migrator, signer, issuer, gateway, worker, hub and N real sakuraops-agent processes. Everything lives
@@ -34,6 +35,7 @@ usage:
   scripts/lab.sh logs [-f] [-dir DIR] COMPONENT
   scripts/lab.sh smoke [-dir DIR]
   scripts/lab.sh down [-dir DIR] [-purge]
+  scripts/lab.sh stop|start|kill [-dir DIR] COMPONENT      (one component: graceful stop, restart, SIGKILL)
 components: postgres signer issuer gateway worker hub agent-<alias>
 EOF
   exit 2
@@ -296,19 +298,39 @@ crypto_material() {
   fi
 }
 
-start_core() {
+# launch NAME: start one component with its fixed lab arguments (also used by `start NAME`).
+launch() {
   local uid
   uid=$(id -u)
-  start signer serve -key "${LAB}/signer/signer.key" -database-url-file "${LAB}/secrets/signer_database_url" -socket "${LAB}/run/signer.sock" -allowed-uid "${uid}"
-  wait_for "the signer socket" 30 test -S "${LAB}/run/signer.sock"
-  start issuer serve -ca-dir "${LAB}/issuer" -database-url-file "${LAB}/secrets/issuer_database_url" -socket "${LAB}/run/issuer.sock" -allowed-uid "${uid}"
-  wait_for "the issuer socket" 30 test -S "${LAB}/run/issuer.sock"
-  start gateway serve -listen "127.0.0.1:${GW_PORT}" -tls-cert "${LAB}/gateway-tls/server.crt" -tls-key "${LAB}/gateway-tls/server.key" \
-    -client-ca "${LAB}/issuer/ca.crt" -database-url-file "${LAB}/secrets/gateway_database_url" -instance-id lab-gateway-1 -heartbeat-interval 5s
-  wait_for "the gateway" 30 port_in_use "${GW_PORT}"
-  start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s
-  start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url"
-  wait_for "the hub" 30 curl -fsS "http://127.0.0.1:${HUB_PORT}/readyz"
+  case "$1" in
+    signer)
+      start signer serve -key "${LAB}/signer/signer.key" -database-url-file "${LAB}/secrets/signer_database_url" -socket "${LAB}/run/signer.sock" -allowed-uid "${uid}"
+      wait_for "the signer socket" 30 test -S "${LAB}/run/signer.sock" ;;
+    issuer)
+      start issuer serve -ca-dir "${LAB}/issuer" -database-url-file "${LAB}/secrets/issuer_database_url" -socket "${LAB}/run/issuer.sock" -allowed-uid "${uid}"
+      wait_for "the issuer socket" 30 test -S "${LAB}/run/issuer.sock" ;;
+    gateway)
+      start gateway serve -listen "127.0.0.1:${GW_PORT}" -tls-cert "${LAB}/gateway-tls/server.crt" -tls-key "${LAB}/gateway-tls/server.key" \
+        -client-ca "${LAB}/issuer/ca.crt" -database-url-file "${LAB}/secrets/gateway_database_url" -instance-id lab-gateway-1 -heartbeat-interval 5s
+      wait_for "the gateway" 30 port_in_use "${GW_PORT}" ;;
+    worker)
+      start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s ;;
+    hub)
+      start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url"
+      wait_for "the hub" 30 curl -fsS "http://127.0.0.1:${HUB_PORT}/readyz" ;;
+    agent-*)
+      local cfg
+      cfg="${LAB}/agents/${1#agent-}/agent.json"
+      [ -f "${cfg}" ] || die "no configuration ${cfg}"
+      start "$1" run -config "${cfg}" ;;
+    postgres) pg_start ;;
+    *) die "unknown component $1" ;;
+  esac
+}
+
+start_core() {
+  local c
+  for c in signer issuer gateway worker hub; do launch "${c}"; done
 }
 
 bootstrap_admin() {
@@ -334,7 +356,7 @@ issue_and_start() {
         "${ROOT}/scripts/lab-issue-agent-cert.sh" "${cfg}" "${LAB}/run/issuer.sock" "${agent_id}" "${cert}" >>"$(logfile issue)" 2>&1 \
         || { tail -n 20 "$(logfile issue)" >&2; die "certificate for ${alias} failed (log: $(logfile issue))"; }
     fi
-    start "agent-${alias}" run -config "${cfg}"
+    launch "agent-${alias}"
   done < <("${LAB}/bin/labctl" agents -dir "${LAB}")
 }
 
@@ -472,6 +494,28 @@ cmd_logs() {
   if [ "${FOLLOW}" -eq 1 ]; then tail -n 100 -f "$(logfile "${c}")"; else tail -n 100 "$(logfile "${c}")"; fi
 }
 
+# component_ctl stop|kill|start NAME: fault injection and restarts of ONE component (the lab test uses them).
+cmd_component() {
+  local verb=$1
+  shift
+  parse_opts "$@"
+  [ "${#ARGS[@]}" -eq 1 ] || usage
+  load_existing
+  local c=${ARGS[0]} pid
+  [[ "${c}" =~ ^[a-z0-9-]+$ ]] || die "bad component name"
+  case "${verb}" in
+    stop) stop_one "${c}" ;;
+    start) launch "${c}" ;;
+    kill)
+      running "${c}" || die "${c} is not running"
+      pid=$(cat "$(pidfile "${c}")")
+      kill -KILL "${pid}"
+      for _ in $(seq 1 50); do [ -d "/proc/${pid}" ] || break; sleep 0.1; done
+      rm -f "$(pidfile "${c}")" ;;
+    *) usage ;;
+  esac
+}
+
 cmd_smoke() {
   parse_opts "$@"
   [ "${#ARGS[@]}" -eq 0 ] || usage
@@ -507,5 +551,6 @@ case "${sub}" in
   logs) cmd_logs "$@" ;;
   smoke) cmd_smoke "$@" ;;
   down) cmd_down "$@" ;;
+  stop|start|kill) cmd_component "${sub}" "$@" ;;
   *) usage ;;
 esac
