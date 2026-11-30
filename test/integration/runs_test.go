@@ -850,7 +850,8 @@ func TestWorkerAndHubRoleGrantsOnTheRunTables(t *testing.T) {
 		`INSERT INTO sakuraops.outbox (kind, ref, next_attempt_at, created_at) VALUES ('run.start', gen_random_uuid(), now(), now())`,
 		`UPDATE sakuraops.runs SET plan_id = gen_random_uuid()`, `UPDATE sakuraops.runs SET created_by = created_by`,
 		`UPDATE sakuraops.host_runs SET host_id = host_id`, `UPDATE sakuraops.host_runs SET run_id = run_id`, `UPDATE sakuraops.step_runs SET step_id = step_id`,
-		`UPDATE sakuraops.commands SET status = 'offered'`, `UPDATE sakuraops.commands SET envelope = envelope`,
+		`UPDATE sakuraops.commands SET offer_epoch = 1`, `UPDATE sakuraops.commands SET offered_at = now()`, `UPDATE sakuraops.commands SET envelope = envelope`,
+		`INSERT INTO sakuraops.command_events (command_id, seq, kind, received_at) VALUES (gen_random_uuid(), 1, 'x', now())`,
 		`DELETE FROM sakuraops.host_runs`, `DELETE FROM sakuraops.commands`, `TRUNCATE sakuraops.runs`,
 		`CREATE TABLE sakuraops.x (i int)`, `SET ROLE sakuraops_migrator`, `SELECT sakuraops.schema_version() FROM sakuraops.agent_certificates`,
 	} {
@@ -871,9 +872,13 @@ func TestWorkerAndHubRoleGrantsOnTheRunTables(t *testing.T) {
 		allowed("hub", app, sql)
 	}
 	// Nobody else gets the queue.
-	for who, c := range map[string]*pgx.Conn{"signer": sg, "gateway": gw} {
-		for _, tbl := range []string{"runs", "host_runs", "step_runs", "commands", "outbox", "command_events"} {
-			denied(who, c, `SELECT count(*) FROM sakuraops.`+tbl)
+	// (NEXT-018b: the signer reads id, plan_id, state of runs; the gateway reads what it delivers: see TestDeliveryRoleGrants.)
+	for _, tbl := range []string{"runs", "host_runs", "step_runs", "commands", "outbox", "command_events"} {
+		if tbl != "runs" {
+			denied("signer", sg, `SELECT count(*) FROM sakuraops.`+tbl)
+		}
+		if tbl != "commands" && tbl != "command_events" {
+			denied("gateway", gw, `SELECT count(*) FROM sakuraops.`+tbl)
 		}
 	}
 }
@@ -1001,7 +1006,7 @@ func TestOutboxIsAppendOnlyAndCommandsAreImmutable(t *testing.T) {
 			t.Errorf("%s must be refused", name)
 		}
 	}
-	if _, err := su.Exec(ctx, `UPDATE sakuraops.commands SET status = 'offered', offered_at = now()`); err != nil {
+	if _, err := su.Exec(ctx, `UPDATE sakuraops.commands SET status = 'offered', offered_at = now(), offer_epoch = 1, offer_attempts = 1`); err != nil {
 		t.Errorf("ready -> offered is legal (018b): %s", describe(err))
 	}
 	if _, err := su.Exec(ctx, `UPDATE sakuraops.commands SET status = 'ready'`); err == nil {
@@ -1108,4 +1113,17 @@ func TestWorkerProcessRefusesTheWrongRoleAndBadConfig(t *testing.T) {
 		t.Errorf("no arguments: %d", code)
 	}
 	_ = plans.IsUUID
+}
+
+func (c countSigner) SignCancel(ctx context.Context, cmd, reason string) (signerclient.Signed, error) {
+	return c.c.SignCancel(ctx, cmd, reason)
+}
+
+func (f *failingSigner) SignCancel(context.Context, string, string) (signerclient.Signed, error) {
+	return signerclient.Signed{}, errors.New("connection refused")
+}
+
+func (b blockingSigner) SignCancel(ctx context.Context, _, _ string) (signerclient.Signed, error) {
+	<-ctx.Done()
+	return signerclient.Signed{}, ctx.Err()
 }
