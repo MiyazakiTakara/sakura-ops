@@ -28,6 +28,7 @@ branch filter or the absence of `secrets.*` references, which remain review item
 | Compose (`compose.yml`) | `Compose clean start` | clean start of the development stack (bootstrap, migrator, hub) and the smoke test: hardening, secret isolation, DB permissions (docker) | `make dev-up dev-smoke dev-down` |
 | Compose | `Compose DB scenarios` | restart on an existing volume, database down, schema behind, migration failure (docker) | `make dev-scenarios` |
 | Database (`db.yml`) | `Migrations and store` | sqlc drift, unit tests, integration tests against a throwaway PostgreSQL (docker) | `make sqlc-check test-integration` |
+| Database | `Lab end-to-end` | NEXT-020: the whole stack as separate non-root processes on loopback with PostgreSQL from the runner's own binaries (no docker): real and simulated agents, revocation, kill -9, gateway down, replay/tamper, network boundary and no-root checks, `shellcheck` of `scripts/lab.sh`. Not in the required list yet (the owner decides) | `make lab-lint lab-test` |
 
 `make check` bundles the Go, web, secret and workflow checks (needs network for `vuln`); the other
 jobs are run with the targets above.
