@@ -52,10 +52,11 @@ excluded from the Docker build context, never printed):
 | File | Holds | Mounted into |
 | --- | --- | --- |
 | `postgres_password` | admin (superuser `sakuraops_admin`) password | `postgres`, `db-bootstrap` |
-| `migrator_password`, `app_password`, `signer_password`, `issuer_password`, `gateway_password` | plain role passwords for the bootstrap | `db-bootstrap` |
+| `migrator_password`, `app_password`, `signer_password`, `issuer_password`, `gateway_password`, `worker_password` | plain role passwords for the bootstrap | `db-bootstrap` |
 | `signer_database_url` | DSN of `sakuraops_signer` | nothing yet (the signer container is deferred to P06) |
 | `issuer_database_url` | DSN of `sakuraops_issuer` | nothing yet (the issuer runs as a lab process; its container is deferred) |
 | `gateway_database_url` | DSN of `sakuraops_gateway` | nothing yet (the gateway runs as a lab process; its container is deferred) |
+| `worker_database_url` | DSN of `sakuraops_worker` | nothing yet (the worker runs as a lab process; its container is deferred to NEXT-018b) |
 | `migrator_database_url` | DSN of `sakuraops_migrator` | `migrate` |
 | `app_database_url` | DSN of `sakuraops_app` | `hub` |
 
