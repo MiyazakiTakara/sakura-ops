@@ -1,0 +1,188 @@
+database sakuraops_app: CONNECT
+database sakuraops_gateway: CONNECT
+database sakuraops_issuer: CONNECT
+database sakuraops_migrator: CONNECT
+database sakuraops_signer: CONNECT
+database sakuraops_worker: CONNECT
+function sakuraops.agent_certificates_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.agent_connections_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.agent_identities_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.append_only_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.audit_denied_buckets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.audit_events_retention_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.commands_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.outbox_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.plan_targets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.plans_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.plans_targets_complete() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profile_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profile_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profiles_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.run_aggregate(uuid) owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator,sakuraops_worker]
+function sakuraops.run_cancels_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.runs_complete() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.schema_version() owner=sakuraops_migrator security_definer=true config=[search_path=pg_catalog, pg_temp] public_execute=false execute=[sakuraops_app,sakuraops_migrator]
+function sakuraops.signer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.step_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.task_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.task_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.tasks_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+owner agent_certificates: sakuraops_migrator
+owner agent_connections: sakuraops_migrator
+owner agent_identities: sakuraops_migrator
+owner api_tokens: sakuraops_migrator
+owner audit_denied_buckets: sakuraops_migrator
+owner audit_events: sakuraops_migrator
+owner command_events: sakuraops_migrator
+owner commands: sakuraops_migrator
+owner goose_db_version: sakuraops_migrator
+owner host_group_members: sakuraops_migrator
+owner host_groups: sakuraops_migrator
+owner host_runs: sakuraops_migrator
+owner host_tags: sakuraops_migrator
+owner hosts: sakuraops_migrator
+owner instance_settings: sakuraops_migrator
+owner issuer_journal: sakuraops_migrator
+owner login_throttle: sakuraops_migrator
+owner outbox: sakuraops_migrator
+owner plan_targets: sakuraops_migrator
+owner plans: sakuraops_migrator
+owner profile_versions: sakuraops_migrator
+owner profiles: sakuraops_migrator
+owner roles: sakuraops_migrator
+owner run_cancels: sakuraops_migrator
+owner runs: sakuraops_migrator
+owner sessions: sakuraops_migrator
+owner signer_cancels: sakuraops_migrator
+owner signer_journal: sakuraops_migrator
+owner step_runs: sakuraops_migrator
+owner task_drafts: sakuraops_migrator
+owner task_versions: sakuraops_migrator
+owner tasks: sakuraops_migrator
+owner user_role_grants: sakuraops_migrator
+owner users: sakuraops_migrator
+relation agent_certificates [r] sakuraops_app: SELECT UPDATE(revoked_at,revoked_reason)
+relation agent_certificates [r] sakuraops_gateway: SELECT(agent_id,host_id,issuer_key_id,key_fingerprint,not_after,revoked_at,revoked_reason,serial)
+relation agent_certificates [r] sakuraops_issuer: SELECT INSERT
+relation agent_certificates [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation agent_connections [r] sakuraops_app: SELECT UPDATE(frozen_at,frozen_reason,state)
+relation agent_connections [r] sakuraops_gateway: SELECT INSERT UPDATE(agent_version,boot_changed_at,boot_id,build_digest,cert_issuer_key_id,cert_key_fingerprint,cert_serial,connected_at,epoch,frozen_at,frozen_reason,gateway_instance_id,last_close_at,last_close_reason,last_heartbeat_at,last_probe_at,last_probe_outcome,last_reject_at,last_reject_reason,nonce_digest,protocol_major,protocol_minor,state,stream_open)
+relation agent_connections [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation agent_identities [r] sakuraops_app: SELECT INSERT UPDATE(revoked_at,revoked_by,revoked_reason,state)
+relation agent_identities [r] sakuraops_gateway: SELECT(host_id,id,state)
+relation agent_identities [r] sakuraops_issuer: SELECT
+relation agent_identities [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation agent_identities [r] sakuraops_signer: SELECT(host_id,id,state)
+relation api_tokens [r] sakuraops_app: SELECT INSERT UPDATE(last_used_at,revoke_reason,revoked_at)
+relation api_tokens [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation audit_denied_buckets [r] sakuraops_app: SELECT INSERT UPDATE(client_net,count,last_at,last_request_id)
+relation audit_denied_buckets [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation audit_events [r] sakuraops_app: SELECT INSERT
+relation audit_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation command_events [r] sakuraops_gateway: SELECT INSERT
+relation command_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation commands [r] sakuraops_app: SELECT(acked_at,agent_id,command_id,created_at,envelope_digest,expires_at,fence,finished_at,host_id,host_run_id,key_id,offered_at,plan_id,reason,started_at,status,step_run_id)
+relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelope,cancel_expires_at,cancel_key_id,cancel_signature,command_id,created_at,deadline_at,envelope,expires_at,host_id,key_id,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,signature,started_at,status) UPDATE(acked_at,deadline_at,finished_at,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,started_at,status)
+relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
+relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_group_members [r] sakuraops_app: SELECT INSERT DELETE
+relation host_group_members [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_group_members [r] sakuraops_signer: SELECT(group_id,host_id)
+relation host_group_members [r] sakuraops_worker: SELECT(group_id,host_id)
+relation host_groups [r] sakuraops_app: SELECT INSERT UPDATE(revision)
+relation host_groups [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_groups [r] sakuraops_signer: SELECT(id,revision)
+relation host_groups [r] sakuraops_worker: SELECT(id,revision)
+relation host_runs [r] sakuraops_app: SELECT INSERT
+relation host_runs [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_runs [r] sakuraops_worker: SELECT UPDATE(attempts,current_step,fence,finished_at,lease_owner,lease_until,next_attempt_at,reason,started_at,state)
+relation host_tags [r] sakuraops_app: SELECT INSERT DELETE
+relation host_tags [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation hosts [r] sakuraops_app: SELECT INSERT UPDATE(alias,alias_norm,description,env,metadata_rev,policy_rev,profile_version_id,retired_at,retired_by,state,state_reason,suspended_from,updated_at)
+relation hosts [r] sakuraops_gateway: SELECT(id,state)
+relation hosts [r] sakuraops_issuer: SELECT(env,id,state)
+relation hosts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation hosts [r] sakuraops_signer: SELECT(env,id,policy_rev,profile_version_id,state)
+relation hosts [r] sakuraops_worker: SELECT(env,id,policy_rev,profile_version_id,state)
+relation instance_settings [r] sakuraops_app: SELECT UPDATE
+relation instance_settings [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation issuer_journal [r] sakuraops_app: SELECT
+relation issuer_journal [r] sakuraops_issuer: SELECT INSERT
+relation issuer_journal [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation login_throttle [r] sakuraops_app: SELECT INSERT UPDATE DELETE
+relation login_throttle [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation outbox [r] sakuraops_app: SELECT INSERT
+relation outbox [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation outbox [r] sakuraops_worker: SELECT UPDATE(attempts,done_at,next_attempt_at,state)
+relation plan_targets [r] sakuraops_app: SELECT INSERT
+relation plan_targets [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation plan_targets [r] sakuraops_signer: SELECT
+relation plan_targets [r] sakuraops_worker: SELECT
+relation plans [r] sakuraops_app: SELECT INSERT UPDATE(cancelled_at,cancelled_by,status)
+relation plans [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation plans [r] sakuraops_signer: SELECT
+relation plans [r] sakuraops_worker: SELECT
+relation profile_versions [r] sakuraops_app: SELECT INSERT
+relation profile_versions [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation profiles [r] sakuraops_app: SELECT INSERT UPDATE(retired_at,retired_by)
+relation profiles [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation roles [r] sakuraops_app: SELECT
+relation roles [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation run_cancels [r] sakuraops_app: SELECT INSERT
+relation run_cancels [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation run_cancels [r] sakuraops_worker: SELECT
+relation runs [r] sakuraops_app: SELECT INSERT
+relation runs [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation runs [r] sakuraops_signer: SELECT(id,plan_id,state)
+relation runs [r] sakuraops_worker: SELECT UPDATE(finished_at,started_at,state)
+relation sessions [r] sakuraops_app: SELECT INSERT UPDATE DELETE
+relation sessions [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation signer_cancels [r] sakuraops_app: SELECT
+relation signer_cancels [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation signer_cancels [r] sakuraops_signer: SELECT INSERT
+relation signer_journal [r] sakuraops_app: SELECT
+relation signer_journal [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation signer_journal [r] sakuraops_signer: SELECT INSERT
+relation step_runs [r] sakuraops_app: SELECT INSERT
+relation step_runs [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation step_runs [r] sakuraops_worker: SELECT UPDATE(command_id,reason,state,updated_at)
+relation task_drafts [r] sakuraops_app: SELECT INSERT DELETE UPDATE(digest,format,name,revision,slug,source,updated_at,version)
+relation task_drafts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation task_versions [r] sakuraops_app: SELECT INSERT
+relation task_versions [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation task_versions [r] sakuraops_signer: SELECT(actions,canonical,digest,id,risk,task_id,version)
+relation task_versions [r] sakuraops_worker: SELECT(actions,canonical,digest,id,risk,task_id,version)
+relation tasks [r] sakuraops_app: SELECT INSERT UPDATE(retired_at,retired_by)
+relation tasks [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation tasks [r] sakuraops_signer: SELECT(id,retired_at,slug)
+relation tasks [r] sakuraops_worker: SELECT(id,retired_at,slug)
+relation user_role_grants [r] sakuraops_app: SELECT INSERT UPDATE(revoked_at,revoked_by)
+relation user_role_grants [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation user_role_grants [r] sakuraops_signer: SELECT(created_at,effect,group_id,id,revoked_at,role,user_id)
+relation user_role_grants [r] sakuraops_worker: SELECT(created_at,effect,group_id,id,revoked_at,role,user_id)
+relation users [r] sakuraops_app: SELECT INSERT UPDATE(disabled,must_change_password,password_changed_at,password_hash,revision,updated_at)
+relation users [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation users [r] sakuraops_signer: SELECT(disabled,id,revision)
+relation users [r] sakuraops_worker: SELECT(disabled,id,revision)
+schema public sakuraops_app: USAGE
+schema public sakuraops_gateway: USAGE
+schema public sakuraops_issuer: USAGE
+schema public sakuraops_migrator: USAGE
+schema public sakuraops_signer: USAGE
+schema public sakuraops_worker: USAGE
+schema sakuraops sakuraops_app: USAGE
+schema sakuraops sakuraops_gateway: USAGE
+schema sakuraops sakuraops_issuer: USAGE
+schema sakuraops sakuraops_migrator: CREATE USAGE
+schema sakuraops sakuraops_signer: USAGE
+schema sakuraops sakuraops_worker: USAGE
+sequence audit_denied_buckets_id_seq sakuraops_migrator: SELECT UPDATE USAGE
+sequence audit_events_seq_seq sakuraops_migrator: SELECT UPDATE USAGE
+sequence goose_db_version_id_seq sakuraops_migrator: SELECT UPDATE USAGE
+sequence issuer_journal_id_seq sakuraops_migrator: SELECT UPDATE USAGE
+sequence outbox_id_seq sakuraops_migrator: SELECT UPDATE USAGE
