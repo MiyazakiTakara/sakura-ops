@@ -7,7 +7,6 @@ import (
 	"math"
 
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
-	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
@@ -50,9 +49,15 @@ func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 	if len(body.Code) > 0 && !codeRE.MatchString(body.Code) {
 		return invalid("result_code_invalid")
 	}
-	cl, err := signing.ParseCommand(cmd.Envelope)
-	if err != nil {
-		return invalid("envelope_unreadable") // the stored envelope always parses; fail closed
+	// The stored envelope is the signer's output (checked by the database trigger when it was stored); only three members are read,
+	// and the gateway links no signing package (it holds no key and verifies nothing: the agent does).
+	var cl struct {
+		ActionID       string `json:"action_id"`
+		ActionVersion  int64  `json:"action_version"`
+		TimeoutSeconds int64  `json:"timeout_seconds"`
+	}
+	if err := json.Unmarshal(cmd.Envelope, &cl); err != nil || cl.ActionID == "" {
+		return invalid("envelope_unreadable") // fail closed
 	}
 	rep.DeadlineSecs = int(cl.TimeoutSeconds) + int(DeadlineGrace.Seconds())
 	contract, ok := s.reg.Lookup(cl.ActionID, int(cl.ActionVersion))

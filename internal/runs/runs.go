@@ -22,7 +22,7 @@ import (
 // Audit actions.
 const (
 	ActionCreate = "run.create"
-	ActionCancel = "run.cancel" // used by NEXT-018b; the vocabulary exists since migration 00015
+	ActionCancel = "run.cancel"
 )
 
 // Errors.
@@ -70,6 +70,7 @@ type CommandRef struct {
 	Status    string
 	KeyID     string
 	ExpiresAt time.Time
+	Reason    string // stable code of how the command ended (rejection code, expiry, timeout...), empty while it has none
 }
 
 // StepRun is one step of one host.
@@ -103,7 +104,9 @@ type Run struct {
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
-	HostRuns   []HostRun
+	// CancelRequestedAt is when a cancel was requested (the request is not the end: the final state comes from the agents).
+	CancelRequestedAt *time.Time
+	HostRuns          []HostRun
 }
 
 // NewRun is a validated creation request, ready for the transaction.
@@ -125,6 +128,10 @@ type Store interface {
 	// host locks, the step policy, the rows, the outbox row, the work signal and the audit row. created is false for a replay.
 	CreateRun(ctx context.Context, c admin.Check, in NewRun, policy StepPolicy, ev auth.AuditEvent) (r Run, created bool, err error)
 	GetRun(ctx context.Context, sub authz.Subject, id string) (Run, error)
+	// CancelRun records the cancel request of a run the actor may cancel (run.cancel.own for the creator, run.cancel.any in scope
+	// on every target), with its audit row, in one transaction. recorded is false when the run is finished or the request already
+	// exists (nothing changes, nothing is audited).
+	CancelRun(ctx context.Context, c admin.Check, id string, ev auth.AuditEvent) (r Run, recorded bool, err error)
 	ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 }
@@ -266,4 +273,27 @@ func (s *Service) Get(ctx context.Context, sub authz.Subject, id string) (Run, e
 // List returns the subject's own runs, newest first.
 func (s *Service) List(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error) {
 	return s.st.ListRuns(ctx, sub, after, limit)
+}
+
+// Cancel requests the cancel of a run. It records the request durably and returns at once: queued host runs and commands that
+// were never offered are cancelled by the worker, commands the agent holds receive a signed cancel, and the final state comes
+// from the agent's result (cancelled, or completed when the result won the race). Idempotent.
+func (s *Service) Cancel(ctx context.Context, a admin.Actor, id string) (Run, bool, error) {
+	id = strings.ToLower(id)
+	if !plans.IsUUID(id) {
+		return Run{}, false, ErrNotFound
+	}
+	r, recorded, err := s.st.CancelRun(ctx, admin.Check{Actor: a, Now: s.now()}, id, s.event(a, ActionCancel, map[string]string{"run_id": id}))
+	if err != nil {
+		var den *admin.DeniedError
+		if errors.As(err, &den) {
+			ev := s.event(a, ActionCancel, map[string]string{"run_id": id})
+			ev.Result, ev.Code = auth.ResultFailure, den.Decision.Code
+			if aerr := s.st.RecordAudit(ctx, ev); aerr != nil {
+				s.log.Error("audit write failed", "action", ActionCancel, "code", den.Decision.Code)
+			}
+		}
+		return Run{}, false, err
+	}
+	return r, recorded, nil
 }

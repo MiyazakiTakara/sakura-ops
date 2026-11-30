@@ -263,7 +263,7 @@ func (q *Queries) ListRunsOfCreator(ctx context.Context, arg ListRunsOfCreatorPa
 
 const listStepRunsOfRun = `-- name: ListStepRunsOfRun :many
 SELECT s.id, s.host_run_id, s.step_index, s.step_id, s.state, s.reason, s.command_id,
-       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id
+       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id, c.reason AS command_reason
 FROM sakuraops.step_runs s
 JOIN sakuraops.host_runs h ON h.id = s.host_run_id
 LEFT JOIN sakuraops.commands c ON c.step_run_id = s.id
@@ -282,6 +282,7 @@ type ListStepRunsOfRunRow struct {
 	CommandStatus    pgtype.Text
 	CommandExpiresAt pgtype.Timestamptz
 	CommandKeyID     pgtype.Text
+	CommandReason    pgtype.Text
 }
 
 // Step runs with the status of their command, WITHOUT the envelope or the signature (the hub never reads them).
@@ -305,6 +306,7 @@ func (q *Queries) ListStepRunsOfRun(ctx context.Context, runID pgtype.UUID) ([]L
 			&i.CommandStatus,
 			&i.CommandExpiresAt,
 			&i.CommandKeyID,
+			&i.CommandReason,
 		); err != nil {
 			return nil, err
 		}
