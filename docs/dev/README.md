@@ -89,7 +89,7 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 
 ## More developer documents
 
-[`ci.md`](ci.md) (workflows, required checks), [`tasks.md`](tasks.md) (Sakura Task v1 parser and registry), [`plans.md`](plans.md) (immutable plans, digest, recheck), [`signing.md`](signing.md) (signed commands, signer, journal), [`issuer.md`](issuer.md) (lab certificate issuer, agent identity, persistent revocation), [`gateway.md`](gateway.md) (agent gateway: gRPC/mTLS, heartbeat, fencing, revocation closing, agent transport), [`agent.md`](agent.md) (agent core, local journal, crash semantics), [`contracts.md`](contracts.md),
+[`ci.md`](ci.md) (workflows, required checks), [`tasks.md`](tasks.md) (Sakura Task v1 parser and registry), [`plans.md`](plans.md) (immutable plans, digest, recheck), [`signing.md`](signing.md) (signed commands, signer, journal), [`runs.md`](runs.md) (runs, durable queue, worker: claim/lease/fence), [`issuer.md`](issuer.md) (lab certificate issuer, agent identity, persistent revocation), [`gateway.md`](gateway.md) (agent gateway: gRPC/mTLS, heartbeat, fencing, revocation closing, agent transport), [`agent.md`](agent.md) (agent core, local journal, crash semantics), [`contracts.md`](contracts.md),
 [`database.md`](database.md), [`auth.md`](auth.md) (local login, sessions, CSRF, bootstrap), [`compose.md`](compose.md), [`e2e.md`](e2e.md),
 [`ux-shell.md`](ux-shell.md) (UX shell prototype), [`terminal.md`](terminal.md) (skr terminal),
 [`supply-chain.md`](supply-chain.md), [`spike-results.md`](spike-results.md).
@@ -99,3 +99,4 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 Docker Compose, PostgreSQL, Goose migrations and sqlc queries, OpenAPI and generated
 clients, Playwright, SBOM and license scanning in CI, chi router, auth,
 real agent protocol, any task execution.
+- [manual-qa.md](manual-qa.md) — ręczny odbiór UI na fizycznych urządzeniach (właściciel, #26)

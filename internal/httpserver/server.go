@@ -23,6 +23,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
+	"github.com/MiyazakiTakara/sakura-ops/internal/runs"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 )
 
@@ -65,6 +66,11 @@ func WithProfiles(p *profiles.Service) Option {
 // WithPlans enables the plan API (needs WithAuth, WithHosts is not required: plans read hosts themselves).
 func WithPlans(p *plans.Service) Option {
 	return func(s *server) { s.plans = p }
+}
+
+// WithRuns enables the run API (needs WithAuth and WithPlans).
+func WithRuns(r *runs.Service) Option {
+	return func(s *server) { s.runs = r }
 }
 
 // WithHosts enables the host registry API (needs WithAuth).
@@ -120,6 +126,7 @@ type server struct {
 	tasks    *catalog.Service
 	profiles *profiles.Service
 	plans    *plans.Service
+	runs     *runs.Service
 	agents   *agents.Service
 	build    buildinfo.Info
 	routes   []RouteInfo

@@ -2,8 +2,7 @@
 
 Code: `internal/signing` (envelopes, **verification only**: what the hub and the agent may link), `internal/signing/signkey` (the Ed25519
 signer and private key files: signer process only), `internal/signer` (policy and socket server), `internal/signer/sqlstore` (the signer's
-PostgreSQL adapter, on the narrow `store.Tx` API of `internal/store/readtx.go`), `internal/signerclient` (client, tests only until P07;
-it imports `internal/signer`, so a binary that uses it links the signer logic: split the wire types before P07 wires it into a worker),
+PostgreSQL adapter, on the narrow `store.Tx` API of `internal/store/readtx.go`), `internal/signerwire` (the wire protocol and refusal codes only) and `internal/signerclient` (client, used by the worker since NEXT-018a; it imports only `signerwire`, so it links no signer logic),
 `cmd/sakuraops-signer` (the process), migrations `00011_signer_journal.sql` and `00014_signer_agent_identity.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
 docs/20-threat-model.md. Golden fixtures: `api/fixtures/signing/`.
 
@@ -119,7 +118,7 @@ transaction under its own role:
    *other* host of the plan does not;
 3b. **agent identity** (NEXT-015c): the host's single ACTIVE identity is read (`agent_identities (id, host_id, state)`, the only columns the signer role may read, migration 00014). None, or only revoked ones: `agent_not_enrolled`, no journal row, nothing signed. That id becomes `agent_id`, inside the signed bytes;
 4. compile the stored task version, require its digest to equal the plan's, find the step;
-5. a step with a `when`, or a parameter that references `{output: ...}`, is refused (`runtime_params_unsupported`) until P07 has step results;
+5. a step with a `when`, or a parameter that references `{output: ...}`, is refused (`runtime_params_unsupported`) until step results exist (run creation refuses such plans up front, docs/dev/runs.md);
    parameters that are literals or `{input: ...}` take the plan's **bound** inputs;
 6. the action must have an accepted adapter (`task.Availability`) and a D0 contract; risk of the plan is D0;
 7. `issued_at` = now (whole seconds), `expires_at` = min(now + TTL, plan expiry) with TTL <= 300 s (default 120 s), fresh 128-bit nonce;

@@ -178,7 +178,7 @@ breakpoint, so the window is full-screen and has no resize handle in this test, 
 
 ## Manual QA that automation does not replace (owner)
 
-These stay open on issue #26 until someone does them and records the result:
+These stay open on issue #26 until someone does them and records the result. The full owner checklist with access instructions is in [manual-qa.md](manual-qa.md):
 
 - Screen reader pass: NVDA (Windows), Orca (Linux) and VoiceOver (macOS/iOS): accessible names, the
   terminal live region (summaries, not the full log), dialogs, the forced password change.

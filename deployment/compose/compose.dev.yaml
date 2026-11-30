@@ -68,6 +68,7 @@ services:
       SAKURAOPS_SIGNER_PASSWORD_FILE: /run/secrets/signer_password
       SAKURAOPS_ISSUER_PASSWORD_FILE: /run/secrets/issuer_password
       SAKURAOPS_GATEWAY_PASSWORD_FILE: /run/secrets/gateway_password
+      SAKURAOPS_WORKER_PASSWORD_FILE: /run/secrets/worker_password
     volumes:
       - ../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro
     secrets:
@@ -77,6 +78,7 @@ services:
       - signer_password
       - issuer_password
       - gateway_password
+      - worker_password
     networks:
       - backend
     cap_drop:
@@ -171,6 +173,8 @@ secrets:
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/issuer_password
   gateway_password: # plain password, db-bootstrap only (the gateway container itself is deferred)
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/gateway_password
+  worker_password: # plain password, db-bootstrap only (the worker container itself is deferred)
+    file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/worker_password
   migrator_database_url: # migrate only
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/migrator_database_url
   app_database_url: # hub only

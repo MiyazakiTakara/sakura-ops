@@ -86,4 +86,14 @@ Viewer, Operator i Approver (bez osobnego `task.write`/`task.publish`, które na
 | `GET /plans/{id}`, `GET /plans/{id}/check` | `host.read` na każdym celu **i** (twórca albo `run.cancel.any` na każdym celu) | w przeciwnym razie 404 jak dla nieistniejącego. Twórca, który utracił odczyt choćby jednego celu, przestaje widzieć plan (inaczej wyciekłby host). Recheck ocenia uprawnienia **twórcy planu teraz**, nie wywołującego |
 | `POST /plans/{id}/cancel` | widoczność jak wyżej, potem twórca: `run.cancel.own`, inny użytkownik: `run.cancel.any`, na każdym celu | tylko sesja; brak uprawnienia = 403 (po sprawdzeniu widoczności); idempotentne; audyt `plan.cancel` tylko przy realnej zmianie |
 
+## Stan implementacji (NEXT-018a): runy
+
+| Trasa | Uprawnienie | Uwagi |
+| --- | --- | --- |
+| `POST /plans/{id}/runs` | bramka: `run.plan` w dowolnym scope; w transakcji: plan widoczny (jak `GET /plans/{id}`), wywołujący = twórca planu, `run.plan` **na każdym celu**, recheck planu z blokadą hostów | tylko sesja; `Idempotency-Key` wymagany; plan niewidoczny = 404, nie-twórca albo brak `run.plan` = 403; stale = 409 `plan_stale`; audyt `run.create` (także odmowy). Viewer i Admin bez roli Operator odpadają na bramce |
+| `GET /runs` | `host.read` w dowolnym scope | tylko własne runy, dopóki twórca czyta KAŻDY cel |
+| `GET /runs/{id}` | `host.read` na każdym celu **i** (twórca albo `run.cancel.any` na każdym celu) | inaczej 404; bez bajtów koperty i podpisu |
+
+Anulowanie runu (`run.cancel.own`/`run.cancel.any`, audyt `run.cancel`) dochodzi w NEXT-018b; akcja jest już w słowniku audytu. Tokeny API nie mają dostępu do tras runów (`token_not_allowed`). Rola bazy `sakuraops_worker` nie jest użytkownikiem: nie ma dostępu do `audit_events`, `signer_journal`, haseł ani zapisu planów i hostów (docs/dev/runs.md).
+
 Tokeny API nie mają dostępu do żadnej trasy planów (`token_not_allowed`), choć `run.plan` jest w słowniku tokenów: plan to krok przed wykonaniem, a podpis i run jeszcze nie istnieją (decyzja restrykcyjna do czasu NEXT-015b). Zmiana członkostwa, środowiska, stanu, profilu hosta, wycofanie zadania i utrata uprawnienia przez twórcę czynią plan stale (docs/dev/plans.md).

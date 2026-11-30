@@ -51,6 +51,8 @@ Nothing here connects to a real instance: tests start a throwaway container.
 
 - **UPGRADE STEP (NEXT-017b): existing deployments must re-run `db/bootstrap/roles.sql` with a gateway password (`SAKURAOPS_GATEWAY_PASSWORD_FILE` or `-v gateway_password=...`) BEFORE applying migration 00013.** Idempotent; without the role, 00013 fails with `role sakuraops_gateway does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. A fifth role, `sakuraops_gateway`, reads the columns of the revocation lookup and writes only `agent_connections` (docs/dev/gateway.md). The bootstrap now refuses to run without the gateway password.
 
+- **UPGRADE STEP (NEXT-018a): existing deployments must re-run `db/bootstrap/roles.sql` with a worker password (`SAKURAOPS_WORKER_PASSWORD_FILE` or `-v worker_password=...`) BEFORE applying migration 00015.** Idempotent; without the role, 00015 fails with `role sakuraops_worker does not exist: run db/bootstrap/roles.sql (idempotent) before migrating` and changes nothing. A sixth role, `sakuraops_worker`, reads what the plan recheck reads, updates only the state, lease, fence and step columns of the run tables and inserts commands (docs/dev/runs.md). The bootstrap now refuses to run without the worker password. Dev: `scripts/dev-secrets.sh` creates `worker_password` and `worker_database_url`. Rollback is restore from backup (forward-only migrations).
+
 ## Transport security (TLS)
 
 Dev and CI connect to a local throwaway container without TLS (`sslmode=disable` on loopback).

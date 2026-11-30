@@ -1,0 +1,189 @@
+# Runs, the durable queue and the worker (NEXT-018a)
+
+Migration `00015_runs.sql`; code in `internal/runs` (use cases), `internal/store/runs.go` (run creation, reads), `internal/httpserver/runs.go`
+(routes), `internal/worker` (claim/sign logic), `internal/worker/sqlstore` (the worker's database adapter), `cmd/sakuraops-worker` (the
+process), `internal/signerwire` + `internal/signerclient` (the wire and the client of the signer). Design: docs/14-workflow-engine.md
+("Wykonanie"), docs/22-data-model.md ("Transactions and invariants"), docs/dev/plans.md, docs/dev/signing.md, ADR 0001/0002.
+API: `api/openapi/sakuraops.v1.yaml`, tag `runs`.
+
+**What NEXT-018a does:** queues a run of a ready plan (hub, one transaction), has a separate worker start it, claim each host with a lease
+and a fence, recheck the plan for that host, ask the signer for the **first** command of the host and store it `ready`.
+**It executes nothing.** Delivery through the gateway, result ingestion, the next steps of a host, cancel, timeout and unknown-after-crash
+handling, SSE and the UI are NEXT-018b. A `201` from `POST .../runs` means *queued*.
+
+## Processes and roles
+
+| Process | Role | Does |
+| --- | --- | --- |
+| `sakuraops-server` (hub) | `sakuraops_app` | creates runs (INSERT), reads them. Never signs, never calls the signer, never updates the queue |
+| `sakuraops-worker` | `sakuraops_worker` | the only writer of the queue state; reads what the recheck reads; inserts `commands`; calls the signer over its Unix socket |
+| `sakuraops-signer` | `sakuraops_signer` | signs (unchanged: docs/dev/signing.md) |
+
+The worker holds no key, links no signer logic (`internal/signerwire` has only frames and codes) and no HTTP server
+(`TestWorkerBoundaries`, `TestSignerClientLinksNoSignerLogic`, `TestHubLinksNoSigningCode`). It has no audit grant: the run tables are the
+history of what it did.
+
+## Data (migration 00015)
+
+| Table | Content |
+| --- | --- |
+| `runs` | `plan_id` **UNIQUE** (a plan starts at most one run), `created_by`, `idempotency_key` (UNIQUE with `created_by`), `request_digest`, `state`, `created_at`, `started_at`, `finished_at` |
+| `host_runs` | one per (run, target host): `state`, `reason`, `current_step`, `step_count`, `lease_owner`, `lease_until`, `fence`, `attempts`, `next_attempt_at`, times; UNIQUE (run, host); **partial UNIQUE (host_id) WHERE state = 'running'** = the per-host lock |
+| `step_runs` | one per (host run, step): `state`, `reason`, `command_id` (reserved **before** the signer is called, UNIQUE); UNIQUE (host run, index) and (host run, step id) |
+| `commands` | the signed envelope as returned by the signer: `command_id` PK, `step_run_id` UNIQUE, `host_run_id`, `plan_id`, `host_id`, `agent_id`, `fence`, `envelope`, `signature`, `key_id`, `envelope_digest`, `expires_at`, `status`, times |
+| `command_events` | **table only** (NEXT-018b: event sequence, PK (command, seq), payload <= 8 KiB). No role has a grant yet |
+| `outbox` | `run.start` rows (and `command.deliver` for 018b): `state` pending/done/dead, `attempts`, `next_attempt_at`; UNIQUE (kind, ref); never deleted |
+
+`docs/22` named a `host_locks` table; the MVP lock is the partial unique index instead (one fewer table to keep consistent, and the database
+refuses a second running host run on a host **whoever** writes). A real lock table can come with groups-level locks.
+
+### State machines (enforced by triggers for every role, including the owner)
+
+**Run.** `queued -> running -> {succeeded | failed | partial | cancelled}`; `queued -> cancelled` (018b). Terminal states are immutable.
+A terminal state other than `cancelled` must equal `sakuraops.run_aggregate(run)`; `cancelled` needs every host run finished.
+
+| Host runs (all finished) | Run |
+| --- | --- |
+| every one `succeeded` | `succeeded` |
+| every one `cancelled` | `cancelled` |
+| at least one `succeeded` and at least one not | `partial` |
+| none `succeeded` (`failed`, `blocked`, `unknown`, mixed with `cancelled`) | `failed` |
+| any not finished (`queued`, `running`) | not finished |
+
+**Host run.** `queued -> running` (claim) or `queued -> cancelled` (018b); `running -> {succeeded | failed | cancelled | unknown | blocked}`.
+`blocked` = refused before any command was delivered (stale plan, no agent identity, signer refusal): no effect on the host.
+`unknown` = outcome cannot be known; **it never becomes success** (explicit trigger error; terminal states are immutable, so there is no
+way out of `unknown` in this stage: resolving it needs an owner decision, see open questions). The `fence` only grows, by exactly one per
+claim, and a claim sets a lease and the `running` state.
+
+**Step run.** `pending -> signing -> ready -> running (018b) -> {succeeded | failed | cancelled | unknown}`;
+`pending -> {blocked | failed | cancelled | skipped}`; `signing -> {blocked | failed | cancelled}`; `ready -> {failed | cancelled | unknown}`.
+A step leaves `pending` only when every earlier step is `succeeded` or `skipped` ("next step only after the previous result") and its host
+run is `running`. `signing` and later need a `command_id`, which never changes.
+
+**Command.** `ready -> {offered | expired | cancelled}`; `offered -> {acked | rejected | expired | cancelled | unknown}`;
+`acked -> {running | succeeded | failed | cancelled | unknown}`; `running -> {succeeded | failed | cancelled | unknown}`. Inserted `ready` only,
+by a trigger that recomputes the envelope digest and checks the columns against the envelope (command, plan, host, agent, step, key, expiry,
+plan digest), the step (`signing`, same command id) and the host run (`running`, same **fence**, same plan). Only 018a's insert is used today.
+
+## Creating a run (`POST /api/v1/plans/{plan_id}/runs`)
+
+Session only (tokens: `token_not_allowed`). `Idempotency-Key` required (8-128 characters of `A-Za-z0-9._~:-`; else 400
+`idempotency_key_invalid`). Body empty or `{}`. In **one** transaction (read committed; the target hosts are share-locked by the recheck):
+
+1. the plan must be visible to the caller (every target readable, creator or `run.cancel.any`), else 404;
+2. **replay**: the same key from the same user returns the existing run with `200` if `request_digest` (domain-prefixed hash of the plan id)
+   is equal - **even if the plan is stale now** (the key names a run that exists). Another plan under the same key: 409 `idempotency_conflict`;
+3. the caller must be the plan's creator (else 403) and hold `run.plan` on every target (else 403);
+4. a plan starts at most one run (restrictive; a new attempt needs a new plan, as with the signer): 409 `plan_already_run`;
+5. the **recheck with locks** (`recheckPlan(..., lock=true)`); any reason: 409 `plan_stale` with the `reasons`;
+6. the step check: a step with `when` or an `{output: ...}` parameter: 422 `runtime_params_unsupported` with `step_id`. **Documented limitation:**
+   the signer cannot sign them before step results exist, so they are refused at creation instead of being accepted and blocked later;
+7. insert the run, one host run per target, one step run per step, the `run.start` outbox row, `pg_notify('sakuraops_work')` (delivered at
+   commit) and the audit row `run.create` (also written, as a failure, for `plan_stale`, `idempotency_conflict`, `plan_already_run`,
+   `runtime_params_unsupported`). A deferred constraint trigger refuses a run without its host runs, step runs and outbox row.
+
+Concurrent requests with the same key or for the same plan are serialised by the unique constraints; the loser re-reads and gets the replay
+or the 409 (race-tested).
+
+`GET /runs` (own runs whose every target the caller can still read), `GET /runs/{id}` (host runs, step runs, command id, status, key id and
+expiry of the command). **The envelope and the signature are never returned** (the hub role has no `SELECT` on those columns).
+
+## The worker
+
+```
+sakuraops-worker run -database-url-file PATH -signer-socket PATH -instance-id ID [-concurrency 4] [-lease 30s] [-poll 2s]
+```
+
+Refuses to start (exit 3) as root, with a DSN file looser than `dsnfile` allows, with a database role other than `sakuraops_worker`, with a
+relative socket path, `-lease` outside 5 s..10 m, `-concurrency` outside 1..32. SIGTERM/SIGINT: claims in progress are **released** (no attempt
+counted) and the process exits 0.
+
+**Wake-up.** `LISTEN sakuraops_work` on a dedicated connection (reconnects after errors) only shortens the wait; **polling every `-poll` is
+the source of truth** (docs/10-stack.md). A lost notification costs one polling interval.
+
+**Loop (per worker slot).**
+
+1. *Start runs.* One transaction: `SELECT ... FROM outbox WHERE kind = 'run.start' AND state = 'pending' ... FOR UPDATE SKIP LOCKED`, lock the
+   run, `queued -> running`, outbox `done`. A crash rolls it all back.
+2. *Claim.* One transaction: pick one host run `FOR UPDATE SKIP LOCKED` whose run is `running` and that is either **queued on a host with no
+   running host run** (the per-host lock) or **running with an expired (or released) lease while its current step is `pending` or `signing`**
+   (crash recovery, retry); take it: `state = running`, `lease_owner`, `lease_until = now + lease`, **`fence = fence + 1`**. A race between two
+   workers for two host runs of one host ends in the partial unique index (`23505` -> `ErrHostBusy`, the next read sees the winner).
+3. *Prepare* (repeatable read; the first statement locks the row **only if** `fence` and `lease_owner` still match, else `ErrFenceLost`):
+   verify the plan (digest, canonical form), run the same recheck as everywhere (`RecheckNoLock`: the worker role cannot take
+   `FOR SHARE`; the window is the signer TTL and the signer rechecks again) and keep the reasons that concern this host (`plans.HostReasons`).
+   Reasons: the step is not started, nothing is signed (*Refuse*, below). No reasons: reserve `command_id` for the current step (a
+   `uuid` persisted with the step in state `signing`; if it is already there, **reuse it**).
+4. *Sign.* Outside any transaction: `sign_command(command_id, plan_id, host_id, step_id)` over the Unix socket (10 s). The signer derives
+   everything itself, rechecks, binds the host's active agent identity and journals before answering; the same command id returns the same
+   bytes (`replay`). The worker cross-checks the answer (`command_id`, plan, host, step, key, agent present, signature length): a mismatch
+   fails the host run `signer_reply_invalid`. This is not signature verification (only the agent verifies, against its pinned keys).
+5. *Complete* (read committed, fenced): insert the command `ready`, step `signing -> ready`, release the lease. The host run stays `running`:
+   it keeps the host (the per-host lock) until 018b finishes it. A `ready` step is not picked again.
+6. *Refuse*: one transaction that locks the **run row first**, then the host run (fenced); step -> `blocked`/`failed` with the reason, unstarted
+   steps -> `cancelled` (`host_run_blocked`...), host run finished, **run settled** from the aggregate. Two workers finishing the last two hosts
+   of a run serialise on the run row, and the second one sees the first's result, so the run is never left unsettled.
+
+**Fencing.** Every write of the worker names `(host_run id, fence, lease_owner)`; zero rows = `ErrFenceLost` = no effect (logged, counted as
+`fence_lost`). A late worker (lease expired, someone else has a higher fence) cannot store a command, move a step, retry, release or
+finish; the commands trigger also refuses a command whose fence is not the host run's current one. Lease expiry is judged by the claimer's
+clock against `lease_until` written by the previous claimer: workers on one PostgreSQL host share a clock; with several hosts keep NTP
+within a small fraction of the lease (the fence, not the clock, is what protects the data).
+
+### Outcomes of a signer call
+
+| Signer answer | Host run | Step | Reason |
+| --- | --- | --- | --- |
+| signed (also `replay`) | stays `running` | `ready` + command `ready` | - |
+| `plan_stale` (with reasons) | `blocked` | `blocked` | first reason by priority (docs/dev/plans.md) |
+| `agent_not_enrolled`, `agent_changed`, `runtime_params_unsupported`, `risk_not_allowed`, `action_unsupported`, `adapter_unsupported` | `blocked` | `blocked` | the code |
+| `expired` (signed in an earlier attempt, never stored, validity gone) | `failed` | `failed` | `command_expired_unstored` (it was never delivered; a lost command needs a new plan) |
+| other codes (`plan_not_found`, `step_not_found`, `command_id_conflict`, `step_already_signed`, ...) | `failed` | `failed` | `signer_<code>` |
+| `internal_error`, socket error, timeout | stays `running`, released, **retried** with 2^n s back-off (`next_attempt_at`) | `signing` | after `5` attempts: `failed` / `signer_unavailable` |
+
+The recheck inside Prepare gives `blocked` with the recheck reason (`host_state_changed`, `cancelled`, `expired`, ...) **without calling the signer**.
+
+## Limitations (deliberate)
+
+- One command per host run is produced: the first step. Steps 2..n stay `pending` until NEXT-018b has results. `run_id` in the signed
+  envelope is still `null` (the signer protocol has no run id; a signer change is out of scope here).
+- `ready` commands are not delivered, expired or cancelled by anything yet; a command whose validity (<= 300 s, default 120 s) passes before
+  018b delivers it is a lost command (new plan). **Do not run the worker in a lab without 018b unless you want `ready` rows piling up.**
+- A plan starts one run. A cancelled or finished run does not free the plan.
+- `unknown` is terminal. No resolution path exists; the 018b design must decide how a late agent result is treated (owner decision).
+- Per-host lock only (no group or fleet locks; `host_runs_one_running_per_host`). A host run holds its host from claim until it is finished.
+- The worker role has no audit grant: run state changes by the worker are visible in the tables, not in `audit_events`.
+- A worker on a database without the signer, or a signer that is down, retries and then fails host runs (`signer_unavailable`).
+- Failure of the **hub** between creation commit and the notification is harmless: the outbox row is the signal that cannot be lost.
+- No metrics endpoint: counters (`claimed`, `signed`, `stale`, `refused`, `retried`, `fence_lost`, `errors`) are in the log at shutdown.
+
+## What NEXT-018b adds
+
+Gateway delivery of `ready` commands (`outbox command.deliver`, `offered`/`acked`), result and event ingestion into `command_events` with
+sequence dedup and `ResultAck`, step progression (next step only after the previous result, stop on failure, `when`/`skipped` and output
+parameters with a run-time signer), cancel (`run.cancel`: request distinct from final state, signed cancel), timeouts, `unknown` after crash,
+SSE and the run UI. Its migration adds the grants the gateway and the worker need on `commands`/`command_events`; this one gives them none.
+
+## Threats and mitigations
+
+| Threat | Mitigation |
+| --- | --- |
+| TOCTOU between plan, run and signing | recheck with host locks at creation; the worker rechecks per host before every signature; the signer rechecks again; command validity <= 300 s and <= plan expiry |
+| Double execution | one command per step (signer UNIQUE plan/host/step, DB UNIQUE `step_runs.command_id`, `commands.step_run_id`); `command_id` reserved before signing and reused on retry; redelivery of the same id (agent dedup) is 018b |
+| Stale / late worker | fence + lease owner on every write, row lock, DB trigger on command insert; two-worker test |
+| Idempotency abuse | key scoped to the user; request digest bound to the plan; same key + other plan = 409; one run per plan; key format and size limited; keys never reused across users |
+| Queue starvation or runaway | SKIP LOCKED, per-host lock, bounded back-off and attempts, concurrency <= 32, outbox never deleted |
+| A compromised worker | cannot sign (no key), cannot write audit, plans, hosts or the journal; can only move queue state it can read and store envelopes (the agent verifies the signature, the signer's journal is the record of what was signed) |
+| A compromised hub | cannot update the queue state, cannot read envelopes or signatures, cannot sign |
+
+## Tests
+
+`test/integration/runs_test.go` (real PostgreSQL, the real signer process, the real worker binary): creation and the first signed command
+(verified with the library), idempotency (replay, other plan, race of 8 requests, race of 6 keys for one plan), stale plan (suspended,
+cancelled, expired) = 409 with reasons, `when`/output refs = 422, permissions and visibility, tokens refused, stale at claim time (no
+signer call), no identity = blocked, per-host lock (second run waits queued; the unique index refuses a second running host run), fencing
+with two workers (late `Complete`/`Refuse`/`Retry`/`Release`/`Prepare` are no-ops, trigger refuses a stale fence), crash after signing
+(same command id, identical envelope, one journal row), expired unstored command, signer down (back-off, then failed), 3 workers x 12 hosts
+exactly once, graceful stop, grants of every role, trigger matrix, aggregation table, outbox and command immutability, process: wake-up by
+NOTIFY (poll 1 min), SIGTERM, wrong role, loose DSN file. Unit: `internal/worker`, `internal/runs`. Guards: `internal/boundary`.

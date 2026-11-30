@@ -125,7 +125,6 @@ checked by the secret heuristics and are never written to the audit log). Nothin
 
 ## Deferred (not implemented, not promised)
 
-Runs and run creation (P07; they will call the same recheck in their
-transaction); approvals and D1/Z1/Z2 plans (post-MVP, need an owner decision); group targets (selector expanded and frozen at creation,
+Run results, delivery and cancel (NEXT-018b; run creation exists since NEXT-018a and calls the same recheck with host locks in its transaction, docs/dev/runs.md); approvals and D1/Z1/Z2 plans (post-MVP, need an owner decision); group targets (selector expanded and frozen at creation,
 the actor must see every expanded host); token access to plans; adapter selection from host facts (NEXT-018); listing other users' plans
 for administrators (own plans only for now); a plans UI.

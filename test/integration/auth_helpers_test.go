@@ -27,6 +27,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
+	"github.com/MiyazakiTakara/sakura-ops/internal/runs"
 	"github.com/MiyazakiTakara/sakura-ops/internal/settings"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
@@ -147,6 +148,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	handler := httpserver.New(web,
 		httpserver.WithAdmin(adm),
 		httpserver.WithPlans(plansSvc),
+		httpserver.WithRuns(runs.New(st, planComp, runs.Config{Now: clock.Now, Availability: o.planAvail}, log)),
 		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),
 		httpserver.WithHosts(hostsSvc),
