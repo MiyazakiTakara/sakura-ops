@@ -1,6 +1,6 @@
 // Package sqlstore is the signer's PostgreSQL adapter (signer.Store). Only cmd/sakuraops-signer (and tests) import it: the
 // hub must link no signing code, which TestHubLinksNoSigningCode enforces. It runs as the sakuraops_signer role, whose grants
-// are in migration 00011.
+// are in migration 00011 (and 00014 for the agent identity columns).
 package sqlstore
 
 import (
@@ -117,6 +117,23 @@ func (t *tx) TaskCanonical(ctx context.Context, p plans.Plan) ([]byte, error) {
 
 func (t *tx) Recheck(ctx context.Context, p plans.Plan, now time.Time, avail plans.AvailabilityFunc) (plans.Result, error) {
 	return t.t.RecheckNoLock(ctx, p, now, avail)
+}
+
+// ActiveAgent reads the host's active identity (column grant of migration 00014). Two rows cannot exist (partial unique
+// index); if they somehow did, the answer is "none": the signer never guesses between identities.
+func (t *tx) ActiveAgent(ctx context.Context, hostID string) (string, bool, error) {
+	hid, ok := uuid(hostID)
+	if !ok {
+		return "", false, nil
+	}
+	ids, err := t.q.GetSignerActiveAgent(ctx, hid)
+	if err != nil {
+		return "", false, err
+	}
+	if len(ids) != 1 {
+		return "", false, nil
+	}
+	return ids[0].String(), true, nil
 }
 
 func (t *tx) InsertJournal(ctx context.Context, e signer.JournalEntry) error {

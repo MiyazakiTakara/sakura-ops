@@ -211,9 +211,14 @@ agent verifies everything). It is not compiled into any binary: `TestGatewayLabS
 the tag, that no untagged source refers to the seam, that the release-style build contains none of its strings and that no Make target
 builds with the tag. `make test` and `make test-integration` pass the tag to tests only.
 
-**Finding.** The real signer process still signs `agent_id = null` (identity binding is P07/P08) and the agent core requires its own agent id.
-The signer-to-agent hop therefore cannot work yet; the end-to-end test signs with the signing library (`signkey.Signer`, the signer's own code)
-and fills `agent_id`. Closing that needs the signer to read the active identity (a new grant), which is a P07/P08 decision and is not done here.
+**Signer binding (NEXT-015c).** The review of the gateway found that the real signer signed `agent_id = null`, which the agent core refuses by
+design. The signer now reads the host's active agent identity (migration 00014, SELECT on `agent_identities (id, host_id, state)` only) and signs
+it into every command (docs/dev/signing.md). The end-to-end test `TestLabEndToEndSignedCommandThroughTheGatewayToTheRealAgent` no longer signs
+in the test: plan (hub API) -> real `sakuraops-signer` process (Unix socket, peer uid allow-list, the signer role) -> envelope with `agent_id` ->
+real gateway stream -> real `sakuraops-agent` process pinning that signer's public key -> ack accepted, started event, result succeeded,
+ResultAck; a repeat is a duplicate; after the identity is revoked through the hub API the signer refuses (`plan_stale` for the old plan,
+`agent_not_enrolled` for a new one). Lab stand-ins that remain: the push into the stream (`LabPushOffer`, the dispatcher is P07) and the sink
+(the worker's store).
 
 ## Gate evidence
 

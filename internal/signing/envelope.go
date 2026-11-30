@@ -37,7 +37,8 @@ var (
 //
 // Nullable fields (RunID, AgentID, AdapterID, AdapterVersion) are present in every envelope and null when the
 // stage that fills them does not exist yet: runs (P07), enrollment (P08) and host facts (NEXT-018). The agent
-// of P06 must REQUIRE agent_id and its own identity (Options.RequireAgentID, ExpectAgentID).
+// must REQUIRE agent_id and its own identity (Options.RequireAgentID, ExpectAgentID). The signer sets agent_id to the host's
+// active identity (NEXT-015c); null remains parseable for legacy journal rows only.
 type Command struct {
 	ProtocolVersion int64
 	CommandID       string
