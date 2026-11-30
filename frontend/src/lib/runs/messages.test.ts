@@ -1,0 +1,99 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { ApiFailure } from '../api/client';
+import {
+	COMMAND_STATUS_LABEL,
+	HOST_STATE_LABEL,
+	KNOWN_REASONS,
+	reasonLabel,
+	RUN_STATE_LABEL,
+	runFailureMessage,
+	STEP_STATE_LABEL
+} from './messages';
+
+const read = (p: string): string =>
+	readFileSync(new URL(`../../../../${p}`, import.meta.url), 'utf8');
+const f = (code: string, status: number): ApiFailure => ({
+	ok: false,
+	status,
+	code,
+	fieldErrors: []
+});
+
+function enumOf(yaml: string, name: string): string[] {
+	const m = new RegExp(`^    ${name}:\\n(?:      .*\\n)*?      enum: \\[([^\\]]*)\\]`, 'm').exec(
+		yaml
+	);
+	if (!m) throw new Error(`enum ${name} not found`);
+	return (m[1] as string).split(',').map((x) => x.trim());
+}
+
+describe('drift against the contract and the Go codes', () => {
+	const yaml = read('api/openapi/sakuraops.v1.yaml');
+	it.each([
+		['RunState', RUN_STATE_LABEL],
+		['HostRunState', HOST_STATE_LABEL],
+		['StepRunState', STEP_STATE_LABEL],
+		['CommandStatus', COMMAND_STATUS_LABEL]
+	] as const)('every %s has a label and no label is extra', (name, labels) => {
+		expect(Object.keys(labels).sort()).toEqual(enumOf(yaml, name).sort());
+	});
+
+	it('every plan reason of the contract has wording', () => {
+		const reasons = /PlanReason:\n\s+type: string\n\s+enum: \[([^\]]*)\]/.exec(yaml);
+		const list = (reasons?.[1] ?? '')
+			.split(',')
+			.map((x) => x.trim())
+			.filter(Boolean);
+		expect(list.length).toBeGreaterThan(5);
+		for (const r of list) expect(KNOWN_REASONS.has(r), r).toBe(true);
+	});
+
+	it('every code of the signer wire protocol has wording (direct or as signer_<code>)', () => {
+		const go = read('internal/signerwire/wire.go');
+		const codes = [...go.matchAll(/^\s*Code\w+\s*=\s*"([a-z_]+)"/gm)].map((m) => m[1] as string);
+		expect(codes.length).toBeGreaterThan(10);
+		for (const c of codes) {
+			expect(KNOWN_REASONS.has(c) || KNOWN_REASONS.has(`signer_${c}`), c).toBe(true);
+		}
+	});
+
+	it('reason codes the worker writes have wording', () => {
+		const go = read('internal/worker/worker.go');
+		const used = [
+			...go.matchAll(/"((?:plan_stale|signer_[a-z_]+|command_expired_unstored))"/g)
+		].map((m) => m[1] as string);
+		expect(used.length).toBeGreaterThan(2);
+		for (const c of used) if (c !== 'signer_') expect(KNOWN_REASONS.has(c), c).toBe(true);
+		const sql = read('internal/worker/sqlstore/sqlstore.go');
+		expect(sql).toContain('"host_run_" + state'); // the prefix the three labels below derive from
+		for (const c of ['host_run_blocked', 'host_run_failed', 'host_run_cancelled']) {
+			expect(KNOWN_REASONS.has(c), c).toBe(true);
+		}
+	});
+});
+
+describe('reasonLabel', () => {
+	it('explains known codes and never echoes server text for unknown ones', () => {
+		expect(reasonLabel('host_state_changed')).toContain('stan serwera');
+		expect(reasonLabel('signer_step_already_signed')).toContain('podpisany');
+		expect(reasonLabel('<script>x</script>')).not.toContain('<');
+		expect(reasonLabel('zzz')).toContain('nieznana');
+	});
+});
+
+describe('runFailureMessage', () => {
+	it.each([
+		['plan_stale', 409, 'nowy plan'],
+		['plan_already_run', 409, 'tylko raz'],
+		['idempotency_conflict', 409, 'klucz'],
+		['too_many_streams', 429, 'podglądów'],
+		['forbidden', 403, 'run.plan']
+	])('%s', (code, status, part) => {
+		expect(runFailureMessage(f(code, status), 'run_create')).toContain(part);
+	});
+	it('falls back to the work of the context', () => {
+		expect(runFailureMessage(f('weird', 500), 'run_create')).toContain('uruchomić planu');
+		expect(runFailureMessage(f('x', 503), 'runs_list')).toContain('niedostępna');
+	});
+});

@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import type { Run } from '../api/runs';
+import { announcement, applyEvent } from './apply';
+import type { LiveEvent } from './stream';
+
+const snapshot = {
+	id: 'r1',
+	plan_id: 'p1',
+	created_by: 'u1',
+	state: 'queued',
+	created_at: '2026-03-04T05:06:07Z',
+	host_runs: [
+		{
+			host_id: 'h1',
+			state: 'queued',
+			current_step: 0,
+			step_count: 1,
+			steps: [{ index: 0, step_id: 'one', state: 'pending' }]
+		}
+	]
+};
+
+function first(): Run {
+	const a = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: snapshot });
+	if (!a) throw new Error('snapshot not applied');
+	return a.run;
+}
+
+describe('applyEvent', () => {
+	it('a snapshot builds the run and takes its revision', () => {
+		const a = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: snapshot });
+		expect(a?.rev).toBe(5);
+		expect(a?.run.hostRuns?.[0]?.steps[0]?.state).toBe('pending');
+	});
+	it('rejects a snapshot that is not the contract (no host runs, bad state)', () => {
+		expect(
+			applyEvent(null, 0, { type: 'snapshot', id: 1, raw: { ...snapshot, host_runs: undefined } })
+		).toBeNull();
+		expect(
+			applyEvent(null, 0, { type: 'snapshot', id: 1, raw: { ...snapshot, state: 'weird' } })
+		).toBeNull();
+	});
+	it('applies run, host and step changes in order', () => {
+		let run = first();
+		let rev = 5;
+		const evs: LiveEvent[] = [
+			{ type: 'run.status', id: 6, state: 'running', startedAt: '2026-03-04T05:06:08Z' },
+			{
+				type: 'host.status',
+				id: 6,
+				hostId: 'h1',
+				state: 'running',
+				currentStep: 0,
+				stepCount: 1,
+				startedAt: '2026-03-04T05:06:08Z'
+			},
+			{
+				type: 'step.status',
+				id: 7,
+				hostId: 'h1',
+				index: 0,
+				stepId: 'one',
+				state: 'ready',
+				command: { commandId: 'c1', status: 'ready', keyId: 'k', expiresAt: '2026-03-04T05:08:00Z' }
+			}
+		];
+		for (const e of evs) {
+			const a = applyEvent(run, rev, e);
+			expect(a?.changed).toBe(true);
+			run = (a as NonNullable<typeof a>).run;
+			rev = (a as NonNullable<typeof a>).rev;
+		}
+		expect(run.state).toBe('running');
+		expect(run.startedAt).toBeDefined();
+		expect(run.hostRuns?.[0]?.state).toBe('running');
+		expect(run.hostRuns?.[0]?.steps[0]?.command?.status).toBe('ready');
+		expect(rev).toBe(7);
+	});
+	it('ignores events older than the newest applied one (duplicates and late frames)', () => {
+		const run = first();
+		const a = applyEvent(run, 9, { type: 'run.status', id: 8, state: 'failed' });
+		expect(a?.changed).toBe(false);
+		expect(a?.run.state).toBe('queued');
+	});
+	it('ignores unknown states, unknown hosts and non-state events', () => {
+		const run = first();
+		expect(applyEvent(run, 5, { type: 'run.status', id: 6, state: 'exploded' })).toBeNull();
+		expect(
+			applyEvent(run, 5, {
+				type: 'step.status',
+				id: 6,
+				hostId: 'zz',
+				index: 0,
+				stepId: 'one',
+				state: 'ready'
+			})
+		).toBeNull();
+		expect(applyEvent(run, 5, { type: 'unknown', id: 6 })).toBeNull();
+		expect(applyEvent(null, 0, { type: 'run.status', id: 1, state: 'running' })).toBeNull();
+	});
+	it('a repeated snapshot (reconnect) resyncs', () => {
+		const run = first();
+		const a = applyEvent(run, 5, {
+			type: 'snapshot',
+			id: 5,
+			raw: { ...snapshot, state: 'running' }
+		});
+		expect(a?.run.state).toBe('running');
+	});
+});
+
+describe('announcement', () => {
+	const lab = (s: string): string => s;
+	it('announces run state changes and finished hosts, not progress', () => {
+		const a = first();
+		const b: Run = { ...a, state: 'running' };
+		expect(announcement(a, b, lab, lab, (x) => x)).toBe('Uruchomienie: running.');
+		const c: Run = {
+			...b,
+			hostRuns: [{ ...(b.hostRuns as NonNullable<Run['hostRuns']>)[0]!, state: 'running' }]
+		};
+		expect(announcement(b, c, lab, lab, (x) => x)).toBeNull();
+		const d: Run = {
+			...b,
+			hostRuns: [{ ...(b.hostRuns as NonNullable<Run['hostRuns']>)[0]!, state: 'failed' }]
+		};
+		expect(announcement(c, d, lab, lab, (x) => x)).toBe('Serwer h1: failed.');
+		expect(announcement(null, a, lab, lab, (x) => x)).toBeNull();
+	});
+});

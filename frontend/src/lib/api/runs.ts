@@ -1,0 +1,231 @@
+// Run calls (operations createRun, listRuns, getRun) and the typed cancel call. The server authorises
+// everything. A 201 from createRun means QUEUED: nothing has executed.
+import { call, isRecord, type ApiResult, type Requester } from './client';
+
+export const RUN_STATES = [
+	'queued',
+	'running',
+	'succeeded',
+	'failed',
+	'partial',
+	'cancelled'
+] as const;
+export type RunState = (typeof RUN_STATES)[number];
+export const HOST_RUN_STATES = [
+	'queued',
+	'running',
+	'succeeded',
+	'failed',
+	'cancelled',
+	'unknown',
+	'blocked'
+] as const;
+export type HostRunState = (typeof HOST_RUN_STATES)[number];
+export const STEP_STATES = [
+	'pending',
+	'signing',
+	'ready',
+	'running',
+	'succeeded',
+	'failed',
+	'skipped',
+	'cancelled',
+	'unknown',
+	'blocked'
+] as const;
+export type StepState = (typeof STEP_STATES)[number];
+export const COMMAND_STATUSES = [
+	'ready',
+	'offered',
+	'acked',
+	'running',
+	'succeeded',
+	'failed',
+	'rejected',
+	'expired',
+	'cancelled',
+	'unknown'
+] as const;
+export type CommandStatus = (typeof COMMAND_STATUSES)[number];
+
+export interface RunCommand {
+	commandId: string;
+	status: CommandStatus;
+	keyId: string;
+	expiresAt: string;
+}
+
+export interface RunStep {
+	index: number;
+	stepId: string;
+	state: StepState;
+	reason?: string;
+	command?: RunCommand;
+}
+
+export interface RunHost {
+	hostId: string;
+	state: HostRunState;
+	reason?: string;
+	currentStep: number;
+	stepCount: number;
+	startedAt?: string;
+	finishedAt?: string;
+	steps: RunStep[];
+}
+
+export interface Run {
+	id: string;
+	planId: string;
+	createdBy: string;
+	state: RunState;
+	createdAt: string;
+	startedAt?: string;
+	finishedAt?: string;
+	/** Absent in list pages. */
+	hostRuns?: RunHost[];
+}
+
+export interface RunPage {
+	items: Run[];
+	nextCursor?: string;
+}
+
+const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
+const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+const oneOf = <T extends string>(l: readonly T[], v: unknown): v is T =>
+	typeof v === 'string' && (l as readonly string[]).includes(v);
+const optStr = (v: unknown): boolean => v === undefined || typeof v === 'string';
+
+export function toCommand(v: unknown): RunCommand | null {
+	if (!isRecord(v) || !str(v.command_id) || !oneOf(COMMAND_STATUSES, v.status)) return null;
+	if (typeof v.key_id !== 'string' || !str(v.expires_at)) return null;
+	return { commandId: v.command_id, status: v.status, keyId: v.key_id, expiresAt: v.expires_at };
+}
+
+export function toStep(v: unknown): RunStep | null {
+	if (!isRecord(v) || !int(v.index) || v.index < 0 || !str(v.step_id)) return null;
+	if (!oneOf(STEP_STATES, v.state) || !optStr(v.reason)) return null;
+	let command: RunCommand | undefined;
+	if (v.command !== undefined) {
+		const c = toCommand(v.command);
+		if (!c) return null;
+		command = c;
+	}
+	return {
+		index: v.index,
+		stepId: v.step_id,
+		state: v.state,
+		...(typeof v.reason === 'string' && v.reason !== '' ? { reason: v.reason } : {}),
+		...(command ? { command } : {})
+	};
+}
+
+export function toRunHost(v: unknown): RunHost | null {
+	if (!isRecord(v) || !str(v.host_id) || !oneOf(HOST_RUN_STATES, v.state)) return null;
+	if (!int(v.current_step) || !int(v.step_count) || !Array.isArray(v.steps)) return null;
+	if (!optStr(v.reason) || !optStr(v.started_at) || !optStr(v.finished_at)) return null;
+	const steps: RunStep[] = [];
+	for (const s of v.steps) {
+		const x = toStep(s);
+		if (!x) return null;
+		steps.push(x);
+	}
+	return {
+		hostId: v.host_id,
+		state: v.state,
+		currentStep: v.current_step,
+		stepCount: v.step_count,
+		steps,
+		...(typeof v.reason === 'string' && v.reason !== '' ? { reason: v.reason } : {}),
+		...(typeof v.started_at === 'string' ? { startedAt: v.started_at } : {}),
+		...(typeof v.finished_at === 'string' ? { finishedAt: v.finished_at } : {})
+	};
+}
+
+export function toRun(v: unknown): Run | null {
+	if (!isRecord(v) || !str(v.id) || !str(v.plan_id) || !str(v.created_by)) return null;
+	if (!oneOf(RUN_STATES, v.state) || !str(v.created_at)) return null;
+	if (!optStr(v.started_at) || !optStr(v.finished_at)) return null;
+	let hostRuns: RunHost[] | undefined;
+	if (v.host_runs !== undefined) {
+		if (!Array.isArray(v.host_runs)) return null;
+		hostRuns = [];
+		for (const h of v.host_runs) {
+			const x = toRunHost(h);
+			if (!x) return null;
+			hostRuns.push(x);
+		}
+	}
+	return {
+		id: v.id,
+		planId: v.plan_id,
+		createdBy: v.created_by,
+		state: v.state,
+		createdAt: v.created_at,
+		...(typeof v.started_at === 'string' ? { startedAt: v.started_at } : {}),
+		...(typeof v.finished_at === 'string' ? { finishedAt: v.finished_at } : {}),
+		...(hostRuns ? { hostRuns } : {})
+	};
+}
+
+export function toRunPage(v: unknown): RunPage | null {
+	if (!isRecord(v) || !Array.isArray(v.items)) return null;
+	const items: Run[] = [];
+	for (const it of v.items) {
+		const r = toRun(it);
+		if (!r) return null;
+		items.push(r);
+	}
+	return {
+		items,
+		...(typeof v.next_cursor === 'string' && v.next_cursor !== ''
+			? { nextCursor: v.next_cursor }
+			: {})
+	};
+}
+
+const enc = encodeURIComponent;
+
+/**
+ * The Idempotency-Key of the run of a plan. A plan starts at most one run, so the key is derived from the plan id: a retry
+ * (double click, reload, another tab, a lost answer) always replays the same run and can never start a second one.
+ */
+export function runKey(planId: string): string {
+	return `ui-${planId.toLowerCase()}`;
+}
+
+export function createRun(
+	r: Requester,
+	planId: string,
+	key = runKey(planId)
+): Promise<ApiResult<Run>> {
+	return call(r, 'POST', `/api/v1/plans/${enc(planId)}/runs`, {
+		body: {},
+		headers: { 'Idempotency-Key': key },
+		parse: toRun
+	});
+}
+
+export function getRun(r: Requester, id: string): Promise<ApiResult<Run>> {
+	return call(r, 'GET', `/api/v1/runs/${enc(id)}`, { parse: toRun });
+}
+
+export function listRuns(
+	r: Requester,
+	q: { state?: RunState; limit?: number; cursor?: string } = {}
+): Promise<ApiResult<RunPage>> {
+	const p = new URLSearchParams({ limit: String(q.limit ?? 50) });
+	if (q.state) p.set('state', q.state);
+	if (q.cursor) p.set('cursor', q.cursor);
+	return call(r, 'GET', `/api/v1/runs?${p}`, { parse: toRunPage });
+}
+
+/**
+ * POST /api/v1/runs/{id}/cancel belongs to NEXT-018b part 1 and is not in the contract of this base. The call is typed and
+ * ready; the screens offer the button only when `CANCEL_AVAILABLE` is true (flipped when part 1 is merged).
+ */
+export const CANCEL_AVAILABLE = false;
+export function cancelRun(r: Requester, id: string): Promise<ApiResult<Run>> {
+	return call(r, 'POST', `/api/v1/runs/${enc(id)}/cancel`, { body: {}, parse: toRun });
+}
