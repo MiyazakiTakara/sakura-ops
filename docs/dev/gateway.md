@@ -8,9 +8,9 @@ What this release does and does not do:
 
 - Does: authenticate each connection, Hello/ServerHello with version negotiation, heartbeat and offline detection, fencing epoch,
   duplicate-stream freeze, closing streams on revocation, retirement, certificate expiry and fencing, bounded resources.
-- Does NOT: send any command from a queue. The queue and worker are P07. Inbound `CommandAck/Event/Result` are validated and handed
-  to an optional `Sink` (none in the production binary), so no `ResultAck` is sent and an agent keeps its spool. The only way
-  to push an offer is the lab seam, which is compiled only with `-tags gatewaylab` (below).
+- Since NEXT-018b the gateway delivers the signed `ready` commands of the queue and ingests what agents report (section "Delivery and
+  ingestion" below). The `Sink` and the lab seam remain for protocol tests only (the seam is compiled only with `-tags gatewaylab`);
+  the production binary uses `Config.Commands` (`internal/gateway/sqlstore.Commands`).
 
 ## Topology and ports (Gate 3i)
 
@@ -276,6 +276,58 @@ real gateway stream -> real `sakuraops-agent` process pinning that signer's publ
 ResultAck; a repeat is a duplicate; after the identity is revoked through the hub API the signer refuses (`plan_stale` for the old plan,
 `agent_not_enrolled` for a new one). Lab stand-ins that remain: the push into the stream (`LabPushOffer`, the dispatcher is P07) and the sink
 (the worker's store).
+
+## Delivery and ingestion (NEXT-018b)
+
+Code: `internal/gateway/server/delivery.go`, `resultcheck.go`, `internal/gateway/sqlstore/commands.go`; migration 00018. The queue is the
+`commands` table. A worker `NOTIFY sakuraops_deliver` wakes every stream of the process (`LISTEN`); **polling every 2 s is the source of
+truth**. The gateway never signs and links no signing package: it sends bytes the signer produced.
+
+**Delivery (per stream, current epoch only).** Each tick the stream reads the agent's unfinished commands, oldest first, and considers
+**only the first** (one in flight, matching the agent's `max_concurrent` 1):
+
+| Command row | Action |
+| --- | --- |
+| `ready` | mark `offered` (epoch, attempts + 1), then send `CommandOffer` (bytes, signature, key_id, epoch) |
+| `offered`, this epoch, answer due | wait; re-offer the same bytes after 15 s without any answer |
+| `offered`, older epoch (reconnect, gateway restart) | offer the same bytes again on the new epoch; the agent answers `duplicate` |
+| `offered`, back-off elapsed (agent said `busy`...) | offer the same bytes again |
+| `acked`, `running` | nothing to offer; a stored signed cancel is sent (and resent every 10 s while valid) |
+| less than 5 s of validity left, a stored cancel, agent frozen, host not active/pending | not offered (a cancel is still sent to a frozen agent) |
+
+The mark is **fenced in SQL**: `UPDATE ... WHERE status IN ('ready','offered') AND expires_at > now()+5s AND cancel_envelope IS NULL AND EXISTS
+(agent_connections row with this epoch, this instance, stream_open, not frozen)`. A stream that lost the agent (takeover, close, freeze) marks
+nothing and sends nothing; the status is marked **before** the bytes leave, so a worker's cancel of a `ready` command can never race an offer
+that was already sent. An expired command is never re-signed under the same id.
+
+**Acks.** `accepted`/`duplicate` -> `acked`. `rejected` with a policy or verification code -> command `rejected` (reason = the agent's code), the
+step fails with it, no retry. Transient codes (`busy`, `spool_full`, `journal_full`, `clock_unsynchronized`, `draining`, `cancelled`) keep
+the command `offered` and set `next_offer_at` (5 s x attempts, at most 30 s); the same bytes go out again while valid. A refusal without a command id
+belongs to the single command offered on this epoch. `unknown_command` / `already_terminal` are answers to a cancel and are ignored.
+
+**Ingestion.** `CommandEvent`/`CommandResult` -> one transaction under the command's row lock: insert `command_events` (PK (command, seq) = dedup;
+payload <= 8 KiB JSON), move the command, compute the highest contiguous seq, commit. **Only then** a `ResultAck(highest)` is queued (for a result;
+`started` is released by the cumulative ack of the result). A failed transaction sends nothing; the agent resends after reconnect. Rules:
+
+- `started` moves `offered/acked -> running`, sets `started_at` and `deadline_at = now + timeout_seconds + 60 s`.
+- A result moves an `offered/acked/running` command to `succeeded | failed | cancelled | unknown`; for a command that is already terminal (worker
+  timeout, expiry, cancel) it is **stored as an event only**; state never moves backwards (the trigger also refuses it).
+- Reports are facts of the agent, accepted from any stream of that agent (a fenced old stream may still deliver a late result); they are
+  refused (not stored, not acknowledged) when the command does not exist or belongs to another agent.
+- The result is checked against the action contract: schema `sakuraops.agent.core-result/draft1`, outputs declared by the contract with their
+  types, no unknown members, <= 8 KiB, and a success must claim `effect none` (D0). Garbage is **stored with `rejected: <reason>` and ends the
+  command `failed / result_invalid`**, never `succeeded`, and is acknowledged (so the agent stops resending it).
+- Mapping: `SUCCEEDED -> succeeded`; `FAILED -> failed` (agent code); `EXPIRED -> failed expired_before_start`; `TIMED_OUT -> failed timed_out`;
+  `CANCELED -> cancelled`; `UNKNOWN -> unknown` (agent code, e.g. `agent_restarted`).
+
+Grants of `sakuraops_gateway` added by 00018: SELECT `commands (command_id, agent_id, host_id, status, envelope, signature, key_id, expires_at, created_at,
+offered_at, acked_at, offer_epoch, offer_attempts, next_offer_at, started_at, deadline_at, reason, cancel_envelope, cancel_signature, cancel_key_id,
+cancel_expires_at)`; UPDATE `commands (status, offered_at, acked_at, finished_at, offer_epoch, offer_attempts, next_offer_at, started_at, deadline_at, reason)`;
+SELECT, INSERT `command_events`. Nothing on runs, host runs, steps, plans or audit: the gateway never writes step or run state (the worker follows the
+command, docs/dev/runs.md). **UPGRADE:** apply the migration; no bootstrap change. Old gateways keep connecting but deliver nothing.
+
+Known limitation: a command offered (never acknowledged) whose answer was lost and which the agent really executed, when the agent stays offline
+past `expires_at` + 30 s, is declared `expired / command_expired_undelivered` (D0: step failed); the agent's late result is stored as an event.
 
 ## Gate evidence
 
