@@ -51,6 +51,7 @@ type Requirement struct {
 	Plans      bool // needs the plan service
 	Runs       bool // needs the run service
 	Agents     bool // needs the agent identity service
+	Audit      bool // needs the audit read service
 	// Token marks a route that also accepts `Authorization: Bearer`. Every other route
 	// refuses a bearer request with 403 token_not_allowed, so a token can never reach
 	// session-only functions (administration, token management, logout).
@@ -108,6 +109,9 @@ func (r Requirement) NeedsRunService() Requirement { r.Runs, r.Admin = true, fal
 
 // NeedsAgentService marks routes that use the agent identity service.
 func (r Requirement) NeedsAgentService() Requirement { r.Agents, r.Admin = true, false; return r }
+
+// NeedsAuditService marks routes that use the audit read service.
+func (r Requirement) NeedsAuditService() Requirement { r.Audit, r.Admin = true, false; return r }
 
 // NeedsSettingsService marks routes that use the instance settings service.
 func (r Requirement) NeedsSettingsService() Requirement { r.Settings = true; return r }
@@ -233,6 +237,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	if e.req.Agents && s.agents == nil {
 		writeError(w, http.StatusServiceUnavailable, "agents_not_configured", "Agent identities are not configured.")
+		return
+	}
+	if e.req.Audit && s.audit == nil {
+		writeError(w, http.StatusServiceUnavailable, "audit_not_configured", "The audit history is not configured.")
 		return
 	}
 	var p *principal

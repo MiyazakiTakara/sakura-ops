@@ -130,6 +130,42 @@ func (e AgentRevokeReason) Valid() bool {
 	}
 }
 
+// Defines values for AuditDeniedBucketKind.
+const (
+	Denial     AuditDeniedBucketKind = "denial"
+	Suppressed AuditDeniedBucketKind = "suppressed"
+)
+
+// Valid indicates whether the value is a known member of the AuditDeniedBucketKind enum.
+func (e AuditDeniedBucketKind) Valid() bool {
+	switch e {
+	case Denial:
+		return true
+	case Suppressed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuditEventResult.
+const (
+	AuditEventResultFailure AuditEventResult = "failure"
+	AuditEventResultSuccess AuditEventResult = "success"
+)
+
+// Valid indicates whether the value is a known member of the AuditEventResult enum.
+func (e AuditEventResult) Valid() bool {
+	switch e {
+	case AuditEventResultFailure:
+		return true
+	case AuditEventResultSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CommandStatus.
 const (
 	CommandStatusAcked     CommandStatus = "acked"
@@ -976,6 +1012,24 @@ func (e ValidateTaskRequestFormat) Valid() bool {
 	}
 }
 
+// Defines values for ListAuditParamsResult.
+const (
+	ListAuditParamsResultFailure ListAuditParamsResult = "failure"
+	ListAuditParamsResultSuccess ListAuditParamsResult = "success"
+)
+
+// Valid indicates whether the value is a known member of the ListAuditParamsResult enum.
+func (e ListAuditParamsResult) Valid() bool {
+	switch e {
+	case ListAuditParamsResultFailure:
+		return true
+	case ListAuditParamsResultSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListTasksParamsSource.
 const (
 	ListTasksParamsSourceBuiltin ListTasksParamsSource = "builtin"
@@ -1106,6 +1160,68 @@ type AgentRevokeReason string
 type AssignHostProfileRequest struct {
 	// ProfileVersionId UUID, lower-case canonical form.
 	ProfileVersionId UUID `json:"profile_version_id"`
+}
+
+// AuditActor defines model for AuditActor.
+type AuditActor struct {
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// Username Absent when the account cannot be resolved.
+	Username *string `json:"username,omitempty"`
+}
+
+// AuditDeniedBucket defines model for AuditDeniedBucket.
+type AuditDeniedBucket struct {
+	Action      string                `json:"action"`
+	Actor       *AuditActor           `json:"actor,omitempty"`
+	BucketStart time.Time             `json:"bucket_start"`
+	ClientNet   string                `json:"client_net"`
+	Code        string                `json:"code"`
+	Count       int64                 `json:"count"`
+	FirstAt     time.Time             `json:"first_at"`
+	Id          int64                 `json:"id"`
+	Kind        AuditDeniedBucketKind `json:"kind"`
+	LastAt      time.Time             `json:"last_at"`
+	Method      string                `json:"method"`
+	RequestId   string                `json:"request_id"`
+	RouteKey    string                `json:"route_key"`
+}
+
+// AuditDeniedBucketKind defines model for AuditDeniedBucket.Kind.
+type AuditDeniedBucketKind string
+
+// AuditDeniedPage defines model for AuditDeniedPage.
+type AuditDeniedPage struct {
+	Items      []AuditDeniedBucket `json:"items"`
+	NextCursor *string             `json:"next_cursor,omitempty"`
+}
+
+// AuditEvent defines model for AuditEvent.
+type AuditEvent struct {
+	Action string      `json:"action"`
+	Actor  *AuditActor `json:"actor,omitempty"`
+
+	// ClientNet Network of the client address (IPv4 /24, IPv6 /48), `local` or `unknown`; never a full address.
+	ClientNet string `json:"client_net"`
+	Code      string `json:"code"`
+
+	// Details Allow-listed typed fields only (docs/dev/audit.md); every value is a short plain string.
+	Details    map[string]string `json:"details"`
+	OccurredAt time.Time         `json:"occurred_at"`
+	RequestId  string            `json:"request_id"`
+	Result     AuditEventResult  `json:"result"`
+	Seq        int64             `json:"seq"`
+	TargetUser *AuditActor       `json:"target_user,omitempty"`
+}
+
+// AuditEventResult defines model for AuditEvent.Result.
+type AuditEventResult string
+
+// AuditPage defines model for AuditPage.
+type AuditPage struct {
+	Items      []AuditEvent `json:"items"`
+	NextCursor *string      `json:"next_cursor,omitempty"`
 }
 
 // AuthSession defines model for AuthSession.
@@ -2302,6 +2418,45 @@ type ClearAgentFreezeParams struct {
 type RevokeAgentParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListAuditParams defines parameters for ListAudit.
+type ListAuditParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Action Action prefix, e.g. `host.` or `auth.login`.
+	Action       *string                `form:"action,omitempty" json:"action,omitempty"`
+	Result       *ListAuditParamsResult `form:"result,omitempty" json:"result,omitempty"`
+	ActorId      *UUID                  `form:"actor_id,omitempty" json:"actor_id,omitempty"`
+	TargetUserId *UUID                  `form:"target_user_id,omitempty" json:"target_user_id,omitempty"`
+
+	// HostId Events that name this host in their typed details.
+	HostId *UUID `form:"host_id,omitempty" json:"host_id,omitempty"`
+
+	// Since Inclusive lower bound of `occurred_at`.
+	Since *time.Time `form:"since,omitempty" json:"since,omitempty"`
+
+	// Until Exclusive upper bound of `occurred_at`.
+	Until *time.Time `form:"until,omitempty" json:"until,omitempty"`
+}
+
+// ListAuditParamsResult defines parameters for ListAudit.
+type ListAuditParamsResult string
+
+// ListAuditDeniedParams defines parameters for ListAuditDenied.
+type ListAuditDeniedParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor  *Cursor    `form:"cursor,omitempty" json:"cursor,omitempty"`
+	ActorId *UUID      `form:"actor_id,omitempty" json:"actor_id,omitempty"`
+	Since   *time.Time `form:"since,omitempty" json:"since,omitempty"`
+	Until   *time.Time `form:"until,omitempty" json:"until,omitempty"`
 }
 
 // LogoutParams defines parameters for Logout.

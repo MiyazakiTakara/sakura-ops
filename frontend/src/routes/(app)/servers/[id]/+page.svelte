@@ -12,6 +12,7 @@
 	import { LOADING, reduceResource, type ResourceState } from '../../../../lib/api/resource';
 	import { AUTH_KEY, type AuthStore } from '../../../../lib/auth/store.svelte';
 	import { toCallResult } from '../../../../lib/hosts/adapt';
+	import HostHistory from '../../../../lib/audit/HostHistory.svelte';
 	import EditHostDialog from '../../../../lib/hosts/EditHostDialog.svelte';
 	import EnvBadge from '../../../../lib/hosts/EnvBadge.svelte';
 	import EnvDialog from '../../../../lib/hosts/EnvDialog.svelte';
@@ -255,6 +256,10 @@
 					{/if}
 				</dl>
 			</section>
+
+			{#if canGroups}
+				{#key h.id}<HostHistory {auth} hostId={h.id} />{/key}
+			{/if}
 
 			{#if modal === 'edit'}
 				<EditHostDialog

@@ -178,6 +178,13 @@ func (s *Store) CompleteLogin(ctx context.Context, ns auth.NewSession, replace, 
 }
 
 func (s *Store) RecordAudit(ctx context.Context, ev auth.AuditEvent) error {
+	// Refused requests are bounded (docs/dev/audit.md): counted in buckets, or individually up to a cap.
+	switch classifyDenial(ev) {
+	case denialBucket:
+		return s.recordBucket(ctx, ev)
+	case denialCapped:
+		return s.recordCappedDenial(ctx, ev)
+	}
 	ap, err := auditParams(ev)
 	if err != nil {
 		return err

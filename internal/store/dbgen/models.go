@@ -77,6 +77,23 @@ type SakuraopsApiToken struct {
 	RevokeReason pgtype.Text
 }
 
+type SakuraopsAuditDeniedBucket struct {
+	ID            int64
+	Subject       string
+	ActorUserID   pgtype.UUID
+	ClientNet     string
+	Kind          string
+	Action        string
+	RouteKey      string
+	Method        string
+	Code          string
+	BucketStart   pgtype.Timestamptz
+	Count         int64
+	FirstAt       pgtype.Timestamptz
+	LastAt        pgtype.Timestamptz
+	LastRequestID string
+}
+
 type SakuraopsAuditEvent struct {
 	Seq          int64
 	OccurredAt   pgtype.Timestamptz

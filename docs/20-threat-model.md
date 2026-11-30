@@ -22,6 +22,7 @@ Tożsamość użytkownika, cert agent, klucze CA/signer/release, plany/zgody, lo
 | Supply chain | lockfile/pinned tools, signature verification, SBOM, private keys outside repo, release review |
 | DoS / reconnect storm | bounded queues/frames, rate limits, jitter, timeout, backpressure, load test |
 | Crash/backup rollback | durable journal/outbox/fencing, unknown state, no mutation retry, revoke reconcile |
+| Audit growth / log flooding by a signed-in user | refusals counted per subject, route, code and minute (hard cap of rows, exact counts), forensic refusals individual but capped, retention by an explicit migrator-only command with a database-enforced minimum (docs/dev/audit.md) |
 | Privileged operator misuse | separation of duties, second person Z2, maintenance, canary, audit and review |
 | Kompromitacja hosta/CA/signer | isolate/revoke, rotate trust, stop dispatch, incident review, restore gate; docelowe CA produkcyjne (offline root, intermediate z name constraints, rotacja, kompromitacja intermediate): ADR-0003 (polityka na przyszłość, produkcja niewłączona) |
 

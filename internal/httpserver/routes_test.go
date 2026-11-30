@@ -85,6 +85,8 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"PUT /api/v1/hosts/{host_id}/env enrollment.manage reauth",
 		"PUT /api/v1/hosts/{host_id}/profile policy.manage reauth",
 		"GET /api/v1/hosts/{host_id}/effective-config host.read any-scope hidden token",
+		"GET /api/v1/audit rbac.manage",
+		"GET /api/v1/audit/denied rbac.manage",
 		"GET /api/v1/profiles host.read any-scope token",
 		"GET /api/v1/profiles/{slug} host.read any-scope token",
 		"GET /api/v1/profiles/{slug}/versions/{version} host.read any-scope token",
