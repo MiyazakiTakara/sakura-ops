@@ -44,6 +44,10 @@ Szczegóły operacyjne w docs/dev/auth.md. Silnik: `internal/authz` (czysty, tes
 - **Ustawienia instancji (NEXT-010)**: odczyt `GET /api/v1/settings` wymaga `host.read` w dowolnym scope (jak lista grup), zapis `PATCH` wymaga `rbac.manage` globalnie i reauth, recheck i audit w transakcji; tokeny CLI ich nie obejmują. Status `GET /api/v1/status` dla każdego zalogowanego. Szczegóły: docs/dev/auth.md.
 - **Tokeny CLI**: hash, uprawnienia ⊆ własne w chwili utworzenia, wygaśnięcie 1-90 dni, `last_used_at`, revoke; skuteczne prawa = przecięcie uprawnień tokenu z bieżącymi grantami przy każdym żądaniu; wyłączenie użytkownika lub zmiana `revision` unieważnia token. Tylko nagłówek `Authorization: Bearer`, nigdy query string; cookie + bearer w jednym żądaniu = 400. Administracja i zarządzanie tokenami tylko sesją.
 
+## Historia audytu (NEXT-019)
+
+Bez nowego uprawnienia: `GET /audit` i `GET /audit/denied` wymagają `rbac.manage` globalnie (historia zawiera nazwy użytkowników i sieci), tylko sesja, token CLI i administrator grupowy dostają 403. Czytelnik grupowy nie widzi historii serwerów (nie zaimplementowano; wymagałoby filtra SQL po `details.host_id` i decyzji o pokazywaniu wykonawców). Sekcja „Historia” na karcie serwera i polecenie skr `audit` są widoczne tylko dla tego samego administratora; serwer egzekwuje to niezależnie od GUI.
+
 ## Rejestr hostów (NEXT-013a)
 
 Bez nowych ról i uprawnień; mapowanie operacji na istniejący słownik (więcej w docs/dev/auth.md, „Host registry”):

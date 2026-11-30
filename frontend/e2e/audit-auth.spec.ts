@@ -67,7 +67,7 @@ test.describe('administrator', () => {
 		await expect(page).toHaveURL(/\/admin\/audit$/);
 		await expect(page.getByRole('heading', { level: 1, name: 'Historia audytu' })).toBeVisible();
 		await expect(page.getByTestId('audit-row').first()).toBeVisible();
-		await expect(page.getByRole('table')).toBeVisible();
+		await expect(page.getByTestId('audit-table')).toBeVisible();
 
 		await page.getByLabel('Identyfikator serwera').fill(hostId);
 		await expect(page).toHaveURL(new RegExp(`host=${hostId}`));
