@@ -23,6 +23,7 @@
 	import type { CommandOutput, OutLine, Tone } from './registry';
 	import { SkrSession } from './session';
 	import { sanitizeLine, stringWidth } from './text';
+	import { TypeAhead } from './typeahead';
 
 	interface Props {
 		host: SkrHost;
@@ -92,6 +93,12 @@
 		let busy = false;
 		let pendingConfirm: ((yes: boolean) => void) | null = null;
 		let drawn: RedrawState = INITIAL_REDRAW;
+		// Keys typed while a command runs wait here and are replayed when the prompt returns.
+		const typeAhead = new TypeAhead();
+		const DROPPED: OutLine = {
+			text: 'Pominięto znaki wpisane podczas wykonywania polecenia.',
+			tone: 'muted'
+		};
 
 		const session = new SkrSession(host, {
 			history,
@@ -102,7 +109,11 @@
 						resolve(yes);
 					};
 					signal.addEventListener('abort', () => finish(false), { once: true });
-					writeLines([{ text: question, tone: 'warn' }]);
+					// Text typed before the question existed must never answer it.
+					const dropped = !typeAhead.isEmpty || typeAhead.takeOverflow();
+					typeAhead.clear();
+					const q: OutLine = { text: question, tone: 'warn' };
+					writeLines(dropped ? [DROPPED, q] : [q]);
 					pendingConfirm = finish;
 					redraw();
 				}),
@@ -206,10 +217,35 @@
 						(out.ok === false ? 'Polecenie zakończone błędem.' : 'Polecenie zakończone.')
 				);
 			}
+			if (typeAhead.takeOverflow()) emit([DROPPED]);
 			redraw();
+			replay();
+		}
+
+		// The prompt is back: type the queued input now, in order, as if typed at this moment. An Enter
+		// starts the next command (busy again), which pauses the replay until that one finishes.
+		function replay(): void {
+			while (!busy && !pendingConfirm && !editing) {
+				const it = typeAhead.next();
+				if (!it) return;
+				apply(
+					it.kind === 'paste'
+						? editor.paste(it.data)
+						: editor.feed(it.kind === 'enter' ? '\r' : it.data)
+				);
+			}
 		}
 
 		async function runComplete(): Promise<void> {
+			await completeLine();
+			if (typeAhead.takeOverflow()) {
+				writeLines([DROPPED]);
+				redraw();
+			}
+			replay();
+		}
+
+		async function completeLine(): Promise<void> {
 			const line = editor.line;
 			busy = true;
 			abort = new AbortController();
@@ -280,7 +316,12 @@
 
 		const sub = term.onData((data) => {
 			if (busy && !pendingConfirm) {
-				if (data === '\x03') abort?.abort(); // the only key while a command runs
+				// Ctrl+C interrupts and discards pending input; printable text and Enter wait in the
+				// bounded type-ahead buffer; other keys are ignored.
+				if (typeAhead.push(data) === 'interrupt') {
+					typeAhead.clear();
+					abort?.abort();
+				}
 				return;
 			}
 			apply(editor.feed(data));
@@ -291,7 +332,10 @@
 		const onPaste = (ev: ClipboardEvent): void => {
 			ev.preventDefault();
 			ev.stopPropagation();
-			if (busy && !pendingConfirm) return;
+			if (busy && !pendingConfirm) {
+				typeAhead.pushPaste(ev.clipboardData?.getData('text/plain') ?? '');
+				return;
+			}
 			apply(editor.paste(ev.clipboardData?.getData('text/plain') ?? ''));
 		};
 		termEl.addEventListener('paste', onPaste, true);
