@@ -123,8 +123,8 @@ func TestSettingsPatchAuthorisation(t *testing.T) {
 			t.Errorf("%s PATCH = %d %s", who.name, r.code, r.body)
 		}
 	}
-	if rows := e.audit("authz.denied"); len(rows) != 2 {
-		t.Errorf("authz.denied rows = %d, want 2", len(rows))
+	if n := e.denials(); n != 2 {
+		t.Errorf("counted denials = %d, want 2", n)
 	}
 
 	// Admin without a fresh confirmation: reauth_required and nothing changes.

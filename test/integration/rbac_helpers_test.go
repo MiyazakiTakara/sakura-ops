@@ -149,6 +149,13 @@ func (e *authEnv) audit(actions ...string) []auditRow {
 	return out
 }
 
+// denials is the exact number of refused requests: individual authz.denied rows plus the counters of the buckets.
+func (e *authEnv) denials() int {
+	e.t.Helper()
+	return e.count(`SELECT (SELECT count(*) FROM sakuraops.audit_events WHERE action = 'authz.denied')
+	     + (SELECT COALESCE(sum(count), 0) FROM sakuraops.audit_denied_buckets WHERE action = 'authz.denied' OR kind = 'suppressed')`)
+}
+
 func hasAudit(rows []auditRow, action, result, code string) bool {
 	for _, r := range rows {
 		if r.Action == action && r.Result == result && r.Code == code {
