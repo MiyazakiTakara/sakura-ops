@@ -89,7 +89,7 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 
 ## More developer documents
 
-[`ci.md`](ci.md) (workflows, required checks), [`tasks.md`](tasks.md) (Sakura Task v1 parser and registry), [`plans.md`](plans.md) (immutable plans, digest, recheck), [`signing.md`](signing.md) (signed commands, signer, journal), [`runs.md`](runs.md) (runs, durable queue, worker: claim/lease/fence), [`issuer.md`](issuer.md) (lab certificate issuer, agent identity, persistent revocation), [`gateway.md`](gateway.md) (agent gateway: gRPC/mTLS, heartbeat, fencing, revocation closing, agent transport), [`agent.md`](agent.md) (agent core, local journal, crash semantics), [`contracts.md`](contracts.md),
+[`ci.md`](ci.md) (workflows, required checks), [`tasks.md`](tasks.md) (Sakura Task v1 parser and registry), [`plans.md`](plans.md) (immutable plans, digest, recheck), [`signing.md`](signing.md) (signed commands, signer, journal), [`runs.md`](runs.md) (runs, durable queue, worker: claim/lease/fence), [`issuer.md`](issuer.md) (lab certificate issuer, agent identity, persistent revocation), [`gateway.md`](gateway.md) (agent gateway: gRPC/mTLS, heartbeat, fencing, revocation closing, agent transport), [`agent.md`](agent.md) (agent core, local journal, crash semantics), [`lab.md`](lab.md) (local full-stack lab: real processes on loopback, simulated and real agents, boundary and no-root checks), [`contracts.md`](contracts.md),
 [`database.md`](database.md), [`auth.md`](auth.md) (local login, sessions, CSRF, bootstrap), [`compose.md`](compose.md), [`e2e.md`](e2e.md),
 [`ux-shell.md`](ux-shell.md) (UX shell prototype), [`terminal.md`](terminal.md) (skr terminal),
 [`supply-chain.md`](supply-chain.md), [`spike-results.md`](spike-results.md).
