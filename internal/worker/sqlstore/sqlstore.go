@@ -15,6 +15,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 )
 
@@ -123,6 +124,9 @@ func newUUID() (pgtype.UUID, string, error) {
 // take them) and, when the host may go on, reserves the command id for the current step. A retry after a crash finds the id
 // already reserved and reuses it.
 func (s *Store) Prepare(ctx context.Context, c worker.Claim, now time.Time, avail plans.AvailabilityFunc) (worker.Prepared, error) {
+	if avail == nil {
+		avail = task.Availability
+	}
 	var out worker.Prepared
 	err := s.st.RepeatableRead(ctx, func(t *store.Tx) error {
 		q := t.Queries()
