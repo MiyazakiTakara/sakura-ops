@@ -521,6 +521,44 @@ func TestLab(t *testing.T) {
 		t.Logf("RESULT gateway stopped 8+ s with a run queued: run waited (non-terminal), agents reconnected after the restart, run succeeded %s after the stop", time.Since(t0).Round(time.Second))
 	})
 
+	// NEXT-021 recovery checks. The issuer is needed only to issue certificates: with it gone nothing that is running changes.
+	t.Run("issuer_down_changes_nothing_for_running_agents", func(t *testing.T) {
+		if out, err := labsh("stop", "-dir", labDir, "issuer"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		defer w.restart(t, "issuer")
+		for _, n := range []labkit.Node{n1, n3} {
+			w.waitOnline(t, n, 30*time.Second)
+		}
+		assertSucceeded(t, w.runOne(t, 120*time.Second, n1, n3), 2)
+		t.Log("RESULT issuer stopped: the agents stayed online and a two-host run succeeded (the issuer is on the enrollment path only)")
+	})
+
+	t.Run("signer_down_run_waits_with_backoff_then_signs", func(t *testing.T) {
+		if out, err := labsh("stop", "-dir", labDir, "signer"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		plan, _, err := w.op.CreatePlan(w.ctx, w.slug, []string{n1.HostID})
+		if err != nil || plan == "" {
+			t.Fatal("plan", err)
+		}
+		run, r, err := w.op.StartRun(w.ctx, plan)
+		if err != nil || run == "" {
+			t.Fatalf("%v %s", err, r)
+		}
+		time.Sleep(3 * time.Second)
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run); n != 0 {
+			t.Fatalf("%d commands exist although the signer is down: nothing may be sent unsigned", n)
+		}
+		w.restart(t, "signer")
+		v, err := w.op.WaitRun(w.ctx, run, 150*time.Second)
+		if err != nil {
+			t.Fatalf("%v %+v", err, v.HostRuns)
+		}
+		assertSucceeded(t, v, 1)
+		t.Log("RESULT signer stopped 3+ s with a run queued: no command was created while it was down, the worker retried, the run succeeded after the restart")
+	})
+
 	t.Run("simulated_fleet", func(t *testing.T) {
 		m := 50
 		if v := os.Getenv("SAKURAOPS_LAB_FLEET"); v != "" {
