@@ -230,6 +230,18 @@ psql('postgres', `CREATE DATABASE ${DB};\n`);
 const prelude = `\\set migrator_password '${migPW}'\n\\set app_password '${appPW}'\n\\set signer_password '${signerPW}'\n\\set issuer_password '${issuerPW}'\n\\set gateway_password '${gatewayPW}'\n\\set worker_password '${workerPW}'\n`;
 psql(DB, prelude + readFileSync(join(root, 'db/bootstrap/roles.sql'), 'utf8'));
 
+// Test seam: how e2e specs reach the throwaway database as its owner (to simulate enrollment, i.e. make a host
+// active, and to drive run states while no worker or agent runs). The file lives next to the admin password
+// (0600 in the 0700, git-ignored credential directory, removed on exit); the cluster is disposable and local.
+write(
+	'sql-command.json',
+	JSON.stringify({
+		cmd: psqlArgs[0],
+		args: [...psqlArgs[1], '-d', DB, '-At'],
+		env: pgBin ? { PGPASSWORD: superPW } : {}
+	})
+);
+
 /** @param {string} role @param {string} pw */
 const dsn = (role, pw) =>
 	`postgres://${role}:${pw}@${host ? '127.0.0.1:' + host : ''}/${DB}?${query}\n`;

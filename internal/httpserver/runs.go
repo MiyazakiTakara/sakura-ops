@@ -131,6 +131,9 @@ func (s *server) getRun(w http.ResponseWriter, r *http.Request, p *principal) {
 	}
 	run, err := s.runs.Get(r.Context(), p.subject(), id)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client went away (navigation, closed tab): nothing to answer and nothing to log as a fault
+		}
 		if !errors.Is(err, runs.ErrNotFound) {
 			s.log.Error("run read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
 		}

@@ -168,6 +168,9 @@ func (s *server) runEvents(w http.ResponseWriter, r *http.Request, p *principal)
 	// The first read decides before any byte of the stream: a run the caller cannot see is a plain 404.
 	cur, err := s.runs.Get(r.Context(), sub, id)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		if !errors.Is(err, runs.ErrNotFound) {
 			s.log.Error("run stream read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
 		}
