@@ -7,6 +7,39 @@ import (
 	"time"
 )
 
+// Defines values for AgentConnectionFreezeCause.
+const (
+	AgentConnectionFreezeCauseDuplicateStream AgentConnectionFreezeCause = "duplicate_stream"
+	AgentConnectionFreezeCauseKeyConflict     AgentConnectionFreezeCause = "key_conflict"
+)
+
+// Valid indicates whether the value is a known member of the AgentConnectionFreezeCause enum.
+func (e AgentConnectionFreezeCause) Valid() bool {
+	switch e {
+	case AgentConnectionFreezeCauseDuplicateStream:
+		return true
+	case AgentConnectionFreezeCauseKeyConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentConnectionFrozenReason.
+const (
+	AgentConnectionFrozenReasonDuplicateStream AgentConnectionFrozenReason = "duplicate_stream"
+)
+
+// Valid indicates whether the value is a known member of the AgentConnectionFrozenReason enum.
+func (e AgentConnectionFrozenReason) Valid() bool {
+	switch e {
+	case AgentConnectionFrozenReasonDuplicateStream:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentConnectionLastProbeOutcome.
 const (
 	Answered     AgentConnectionLastProbeOutcome = "answered"
@@ -991,9 +1024,14 @@ type AgentConnection struct {
 	// Epoch Fencing epoch of the most recent accepted connection.
 	Epoch int `json:"epoch"`
 
-	// FrozenReason Why the agent is frozen; new values may be added (treat an unknown one as frozen).
-	FrozenReason *string    `json:"frozen_reason,omitempty"`
-	LastCloseAt  *time.Time `json:"last_close_at"`
+	// FreezeCause `duplicate_stream`: a second stream of the same key and certificate was live (a clone, or an old stream that could
+	// not be proven dead). `key_conflict`: a live stream of the same agent id with another key. Neither is ever cleared
+	// automatically.
+	FreezeCause *AgentConnectionFreezeCause `json:"freeze_cause,omitempty"`
+
+	// FrozenReason Coarse reason, kept for compatibility (every freeze is a second stream of one identity); see `freeze_cause`.
+	FrozenReason *AgentConnectionFrozenReason `json:"frozen_reason,omitempty"`
+	LastCloseAt  *time.Time                   `json:"last_close_at"`
 
 	// LastCloseReason Why the last stream ended (closed vocabulary, for example certificate_revoked, heartbeat_timeout).
 	LastCloseReason *string    `json:"last_close_reason,omitempty"`
@@ -1013,6 +1051,14 @@ type AgentConnection struct {
 	ProtocolMinor    *int                  `json:"protocol_minor"`
 	Status           AgentConnectionStatus `json:"status"`
 }
+
+// AgentConnectionFreezeCause `duplicate_stream`: a second stream of the same key and certificate was live (a clone, or an old stream that could
+// not be proven dead). `key_conflict`: a live stream of the same agent id with another key. Neither is ever cleared
+// automatically.
+type AgentConnectionFreezeCause string
+
+// AgentConnectionFrozenReason Coarse reason, kept for compatibility (every freeze is a second stream of one identity); see `freeze_cause`.
+type AgentConnectionFrozenReason string
 
 // AgentConnectionLastProbeOutcome What the gateway's liveness probe of an older stream found when a second connection of the same certificate arrived.
 // `dead`: no answer within the bound, the old stream was closed and fenced and the new one took over (a crashed agent

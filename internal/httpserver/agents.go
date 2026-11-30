@@ -126,8 +126,10 @@ func toAPIConnection(c *agents.Connection) *apitypes.AgentConnection {
 	out := &apitypes.AgentConnection{Status: apitypes.AgentConnectionStatus(c.Status), Epoch: int(c.Epoch), ConnectedAt: c.ConnectedAt, LastHeartbeatAt: c.LastHeartbeatAt,
 		BootChangedAt: c.BootChangedAt, LastCloseAt: c.LastCloseAt, LastRejectAt: c.LastRejectAt, LastProbeAt: c.LastProbeAt, ProtocolMajor: c.ProtocolMajor, ProtocolMinor: c.ProtocolMinor}
 	if c.FrozenReason != "" {
-		v := apitypes.AgentConnectionFrozenReason(c.FrozenReason)
-		out.FrozenReason = &v
+		fr := apitypes.AgentConnectionFrozenReasonDuplicateStream
+		out.FrozenReason = &fr
+		fc := apitypes.AgentConnectionFreezeCause(c.FrozenReason)
+		out.FreezeCause = &fc
 	}
 	if c.AgentVersion != "" {
 		out.AgentVersion = &c.AgentVersion

@@ -3670,8 +3670,15 @@ components:
           enum: [online, offline, frozen]
         frozen_reason:
           type: string
-          x-extensible-enum: [duplicate_stream, key_conflict]
-          description: Why the agent is frozen; new values may be added (treat an unknown one as frozen).
+          enum: [duplicate_stream]
+          description: "Coarse reason, kept for compatibility (every freeze is a second stream of one identity); see `freeze_cause`."
+        freeze_cause:
+          type: string
+          enum: [duplicate_stream, key_conflict]
+          description: |
+            `duplicate_stream`: a second stream of the same key and certificate was live (a clone, or an old stream that could
+            not be proven dead). `key_conflict`: a live stream of the same agent id with another key. Neither is ever cleared
+            automatically.
         epoch:
           type: integer
           minimum: 0

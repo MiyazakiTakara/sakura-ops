@@ -174,7 +174,7 @@ frozen --operator: revoke identity (audited agent.revoke, cause freeze_recovery_
 
 Operator runbook for a frozen agent (needs `enrollment.manage` and a fresh password confirmation for both actions):
 
-1. `GET /api/v1/hosts/{id}/agent`: `connection.status = frozen`, `frozen_reason`, `last_probe_outcome`, `last_reject_*`.
+1. `GET /api/v1/hosts/{id}/agent`: `connection.status = frozen`, `frozen_reason` (coarse), `freeze_cause`, `last_probe_outcome`, `last_reject_*`.
 2. Decide whether a second copy of the key exists. If the key may be copied or stolen: **revoke and re-enrol** (`POST /api/v1/agents/{agent_id}/revoke`, then
    `POST /api/v1/hosts/{id}/agent-identity` and enrol again). The old certificate is useless on every gateway at the next recheck (<= recheck interval).
 3. If it was a legitimate double start: stop every agent process that uses this identity, wait until the connection is `offline` (stream closed; at most 90 s

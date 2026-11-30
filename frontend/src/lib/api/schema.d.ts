@@ -1872,8 +1872,18 @@ export interface components {
         AgentConnection: {
             /** @enum {string} */
             status: "online" | "offline" | "frozen";
-            /** @description Why the agent is frozen; new values may be added (treat an unknown one as frozen). */
-            frozen_reason?: string;
+            /**
+             * @description Coarse reason, kept for compatibility (every freeze is a second stream of one identity); see `freeze_cause`.
+             * @enum {string}
+             */
+            frozen_reason?: "duplicate_stream";
+            /**
+             * @description `duplicate_stream`: a second stream of the same key and certificate was live (a clone, or an old stream that could
+             *     not be proven dead). `key_conflict`: a live stream of the same agent id with another key. Neither is ever cleared
+             *     automatically.
+             * @enum {string}
+             */
+            freeze_cause?: "duplicate_stream" | "key_conflict";
             /** @description Fencing epoch of the most recent accepted connection. */
             epoch: number;
             /** Format: date-time */
