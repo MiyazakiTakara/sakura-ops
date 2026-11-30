@@ -18,7 +18,7 @@ all always present, no others:
 | --- | --- | --- |
 | `protocol_version` | integer | `1` |
 | `command_id` | uuid | idempotency key; lower-case canonical form |
-| `run_id` | uuid or `null` | `null` until runs exist (P07) |
+| `run_id` | uuid or `null` | **NEXT-018b:** the id of the run the plan started (`runs.plan_id` is UNIQUE), read by the signer from the database (column grant `runs (id, plan_id, state)`, migration 00018); never from the caller. `null` only for a plan that has no run (lab and test callers). A plan whose run is not `running` is refused `run_not_active`; a stored command is never handed out for another run (`command_id_conflict`) |
 | `step_id` | string | step id of the task (`^[a-z][a-z0-9_-]{0,62}$`) |
 | `agent_id` | uuid or `null` | **Always set by the signer (NEXT-015c)**: the id of the host's single ACTIVE agent identity (`agent_identities`, migration 00012), read in the same snapshot as the plan recheck; `null` is only possible in a legacy journal row. The agent requires it non-null and equal to its own id (`Options.RequireAgentID`, `ExpectAgentID`) |
 | `host_id` | uuid | the target host of the plan |
@@ -106,7 +106,7 @@ request decoding; every member not listed for the operation is `invalid_request`
 
 A refusal is `{ok:false, code, reasons?}`; codes: `invalid_request`, `plan_not_found`, `host_not_in_plan`, `step_not_found`, `plan_stale`
 (with the recheck reasons of docs/dev/plans.md), `runtime_params_unsupported`, `risk_not_allowed`, `action_unsupported`, `adapter_unsupported`,
-`command_id_conflict`, `step_already_signed`, `expired`, `unknown_command`, `reason_not_allowed`, `agent_not_enrolled`, `agent_changed`, `internal_error` (never a database message).
+`command_id_conflict`, `step_already_signed`, `expired`, `run_not_active`, `unknown_command`, `reason_not_allowed`, `agent_not_enrolled`, `agent_changed`, `internal_error` (never a database message).
 
 **Why it is not a signing oracle.** The caller names a command, a plan, a host and a step and nothing else: no params, action, version, time,
 nonce, key id or risk can be passed (they are rejected as unknown members). The signer derives the rest itself, in one repeatable-read database
@@ -181,7 +181,7 @@ message when the role is missing. `scripts/dev-secrets.sh` creates `signer_passw
   snapshot is not seen by that command. The window is bounded by the TTL (<= 300 s, default 120 s) and by the plan expiry; the agent and the
   next recheck still apply. P07 must recheck again before dispatch.
 - Steps with `when` or `{output: ...}` parameters, multi-step data flow and run state: not signable until P07 (`runtime_params_unsupported`).
-- `run_id` and the adapter fields are `null` until P07 and NEXT-018. `agent_id` is set (NEXT-015c).
+- The adapter fields are `null` until NEXT-018/P10. `run_id` is set for commands of runs (NEXT-018b), `agent_id` since NEXT-015c.
 - **Revocation order.** Revoking an identity through the hub bumps the host's policy revision, so the plan recheck refuses first (`plan_stale`, `host_policy_changed`) for plans made before the revocation; a plan made after it reaches the identity check and gets `agent_not_enrolled` (until a new identity is created). `agent_changed` is the signer's own comparison and covers a change of identity that leaves the policy revision alone (SQL by an owner, a future code path): defence in depth, tested with SQL.
 - A command lost before delivery needs a new plan (one command per step).
 - No rate limit beyond the uid allow-list and 16 concurrent connections; the allow-list is the control.

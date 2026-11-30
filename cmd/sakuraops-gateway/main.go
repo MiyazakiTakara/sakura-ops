@@ -46,8 +46,9 @@ const (
 	exitUsage  = 2
 	exitConfig = 3
 
-	gatewayRole = "sakuraops_gateway"
-	maxCABundle = 4 * 8 << 10
+	gatewayRole    = "sakuraops_gateway"
+	deliverChannel = "sakuraops_deliver" // NOTIFY from the worker when a command is ready or a cancel is stored
+	maxCABundle    = 4 * 8 << 10
 )
 
 func main() {
@@ -174,7 +175,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
 	}
-	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), ServerCert: cert, InstanceID: *instance, Logger: log,
+	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st), ServerCert: cert, InstanceID: *instance, Logger: log,
 		HeartbeatInterval: *hb, OfflineAfter: 3 * *hb, RecheckInterval: *recheck, ProbeTimeout: *probe, MaxStreams: *maxStreams, MaxConnectionAge: *maxAge})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
@@ -196,6 +197,10 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 	}
 	log.Info("gateway listening", "addr", lis.Addr().String(), "instance_id", *instance, "agent_issuers", len(roots.IssuerKeyIDs()), "server_cert_not_after", leaf.NotAfter.UTC().Format(time.RFC3339),
 		"heartbeat_interval", hb.String(), "offline_after", (3 * *hb).String(), "recheck_interval", recheck.String(), "probe_timeout", probe.String(), "max_streams", *maxStreams, "released_stale", n)
+	// A new ready command or a cancel wakes every stream of this process; polling (2 s) is the source of truth.
+	go func() {
+		_ = st.Listen(ctx, deliverChannel, srv.WakeDelivery, func(err error) { log.Warn("listen failed, polling continues", "err", store.Describe(err)) })
+	}()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(lis) }()
 	select {

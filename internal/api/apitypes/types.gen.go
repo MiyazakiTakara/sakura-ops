@@ -1890,7 +1890,10 @@ type RoleGrant struct {
 
 // Run defines model for Run.
 type Run struct {
-	CreatedAt time.Time `json:"created_at"`
+	// CancelRequestedAt When a cancel was requested. A request is not the end: the run finishes when every host run has (queued ones at once,
+	// commands the agent holds when it reports; a result that won the race stays what it is).
+	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 
 	// CreatedBy UUID, lower-case canonical form.
 	CreatedBy  UUID       `json:"created_by"`
@@ -1915,10 +1918,13 @@ type Run struct {
 // RunCommand defines model for RunCommand.
 type RunCommand struct {
 	// CommandId UUID, lower-case canonical form.
-	CommandId UUID          `json:"command_id"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	KeyId     string        `json:"key_id"`
-	Status    CommandStatus `json:"status"`
+	CommandId UUID      `json:"command_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	KeyId     string    `json:"key_id"`
+
+	// Reason Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...).
+	Reason *string       `json:"reason,omitempty"`
+	Status CommandStatus `json:"status"`
 }
 
 // RunConflictError defines model for RunConflictError.
@@ -2630,6 +2636,12 @@ type ListRunsParams struct {
 
 	// Cursor Opaque `next_cursor` of the previous page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CancelRunParams defines parameters for CancelRun.
+type CancelRunParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
 // PatchSettingsParams defines parameters for PatchSettings.

@@ -1363,6 +1363,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request the cancel of a run
+         * @description Session only. The creator needs `run.cancel.own`, anyone else `run.cancel.any`, on every target host (else 403; a run the
+         *     caller cannot see is 404). Records the request durably and audits `run.cancel`; it does NOT wait for the hosts: the worker
+         *     cancels host runs that are queued and commands that were never offered (they are never offered again), and requests a
+         *     signed cancel for commands the agent holds; the final state of such a command is what the agent reports (`cancelled`, or
+         *     its normal result when that won the race). 202 = the request was recorded now; 200 = nothing to record (the run is finished
+         *     or a request already exists). Idempotent.
+         */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api": {
         parameters: {
             query?: never;
@@ -2252,6 +2279,8 @@ export interface components {
             key_id: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...). */
+            reason?: string;
         };
         RunStep: {
             index: number;
@@ -2283,6 +2312,12 @@ export interface components {
             started_at?: string;
             /** Format: date-time */
             finished_at?: string;
+            /**
+             * Format: date-time
+             * @description When a cancel was requested. A request is not the end: the run finishes when every host run has (queued ones at once,
+             *     commands the agent holds when it reports; a result that won the race stays what it is).
+             */
+            cancel_requested_at?: string;
             /** @description Present when one run is read; absent in lists. */
             host_runs?: components["schemas"]["RunHost"][];
         };
@@ -4653,6 +4688,44 @@ export interface operations {
         responses: {
             /** @description The run. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Already requested or already finished; the run as it is. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description The cancel request was recorded. */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

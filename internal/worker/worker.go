@@ -93,11 +93,32 @@ type Store interface {
 	Retry(ctx context.Context, c Claim, attempts int, notBefore, now time.Time) error
 	// Release gives the claim back without changing the attempts (shutdown, nothing to do).
 	Release(ctx context.Context, c Claim) error
+	// Reconcile settles ONE run that has something to decide (a command that finished or timed out, a cancel request): in one
+	// transaction under the run, host-run and command row locks it applies Decide to every host run. Cooldown lists commands whose
+	// cancel signing failed a moment ago (skipped, so one broken signer call cannot starve other runs).
+	Reconcile(ctx context.Context, now time.Time, grace time.Duration, cooldown []string) (Reconciled, error)
+	// StoreCancel stores the signed cancel of a command (only while it is offered, acked or running) and wakes the gateway.
+	StoreCancel(ctx context.Context, commandID string, c StoredCancel, now time.Time) error
+}
+
+// Reconciled is what one Reconcile call found and did.
+type Reconciled struct {
+	Found   bool     // a run was picked
+	Changed bool     // state changed (commands, steps, host runs or the run)
+	Cancels []string // commands that need a signed cancel (done outside the transaction)
+}
+
+// StoredCancel is a signed cancel ready to be stored.
+type StoredCancel struct {
+	Envelope, Signature []byte
+	KeyID               string
+	ExpiresAt           time.Time
 }
 
 // Signer is what the worker needs from the signer client.
 type Signer interface {
 	SignCommand(ctx context.Context, commandID, planID, hostID, stepID string) (signerclient.Signed, error)
+	SignCancel(ctx context.Context, commandID, reasonCode string) (signerclient.Signed, error)
 }
 
 // Hooks are test seams (constructor arguments, never flags or settings).
@@ -112,11 +133,13 @@ var ErrSimulatedCrash = errors.New("worker: simulated crash")
 
 // Config of a Worker.
 type Config struct {
-	InstanceID   string
-	Concurrency  int
-	Lease        time.Duration
-	Poll         time.Duration
-	MaxAttempts  int
+	InstanceID  string
+	Concurrency int
+	Lease       time.Duration
+	Poll        time.Duration
+	MaxAttempts int
+	// Grace is added to a command's expiry before it is declared expired or lost (default DefaultGrace = the agent's clock skew).
+	Grace        time.Duration
 	Now          func() time.Time
 	Availability plans.AvailabilityFunc
 	Logger       *slog.Logger
@@ -126,6 +149,7 @@ type Config struct {
 // Stats are monotonically increasing counters (the process exposes them in its log; there is no metrics endpoint yet).
 type Stats struct {
 	RunsStarted, Claimed, Signed, Stale, Refused, Retried, FenceLost, Errors uint64
+	Reconciled, CancelsSigned                                                uint64
 }
 
 // Worker claims and processes host runs.
@@ -138,6 +162,10 @@ type Worker struct {
 	wake  chan struct{}
 
 	runsStarted, claimed, signed, stale, refused, retried, fenceLost, errs atomic.Uint64
+	reconciled, cancelsSigned                                              atomic.Uint64
+
+	cdMu     sync.Mutex
+	cooldown map[string]time.Time // command id -> do not try to sign its cancel before
 }
 
 // New builds a worker.
@@ -169,6 +197,12 @@ func New(st Store, sg Signer, cfg Config) (*Worker, error) {
 	if cfg.MaxAttempts == 0 {
 		cfg.MaxAttempts = DefaultMaxAttempts
 	}
+	if cfg.Grace == 0 {
+		cfg.Grace = DefaultGrace
+	}
+	if cfg.Grace < 0 || cfg.Grace > 5*time.Minute {
+		return nil, errors.New("worker: grace must be between 0 and 5m")
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -180,7 +214,7 @@ func New(st Store, sg Signer, cfg Config) (*Worker, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Worker{st: st, sg: sg, cfg: cfg, log: log, avail: av, wake: make(chan struct{}, cfg.Concurrency)}, nil
+	return &Worker{st: st, sg: sg, cfg: cfg, log: log, avail: av, wake: make(chan struct{}, cfg.Concurrency), cooldown: map[string]time.Time{}}, nil
 }
 
 func (w *Worker) now() time.Time { return w.cfg.Now().UTC() }
@@ -196,7 +230,8 @@ func (w *Worker) Wake() {
 // Stats returns the counters.
 func (w *Worker) Stats() Stats {
 	return Stats{RunsStarted: w.runsStarted.Load(), Claimed: w.claimed.Load(), Signed: w.signed.Load(), Stale: w.stale.Load(),
-		Refused: w.refused.Load(), Retried: w.retried.Load(), FenceLost: w.fenceLost.Load(), Errors: w.errs.Load()}
+		Refused: w.refused.Load(), Retried: w.retried.Load(), FenceLost: w.fenceLost.Load(), Errors: w.errs.Load(),
+		Reconciled: w.reconciled.Load(), CancelsSigned: w.cancelsSigned.Load()}
 }
 
 // Run starts Concurrency loops and returns when ctx ends and every loop has finished its current host run (graceful: a host run
@@ -243,6 +278,9 @@ func (w *Worker) Step(ctx context.Context) bool {
 			break
 		}
 		w.runsStarted.Add(uint64(n))
+		worked = true
+	}
+	if w.reconcile(ctx) {
 		worked = true
 	}
 	for attempt := 0; attempt < 4 && ctx.Err() == nil; attempt++ {

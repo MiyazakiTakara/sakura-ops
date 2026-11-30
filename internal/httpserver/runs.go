@@ -24,10 +24,12 @@ func (s *server) registerRuns(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/plans/{plan_id}/runs", ep(http.MethodPost, create, s.createRun))
 	s.route(mux, "/api/v1/runs", ep(http.MethodGet, list, s.listRuns))
 	s.route(mux, "/api/v1/runs/{run_id}", ep(http.MethodGet, read, s.getRun))
+	// Cancel: the gate needs host.read in some scope (like reading); run.cancel.own / run.cancel.any are decided per target in the store.
+	s.route(mux, "/api/v1/runs/{run_id}/cancel", ep(http.MethodPost, read, s.cancelRun))
 }
 
 func toAPIRun(r runs.Run) apitypes.Run {
-	out := apitypes.Run{Id: r.ID, PlanId: r.PlanID, CreatedBy: r.CreatedBy, State: apitypes.RunState(r.State), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt}
+	out := apitypes.Run{Id: r.ID, PlanId: r.PlanID, CreatedBy: r.CreatedBy, State: apitypes.RunState(r.State), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, CancelRequestedAt: r.CancelRequestedAt}
 	if r.HostRuns != nil {
 		hs := make([]apitypes.RunHost, 0, len(r.HostRuns))
 		for _, h := range r.HostRuns {
@@ -45,6 +47,10 @@ func toAPIRun(r runs.Run) apitypes.Run {
 				}
 				if st.Command != nil {
 					y.Command = &apitypes.RunCommand{CommandId: st.Command.CommandID, Status: apitypes.CommandStatus(st.Command.Status), KeyId: st.Command.KeyID, ExpiresAt: st.Command.ExpiresAt}
+					if st.Command.Reason != "" {
+						cr := st.Command.Reason
+						y.Command.Reason = &cr
+					}
 				}
 				x.Steps = append(x.Steps, y)
 			}
@@ -167,4 +173,26 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request, p *principal) 
 		out.Items = append(out.Items, toAPIRun(run))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// cancelRun records the cancel request of a run (202) or reports that nothing needs recording (200: finished or already requested).
+func (s *server) cancelRun(w http.ResponseWriter, r *http.Request, p *principal) {
+	id := r.PathValue("run_id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	run, recorded, err := s.runs.Cancel(r.Context(), s.actor(r, p, w), id)
+	if err != nil {
+		if !errors.Is(err, runs.ErrNotFound) {
+			s.log.Debug("run cancel refused", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		}
+		s.writeRunError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if recorded {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, toAPIRun(run))
 }

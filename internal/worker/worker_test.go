@@ -16,6 +16,10 @@ func (nopSigner) SignCommand(context.Context, string, string, string, string) (s
 	return signerclient.Signed{}, nil
 }
 
+func (nopSigner) SignCancel(context.Context, string, string) (signerclient.Signed, error) {
+	return signerclient.Signed{}, nil
+}
+
 func TestNewValidatesTheConfiguration(t *testing.T) {
 	t.Parallel()
 	ok := Config{InstanceID: "worker-1"}
