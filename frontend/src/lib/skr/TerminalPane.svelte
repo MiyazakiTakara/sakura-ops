@@ -102,6 +102,7 @@
 
 		const session = new SkrSession(host, {
 			history,
+			print: (lines) => emit(lines),
 			confirm: (question, signal) =>
 				new Promise<boolean>((resolve) => {
 					const finish = (yes: boolean): void => {

@@ -42,8 +42,11 @@ export async function complete<Ctx>(
 		if (spec) break;
 	}
 	if (spec) {
-		const arg = spec.args[before.length - n];
-		if (arg) {
+		const positional = before.slice(n).filter((w) => !w.startsWith('--')).length;
+		const arg = spec.args[positional];
+		if (prefix.startsWith('-') && spec.options) {
+			words = spec.options.map((o) => `--${o.name}`);
+		} else if (arg && !before.at(-1)?.startsWith('--')) {
 			if (typeof arg.kind === 'object') words = [...arg.kind.oneOf];
 			else if (arg.complete === 'groupId' && opts.groupIds) words = [...(await opts.groupIds())];
 		}

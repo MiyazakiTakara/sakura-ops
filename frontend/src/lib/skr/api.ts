@@ -18,6 +18,8 @@ import {
 	type Task,
 	type TaskVersion
 } from '../api/tasks';
+import { toPlan, toPlanPage, type Plan, type PlanPage } from '../api/plans';
+import { toRun, toRunPage, type Run, type RunPage } from '../api/runs';
 import type { components } from '../api/schema';
 import type { SkrContext } from './context';
 import type { CommandOutput, OutLine } from './registry';
@@ -29,7 +31,7 @@ export type TokenRow = components['schemas']['Token'];
 
 export type ApiResult<T> =
 	| { ok: true; data: T }
-	| { ok: false; kind: 'api'; status: number; code: string; requestId: string }
+	| { ok: false; kind: 'api'; status: number; code: string; requestId: string; body?: unknown }
 	| { ok: false; kind: 'unreachable'; status?: number }
 	| { ok: false; kind: 'aborted' };
 
@@ -171,7 +173,14 @@ export async function apiGet<T>(
 			: { ok: false, kind: 'unreachable', status: res.status };
 	}
 	return isApiError(body)
-		? { ok: false, kind: 'api', status: res.status, code: body.code, requestId: body.request_id }
+		? {
+				ok: false,
+				kind: 'api',
+				status: res.status,
+				code: body.code,
+				requestId: body.request_id,
+				body
+			}
 		: { ok: false, kind: 'unreachable', status: res.status };
 }
 
@@ -318,3 +327,71 @@ export function table(headers: readonly string[], rows: readonly (readonly strin
 }
 
 const widthOf = stringWidth;
+
+/** POST with a JSON body (the shared client adds the CSRF header). Same narrowing and failure shape as apiGet. */
+export async function apiPost<T>(
+	ctx: SkrContext,
+	path: string,
+	body: unknown,
+	parse: (v: unknown) => T | null,
+	headers: Record<string, string> = {}
+): Promise<ApiResult<T>> {
+	let res: Response;
+	try {
+		res = await ctx.host.fetch(path, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...headers },
+			body: JSON.stringify(body),
+			cache: 'no-store',
+			signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)])
+		});
+	} catch {
+		return ctx.signal.aborted ? { ok: false, kind: 'aborted' } : { ok: false, kind: 'unreachable' };
+	}
+	let parsed: unknown;
+	try {
+		parsed = await res.json();
+	} catch {
+		return { ok: false, kind: 'unreachable', status: res.status };
+	}
+	if (res.ok) {
+		const data = parse(parsed);
+		return data !== null
+			? { ok: true, data }
+			: { ok: false, kind: 'unreachable', status: res.status };
+	}
+	// Refusals of plans and runs carry extra members (issues, reasons, host_id): only the stable code is required.
+	return isRecord(parsed) && str(parsed.code) && parsed.code !== '' && str(parsed.request_id)
+		? {
+				ok: false,
+				kind: 'api',
+				status: res.status,
+				code: parsed.code,
+				requestId: parsed.request_id,
+				body: parsed
+			}
+		: { ok: false, kind: 'unreachable', status: res.status };
+}
+
+export const getPlanView = (ctx: SkrContext, id: string): Promise<ApiResult<Plan>> =>
+	apiGet(ctx, `/api/v1/plans/${encodeURIComponent(id)}`, toPlan);
+export const getPlanPage = (ctx: SkrContext, limit: number): Promise<ApiResult<PlanPage>> =>
+	apiGet(ctx, `/api/v1/plans?limit=${limit}`, toPlanPage);
+export const getRunPage = (
+	ctx: SkrContext,
+	state: string,
+	limit: number
+): Promise<ApiResult<RunPage>> =>
+	apiGet(
+		ctx,
+		`/api/v1/runs?limit=${limit}${state ? `&state=${encodeURIComponent(state)}` : ''}`,
+		toRunPage
+	);
+export const getRunView = (ctx: SkrContext, id: string): Promise<ApiResult<Run>> =>
+	apiGet(ctx, `/api/v1/runs/${encodeURIComponent(id)}`, toRun);
+export const postPlan = (ctx: SkrContext, body: unknown): Promise<ApiResult<Plan>> =>
+	apiPost(ctx, '/api/v1/plans', body, toPlan);
+export const postRun = (ctx: SkrContext, planId: string, key: string): Promise<ApiResult<Run>> =>
+	apiPost(ctx, `/api/v1/plans/${encodeURIComponent(planId)}/runs`, {}, toRun, {
+		'Idempotency-Key': key
+	});
