@@ -21,8 +21,25 @@ header, which would make the proxy's header the identity and the gateway's certi
 unenforceable. **L7 termination in front of the agent endpoint is unsupported and insecure.** The browser/API listener and the
 agent listener are different processes on different ports. ALPN `h2` is required; a client offering only `http/1.1` is refused.
 
-Evidence (see "Gate evidence"): direct connection with ALPN `h2` and TLS 1.3 (`TestALPNNegotiatesH2`), HTTP/2 over the real agent.
-Not run: an actual proxy in front (none exists in this repository; tied to NEXT-047, #36).
+Evidence (see "Gate evidence" and `internal/agent/transport/proxy_topology_test.go`): direct connection with ALPN `h2` and TLS 1.3
+(`TestALPNNegotiatesH2`), HTTP/2 over the real agent. With test-only in-process proxies on loopback:
+
+- **L4 passthrough works.** A TCP forwarder between the real agent transport and the real gateway server: ALPN `h2`, TLS 1.3, no resumption,
+  the gateway's own certificate reaches the agent, the gateway verifies the agent's client certificate (chain, profile, registry), Hello and
+  heartbeats work, and a revocation closes the stream through the forwarder. The agent verifies the configured `gateway.server_name`, never the dial
+  address (the forwarder's address differs; a gateway certificate with only a DNS SAN is accepted under the configured name and refused under
+  `127.0.0.1` or another name).
+- **L7 termination is refused (fail closed).** A TLS-terminating proxy with its own certificate is refused by the agent because the certificate is not
+  signed by the pinned server CA. If an agent were misconfigured to trust the proxy CA, the gateway still refuses: the proxy has no client certificate
+  or one from a CA the gateway does not trust, so no session is accepted, no gateway state is created and no application data reaches the agent.
+- **ALPN.** The agent refuses a server that negotiates `http/1.1` only or no ALPN (no HTTP/2 preface is sent). The gateway refuses a client offering
+  only `http/1.1` and serves no HTTP/2 to a client that offers no ALPN. A L4 forwarder cannot alter ALPN without terminating TLS, which is the case above.
+- **PROXY protocol is not supported.** The gateway takes the peer address from the TCP connection only; a PROXY header ahead of the handshake is
+  not a TLS ClientHello and is refused. The client IP is not needed: the agent's identity is its certificate. (A trusted proxy for the browser/API
+  listener is a separate concern: NEXT-047, #36.)
+
+Not run: a real third-party proxy (HAProxy, nginx, Envoy). No installation was authorized; the semantics above are proven with in-process stand-ins.
+Owner lab QA item: idle/keepalive timeouts of a real L4 proxy against the gateway's heartbeat interval and `-max-connection-age`.
 
 ## Certificates
 
@@ -232,4 +249,4 @@ See `docs/dev/spike-results.md` (rows 3d, 3e, 3i) for the status with SHA and CI
 - Revocation latency is polling (<= 30 s); a PostgreSQL LISTEN/NOTIFY push is possible later.
 - One database round trip per open stream per recheck interval (fleet of 10 000 at 15 s: about 650 lookups/s): load measurements are NEXT-050.
 - The gateway uses the hub's `internal/store` package; a smaller store split is possible later.
-- No real reverse proxy was run (3i); metrics endpoint: later.
+- No real third-party reverse proxy was run (3i, owner lab QA item); only in-process stand-ins; metrics endpoint: later.
