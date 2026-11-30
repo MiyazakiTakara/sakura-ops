@@ -125,7 +125,7 @@ type Store interface {
 	// host locks, the step policy, the rows, the outbox row, the work signal and the audit row. created is false for a replay.
 	CreateRun(ctx context.Context, c admin.Check, in NewRun, policy StepPolicy, ev auth.AuditEvent) (r Run, created bool, err error)
 	GetRun(ctx context.Context, sub authz.Subject, id string) (Run, error)
-	ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error)
+	ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int, state string) ([]Run, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 }
 
@@ -263,7 +263,7 @@ func (s *Service) Get(ctx context.Context, sub authz.Subject, id string) (Run, e
 	return s.st.GetRun(ctx, sub, id)
 }
 
-// List returns the subject's own runs, newest first.
-func (s *Service) List(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error) {
-	return s.st.ListRuns(ctx, sub, after, limit)
+// List returns the subject's own runs, newest first. state, when not empty, keeps only runs in that state (before paging).
+func (s *Service) List(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int, state string) ([]Run, error) {
+	return s.st.ListRuns(ctx, sub, after, limit, state)
 }

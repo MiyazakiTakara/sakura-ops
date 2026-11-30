@@ -233,7 +233,7 @@ func (s *Store) GetRun(ctx context.Context, sub authz.Subject, id string) (runs.
 }
 
 // ListRuns returns the subject's own runs (without host runs), newest first, whose every target the subject may still read.
-func (s *Store) ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]runs.Run, error) {
+func (s *Store) ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int, state string) ([]runs.Run, error) {
 	creator, err := parseUUID(sub.UserID)
 	if err != nil || !creator.Valid {
 		return []runs.Run{}, nil
@@ -243,7 +243,7 @@ func (s *Store) ListRuns(ctx context.Context, sub authz.Subject, after admin.Cur
 		return nil, err
 	}
 	arg := dbgen.ListRunsOfCreatorParams{Creator: creator, ExceptGroups: except, AllGroups: authz.Visible(sub, authz.HostRead).All,
-		AllowedGroups: allowed, PageLimit: int32(limit), AfterID: nilUUID()}
+		AllowedGroups: allowed, PageLimit: int32(limit), AfterID: nilUUID(), StateFilter: state}
 	if after.ID != "" {
 		secs, perr := strconv.ParseInt(after.Norm, 10, 64)
 		aid, uerr := parseUUID(after.ID)

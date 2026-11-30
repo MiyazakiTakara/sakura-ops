@@ -96,7 +96,7 @@ func WithBuildInfo(b buildinfo.Info) Option {
 
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
-	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get()}
+	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get(), streamCfg: RunStreamConfig{}.withDefaults()}
 	for _, o := range opts {
 		o(s)
 	}
@@ -139,6 +139,9 @@ type server struct {
 	routes   []RouteInfo
 	authCfg  AuthConfig
 	log      *slog.Logger
+
+	streamCfg RunStreamConfig
+	streams   streamSlots
 }
 
 func (s *server) middleware(next http.Handler) http.Handler {

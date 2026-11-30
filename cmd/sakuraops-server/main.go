@@ -58,7 +58,12 @@ func run(addr string, log *slog.Logger) error {
 	}
 	defer closeDB()
 
+	// Long-lived live streams (run events) must end when the server shuts down, or Shutdown would wait for them: every
+	// request context derives from baseCtx, which is cancelled first.
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
 	srv := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		Addr:              addr,
 		Handler:           httpserver.New(webui.FS(), dbOpts...),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -79,6 +84,7 @@ func run(addr string, log *slog.Logger) error {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
+	cancelBase()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {

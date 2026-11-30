@@ -151,7 +151,12 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request, p *principal) 
 			return
 		}
 	}
-	rows, err := s.runs.List(r.Context(), p.subject(), after, limit+1)
+	state := r.URL.Query().Get("state")
+	if state != "" && !validRunState(state) {
+		writeError(w, http.StatusBadRequest, "bad_request", "Unknown run state.")
+		return
+	}
+	rows, err := s.runs.List(r.Context(), p.subject(), after, limit+1, state)
 	if err != nil {
 		s.writeRunError(w, err)
 		return
@@ -167,4 +172,12 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request, p *principal) 
 		out.Items = append(out.Items, toAPIRun(run))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func validRunState(v string) bool {
+	switch v {
+	case runs.StateQueued, runs.StateRunning, runs.StateSucceeded, runs.StateFailed, runs.StatePartial, runs.StateCancelled:
+		return true
+	}
+	return false
 }
