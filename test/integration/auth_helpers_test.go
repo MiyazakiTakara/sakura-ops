@@ -332,3 +332,11 @@ func httpDo(t *testing.T, url, method string) resp {
 	raw, _ := io.ReadAll(res.Body)
 	return resp{code: res.StatusCode, hdr: res.Header, body: raw}
 }
+
+// exec2 runs one statement as the superuser (test data setup that the API cannot do).
+func (e *authEnv) exec2(query string, args ...any) {
+	e.t.Helper()
+	if _, err := e.c.superConn(e.t, e.db).Exec(context.Background(), query, args...); err != nil {
+		e.t.Fatalf("exec: %s", describe(err))
+	}
+}

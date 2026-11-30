@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,18 @@ func TestWebRouteMatrix(t *testing.T) {
 		path := fillPath(rt.Pattern)
 		public := rt.Requirement.Kind == httpserver.KindPublic
 
+		{
+			// Every answer of the API, refusals included, carries the security headers and is not cacheable.
+			r := e.do(rt.Method, path, nil, withoutHeader("Origin"))
+			for h, want := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"} {
+				if r.hdr.Get(h) != want {
+					t.Errorf("%s: header %s = %q, want %q", key, h, r.hdr.Get(h), want)
+				}
+			}
+			if !strings.Contains(r.hdr.Get("Content-Security-Policy"), "default-src 'none'") && !strings.Contains(r.hdr.Get("Content-Security-Policy"), "default-src 'self'") {
+				t.Errorf("%s: Content-Security-Policy = %q", key, r.hdr.Get("Content-Security-Policy"))
+			}
+		}
 		if !public {
 			// Authentication first: no cookie, an unknown cookie, an empty cookie, and a CSRF header alone.
 			for name, opts := range map[string][]reqOpt{
@@ -186,5 +199,109 @@ func TestEveryRouteBoundsWhatItReadsFromARequestBody(t *testing.T) {
 	}
 	if checked < 30 {
 		t.Fatalf("only %d routes exercised", checked)
+	}
+}
+
+// stripReq removes the per-request id so two answers can be compared.
+func stripReq(b []byte) string {
+	return regexp.MustCompile(`"request_id":"[0-9a-f]*"`).ReplaceAllString(string(b), "")
+}
+
+// TestNoRouteIsAnExistenceOracle: for every route that names an object by id, a caller who
+// may not see an object that EXISTS gets exactly the answer a caller gets for an id that
+// does not exist: same status, same body. Callers: a viewer scoped to one group, an
+// operator scoped to one group, and a bearer token holder with host.read only.
+func TestNoRouteIsAnExistenceOracle(t *testing.T) {
+	rw := newRunWorld(t)
+	e := rw.e
+	// Host H1 sits in group G1, host H2 in no group. The callers see G1 only.
+	g1 := e.superGroup("g1")
+	h1 := e.activeHost(rw.a, "lab-g1", "lab")
+	if r := e.joinGroup(rw.a, h1.Id, g1); r.code != 200 {
+		t.Fatalf("join: %d %s", r.code, r.body)
+	}
+	h2 := e.activeHost(rw.a, "lab-hidden", "lab")
+	rw.identity(h2.Id)
+	// The objects on H2 belong to the global operator (bob) and the administrator.
+	plan := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), h2.Id))
+	run := rw.mustRun(rw.bob, e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), h2.Id)).Id)
+	agentID := rw.val(`SELECT id::text FROM sakuraops.agent_identities WHERE host_id = $1`, h2.Id)
+	draftID, _ := e.importDraft(rw.a, planTaskDoc("hidden-draft"))
+	otherTok, otherTokID := e.mkToken(rw.bob, bobPW, "bob-ci", 30, "host.read")
+	_ = otherTok
+
+	// Callers with a scope that excludes H2 and everything on it.
+	for _, u := range []string{"carol", "dave"} {
+		if u == "dave" {
+			e.addUser("dave", "dave correct horse battery", false)
+		}
+	}
+	e.give("carol", "viewer", "allow", g1)
+	e.give("dave", "operator", "allow", g1)
+	e.exec2(`UPDATE sakuraops.user_role_grants SET revoked_at = now() WHERE group_id IS NULL AND user_id = $1`, e.userID("carol"))
+	e.exec2(`UPDATE sakuraops.users SET revision = revision + 1 WHERE username_norm IN ('carol', 'dave')`)
+	callers := map[string]session{
+		"viewer scoped to G1":   e.mustLogin("carol", carolPW),
+		"operator scoped to G1": e.mustLogin("dave", "dave correct horse battery"),
+	}
+	// A token holder: the token belongs to carol (host.read only, so no global visibility).
+	carolTok, _ := e.mkToken(callers["viewer scoped to G1"], carolPW, "carol-ci", 30, "host.read")
+
+	real := map[string]string{"host_id": h2.Id, "plan_id": plan.Id, "run_id": run.Id, "agent_id": agentID, "draft_id": draftID, "token_id": otherTokID}
+	tested := 0
+	seen := map[string]int{}
+	for _, rt := range httpserver.Routes(e.h) {
+		var uses []string
+		for k := range real {
+			if strings.Contains(rt.Pattern, "{"+k+"}") {
+				uses = append(uses, k)
+			}
+		}
+		if len(uses) == 0 {
+			continue
+		}
+		realPath, fakePath := rt.Pattern, rt.Pattern
+		for k, v := range real {
+			realPath = strings.ReplaceAll(realPath, "{"+k+"}", v)
+			fakePath = strings.ReplaceAll(fakePath, "{"+k+"}", uuid0)
+		}
+		realPath, fakePath = fillPath(realPath), fillPath(fakePath)
+		key := rt.Method + " " + rt.Pattern
+		body := any(nil)
+		if rt.Mutating() {
+			body = map[string]any{}
+		}
+		send := func(path string, who string, s session) resp {
+			if who == "token" {
+				if !rt.Requirement.Token {
+					return resp{}
+				}
+				return e.cli(carolTok, rt.Method, path, body)
+			}
+			var opts []reqOpt
+			if rt.Mutating() {
+				opts = append(opts, withHeader("Idempotency-Key", "secreview-idor-1"), ifMatch(`"m1-p1"`))
+			}
+			return e.as(s, rt.Method, path, body, opts...)
+		}
+		who := map[string]session{"token": {}}
+		for n, s := range callers {
+			who[n] = s
+		}
+		for n, s := range who {
+			a, b := send(realPath, n, s), send(fakePath, n, s)
+			if a.code == 0 && b.code == 0 {
+				continue
+			}
+			if a.code != b.code || stripReq(a.body) != stripReq(b.body) {
+				t.Errorf("%s as %s: an existing hidden object answers %d %s, a missing one %d %s", key, n, a.code, a.body, b.code, b.body)
+			}
+			tested++
+			seen[fmt.Sprintf("%d", a.code)]++
+		}
+	}
+	t.Logf("%d comparisons, answers by status: %v", tested, seen)
+	if tested < 40 {
+		t.Fatalf("only %d comparisons", tested)
 	}
 }
