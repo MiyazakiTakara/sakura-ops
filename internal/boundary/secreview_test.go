@@ -124,12 +124,57 @@ var allowedLogAttrs = map[string]string{
 
 type logHit struct{ file, call, what string }
 
-// TestNoSecretShapedValueIsLogged scans every slog-style call (Debug/Info/Warn/Error/Log/
-// LogAttrs/With) and every fmt.Fprint*(os.Stderr/os.Stdout) / fmt.Print* / log.* call of
-// shipped code. A hit is a key or a value expression whose name looks like a credential.
+// logMethods maps a slog-style method to the number of leading arguments that are not
+// message or attributes (ctx, level) and so are skipped. With is a logger factory: its
+// attributes are logged on every later call, so it is scanned wherever it appears (a call
+// chain, an assignment, a struct field initialiser).
+var logMethods = map[string]int{
+	"Debug": 0, "Info": 0, "Warn": 0, "Error": 0,
+	"DebugContext": 1, "InfoContext": 1, "WarnContext": 1, "ErrorContext": 1,
+	"Log": 2, "LogAttrs": 2, "With": 0,
+}
+
+// scanLogCalls returns the number of logging calls of one parsed file and the sensitive
+// names they carry. name is the path used in the keys of allowedLogAttrs.
+func scanLogCalls(fset *token.FileSet, af *ast.File, name string, allowed map[string]string) (hits []logHit, calls int) {
+	ast.Inspect(af, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		se, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		var args []ast.Expr
+		if skip, isLog := logMethods[se.Sel.Name]; isLog && len(c.Args) > skip && strings.Contains(strings.ToLower(exprName(se.X)), "log") {
+			args = c.Args[skip:]
+		} else if isPrintToStd(se, c) {
+			args = c.Args
+		} else {
+			return true
+		}
+		calls++
+		pos := fset.Position(c.Pos())
+		for _, a := range args {
+			for _, w := range sensitiveNames(a) {
+				if _, ok := allowed[name+":"+w]; ok {
+					continue
+				}
+				hits = append(hits, logHit{fmt.Sprintf("%s:%d", name, pos.Line), se.Sel.Name, w})
+			}
+		}
+		return true
+	})
+	return hits, calls
+}
+
+// TestNoSecretShapedValueIsLogged scans every slog-style call (Debug/Info/Warn/Error and
+// their Context variants, Log, LogAttrs, With) and every fmt.Fprint*(os.Stderr/os.Stdout) /
+// fmt.Print* / log.* call of shipped code. A hit is a key or a value expression whose name
+// looks like a credential.
 func TestNoSecretShapedValueIsLogged(t *testing.T) {
 	root := moduleRoot(t)
-	levels := map[string]bool{"Debug": true, "Info": true, "Warn": true, "Error": true, "DebugContext": true, "InfoContext": true, "WarnContext": true, "ErrorContext": true}
 	var hits []logHit
 	calls := 0
 	for _, f := range goFiles(t, root) {
@@ -138,37 +183,9 @@ func TestNoSecretShapedValueIsLogged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(af, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			se, ok := c.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			var args []ast.Expr
-			switch {
-			case levels[se.Sel.Name] && len(c.Args) > 0 && strings.Contains(strings.ToLower(exprName(se.X)), "log"):
-				args = c.Args
-			case isPrintToStd(se, c):
-				args = c.Args
-			default:
-				return true
-			}
-			calls++
-			pos := fset.Position(c.Pos())
-			for _, a := range args {
-				for _, w := range sensitiveNames(a) {
-					k := rel(root, f) + ":" + w
-					if _, ok := allowedLogAttrs[k]; ok {
-						continue
-					}
-					hits = append(hits, logHit{fmt.Sprintf("%s:%d", rel(root, f), pos.Line), se.Sel.Name, w})
-				}
-			}
-			return true
-		})
+		h, c := scanLogCalls(fset, af, rel(root, f), allowedLogAttrs)
+		hits = append(hits, h...)
+		calls += c
 	}
 	if calls < 100 {
 		t.Fatalf("only %d logging calls recognised; the scanner is broken", calls)
@@ -177,6 +194,54 @@ func TestNoSecretShapedValueIsLogged(t *testing.T) {
 		t.Errorf("%s: %s logs a value or key named %q; if it is not a secret, add %q to allowedLogAttrs with the reason", h.file, h.call, h.what, strings.SplitN(h.file, ":", 2)[0]+":"+h.what)
 	}
 	t.Logf("%d logging calls scanned", calls)
+}
+
+// TestLogScannerFlagsEveryLoggingForm runs the scanner on a fixture so a form it cannot see
+// fails here instead of passing silently: each case below must produce exactly one hit.
+func TestLogScannerFlagsEveryLoggingForm(t *testing.T) {
+	cases := map[string]string{
+		"Warn":             `logger.Warn("m", "password", x)`,
+		"InfoContext":      `logger.InfoContext(ctx, "m", "token", x)`,
+		"Log":              `logger.Log(ctx, slog.LevelInfo, "m", "password", x)`,
+		"Log value":        `logger.Log(ctx, slog.LevelInfo, "m", "k", password)`,
+		"LogAttrs":         `logger.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("password", x))`,
+		"LogAttrs value":   `logger.LogAttrs(ctx, slog.LevelInfo, "m", slog.Any("k", apiToken))`,
+		"With in chain":    `logger.With("password", x).Warn("m")`,
+		"With assignment":  `l := log.With("secret", x); _ = l`,
+		"With attr":        `l := s.log.With(slog.String("csrf", x)); _ = l`,
+		"With then Warn":   `s.log.With("a", 1).With("cookie", x).Info("m")`,
+		"slog.Default":     `slog.Default().With("authorization", x).Error("m")`,
+		"Error value":      `logger.Error("m", "err", err, "k", sessionToken)`,
+		"fmt.Fprintf":      `fmt.Fprintf(os.Stderr, "x %v", password)`,
+		"LogAttrs Group":   `logger.LogAttrs(ctx, slog.LevelInfo, "m", slog.Group("g", slog.String("private_key", x)))`,
+		"With via field":   `s.logger.With("dsn", x).Debug("m")`,
+		"WarnContext attr": `logger.WarnContext(ctx, "m", slog.String("bearer", x))`,
+	}
+	clean := []string{
+		`logger.With("request_id", id).Warn("m")`,
+		`logger.Log(ctx, slog.LevelInfo, "password rotated", "user_id", id)`,
+		`logger.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("key_id", id))`,
+	}
+	scan := func(body string) []logHit {
+		src := "package p\nfunc f() {\n" + body + "\n}\n"
+		fset := token.NewFileSet()
+		af, err := parser.ParseFile(fset, "fixture.go", src, 0)
+		if err != nil {
+			t.Fatalf("fixture %q does not parse: %v", body, err)
+		}
+		h, _ := scanLogCalls(fset, af, "fixture.go", nil)
+		return h
+	}
+	for name, body := range cases {
+		if len(scan(body)) == 0 {
+			t.Errorf("%s: %s passes the scan unflagged", name, body)
+		}
+	}
+	for _, body := range clean {
+		if h := scan(body); len(h) != 0 {
+			t.Errorf("%s: false positive %v", body, h)
+		}
+	}
 }
 
 func isPrintToStd(se *ast.SelectorExpr, c *ast.CallExpr) bool {
