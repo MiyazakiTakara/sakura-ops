@@ -30,6 +30,16 @@ step() { printf '\n== %s\n' "$*"; }
 ok() { printf 'PASS: %s\n' "$*"; }
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# The rpm is built by the native rpmbuild (apt-get install rpm on the runner). Without it only the deb is built and checked and the rpm part
+# is reported NOT RUN; CI sets SAKURAOPS_REQUIRE_UNIT_CHECKS=1, where that is a failure.
+formats="deb,rpm"
+if ! command -v rpmbuild >/dev/null || ! command -v rpm >/dev/null; then
+	[[ "${SAKURAOPS_REQUIRE_UNIT_CHECKS:-}" != 1 ]] || die "rpmbuild and rpm are required (apt-get install rpm)"
+	formats="deb"
+	echo "NOT RUN: rpm build and checks (rpmbuild is not installed)"
+	[[ "${containers}" == 0 ]] || die "the container checks install the rpm too: install rpm or use --no-containers"
+fi
+
 step "release tool (static)"
 CGO_ENABLED=0 go build -trimpath -o "${work}/bin/sakuraops-release" ./cmd/sakuraops-release
 rel="${work}/bin/sakuraops-release"
@@ -48,7 +58,7 @@ commit="$(git rev-parse --short=12 HEAD)"
 step "build version A and B (SOURCE_DATE_EPOCH=${sde}, commit ${commit}); arm64 is build-only and untested"
 for v in a b; do
 	ver="ver_${v}"
-	bash scripts/release-build.sh -o "${work}/dist-${v}" -v "${!ver}" -c "${commit}" -k "${work}/pin/release.pub" -e "${sde}" -a amd64,arm64
+	bash scripts/release-build.sh -o "${work}/dist-${v}" -v "${!ver}" -c "${commit}" -k "${work}/pin/release.pub" -e "${sde}" -a amd64,arm64 -f "${formats}"
 	"${rel}" sign -dir "${work}/dist-${v}" -key "${work}/keys/release.key"
 done
 
@@ -99,6 +109,11 @@ cp "${work}/dist-b/manifest.json.sig" "${work}/t4/manifest.json.sig"
 expect_fail "the signature of another manifest" "${rel}" verify -dir "${work}/t4" -public-key "${work}/pin/release.pub" -min-version 0.0.0-0
 cp -r "${work}/dist-a" "${work}/t5"
 cp "${work}/dist-a/sakuraops-agent_${ver_a}_amd64.deb" "${work}/t5/sakuraops-agent_${ver_a}_arm64.deb"
+if [[ "${formats}" == *rpm* ]]; then
+	cp -r "${work}/dist-a" "${work}/t6"
+	printf '\x00' | dd of="${work}/t6/sakuraops-agent-${ver_a}.x86_64.rpm" bs=1 seek=300 conv=notrunc status=none
+	expect_fail "a changed byte in the rpm" "${rel}" verify -dir "${work}/t6" -public-key "${work}/pin/release.pub" -min-version 0.0.0-0
+fi
 expect_fail "an amd64 package swapped in for arm64" "${rel}" verify -dir "${work}/t5" -public-key "${work}/pin/release.pub" -min-version 0.0.0-0 -arch arm64
 expect_fail "a signing key that is not a regular file (pipe)" "${rel}" sign -dir "${work}/dist-a" -key <(cat "${work}/keys/release.key")
 chmod 0644 "${work}/keys/other.key"
@@ -107,15 +122,40 @@ expect_fail "a signing key with mode 0644" "${rel}" sign -dir "${work}/t4" -key 
 chmod 0600 "${work}/keys/other.key"
 
 step "reproducibility: the same inputs give identical manifests (and so identical digests)"
-bash scripts/release-build.sh -o "${work}/dist-a2" -v "${ver_a}" -c "${commit}" -k "${work}/pin/release.pub" -e "${sde}" -a amd64,arm64 >/dev/null
+bash scripts/release-build.sh -o "${work}/dist-a2" -v "${ver_a}" -c "${commit}" -k "${work}/pin/release.pub" -e "${sde}" -a amd64,arm64 -f "${formats}" >/dev/null
 cmp "${work}/dist-a/manifest.json" "${work}/dist-a2/manifest.json" || die "builds differ"
-ok "second build is byte-identical"
+for f in "${work}"/dist-a/*.deb "${work}"/dist-a/*.rpm; do
+	[[ -e "${f}" ]] || continue
+	cmp "${f}" "${work}/dist-a2/$(basename "${f}")" || die "$(basename "${f}") differs between builds"
+	printf '  sha256 build 1 = build 2: %s\n' "$(sha256sum "${f}" | sed "s#  ${work}/dist-a/# #")"
+done
+ok "second build is byte-identical (manifest and every package)"
 
-step "package metadata and contents (deb)"
+step "package metadata and contents: list the packages and compare with the expected manifest"
 command -v dpkg-deb >/dev/null || die "dpkg-deb is required on the runner"
 deb="${work}/dist-a/${deb_a}"
 dpkg-deb -I "${deb}" | sed 's/^/  /'
 dpkg-deb -c "${deb}" | sed 's/^/  /'
+expected=deployment/package/agent/expected-contents.txt
+bash scripts/package-contents-check.sh deb "${deb}" "${expected}" "${ver_a}" amd64
+bash scripts/package-contents-check.sh deb "${work}/dist-a/sakuraops-agent_${ver_a}_arm64.deb" "${expected}" "${ver_a}" arm64
+if [[ "${formats}" == *rpm* ]]; then
+	rpm -qpiv --scripts "${work}/dist-a/sakuraops-agent-${ver_a}.x86_64.rpm" | sed 's/^/  /'
+	rpmpkg="${work}/dist-a/sakuraops-agent-${ver_a}.x86_64.rpm"
+	bash scripts/package-contents-check.sh rpm "${rpmpkg}" "${expected}" "${ver_a}" x86_64
+	bash scripts/package-contents-check.sh rpm "${work}/dist-a/sakuraops-agent-${ver_a}.aarch64.rpm" "${expected}" "${ver_a}" aarch64
+fi
+ok "the contents of every package match the expected manifest"
+# Negative: an expected manifest that disagrees (another owner, another mode, an extra path) must fail the same checks.
+sed 's/^d 0700 sakuraops-agent sakuraops-agent/d 0700 root sakuraops-agent/' "${expected}" >"${work}/bad-owner.txt"
+sed 's/^c 0640 root/c 0644 root/' "${expected}" >"${work}/bad-mode.txt"
+{ cat "${expected}"; echo 'f 0644 root root /usr/lib/sakuraops/extra'; } >"${work}/bad-extra.txt"
+for bad in bad-owner bad-mode bad-extra; do
+	expect_fail "deb against a manifest with ${bad}" bash scripts/package-contents-check.sh deb "${deb}" "${work}/${bad}.txt" "${ver_a}" amd64
+	if [[ "${formats}" == *rpm* ]]; then
+		expect_fail "rpm against a manifest with ${bad}" bash scripts/package-contents-check.sh rpm "${rpmpkg}" "${work}/${bad}.txt" "${ver_a}" x86_64
+	fi
+done
 if dpkg-deb -c "${deb}" | awk '{ print $1 }' | grep -Eq '^.{3}[sS]|^.{6}[sS]|t$|^.{8}w'; then die "setuid, setgid, sticky or world-writable entry in the deb"; fi
 if dpkg-deb -c "${deb}" | grep -Eq 'sudoers|/bin/|/sbin/'; then die "the deb ships a sudoers file or a PATH binary"; fi
 ok "deb: no setuid/setgid/sticky/world-writable entry, no sudoers, no PATH binary"
@@ -123,7 +163,7 @@ ok "deb: no setuid/setgid/sticky/world-writable entry, no sudoers, no PATH binar
 step "ShellCheck (POSIX sh for package scripts, bash for the rest)"
 command -v shellcheck >/dev/null || die "shellcheck is required"
 shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh scripts/package-openssl-check.sh
-shellcheck -s bash scripts/package-ci.sh scripts/release-build.sh
+shellcheck -s bash scripts/package-ci.sh scripts/release-build.sh scripts/package-contents-check.sh
 ok "ShellCheck clean"
 sh scripts/package-scripts_test.sh | tail -1
 

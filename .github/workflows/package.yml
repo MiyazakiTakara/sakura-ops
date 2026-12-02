@@ -31,18 +31,20 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
-            tools/nfpm/go.sum
-      # strace traces the real agent against the unit's SystemCallFilter (internal/release); the runner image does not ship it.
-      - name: strace for the system call test
+      # strace traces the real agent against the unit's SystemCallFilter (internal/release). rpm provides rpmbuild: the rpm package is
+      # built by the native tool from a generated spec (ADR-0004), not by a Go packager. Neither ships on the runner image.
+      - name: strace and rpm for the system call test and the rpm build
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends strace
+          sudo apt-get install -y -qq --no-install-recommends strace rpm
       - run: make package-shellcheck
       - run: make package-scripts-test
       - name: Release tests (manifest, signature, anti-downgrade, reproducible build, unit hardening against the real binary)
         run: make release-test
         env:
           SAKURAOPS_REQUIRE_UNIT_CHECKS: "1"
-      - run: make nfpm-vuln
+      - run: make release-vuln
       - name: Build, sign (ephemeral key), verify (Go and openssl), inspect, install in ubuntu:24.04 and oraclelinux:8 containers
         run: make package-ci
+        env:
+          SAKURAOPS_REQUIRE_UNIT_CHECKS: "1"

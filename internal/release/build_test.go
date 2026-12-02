@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// The build tests compile the agent and run the pinned nfpm (module download on first use), so they are opt-in:
+// The build tests compile the agent and build the packages (the rpm with the native rpmbuild), so they are opt-in:
 // SAKURAOPS_RELEASE_BUILD_TESTS=1 (`make release-test`, and the CI package job, which sets it).
 func requireBuildTests(t *testing.T) {
 	t.Helper()
@@ -23,6 +23,21 @@ func requireBuildTests(t *testing.T) {
 }
 
 const buildScript = "../../scripts/release-build.sh"
+
+// buildFormats is the format list passed to release-build.sh: the rpm needs rpmbuild. CI installs it and sets
+// SAKURAOPS_REQUIRE_UNIT_CHECKS=1, where a missing rpmbuild fails; a developer machine without it builds the deb only and the rpm
+// part of the tests is NOT RUN (the test log says so).
+func buildFormats(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("rpmbuild"); err == nil {
+		return "deb,rpm"
+	}
+	if os.Getenv("SAKURAOPS_REQUIRE_UNIT_CHECKS") == "1" {
+		t.Fatal("rpmbuild is required (apt-get install rpm)")
+	}
+	t.Log("NOT RUN: rpmbuild is not installed; building and checking the deb only")
+	return "deb"
+}
 
 func pubKeyFile(t *testing.T) string {
 	t.Helper()
@@ -43,7 +58,7 @@ func scriptBuild(t *testing.T, out string, arches string, sde string, tmpdir str
 	if err := os.MkdirAll(tmpdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", buildScript, "-o", out, "-v", "0.2.0-alpha.1", "-c", "0123456789ab", "-k", pubKeyFile(t), "-e", sde, "-a", arches)
+	cmd := exec.Command("bash", buildScript, "-o", out, "-v", "0.2.0-alpha.1", "-c", "0123456789ab", "-k", pubKeyFile(t), "-e", sde, "-a", arches, "-f", buildFormats(t))
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmpdir)
 	if o, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("release-build.sh: %v\n%s", err, o)
@@ -68,8 +83,12 @@ func TestBuildIsReproducible(t *testing.T) {
 	if !bytes.Equal(b1, b2) {
 		t.Fatalf("manifests differ:\n%s\n%s", b1, b2)
 	}
-	if len(m1.Artefacts) != 4 || len(m2.Artefacts) != 4 {
-		t.Fatalf("artefacts: %d, %d", len(m1.Artefacts), len(m2.Artefacts))
+	wantN := 4
+	if buildFormats(t) == "deb" {
+		wantN = 2
+	}
+	if len(m1.Artefacts) != wantN || len(m2.Artefacts) != wantN {
+		t.Fatalf("artefacts: %d, %d, want %d", len(m1.Artefacts), len(m2.Artefacts), wantN)
 	}
 	for _, a := range m1.Artefacts {
 		x, _ := os.ReadFile(filepath.Join(base, "a", a.File))
@@ -77,6 +96,7 @@ func TestBuildIsReproducible(t *testing.T) {
 		if !bytes.Equal(x, y) || sum(x) != a.SHA256 {
 			t.Errorf("%s differs between builds", a.File)
 		}
+		t.Logf("reproducible: %s sha256 %s", a.File, a.SHA256)
 		wantMat := MaturityLab
 		if a.Arch == ArchARM64 {
 			wantMat = MaturityUntested
@@ -209,7 +229,7 @@ func TestBuiltDebContent(t *testing.T) {
 // The script validates before it builds: nothing that reaches -ldflags or a file name is accepted unchecked.
 func TestBuildScriptRefusals(t *testing.T) {
 	pub := pubKeyFile(t)
-	good := []string{"-v", "1.0.0", "-c", "0123456789ab", "-k", pub, "-e", "1700000000", "-a", "amd64"}
+	good := []string{"-v", "1.0.0", "-c", "0123456789ab", "-k", pub, "-e", "1700000000", "-a", "amd64", "-f", "deb"}
 	repl := func(flag, val string) []string {
 		a := append([]string(nil), good...)
 		for i := range a {
@@ -229,6 +249,7 @@ func TestBuildScriptRefusals(t *testing.T) {
 		"epoch":        repl("-e", "1700000000; true"),
 		"arch":         repl("-a", "riscv64"),
 		"arch list":    repl("-a", "amd64,amd64;x"),
+		"format":       repl("-f", "deb,tar"),
 		"no key file":  repl("-k", filepath.Join(t.TempDir(), "missing")),
 	}
 	for name, args := range cases {
@@ -295,5 +316,42 @@ func TestWriteManifestRefusals(t *testing.T) {
 	bad.AgentBinary = filepath.Join(t.TempDir(), "missing")
 	if _, err := WriteManifest(bad); err == nil {
 		t.Error("missing binary accepted")
+	}
+}
+
+// Build the packages for real and run the contents check on each: the deb with dpkg-deb, the rpm with rpm -qp (needs rpmbuild and rpm).
+func TestBuiltPackagesMatchExpectedContents(t *testing.T) {
+	requireBuildTests(t)
+	base := t.TempDir()
+	out := filepath.Join(base, "dist")
+	m, _ := scriptBuild(t, out, "amd64,arm64", "1700000000", filepath.Join(base, "tmp"))
+	expected := filepath.Join(pkgDir, "expected-contents.txt")
+	checked := 0
+	for _, a := range m.Artefacts {
+		tool := "dpkg-deb"
+		if a.Format == FormatRPM {
+			tool = "rpm"
+		}
+		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("SAKURAOPS_REQUIRE_UNIT_CHECKS") == "1" {
+				t.Fatalf("%s is required", tool)
+			}
+			t.Logf("NOT RUN: %s is not installed; %s not checked", tool, a.File)
+			continue
+		}
+		archName := a.Arch
+		if a.Format == FormatRPM {
+			archName = map[string]string{ArchAMD64: "x86_64", ArchARM64: "aarch64"}[a.Arch]
+		}
+		o, err := exec.Command("bash", contentsCheck, a.Format, filepath.Join(out, a.File), expected, "0.2.0-alpha.1", archName).CombinedOutput()
+		if err != nil {
+			t.Errorf("%s: %v\n%s", a.File, err, o)
+			continue
+		}
+		t.Logf("%s", strings.TrimSpace(string(o)))
+		checked++
+	}
+	if checked == 0 {
+		t.Error("no package was checked")
 	}
 }

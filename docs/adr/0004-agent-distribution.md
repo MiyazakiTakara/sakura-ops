@@ -1,6 +1,6 @@
 # ADR-0004: Dystrybucja agenta, podpis wydań i układ plików na hoście
 
-- Status: **Proposed (awaiting owner acceptance)**. Status Accepted nadaje wyłącznie właściciel; wykonawca nie akceptuje własnego ADR.
+- Status: **Accepted** (zaakceptowane przez właściciela 2026-12-02, zapisane w issue #30). Decyzja obejmuje: format dystrybucji, podpis Ed25519 detached nad kanonicznym manifestem, anti-downgrade, układ plików, konto bez uprawnień, szkielet konfiguracji odrzucany do czasu enrollmentu (fail-closed) oraz niezależny bootstrap zaufania. Szczegół narzędzia pakującego (sekcja 1) zmienia się wyłącznie przez review (zmiana z nfpm na własny zapis deb i natywny `rpmbuild`: ten PR).
 - Data: 2026-12-02
 - Decydent: właściciel projektu
 - Zakres NEXT: NEXT-024 (issue #30, P08, odroczona Gate 5c: „podpisany pakiet agenta i weryfikacja podpisu zgodnie z 19-release-plan.md”). Zależy od: [ADR-0001](0001-agent-hub-linux-browser-only.md), [ADR-0002](0002-stack-go-svelte-postgres.md); odrębne od [ADR-0003](0003-production-ca-and-agent-identity-recovery.md) (CA agentów).
@@ -8,7 +8,7 @@
 
 ## Zakres i granica (przeczytaj najpierw)
 
-To jest **rekord decyzji i implementacja formatu**, nie wydanie. **Nie utworzono żadnego klucza wydania** (ani produkcyjnego, ani długowiecznego), **nie opublikowano żadnego artefaktu**, nie ma tagu, GitHub release ani repozytorium pakietów. Testy i CI generują efemeryczny klucz w czasie działania i go wyrzucają. Zarządzanie kluczem produkcyjnym (sekcja 5) jest **wyłącznie planem**. Pakiet nie jest instalowany na żadnym rzeczywistym hoście; instalacja w kontenerach jednorazowych na runnerze CI to nie VM (sekcja 9).
+To jest **rekord decyzji i implementacja formatu**, nie wydanie. **Nie utworzono żadnego klucza wydania** (ani produkcyjnego, ani długowiecznego), **nie opublikowano żadnego artefaktu**, nie ma tagu, GitHub release ani repozytorium pakietów. Testy i CI generują efemeryczny klucz w czasie działania i go wyrzucają. Klucz wydania LAB (sekcja 5) i ceremonia klucza produkcyjnego ([ADR-0005](0005-release-key-ceremony.md)) są **wyłącznie polityką i procedurą**: żaden klucz nie został wygenerowany. Pakiet nie jest instalowany na żadnym rzeczywistym hoście; instalacja w kontenerach jednorazowych na runnerze CI to nie VM (sekcja 9).
 
 ## Kontekst
 
@@ -20,7 +20,7 @@ docs/05 mówi o „zweryfikowanym pakiecie z release”, a docs/19 o „podpisan
 
 | Element | Decyzja |
 | --- | --- |
-| Pakiety | `.deb` (Ubuntu/Debian) i `.rpm` (Oracle Linux/RHEL), budowane przypiętym narzędziem **nfpm v2.49.0** (MIT) w osobnym module `tools/nfpm` (jak actionlint). nfpm nie jest zależnością żadnej binarki SakuraOps; jest budowany i uruchamiany tylko przez `scripts/release-build.sh`. Licencje: sprawdzane przez skan zbudowanego binarium nfpm w `make license-check` (dwie propozycje wyjątków czekają na zgodę właściciela, [licence-exceptions.md](../dev/licence-exceptions.md)). |
+| Pakiety | `.deb` (Ubuntu/Debian) i `.rpm` (Oracle Linux/RHEL) z **jednego opisu układu** (`internal/release/layout.go`: ścieżki, tryby, właściciele, skryptlety, metadane). **deb:** mały, zrecenzowany, powtarzalny zapis w Go (`sakuraops-release deb`: `archive/tar`, `compress/gzip`, kontener `ar` w kilkudziesięciu liniach). `dpkg-deb --root-owner-group` nie nadaje się, bo wymusza właściciela root:root, a układ wymaga nazw `sakuraops-agent` (`/var/lib/sakuraops-agent`, grupa `/etc/sakuraops`), których konta nie istnieje na maszynie budującej. **rpm:** natywny `rpmbuild` z wygenerowanego speca (`sakuraops-release rpmspec`; `%attr` po nazwach, bez konta na builderze), instalowany na runnerze CI (`apt-get install rpm`). Skrypt budujący startuje kompilator i `rpmbuild`; kod Go nie uruchamia procesów. **nfpm usunięty** (wcześniej przypięty v2.49.0): jego zależność `github.com/blakesmith/ar` ma GHSA-8r27-mm5g-38ww bez poprawki; właściciel wykluczył wyjątek bezpieczeństwa i osłabienie Dependency review. Żadne narzędzie pakujące firm trzecich nie jest już w grafie zależności. |
 | Architektury | `amd64` (lab, P0) i `arm64` (budowane, **oznaczone `build-only-untested`**: weryfikator odrzuca manifest, który dla arm64 deklaruje cokolwiek więcej; zgodnie z docs/16 arm64 dopiero po osobnym teście). |
 | Manifest | `manifest.json`: kanoniczny JSON (zwarty, kolejność pól jak w strukturze, bez HTML-escape, bez końcowego newline), pola: `schema`, `product`, `version`, `source_date_epoch`, `commit`, `go_version`, `key_id`, `artefacts[]` (`file`, `format`, `os_family`, `arch`, `size`, `sha256`, `min_protocol`, `maturity`). Artefakty posortowane po nazwie; para format/arch jednoznaczna. |
 | Co nie jest dostarczane | Tarball, skrypt instalacyjny pobierany z sieci, repozytorium APT/DNF, sygnatury PGP pakietów. Powody w „Rozważone alternatywy”. Instalator NEXT-025 pobiera plik z panelu, weryfikuje manifest i dopiero wtedy wywołuje `dpkg`/`rpm` na zweryfikowanej ścieżce. |
@@ -46,9 +46,9 @@ Klucz publiczny wydania **nie pochodzi z pobranego katalogu** (tam leży tylko m
 3. Menedżery pakietów dostają wersje porównywalne: deb `0.2.0~alpha.1-1`, rpm z równoważną relacją prerelease.
 4. **Nie rozwiązane w v1 (jawne ograniczenie):** atak „freeze” (serwowanie starego, ale >= minimum manifestu zamiast nowszej poprawki) i brak unieważniania. Propozycja na później: pole `valid_until` lub monotoniczny `sequence` w manifeście i próg z panelu; wymaga zmiany `schema` (v2), więc osobnej decyzji.
 
-### 5. Przechowywanie i rotacja klucza wydania: wyłącznie plan
+### 5. Klucze wydania: klucz LAB offline, produkcja osobno
 
-Nic z poniższego nie istnieje; żaden klucz nie został wygenerowany. Plan do zatwierdzenia przez właściciela przed pierwszym wydaniem (docs/19: „ograniczony dostęp do signing key, rotacja i awaryjne odwołanie”).
+Żaden klucz nie istnieje ani nie został wygenerowany. Decyzja właściciela (2026-12-02, #30): **osobny klucz wydania wyłącznie LAB**, przechowywany offline przez właściciela; nigdy w repozytorium, CI, panelu, wdrożonym hubie ani w logach. **CI używa wyłącznie kluczy efemerycznych** (generowanych w jobie i usuwanych; sprawdzone w kodzie i workflow: brak sekretu i brak klucza długowiecznego w `.github/workflows`, `scripts/package-ci.sh`, testach). Procedura właściciela krok po kroku: [release.md](../dev/release.md), sekcja „LAB release key”. Rozdział zaufania: klucz LAB jest zaufany **wyłącznie** przez hosty lab (jego odcisk `key_id` jest przypięty tylko tam); hosty produkcyjne przypinają inny klucz z ceremonii z [ADR-0005](0005-release-key-ceremony.md), więc paczka podpisana kluczem LAB nie przejdzie weryfikacji produkcyjnej i odwrotnie. Poniżej plan ogólny, wspólny dla obu kluczy.
 
 - **Odrębność:** klucz wydania ≠ klucz CA agentów (ADR-0003) ≠ klucz command signera (docs/dev/signing.md): inny algorytm lub co najmniej inny klucz, inny proces, inny użytkownik systemu, inna ceremonia, inna rotacja. Nie ma kodu, który użyłby jednego klucza do dwóch celów (inne `key_id`, inny prefiks, inny format).
 - **Generacja i przechowywanie:** ceremonia offline z dwiema osobami i protokołem; klucz na nośniku offline lub tokenie sprzętowym; kopia zapasowa szyfrowana, w drugiej lokalizacji. Nigdy w repozytorium, sekretach CI, obrazie, logu ani na runnerze.
@@ -89,7 +89,7 @@ Nie wyłączamy i nie przełączamy w permissive; pakiet nie instaluje modułu p
 
 ### 10. Powtarzalność
 
-Build jest funkcją źródła, toolchainu Go, przypiętego nfpm i `SOURCE_DATE_EPOCH`: `-trimpath`, `-buildvcs=false`, `-buildid=`, `CGO_ENABLED=0`, `GOAMD64=v1`, stały czas dla wszystkich plików pakietu, stała kolejność, czysty gzip. Dwa buildy (inny katalog wyjściowy i TMPDIR) dają identyczne bajty. Powtarzalność jest zmierzona na jednym toolchainie (Go 1.27.4 z `go.mod`, `GOTOOLCHAIN=local`) i jednym nfpm; na innym toolchainie digesty będą inne, co manifest zapisuje w `go_version`.
+Build jest funkcją źródła, toolchainu Go, wersji `rpmbuild` i `SOURCE_DATE_EPOCH`: `-trimpath`, `-buildvcs=false`, `-buildid=`, `CGO_ENABLED=0`, `GOAMD64=v1`, stały czas dla wszystkich plików pakietu, stała kolejność, gzip bez nazwy i czasu; w specu `use_source_date_epoch_as_buildtime`, `clamp_mtime_to_source_date_epoch`, stały `_buildhost`, `HOME` pusty (bez `~/.rpmmacros`). Dwa buildy (inny katalog wyjściowy i TMPDIR) dają identyczne bajty obu formatów; sprawdza to test i `package-ci.sh` (budowa dwukrotna i porównanie sha256). Powtarzalność jest zmierzona na jednym toolchainie (Go z `go.mod`, `GOTOOLCHAIN=local`) i jednej wersji `rpmbuild` (ta z runnera ubuntu-24.04); na innym toolchainie lub innym `rpmbuild` digesty mogą być inne, co manifest zapisuje w `go_version`. Równoważność z poprzednim pakietem nfpm: lista plików, tryby, właściciele, skrypty, `conffiles` i `md5sums` deb identyczne (zmierzone na tym samym wejściu), nowe tylko pole `License: MIT`, wpis katalogu `./` i `Installed-Size` (+1 KiB).
 
 ## Rozważone alternatywy
 
@@ -101,7 +101,9 @@ Build jest funkcją źródła, toolchainu Go, przypiętego nfpm i `SOURCE_DATE_E
 | cosign/minisign/sigstore | Nowe narzędzie na hoście, brak w bazowych systemach, sigstore wymaga sieci i logu przejrzystości; Ed25519 + openssl/Go używa tego, co już jest. |
 | ECDSA/RSA przez `openssl dgst` (działa na OpenSSL 1.1.1) | Rozwiązałoby OL8, ale to kolejny algorytm obok Ed25519 command signera; wybieramy jeden algorytm i statyczny weryfikator Go jako ścieżkę dla OpenSSL 1.1.1. |
 | Podpisywanie koperty z prefiksem domeny (jak polecenia) | Uniemożliwia `openssl pkeyutl -verify -rawin` na tym samym pliku; domenę daje `schema` wewnątrz podpisanych bajtów. |
-| Własny kod zapisu deb/rpm | Mniej zależności, ale format rpm jest rozległy; nie do przetestowania lokalnie bez `rpm`. nfpm jest przypięty, licencjonowany i skanowany. |
+| nfpm (poprzedni wybór) | Zależność `blakesmith/ar` z GHSA-8r27-mm5g-38ww bez poprawki; brak wyjątku bezpieczeństwa (decyzja właściciela). Usunięty. |
+| Własny zapis rpm w Go | Format rpm jest rozległy (nagłówki, tagi, cpio); natywny `rpmbuild` jest mniejszy, zrecenzowany przez dystrybucję i daje ten sam wynik. Własny zapis wybrano tylko dla deb (tar+ar są proste, a `dpkg-deb` nie zapisuje właścicieli po nazwie). |
+| `dpkg-deb --root-owner-group --build` dla deb | Nie potrafi zapisać właściciela `sakuraops-agent` bez konta na maszynie budującej; zmieniałby też układ (chown w `postinst`), czyli inne metadane niż zaakceptowane. |
 
 ## Konsekwencje i ryzyka
 
@@ -109,15 +111,16 @@ Build jest funkcją źródła, toolchainu Go, przypiętego nfpm i `SOURCE_DATE_E
 - Weryfikator Go musi być dostarczony na hosta niezależnie od pakietu (NEXT-025); bez niego na OL8 nie ma weryfikacji bazowymi narzędziami.
 - Skrypt `preinstall` zakłada `useradd` i `getent` (pakiety `passwd`/`shadow-utils`, zadeklarowane jako zależności).
 - Konto i stan zostają po usunięciu pakietu (celowo); sprzątanie wymaga de-enroll.
-- Dwie propozycje wyjątków licencyjnych (artefakty wykrywania: pliki testowe w `mergo` i `nfpm`) czekają na zgodę właściciela; PR nie może być scalony bez niej.
-- Repozytorium nie ma pliku licencji; pole `license` pakietów to `UNLICENSED`. Decyzja właściciela (otwarte pytanie).
+- Własny zapis deb to kod, który trzeba utrzymać; ograniczają go testy (czytnik niezależny od dpkg, `dpkg-deb` jako drugi czytnik, porównanie z manifestem zawartości, powtarzalność) i to, że czyta wyłącznie plik regularny z katalogu stage, bez symlinków.
+- Powtarzalność rpm zależy od wersji `rpmbuild` (4.18 na ubuntu-24.04); zmiana runnera może zmienić digesty, co wykryje test powtarzalności, ale nie zachowanie.
+- Licencja pakietów: **MIT** (decyzja właściciela, #30). Plik LICENSE dodaje osobny PR koordynatora.
 - Testy w kontenerze nie dowodzą zachowania pod systemd, SELinux ani na prawdziwym hoście.
 
-## Kryteria akceptacji (właściciel)
+## Decyzje właściciela (2026-12-02, #30)
 
-1. Akceptacja formatu (deb/rpm przez nfpm, manifest kanoniczny, Ed25519 detached, rawin) i granicy „klucz wydania istnieje wyłącznie jako plan”.
-2. Akceptacja układu plików i konta (sekcje 6–7), w tym JSON zamiast TOML i skeletonu konfiguracji.
-3. Zgoda na dwa wyjątki licencyjne albo wybór innego narzędzia pakującego.
-4. Decyzja o licencji repozytorium (pole `license` pakietu).
-5. Decyzja, kto wygeneruje klucz wydania, kiedy i gdzie będzie przechowywany (sekcja 5), przed jakimkolwiek wydaniem.
-6. Osobna zgoda na VM lab (Ubuntu 24.04, Oracle Linux 8 enforcing) dla testów oznaczonych NOT RUN.
+1. ADR-0004 **Accepted**: format dystrybucji, Ed25519 detached nad kanonicznym manifestem, anti-downgrade, układ plików, konto bez uprawnień, szkielet fail-closed, niezależny bootstrap zaufania.
+2. Wyjątki detekcji licencji: tylko dwa wąskie, na dokładną wersję, z dowodem hasha. Wyjątek, który staje się zbędny, jest usuwany: po usunięciu nfpm oba (`mergo`, `nfpm`) zostały usunięte.
+3. GHSA-8r27-mm5g-38ww: bez wyjątku bezpieczeństwa i bez osłabienia Dependency review; zależność usunięta (ten PR).
+4. Licencja MIT dla oryginalnego kodu; metadane pakietu `MIT`; LICENSE w osobnym PR koordynatora.
+5. Klucz LAB offline u właściciela, CI tylko efemeryczne, ceremonia klucza produkcyjnego w [ADR-0005](0005-release-key-ceremony.md); żaden klucz ani wydanie jeszcze nie istnieją.
+6. `Agent package` jako wymagany check ustawia koordynator po scaleniu; VM (Ubuntu 24.04, Oracle Linux 8 enforcing) na Proxmoxie właściciela zatwierdzone, ale bez dostępu: **NOT RUN**. Test w kontenerze nie jest dowodem VM.

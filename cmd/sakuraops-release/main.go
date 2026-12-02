@@ -1,9 +1,11 @@
 // Command sakuraops-release writes, signs and verifies the manifest of the SakuraOps agent release artefacts (NEXT-024, ADR-0004,
-// docs/dev/release.md). The packages themselves are built by scripts/release-build.sh (it starts the compiler and the pinned nfpm;
+// docs/dev/release.md). The packages themselves are built by scripts/release-build.sh (it starts the compiler and the native rpmbuild;
 // this program starts no process). It never publishes, tags or uploads anything and holds no key: the signing key is a file the
 // caller names, and it must be 0600/0400, owned by the caller and not a symlink.
 //
 //	sakuraops-release manifest -dir DIR -version V -commit HEX -public-key FILE -source-date-epoch N -agent-binary FILE
+//	sakuraops-release deb -stage DIR -version V -arch amd64|arm64 -source-date-epoch N -out FILE.deb
+//	sakuraops-release rpmspec -stage DIR -version V -arch amd64|arm64 -source-date-epoch N
 //	sakuraops-release sign   -dir DIR -key FILE
 //	sakuraops-release verify -dir DIR -public-key FILE -min-version V [-arch amd64|arm64]
 //
@@ -17,6 +19,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/transport"
@@ -32,6 +35,8 @@ func main() {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: sakuraops-release manifest -dir DIR -version V -commit HEX -public-key FILE -source-date-epoch N -agent-binary FILE")
+	fmt.Fprintln(w, "       sakuraops-release deb -stage DIR -version V -arch amd64|arm64 -source-date-epoch N -out FILE.deb")
+	fmt.Fprintln(w, "       sakuraops-release rpmspec -stage DIR -version V -arch amd64|arm64 -source-date-epoch N")
 	fmt.Fprintln(w, "       sakuraops-release sign -dir DIR -key FILE")
 	fmt.Fprintln(w, "       sakuraops-release verify -dir DIR -public-key FILE -min-version V [-arch amd64|arm64]")
 }
@@ -67,6 +72,43 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "built %s %s (unsigned): %d artefacts in %s\n", m.Product, m.Version, len(m.Artefacts), *dir)
 		for _, a := range m.Artefacts {
 			fmt.Fprintf(stdout, "  %s  %s  %s\n", a.SHA256, a.Arch, a.File)
+		}
+		return 0
+	case "deb", "rpmspec":
+		stage := fs.String("stage", "", "stage directory with the compiled agent, the unit, the config and scripts/")
+		version := fs.String("version", "", "SemVer version without build metadata")
+		arch := fs.String("arch", "", "amd64 or arm64")
+		sde := fs.Int64("source-date-epoch", 0, "the build time (seconds) every package entry is stamped with")
+		out := fs.String("out", "", "deb only: output file (created, never overwritten)")
+		if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || *stage == "" || *version == "" || *arch == "" || *sde <= 0 || (args[0] == "deb") != (*out != "") {
+			usage(stderr)
+			return 2
+		}
+		if args[0] == "rpmspec" {
+			abs, err := filepath.Abs(*stage)
+			if err != nil {
+				return fail(stderr, err)
+			}
+			spec, err := release.RPMSpec(release.RPMSpecOptions{Version: *version, Arch: *arch, SourceDateEpoch: *sde, StageDir: abs,
+				Meta: release.AgentMeta, Layout: release.AgentLayout, Scriptlets: release.AgentScriptlets})
+			if err != nil {
+				return fail(stderr, err)
+			}
+			fmt.Fprint(stdout, spec)
+			return 0
+		}
+		f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G304 -- the caller names its own output file
+		if err != nil {
+			return fail(stderr, err)
+		}
+		werr := release.WriteDeb(f, release.DebOptions{StageDir: *stage, Version: *version, Arch: *arch, SourceDateEpoch: *sde,
+			Meta: release.AgentMeta, Layout: release.AgentLayout, Scriptlets: release.AgentScriptlets})
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			os.Remove(*out)
+			return fail(stderr, werr)
 		}
 		return 0
 	case "sign":

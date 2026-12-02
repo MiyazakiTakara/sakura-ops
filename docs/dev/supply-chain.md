@@ -32,7 +32,7 @@ archive (the same pattern as `scripts/install-gitleaks.sh`).
 | `npm-prod.cdx.json` | npm production tree | `npm ci --omit=dev --ignore-scripts` in a scratch copy of `package.json` and the lockfile, then `javascript-package-cataloger` |
 | `npm-dev.cdx.json` | npm production plus dev tree | same, without `--omit=dev` |
 | `server-binary.cdx.json` | the built `bin/sakuraops-server` | `go-module-binary-cataloger` (module and toolchain info embedded in the binary) |
-| `nfpm-binary.cdx.json` | the release packager `bin/tools/nfpm`, built from `tools/nfpm` (NEXT-024) | `go-module-binary-cataloger`; the linked set, not the module file (see docs/dev/release.md) |
+| `release-binary.cdx.json` | the release tool `bin/sakuraops-release` (NEXT-024), built static by `scripts/sbom.sh` | `go-module-binary-cataloger`; the linked set (see docs/dev/release.md) |
 
 Why not scan `package-lock.json` directly: the lockfile carries no licence field, so syft would
 report every npm package as licence-less. Installing from the lockfile (scripts disabled, scratch
@@ -306,11 +306,10 @@ Not covered:
 - PostgreSQL client libraries: checked automatically once they enter `go.mod`; nothing is added
   to the policy for them in advance.
 
-## Pending exception proposal: GHSA-8r27-mm5g-38ww (NEXT-024, PENDING owner approval)
+## GHSA-8r27-mm5g-38ww: removed, no exception (NEXT-024)
 
-`github.com/blakesmith/ar` (indirect, via the release packager nfpm in `tools/nfpm`) has GHSA-8r27-mm5g-38ww (high; denial of service through a
-negative member size while reading an archive; no patched version exists, the vulnerable range ends at the only commit). nfpm only writes ar
-archives (`ar.NewWriter` in `deb/deb.go`); the vulnerable reader is not used, and `govulncheck -mode=binary bin/tools/nfpm` reports no reachable
-vulnerability. The `Dependency review` job (`fail-on-severity: high`) therefore fails on the go.mod of `tools/nfpm`. **No allow entry has been
-added and the job is not weakened.** Proposal for the owner: add `allow-ghsas: GHSA-8r27-mm5g-38ww` to the dependency-review step, with this paragraph as the recorded reason, or
-replace nfpm by an in-repo writer. See docs/dev/release.md.
+`github.com/blakesmith/ar` (via the release packager nfpm) had GHSA-8r27-mm5g-38ww (high; denial of service through a negative member size
+while reading an archive; no patched version). The owner ruled (2026-12-02, #30) that there is **no security exception and no weakening of
+`Dependency review`**, so the dependency was removed: `tools/nfpm` is deleted and the deb is written by an in-repo writer, the rpm by the
+native `rpmbuild` (docs/dev/release.md). The `dependency-review` step is unchanged (`fail-on-severity: high`, no `allow-ghsas`). The two licence
+exceptions that existed only for nfpm are removed too (docs/dev/licence-exceptions.md).

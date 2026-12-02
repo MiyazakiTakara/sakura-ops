@@ -1,0 +1,12 @@
+# Expected contents of the SakuraOps agent packages (deb and rpm), one owned path per line: TYPE MODE OWNER GROUP PATH
+# TYPE: d directory, f file, c config file kept across upgrades (conffile / %config(noreplace)).
+# scripts/package-contents-check.sh compares what dpkg-deb and rpm report for a built package against this file; a Go test
+# (internal/release/layout_test.go) compares it against the layout the writers use. A change here is a reviewed package change.
+d 0755 root root /usr/lib/sakuraops
+d 0755 root root /usr/lib/sakuraops/agent
+f 0755 root root /usr/lib/sakuraops/agent/sakuraops-agent
+f 0644 root root /usr/lib/systemd/system/sakuraops-agent.service
+f 0644 root root /usr/lib/sysusers.d/sakuraops-agent.conf
+d 0750 root sakuraops-agent /etc/sakuraops
+c 0640 root sakuraops-agent /etc/sakuraops/agent.json
+d 0700 sakuraops-agent sakuraops-agent /var/lib/sakuraops-agent

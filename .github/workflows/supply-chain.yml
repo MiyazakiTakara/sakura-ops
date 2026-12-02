@@ -33,7 +33,6 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
-            tools/nfpm/go.sum
       - run: make web-install
       # Pinned syft (SHA-256 verified by the script). Needs build first, which `sbom` runs.
       - run: make supply-chain

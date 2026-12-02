@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.yaml.in/yaml/v4"
-
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/config"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 )
@@ -183,74 +181,6 @@ func stripComments(s string) string {
 		}
 	}
 	return strings.Join(out, "\n")
-}
-
-type nfpmFile struct {
-	Src      string `yaml:"src"`
-	Dst      string `yaml:"dst"`
-	Type     string `yaml:"type"`
-	FileInfo struct {
-		Mode  uint32 `yaml:"mode"`
-		Owner string `yaml:"owner"`
-		Group string `yaml:"group"`
-	} `yaml:"file_info"`
-}
-
-// TestPackageLayout pins the file list, owners and modes of ADR-0004. A new path in the package has to be added here on purpose.
-func TestPackageLayout(t *testing.T) {
-	var doc struct {
-		Contents []nfpmFile `yaml:"contents"`
-		Scripts  map[string]string
-	}
-	if err := yaml.Unmarshal([]byte(readPkg(t, "nfpm.yaml")), &doc); err != nil {
-		t.Fatal(err)
-	}
-	type want struct {
-		mode         uint32
-		owner, group string
-		typ          string
-	}
-	wants := map[string]want{
-		"/usr/lib/sakuraops":                              {0o755, "root", "root", "dir"},
-		"/usr/lib/sakuraops/agent":                        {0o755, "root", "root", "dir"},
-		"/usr/lib/sakuraops/agent/sakuraops-agent":        {0o755, "root", "root", ""},
-		"/usr/lib/systemd/system/sakuraops-agent.service": {0o644, "root", "root", ""},
-		"/usr/lib/sysusers.d/sakuraops-agent.conf":        {0o644, "root", "root", ""},
-		"/etc/sakuraops":                                  {0o750, "root", "sakuraops-agent", "dir"},
-		"/etc/sakuraops/agent.json":                       {0o640, "root", "sakuraops-agent", "config|noreplace"},
-		"/var/lib/sakuraops-agent":                        {0o700, "sakuraops-agent", "sakuraops-agent", "dir"},
-	}
-	var dsts []string
-	for _, f := range doc.Contents {
-		dsts = append(dsts, f.Dst)
-		w, ok := wants[f.Dst]
-		if !ok {
-			t.Errorf("unexpected package path %s", f.Dst)
-			continue
-		}
-		got := want{f.FileInfo.Mode, f.FileInfo.Owner, f.FileInfo.Group, f.Type}
-		if got != w {
-			t.Errorf("%s = %+v, want %+v", f.Dst, got, w)
-		}
-		if f.FileInfo.Mode&0o7000 != 0 || f.FileInfo.Mode&0o002 != 0 {
-			t.Errorf("%s: setuid, setgid, sticky or world-writable", f.Dst)
-		}
-		if strings.Contains(f.Dst, "sudoers") || strings.Contains(f.Dst, "/bin/") || strings.Contains(f.Dst, "/sbin/") {
-			t.Errorf("%s: no sudoers entries or PATH binaries", f.Dst)
-		}
-	}
-	sort.Strings(dsts)
-	if len(dsts) != len(wants) {
-		t.Errorf("package paths = %v", dsts)
-	}
-	for k, v := range doc.Scripts {
-		if _, err := os.Stat(filepath.Join(pkgDir, v)); err != nil {
-			t.Errorf("script %s: %v", k, err)
-		}
-	}
-	if len(doc.Scripts) != 3 || doc.Scripts["preinstall"] == "" || doc.Scripts["postinstall"] == "" || doc.Scripts["preremove"] == "" {
-		t.Errorf("scripts = %v (a postremove script would be a place to delete state: ADR-0004 says there is none)", doc.Scripts)
-	}
 }
 
 // The shipped configuration is a skeleton: the agent must refuse it until the installer (NEXT-025) provisions the host id and
