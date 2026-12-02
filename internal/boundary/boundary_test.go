@@ -483,3 +483,55 @@ func TestEnrollmentListenerOnlyInTheHub(t *testing.T) {
 		}
 	}
 }
+
+// forbiddenEnrollClient: the enrollment client is allowed net/http and crypto/tls, but only in the pinned form it builds itself: no
+// package-level client or helper (they use the default transport, which follows redirects and reads the proxy environment), no proxy
+// from the environment, no switch that turns certificate verification off.
+var forbiddenEnrollClient = regexp.MustCompile(`http\.DefaultClient|http\.DefaultTransport|\bhttp\.(Get|Post|PostForm|Head)\(|ProxyFromEnvironment|InsecureSkipVerify|VerifyPeerCertificate|VerifyConnection`)
+
+func enrollClientViolations(src []byte) []string {
+	var out []string
+	for _, line := range strings.Split(string(src), "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "//") {
+			continue // prose may name what it forbids
+		}
+		if m := forbiddenEnrollClient.FindString(line); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// TestAgentEnrollClientIsPinnedAndHasNoDefaults (NEXT-023 review F7): internal/agent/enroll gets net/http and crypto/tls, so it is
+// scanned for the ways a client quietly stops being pinned.
+func TestAgentEnrollClientIsPinnedAndHasNoDefaults(t *testing.T) {
+	// The scan is not vacuous: each of these must be reported.
+	for _, probe := range []string{`resp, err := http.Get(u)`, `http.DefaultClient.Do(req)`, `http.Post(u, "x", nil)`, `http.Head(u)`, `Proxy: http.ProxyFromEnvironment,`,
+		`&tls.Config{InsecureSkipVerify: true}`, `c := http.DefaultTransport`, `VerifyPeerCertificate: f,`} {
+		if len(enrollClientViolations([]byte(probe))) == 0 {
+			t.Errorf("the scan misses %q", probe)
+		}
+	}
+	if v := enrollClientViolations([]byte("// no http.Get, no InsecureSkipVerify here\nx := 1")); len(v) != 0 {
+		t.Errorf("a comment was reported: %v", v)
+	}
+	root := moduleRoot(t)
+	scanned := 0
+	err := filepath.WalkDir(filepath.Join(root, agentEnrollDir), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		scanned++
+		for _, v := range enrollClientViolations(b) {
+			t.Errorf("%s uses %s: the enrollment client must stay pinned (no defaults, no environment proxy, no verification switch)", strings.TrimPrefix(path, root+"/"), v)
+		}
+		return nil
+	})
+	if err != nil || scanned < 2 {
+		t.Fatalf("scanned %d files: %v", scanned, err)
+	}
+}
