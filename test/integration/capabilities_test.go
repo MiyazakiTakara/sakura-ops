@@ -398,7 +398,7 @@ func TestCapabilityRefusalIsNotAnOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.reportCaps(bare.Id)
-	if r := e.postPlan(w.bob, factsBody(bare.Id)); r.code != 424 || r.errCode() != "host_without_profile" {
+	if r := e.postPlan(w.bob, factsBody(bare.Id)); r.code != 422 || r.errCode() != "host_without_profile" {
 		t.Fatalf("profile rule first: %d %s", r.code, r.body)
 	}
 }
