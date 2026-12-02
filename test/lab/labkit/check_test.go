@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 )
 
 func TestParseAddrIPv4AndIPv6(t *testing.T) {
@@ -151,5 +154,67 @@ func TestReadsOfAnExitedProcessAreRecognisedAsVanished(t *testing.T) {
 	}
 	if vanished(errors.New("permission denied")) || vanished(nil) {
 		t.Fatal("only a missing process counts as vanished")
+	}
+}
+
+// NEXT-021: the leak check must see a bearer token (the real prefix of internal/apitoken) and the body of every private key
+// of the lab: signer, issuer CA, gateway TLS server and each agent. Each case writes one leak into a log and expects it flagged.
+func TestNoSecretLeakFlagsTokensAndEveryPrivateKeyBody(t *testing.T) {
+	token := apitoken.Prefix + strings.Repeat("Q", 43)
+	// Where each key lives, and the leak that must be found for it.
+	keys := map[string]string{
+		"signer/signer.key":                 "MC4CAQAwBQYDK2VwBCIEISIGNERSIGNERSIGNERSIGNERSIGNERSIGNER",
+		"issuer/ca.key":                     "MC4CAQAwBQYDK2VwBCIEIISSUERISSUERISSUERISSUERISSUERISSUER",
+		"gateway-tls/server.key":            "MC4CAQAwBQYDK2VwBCIEIGATEWAYGATEWAYGATEWAYGATEWAYGATEWAY",
+		"agents/lab-sim-01/state/agent.key": "MC4CAQAwBQYDK2VwBCIEIAGENTAAGENTAAGENTAAGENTAAGENTAAGENTA",
+		"sim/lab-fleet-001/state/agent.key": "MC4CAQAwBQYDK2VwBCIEIFLEETFLEETFLEETFLEETFLEETFLEETFLEET",
+	}
+	setup := func(t *testing.T) *Lab {
+		dir := t.TempDir()
+		for _, d := range []string{"secrets", "run", "logs", "pg/data"} {
+			if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The only process of this fake lab is the test itself.
+		if err := os.WriteFile(filepath.Join(dir, "pg/data/postmaster.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for k, b := range keys {
+			p := filepath.Join(dir, k)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("-----BEGIN PRIVATE KEY-----\n"+b+"\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, n := range []string{"agents/lab-sim-01", "sim/lab-fleet-001"} {
+			if err := os.WriteFile(filepath.Join(dir, n, "identity.json"), []byte(`{"alias":"x","host_id":"h","agent_id":"a"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &Lab{Dir: dir}
+	}
+	l := setup(t)
+	if rep, err := l.CheckNoSecretLeak(); err != nil || len(rep.Problems) != 0 {
+		t.Fatalf("a clean lab was flagged: %v %v", rep.Problems, err)
+	}
+	cases := map[string]string{"an API token": "request failed for " + token + " retry"}
+	for k, b := range keys {
+		cases["the body of "+k] = "debug dump " + b + " end"
+	}
+	for name, leak := range cases {
+		l := setup(t)
+		if err := os.WriteFile(filepath.Join(l.Dir, "logs", "x.log"), []byte(leak+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := l.CheckNoSecretLeak()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Problems) == 0 {
+			t.Errorf("%s in a log was not flagged", name)
+		}
 	}
 }

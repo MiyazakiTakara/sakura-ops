@@ -9,10 +9,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 )
 
 // Proc is one running lab process.
@@ -451,6 +454,9 @@ func (l *Lab) CheckFiles() *Report {
 	return rep
 }
 
+// apiTokenShape is a bearer token as internal/apitoken issues it: its prefix and the base64url body.
+var apiTokenShape = regexp.MustCompile(regexp.QuoteMeta(apitoken.Prefix) + `[A-Za-z0-9_-]{32,}`)
+
 // CheckNoSecretLeak verifies that no generated password appears in any component log, command line or environment of a lab
 // process, and that no log holds private key material. Only the verdict is reported, never a value.
 func (l *Lab) CheckNoSecretLeak() (*Report, error) {
@@ -467,7 +473,7 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 		}
 	}
 	// NEXT-021: also the session credentials handed out during the run, the database URLs (they embed role passwords),
-	// and the body of the signer's private key (the PEM armour is checked separately below).
+	// and the body of every private key of the lab (signer, issuer CA, gateway TLS server, each agent; the PEM armour is checked separately below).
 	sessions := sessionSecrets()
 	dsns, _ := filepath.Glob(l.Path("secrets", "*_database_url"))
 	for _, f := range dsns {
@@ -476,7 +482,14 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 		}
 	}
 	var keyBodies []string
-	for _, f := range []string{l.Path("signer", "signer.key"), l.Path("issuer", "ca.key")} {
+	keyFiles := []string{l.Path("signer", "signer.key"), l.Path("issuer", "ca.key"), l.Path("gateway-tls", "server.key")}
+	for _, parent := range []string{"agents", "sim"} {
+		nodes, _ := l.Nodes(parent)
+		for _, n := range nodes {
+			keyFiles = append(keyFiles, n.Key())
+		}
+	}
+	for _, f := range keyFiles {
 		if b, err := os.ReadFile(f); err == nil {
 			for _, ln := range strings.Split(string(b), "\n") {
 				if ln = strings.TrimSpace(ln); len(ln) >= 32 && !strings.HasPrefix(ln, "-----") {
@@ -501,6 +514,9 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 				rep.bad("%s contains private key material (base64 body)", what)
 			}
 		}
+		if apiTokenShape.Match(data) {
+			rep.bad("%s contains an API token (prefix %s)", what, apitoken.Prefix)
+		}
 		if strings.Contains(string(data), "PRIVATE KEY") {
 			rep.bad("%s contains private key material", what)
 		}
@@ -513,7 +529,7 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 		}
 		scan("log "+filepath.Base(f), b)
 		// Signed envelopes and their members never belong in a log (docs/dev/signing.md); a bearer header neither.
-		for _, marker := range []string{`"params_digest"`, `"approval_class"`, "Authorization: Bearer", "Bearer sk"} {
+		for _, marker := range []string{`"params_digest"`, `"approval_class"`, "Authorization: Bearer"} {
 			if strings.Contains(string(b), marker) {
 				rep.bad("log %s contains %s (envelope member or credential header)", filepath.Base(f), marker)
 			}
