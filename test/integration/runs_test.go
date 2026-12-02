@@ -867,10 +867,13 @@ func TestWorkerAndHubRoleGrantsOnTheRunTables(t *testing.T) {
 	for _, sql := range []string{`SELECT envelope FROM sakuraops.commands`, `SELECT signature FROM sakuraops.commands`, `SELECT * FROM sakuraops.commands`,
 		`UPDATE sakuraops.host_runs SET state = 'cancelled'`, `UPDATE sakuraops.runs SET state = 'cancelled'`, `UPDATE sakuraops.step_runs SET state = 'cancelled'`,
 		`UPDATE sakuraops.outbox SET state = 'done'`, `INSERT INTO sakuraops.commands (command_id) VALUES (gen_random_uuid())`,
-		`DELETE FROM sakuraops.runs`, `SELECT count(*) FROM sakuraops.command_events`} {
+		`DELETE FROM sakuraops.runs`, `INSERT INTO sakuraops.command_events (command_id, seq, kind, received_at) VALUES (gen_random_uuid(), 1, 'x', now())`,
+		`UPDATE sakuraops.command_events SET kind = 'x'`, `DELETE FROM sakuraops.command_events`, `INSERT INTO sakuraops.host_facts (host_id) VALUES (gen_random_uuid())`} {
 		denied("hub", app, sql)
 	}
-	for _, sql := range []string{`SELECT command_id, status, key_id, expires_at, envelope_digest FROM sakuraops.commands`, `SELECT count(*) FROM sakuraops.runs`, `SELECT count(*) FROM sakuraops.outbox`} {
+	// NEXT-022 (migration 00019): the hub reads the result events of commands (never writes them) to show typed results.
+	for _, sql := range []string{`SELECT command_id, status, key_id, expires_at, envelope_digest FROM sakuraops.commands`, `SELECT command_id, seq, kind, payload, received_at FROM sakuraops.command_events`,
+		`SELECT count(*) FROM sakuraops.host_facts`, `SELECT count(*) FROM sakuraops.runs`, `SELECT count(*) FROM sakuraops.outbox`} {
 		allowed("hub", app, sql)
 	}
 	// Nobody else gets the queue.

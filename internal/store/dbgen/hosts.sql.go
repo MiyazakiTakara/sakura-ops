@@ -184,6 +184,60 @@ func (q *Queries) GetVisibleHost(ctx context.Context, arg GetVisibleHostParams) 
 	return i, err
 }
 
+const getVisibleHostFacts = `-- name: GetVisibleHostFacts :one
+SELECT f.host_id, f.os_id, f.os_version, f.kernel, f.arch, f.uptime_seconds, f.boot_id, f.observed_at, f.received_at
+FROM sakuraops.host_facts f
+WHERE f.host_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = f.host_id AND m.group_id = ANY($2::uuid[]))
+  AND ($3::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = f.host_id AND m.group_id = ANY($4::uuid[])))
+`
+
+type GetVisibleHostFactsParams struct {
+	ID            pgtype.UUID
+	ExceptGroups  []pgtype.UUID
+	AllGroups     bool
+	AllowedGroups []pgtype.UUID
+}
+
+type GetVisibleHostFactsRow struct {
+	HostID        pgtype.UUID
+	OsID          string
+	OsVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    pgtype.Timestamptz
+	ReceivedAt    pgtype.Timestamptz
+}
+
+// The facts of a host the caller may read (same visibility as GetVisibleHost); no row = no such visible host OR no facts yet, which the
+// caller tells apart with GetVisibleHost.
+func (q *Queries) GetVisibleHostFacts(ctx context.Context, arg GetVisibleHostFactsParams) (GetVisibleHostFactsRow, error) {
+	row := q.db.QueryRow(ctx, getVisibleHostFacts,
+		arg.ID,
+		arg.ExceptGroups,
+		arg.AllGroups,
+		arg.AllowedGroups,
+	)
+	var i GetVisibleHostFactsRow
+	err := row.Scan(
+		&i.HostID,
+		&i.OsID,
+		&i.OsVersion,
+		&i.Kernel,
+		&i.Arch,
+		&i.UptimeSeconds,
+		&i.BootID,
+		&i.ObservedAt,
+		&i.ReceivedAt,
+	)
+	return i, err
+}
+
 const insertHost = `-- name: InsertHost :one
 INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by, profile_version_id)
 VALUES ($1, $2, $3, $4, $5, $5, $6,

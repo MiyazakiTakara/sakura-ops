@@ -91,8 +91,19 @@ type EventReport struct {
 	Kind      string
 	Payload   []byte // JSON object, at most maxResultPayload bytes
 	Final     *Final // non-nil for a result
+	// Facts is set when the result is a succeeded linux.facts command whose six facts were all read (status "ok"): the store records them
+	// as the host's last known facts in the transaction that finishes the command. Nil for everything else.
+	Facts *HostFacts
 	// DeadlineSecs is timeout_seconds + DeadlineGrace of the command, used when a `started` event moves it to running.
 	DeadlineSecs int
+}
+
+// HostFacts are the facts of a host as reported by a succeeded linux.facts command (docs/dev/facts.md). Every field passed the same
+// format rules as the table's CHECK constraints (ValidFacts), so storing them cannot fail on content.
+type HostFacts struct {
+	OSID, OSVersion, Kernel, Arch, BootID string
+	UptimeSeconds                         int64
+	ObservedAt                            time.Time
 }
 
 // EventOutcome is what storing an event produced.

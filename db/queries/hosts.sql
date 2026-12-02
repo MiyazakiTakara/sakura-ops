@@ -116,3 +116,15 @@ JOIN sakuraops.host_groups g ON g.id = m.group_id
 WHERE m.host_id = ANY(@ids::uuid[])
   AND ((@all_groups::bool AND NOT (g.id = ANY(@except_groups::uuid[]))) OR g.id = ANY(@allowed_groups::uuid[]))
 ORDER BY m.host_id, g.name_norm, g.id;
+
+-- name: GetVisibleHostFacts :one
+-- The facts of a host the caller may read (same visibility as GetVisibleHost); no row = no such visible host OR no facts yet, which the
+-- caller tells apart with GetVisibleHost.
+SELECT f.host_id, f.os_id, f.os_version, f.kernel, f.arch, f.uptime_seconds, f.boot_id, f.observed_at, f.received_at
+FROM sakuraops.host_facts f
+WHERE f.host_id = @id::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = f.host_id AND m.group_id = ANY(@except_groups::uuid[]))
+  AND (@all_groups::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = f.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));

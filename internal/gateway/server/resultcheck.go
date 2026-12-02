@@ -82,6 +82,11 @@ func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 			return invalid("effect_not_allowed_for_d0")
 		}
 		rep.Final = &Final{Status: StatusSucceeded}
+		if cl.ActionID == FactsActionID && cl.ActionVersion == 1 {
+			if t := r.GetObservedAt(); t != nil {
+				rep.Facts = factsFrom(body.Outputs, t.AsTime())
+			}
+		}
 	case pb.CommandResult_OUTCOME_FAILED:
 		rep.Final = &Final{Status: StatusFailed, Reason: sanitizeCode(body.Code, "action_failed")}
 	case pb.CommandResult_OUTCOME_EXPIRED:

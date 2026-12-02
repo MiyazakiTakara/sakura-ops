@@ -172,6 +172,19 @@ type SakuraopsHost struct {
 	ProfileVersionID pgtype.UUID
 }
 
+type SakuraopsHostFact struct {
+	HostID        pgtype.UUID
+	CommandID     pgtype.UUID
+	OsID          string
+	OsVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    pgtype.Timestamptz
+	ReceivedAt    pgtype.Timestamptz
+}
+
 type SakuraopsHostGroup struct {
 	ID        pgtype.UUID
 	Name      string

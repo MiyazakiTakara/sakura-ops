@@ -26,6 +26,7 @@ func (s *server) registerHosts(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/hosts/{host_id}",
 		ep(http.MethodGet, read.Hidden().WithToken(), s.getHost),
 		ep(http.MethodPatch, manage, s.updateHost))
+	s.route(mux, "/api/v1/hosts/{host_id}/facts", ep(http.MethodGet, read.Hidden().WithToken(), s.getHostFacts))
 	s.route(mux, "/api/v1/hosts/{host_id}/env", ep(http.MethodPut, manage.WithReauth(), s.setHostEnv))
 	s.route(mux, "/api/v1/hosts/{host_id}/suspend", ep(http.MethodPost, manage.WithReauth(), s.suspendHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/resume", ep(http.MethodPost, manage.WithReauth(), s.resumeHost))
@@ -198,6 +199,31 @@ func (s *server) getHost(w http.ResponseWriter, r *http.Request, p *principal) {
 		return
 	}
 	writeHost(w, http.StatusOK, h)
+}
+
+func (s *server) getHostFacts(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	f, err := s.hosts.Facts(r.Context(), authz.Visible(p.subject(), authz.HostRead), id)
+	if err != nil {
+		if !errors.Is(err, admin.ErrNotFound) {
+			s.log.Error("host facts read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		}
+		s.writeHostError(w, err) // absent and invisible are both ErrNotFound
+		return
+	}
+	out := apitypes.HostFacts{HostId: f.HostID, Collected: f.Collected}
+	if f.Collected {
+		arch := apitypes.HostFactsArch(f.Arch)
+		secs := int(hosts.FactsStaleAfter.Seconds())
+		up := f.UptimeSeconds
+		out.OsId, out.OsVersion, out.Kernel, out.Arch, out.BootId = &f.OSID, &f.OSVersion, &f.Kernel, &arch, &f.BootID
+		out.UptimeSeconds, out.ObservedAt, out.ReceivedAt = &up, &f.ObservedAt, &f.ReceivedAt
+		out.Stale, out.StaleAfterSeconds = &f.Stale, &secs
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) createHost(w http.ResponseWriter, r *http.Request, p *principal) {

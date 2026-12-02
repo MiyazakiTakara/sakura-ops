@@ -354,6 +354,48 @@ func (q *Queries) GatewaySetRunning(ctx context.Context, arg GatewaySetRunningPa
 	return result.RowsAffected(), nil
 }
 
+const gatewayUpsertHostFacts = `-- name: GatewayUpsertHostFacts :execrows
+INSERT INTO sakuraops.host_facts (host_id, command_id, os_id, os_version, kernel, arch, uptime_seconds, boot_id, observed_at, received_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::bigint, $8::text,
+        $9::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, os_id = EXCLUDED.os_id, os_version = EXCLUDED.os_version,
+    kernel = EXCLUDED.kernel, arch = EXCLUDED.arch, uptime_seconds = EXCLUDED.uptime_seconds, boot_id = EXCLUDED.boot_id,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_facts.received_at <= EXCLUDED.received_at
+`
+
+type GatewayUpsertHostFactsParams struct {
+	HostID        pgtype.UUID
+	CommandID     pgtype.UUID
+	OsID          string
+	OsVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    pgtype.Timestamptz
+}
+
+// The last known facts of a host (NEXT-022). Called in the transaction that finishes a linux.facts command as succeeded; an older
+// result (by the hub's clock) never replaces a newer one. The table's trigger checks the command is a succeeded one of this host.
+func (q *Queries) GatewayUpsertHostFacts(ctx context.Context, arg GatewayUpsertHostFactsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayUpsertHostFacts,
+		arg.HostID,
+		arg.CommandID,
+		arg.OsID,
+		arg.OsVersion,
+		arg.Kernel,
+		arg.Arch,
+		arg.UptimeSeconds,
+		arg.BootID,
+		arg.ObservedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const hubGetRunCancel = `-- name: HubGetRunCancel :one
 SELECT requested_at FROM sakuraops.run_cancels WHERE run_id = $1::uuid
 `

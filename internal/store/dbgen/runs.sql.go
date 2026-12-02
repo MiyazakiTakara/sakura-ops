@@ -266,10 +266,14 @@ func (q *Queries) ListRunsOfCreator(ctx context.Context, arg ListRunsOfCreatorPa
 
 const listStepRunsOfRun = `-- name: ListStepRunsOfRun :many
 SELECT s.id, s.host_run_id, s.step_index, s.step_id, s.state, s.reason, s.command_id,
-       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id, c.reason AS command_reason
+       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id, c.reason AS command_reason,
+       c.offered_at AS command_offered_at, c.acked_at AS command_acked_at,
+       r.payload AS result_payload, r.received_at AS result_received_at
 FROM sakuraops.step_runs s
 JOIN sakuraops.host_runs h ON h.id = s.host_run_id
 LEFT JOIN sakuraops.commands c ON c.step_run_id = s.id
+LEFT JOIN LATERAL (SELECT e.payload, e.received_at FROM sakuraops.command_events e
+                   WHERE e.command_id = c.command_id AND e.kind = 'result' ORDER BY e.seq LIMIT 1) r ON true
 WHERE h.run_id = $1::uuid
 ORDER BY s.host_run_id, s.step_index
 `
@@ -286,9 +290,14 @@ type ListStepRunsOfRunRow struct {
 	CommandExpiresAt pgtype.Timestamptz
 	CommandKeyID     pgtype.Text
 	CommandReason    pgtype.Text
+	CommandOfferedAt pgtype.Timestamptz
+	CommandAckedAt   pgtype.Timestamptz
+	ResultPayload    []byte
+	ResultReceivedAt pgtype.Timestamptz
 }
 
-// Step runs with the status of their command, WITHOUT the envelope or the signature (the hub never reads them).
+// Step runs with the status of their command and its first result event, WITHOUT the envelope or the signature (the hub never reads them).
+// The result payload was checked against the action's contract by the gateway before it was stored; offered_at and acked_at are the hub's own clock.
 func (q *Queries) ListStepRunsOfRun(ctx context.Context, runID pgtype.UUID) ([]ListStepRunsOfRunRow, error) {
 	rows, err := q.db.Query(ctx, listStepRunsOfRun, runID)
 	if err != nil {
@@ -310,6 +319,10 @@ func (q *Queries) ListStepRunsOfRun(ctx context.Context, runID pgtype.UUID) ([]L
 			&i.CommandExpiresAt,
 			&i.CommandKeyID,
 			&i.CommandReason,
+			&i.CommandOfferedAt,
+			&i.CommandAckedAt,
+			&i.ResultPayload,
+			&i.ResultReceivedAt,
 		); err != nil {
 			return nil, err
 		}

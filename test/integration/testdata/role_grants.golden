@@ -17,6 +17,8 @@ acl relation sakuraops.audit_denied_buckets [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.audit_events [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.command_events [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.commands [r] sakuraops_worker: INSERT SELECT
+acl relation sakuraops.host_facts [r] sakuraops_app: SELECT
+acl relation sakuraops.host_facts [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_group_members [r] sakuraops_app: DELETE INSERT SELECT
 acl relation sakuraops.host_groups [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_app: INSERT SELECT
@@ -73,6 +75,7 @@ function sakuraops.append_only_guard() owner=sakuraops_migrator security_definer
 function sakuraops.audit_denied_buckets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.audit_events_retention_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.commands_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.host_facts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
@@ -102,6 +105,7 @@ owner audit_events: sakuraops_migrator
 owner command_events: sakuraops_migrator
 owner commands: sakuraops_migrator
 owner goose_db_version: sakuraops_migrator
+owner host_facts: sakuraops_migrator
 owner host_group_members: sakuraops_migrator
 owner host_groups: sakuraops_migrator
 owner host_runs: sakuraops_migrator
@@ -145,6 +149,7 @@ relation audit_denied_buckets [r] sakuraops_app: SELECT INSERT UPDATE(client_net
 relation audit_denied_buckets [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation audit_events [r] sakuraops_app: SELECT INSERT
 relation audit_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation command_events [r] sakuraops_app: SELECT(command_id,kind,payload,received_at,seq)
 relation command_events [r] sakuraops_gateway: SELECT INSERT
 relation command_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_app: SELECT(acked_at,agent_id,command_id,created_at,envelope_digest,expires_at,fence,finished_at,host_id,host_run_id,key_id,offered_at,plan_id,reason,started_at,status,step_run_id)
@@ -152,6 +157,9 @@ relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelop
 relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
 relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_facts [r] sakuraops_app: SELECT
+relation host_facts [r] sakuraops_gateway: SELECT INSERT UPDATE(arch,boot_id,command_id,kernel,observed_at,os_id,os_version,received_at,uptime_seconds)
+relation host_facts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_group_members [r] sakuraops_app: SELECT INSERT DELETE
 relation host_group_members [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_group_members [r] sakuraops_signer: SELECT(group_id,host_id)
