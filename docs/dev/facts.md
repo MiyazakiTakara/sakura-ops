@@ -29,10 +29,15 @@ plan-time check), not done here.
 ## Results
 
 The agent reports `{"code","outputs"}` under `result_schema = sakuraops.agent.core-result/draft1` (unchanged wire). "Typed" means: the gateway
-checks every output against the action contract (declared name, declared type string/integer/boolean, bounded, no nesting) before it stores the
+checks every output against the action contract (declared name, declared type string/integer/boolean, integers within +-(2^53-1), strings
+of at most 1024 bytes without control, format (bidi, zero-width), surrogate or private-use characters, no nesting) before it stores the
 result; anything else ends the command `failed` / `result_invalid` with the reason in the stored payload (`rejected`). The hub reads the stored
-`result` event of a step's command (migration 00019 grants the hub role `SELECT (command_id, seq, kind, payload, received_at)` on
-`command_events`; it still cannot read envelopes or signatures) and returns it in `GET /runs/{id}` as `host_runs[].steps[].result`:
+`result` event that decided the step's command. Migration 00019 gives the hub role `SELECT` on the view `command_results`, not on
+`command_events` (other event kinds carry agent-supplied metadata the hub has no reason to read; it still cannot read envelopes or signatures);
+migration 00020 adds `commands.result_seq`, set by the gateway in the UPDATE that makes the command terminal, and the view shows only that
+event. A late or resent result with another seq (lower or higher) is stored as an event (audit) and never shown; a command that ended without
+a result (expiry, unknown) shows none. A plain `CommandEvent` cannot use the kind `result` (the gateway closes the stream with INVALID_FIELD):
+only a `CommandResult` passes the contract check and returns it in `GET /runs/{id}` as `host_runs[].steps[].result`:
 
 | Member | Meaning |
 | --- | --- |
@@ -102,7 +107,9 @@ finishes the command is simpler and cannot disagree with it.
 `host_facts` (one row per host; migration 00019): `os_id`, `os_version`, `kernel`, `arch`, `uptime_seconds`, `boot_id` (with the same format rules
 as CHECK constraints), `command_id`, `observed_at` (agent clock), `received_at` (hub clock). The gateway writes it in the transaction in which a
 `linux.facts@1` result moves the command to `succeeded`, only when `status` is `ok` and all six facts pass `factsFrom` (a failing content rule
-skips the fact instead of failing the transaction: a result must never be lost because of its content). A late result of a command that already
+skips the fact instead of failing the transaction: a result must never be lost because of its content). The agent's `observed_at` must be a
+representable timestamp within 24 h of the hub's clock to become a fact; otherwise the result is stored (an unrepresentable time is left out of
+the payload) and no fact is recorded. A late result of a command that already
 ended changes nothing. A trigger enforces for every role that the command is `succeeded`, belongs to the same host, and that a newer row (by
 `received_at`) is never replaced by an older one. Only the gateway can write (grants listed in the report of this PR and in the golden file).
 
