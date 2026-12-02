@@ -20,17 +20,19 @@ import (
 
 // Lab is the parsed lab.env of one lab directory.
 type Lab struct {
-	Dir       string
-	HubPort   int
-	GWPort    int
-	PGBin     string
-	PGSock    string
-	DB        string
-	UID       int
-	Agents    int
-	AdminUser string
-	GWName    string
-	PGStat    bool
+	Dir     string
+	HubPort int
+	GWPort  int
+	// EnrollPort is the hub's separate agent-facing enrollment listener (HTTPS).
+	EnrollPort int
+	PGBin      string
+	PGSock     string
+	DB         string
+	UID        int
+	Agents     int
+	AdminUser  string
+	GWName     string
+	PGStat     bool
 }
 
 // Load reads <dir>/lab.env (written by scripts/lab.sh up).
@@ -51,9 +53,9 @@ func Load(dir string) (*Lab, error) {
 		return nil, err
 	}
 	num := func(k string) int { n, _ := strconv.Atoi(kv[k]); return n }
-	l := &Lab{Dir: kv["LAB_DIR"], HubPort: num("HUB_PORT"), GWPort: num("GW_PORT"), PGBin: kv["PG_BIN"], PGSock: kv["PG_SOCK"], DB: kv["DB_NAME"],
+	l := &Lab{Dir: kv["LAB_DIR"], HubPort: num("HUB_PORT"), GWPort: num("GW_PORT"), EnrollPort: num("ENROLL_PORT"), PGBin: kv["PG_BIN"], PGSock: kv["PG_SOCK"], DB: kv["DB_NAME"],
 		UID: num("UID"), Agents: num("AGENTS"), AdminUser: kv["ADMIN_USER"], GWName: kv["GW_NAME"], PGStat: kv["PG_STAT"] == "1"}
-	if l.Dir == "" || l.HubPort == 0 || l.GWPort == 0 || l.PGSock == "" || l.DB == "" {
+	if l.Dir == "" || l.HubPort == 0 || l.GWPort == 0 || l.EnrollPort == 0 || l.PGSock == "" || l.DB == "" {
 		return nil, errors.New("lab.env is incomplete")
 	}
 	return l, nil
@@ -133,3 +135,9 @@ func (l *Lab) SQLExec(ctx context.Context, sql string, args ...any) error {
 func (l *Lab) Activate(ctx context.Context, hostIDs ...string) error {
 	return l.SQLExec(ctx, `UPDATE sakuraops.hosts SET state = 'active', policy_rev = policy_rev + 1 WHERE id = ANY($1::uuid[]) AND state = 'pending'`, hostIDs)
 }
+
+// EnrollURL is the enrollment listener's URL; its CA file (the only trust anchor an agent is given) is EnrollCA.
+func (l *Lab) EnrollURL() string { return "https://127.0.0.1:" + strconv.Itoa(l.EnrollPort) }
+
+// EnrollCA is the CA certificate the enrollment listener's certificate chains to.
+func (l *Lab) EnrollCA() string { return l.Path("enroll-tls", "server-ca.crt") }

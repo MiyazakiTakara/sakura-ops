@@ -166,6 +166,21 @@ func (e AuditEventResult) Valid() bool {
 	}
 }
 
+// Defines values for ClaimEnrollmentResponseState.
+const (
+	ClaimEnrollmentResponseStatePendingVerification ClaimEnrollmentResponseState = "pending_verification"
+)
+
+// Valid indicates whether the value is a known member of the ClaimEnrollmentResponseState enum.
+func (e ClaimEnrollmentResponseState) Valid() bool {
+	switch e {
+	case ClaimEnrollmentResponseStatePendingVerification:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CommandStatus.
 const (
 	CommandStatusAcked     CommandStatus = "acked"
@@ -271,6 +286,84 @@ func (e EffectiveTaskReason) Valid() bool {
 	case EffectiveTaskReasonAdapterNotAccepted:
 		return true
 	case EffectiveTaskReasonHostNotActive:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EnrollmentClosedReason.
+const (
+	EnrollmentClosedReasonDecommissioned      EnrollmentClosedReason = "decommissioned"
+	EnrollmentClosedReasonExpired             EnrollmentClosedReason = "expired"
+	EnrollmentClosedReasonFingerprintMismatch EnrollmentClosedReason = "fingerprint_mismatch"
+	EnrollmentClosedReasonHostCompromise      EnrollmentClosedReason = "host_compromise"
+	EnrollmentClosedReasonHostRetired         EnrollmentClosedReason = "host_retired"
+	EnrollmentClosedReasonIdentityRevoked     EnrollmentClosedReason = "identity_revoked"
+	EnrollmentClosedReasonKeyCompromise       EnrollmentClosedReason = "key_compromise"
+	EnrollmentClosedReasonOther               EnrollmentClosedReason = "other"
+	EnrollmentClosedReasonRegisteredInError   EnrollmentClosedReason = "registered_in_error"
+	EnrollmentClosedReasonReplaced            EnrollmentClosedReason = "replaced"
+)
+
+// Valid indicates whether the value is a known member of the EnrollmentClosedReason enum.
+func (e EnrollmentClosedReason) Valid() bool {
+	switch e {
+	case EnrollmentClosedReasonDecommissioned:
+		return true
+	case EnrollmentClosedReasonExpired:
+		return true
+	case EnrollmentClosedReasonFingerprintMismatch:
+		return true
+	case EnrollmentClosedReasonHostCompromise:
+		return true
+	case EnrollmentClosedReasonHostRetired:
+		return true
+	case EnrollmentClosedReasonIdentityRevoked:
+		return true
+	case EnrollmentClosedReasonKeyCompromise:
+		return true
+	case EnrollmentClosedReasonOther:
+		return true
+	case EnrollmentClosedReasonRegisteredInError:
+		return true
+	case EnrollmentClosedReasonReplaced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EnrollmentState.
+const (
+	EnrollmentStateActive              EnrollmentState = "active"
+	EnrollmentStateApproved            EnrollmentState = "approved"
+	EnrollmentStateClaimed             EnrollmentState = "claimed"
+	EnrollmentStateExpired             EnrollmentState = "expired"
+	EnrollmentStateIssued              EnrollmentState = "issued"
+	EnrollmentStatePendingVerification EnrollmentState = "pending_verification"
+	EnrollmentStateRejected            EnrollmentState = "rejected"
+	EnrollmentStateRevoked             EnrollmentState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the EnrollmentState enum.
+func (e EnrollmentState) Valid() bool {
+	switch e {
+	case EnrollmentStateActive:
+		return true
+	case EnrollmentStateApproved:
+		return true
+	case EnrollmentStateClaimed:
+		return true
+	case EnrollmentStateExpired:
+		return true
+	case EnrollmentStateIssued:
+		return true
+	case EnrollmentStatePendingVerification:
+		return true
+	case EnrollmentStateRejected:
+		return true
+	case EnrollmentStateRevoked:
 		return true
 	default:
 		return false
@@ -1219,10 +1312,28 @@ type AgentIdentityDetail struct {
 // AgentRevokeReason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
 type AgentRevokeReason string
 
+// ApproveEnrollmentRequest defines model for ApproveEnrollmentRequest.
+type ApproveEnrollmentRequest struct {
+	// Fingerprint The key fingerprint the host's console printed (`SHA256:` and 64 hex digits, separators tolerated).
+	Fingerprint string `json:"fingerprint"`
+}
+
 // AssignHostProfileRequest defines model for AssignHostProfileRequest.
 type AssignHostProfileRequest struct {
 	// ProfileVersionId UUID, lower-case canonical form.
 	ProfileVersionId UUID `json:"profile_version_id"`
+}
+
+// AttemptStatus defines model for AttemptStatus.
+type AttemptStatus struct {
+	// Nonce Base64url (no padding) of 32 random bytes; present only while `approved`.
+	Nonce          *string    `json:"nonce,omitempty"`
+	NonceExpiresAt *time.Time `json:"nonce_expires_at,omitempty"`
+
+	// State `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
+	// `approved` (identity created, certificate not yet confirmed by a connection), `active` (the gateway accepted the agent's
+	// first mTLS stream), and the terminal `expired`, `revoked` and `rejected` (three fingerprint mismatches).
+	State EnrollmentState `json:"state"`
 }
 
 // AuditActor defines model for AuditActor.
@@ -1332,12 +1443,41 @@ type ChangePasswordRequest struct {
 	NewPassword string `json:"new_password"`
 }
 
+// ClaimEnrollmentRequest defines model for ClaimEnrollmentRequest.
+type ClaimEnrollmentRequest struct {
+	// CsrPem PEM `CERTIFICATE REQUEST`, ECDSA P-256, no names or extensions.
+	CsrPem string `json:"csr_pem"`
+}
+
+// ClaimEnrollmentResponse defines model for ClaimEnrollmentResponse.
+type ClaimEnrollmentResponse struct {
+	// AttemptCredential Short-lived (30 minutes) credential for status and certificate, bound to the claimed key. Shown once.
+	AttemptCredential string `json:"attempt_credential"`
+
+	// AttemptId UUID, lower-case canonical form.
+	AttemptId UUID                         `json:"attempt_id"`
+	ExpiresAt time.Time                    `json:"expires_at"`
+	State     ClaimEnrollmentResponseState `json:"state"`
+}
+
+// ClaimEnrollmentResponseState defines model for ClaimEnrollmentResponse.State.
+type ClaimEnrollmentResponseState string
+
 // CommandStatus defines model for CommandStatus.
 type CommandStatus string
 
 // CopyTaskRequest defines model for CopyTaskRequest.
 type CopyTaskRequest struct {
 	Slug string `json:"slug"`
+}
+
+// CreateEnrollmentRequest defines model for CreateEnrollmentRequest.
+type CreateEnrollmentRequest struct {
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// TtlSeconds How long the invite can be claimed. Default 15 minutes.
+	TtlSeconds *int `json:"ttl_seconds,omitempty"`
 }
 
 // CreateGroupRequest defines model for CreateGroupRequest.
@@ -1467,6 +1607,106 @@ type EffectiveTask struct {
 // EffectiveTaskReason Present when `runnable` is false.
 type EffectiveTaskReason string
 
+// EmptyObject defines model for EmptyObject.
+type EmptyObject = map[string]any
+
+// Enrollment defines model for Enrollment.
+type Enrollment struct {
+	ActivatedAt *time.Time `json:"activated_at,omitempty"`
+
+	// AgentId UUID, lower-case canonical form.
+	AgentId    *UUID      `json:"agent_id,omitempty"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+
+	// ApprovedBy UUID, lower-case canonical form.
+	ApprovedBy   *UUID                   `json:"approved_by,omitempty"`
+	Attempt      *EnrollmentAttempt      `json:"attempt,omitempty"`
+	ClaimedAt    *time.Time              `json:"claimed_at,omitempty"`
+	ClosedAt     *time.Time              `json:"closed_at,omitempty"`
+	ClosedReason *EnrollmentClosedReason `json:"closed_reason,omitempty"`
+	CreatedAt    time.Time               `json:"created_at"`
+
+	// CreatedBy UUID, lower-case canonical form.
+	CreatedBy UUID `json:"created_by"`
+
+	// ExpiresAt The claim deadline of the invite.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// Mismatches Fingerprint mismatches at approval; the third rejects the enrollment.
+	Mismatches int `json:"mismatches"`
+
+	// State `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
+	// `approved` (identity created, certificate not yet confirmed by a connection), `active` (the gateway accepted the agent's
+	// first mTLS stream), and the terminal `expired`, `revoked` and `rejected` (three fingerprint mismatches).
+	State EnrollmentState `json:"state"`
+}
+
+// EnrollmentAttempt defines model for EnrollmentAttempt.
+type EnrollmentAttempt struct {
+	// CertificateSerial Serial of the certificate the issuer issued for this attempt, once it did.
+	CertificateSerial *string `json:"certificate_serial,omitempty"`
+
+	// ExpiresAt Deadline of the attempt credential. Approval and the certificate fetch must happen before it.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id UUID, lower-case canonical form.
+	Id UUID `json:"id"`
+
+	// KeyFingerprint Present only once the invite is approved (or active), as a record. Never before approval.
+	KeyFingerprint *string `json:"key_fingerprint,omitempty"`
+
+	// SourceAddr Where the claim came from. Informative, never proof of identity.
+	SourceAddr *string `json:"source_addr,omitempty"`
+}
+
+// EnrollmentCertificate defines model for EnrollmentCertificate.
+type EnrollmentCertificate struct {
+	// AgentId UUID, lower-case canonical form.
+	AgentId UUID `json:"agent_id"`
+
+	// CaPem The issuing CA certificate, delivered over the pinned controller connection.
+	CaPem          string `json:"ca_pem"`
+	CertificatePem string `json:"certificate_pem"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId      UUID      `json:"host_id"`
+	IssuerKeyId string    `json:"issuer_key_id"`
+	NotAfter    time.Time `json:"not_after"`
+	NotBefore   time.Time `json:"not_before"`
+	Serial      string    `json:"serial"`
+}
+
+// EnrollmentClosedReason defines model for EnrollmentClosedReason.
+type EnrollmentClosedReason string
+
+// EnrollmentCreated defines model for EnrollmentCreated.
+type EnrollmentCreated struct {
+	Enrollment Enrollment `json:"enrollment"`
+
+	// Token The one-time enrollment token. Shown in this response only; the server keeps its SHA-256 and cannot show it again.
+	// Hand it to the host through a 0600 file or a prompt, never through a URL, an argument or the environment.
+	Token string `json:"token"`
+}
+
+// EnrollmentPage defines model for EnrollmentPage.
+type EnrollmentPage struct {
+	Items []Enrollment `json:"items"`
+
+	// NextCursor Absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// EnrollmentState `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
+// `approved` (identity created, certificate not yet confirmed by a connection), `active` (the gateway accepted the agent's
+// first mTLS stream), and the terminal `expired`, `revoked` and `rejected` (three fingerprint mismatches).
+type EnrollmentState string
+
 // Error Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Error struct {
@@ -1479,6 +1719,15 @@ type Error struct {
 
 	// RequestId Correlation ID of the request (may be empty if unavailable).
 	RequestId string `json:"request_id"`
+}
+
+// FetchCertificateRequest defines model for FetchCertificateRequest.
+type FetchCertificateRequest struct {
+	// Nonce The challenge from the status call (base64url).
+	Nonce string `json:"nonce"`
+
+	// Signature Base64url (no padding) of the ASN.1 ECDSA signature over SHA-256 of the proof message.
+	Signature string `json:"signature"`
 }
 
 // FieldError defines model for FieldError.
@@ -2567,6 +2816,34 @@ type BadRequest = Error
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Conflict = Error
 
+// EnrollConflict Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollConflict = Error
+
+// EnrollGone Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollGone = Error
+
+// EnrollInvalidRequest Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollInvalidRequest = Error
+
+// EnrollRateLimited Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollRateLimited = Error
+
+// EnrollTooLarge Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollTooLarge = Error
+
+// EnrollUnauthenticated Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollUnauthenticated = Error
+
+// EnrollUnsupported Error envelope (docs/23-api-contract.md). Carries no traceback and no
+// cross-scope data. `field_errors` is omitted when no field-level error exists.
+type EnrollUnsupported = Error
+
 // Forbidden Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Forbidden = Error
@@ -2688,6 +2965,36 @@ type ChangePasswordParams struct {
 
 // ReauthParams defines parameters for Reauth.
 type ReauthParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListEnrollmentsParams defines parameters for ListEnrollments.
+type ListEnrollmentsParams struct {
+	// Limit Page size, 1 to 200, default 50.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// HostId Only the invites of this host.
+	HostId *UUID `form:"host_id,omitempty" json:"host_id,omitempty"`
+}
+
+// CreateEnrollmentParams defines parameters for CreateEnrollment.
+type CreateEnrollmentParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ApproveEnrollmentParams defines parameters for ApproveEnrollment.
+type ApproveEnrollmentParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// RevokeEnrollmentParams defines parameters for RevokeEnrollment.
+type RevokeEnrollmentParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
@@ -2995,6 +3302,15 @@ type ChangePasswordJSONRequestBody = ChangePasswordRequest
 // ReauthJSONRequestBody defines body for Reauth for application/json ContentType.
 type ReauthJSONRequestBody = ReauthRequest
 
+// CreateEnrollmentJSONRequestBody defines body for CreateEnrollment for application/json ContentType.
+type CreateEnrollmentJSONRequestBody = CreateEnrollmentRequest
+
+// ApproveEnrollmentJSONRequestBody defines body for ApproveEnrollment for application/json ContentType.
+type ApproveEnrollmentJSONRequestBody = ApproveEnrollmentRequest
+
+// RevokeEnrollmentJSONRequestBody defines body for RevokeEnrollment for application/json ContentType.
+type RevokeEnrollmentJSONRequestBody = RevokeAgentRequest
+
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = CreateGroupRequest
 
@@ -3051,3 +3367,12 @@ type GrantRoleJSONRequestBody = GrantRequest
 
 // ResetUserPasswordJSONRequestBody defines body for ResetUserPassword for application/json ContentType.
 type ResetUserPasswordJSONRequestBody = ResetPasswordRequest
+
+// FetchEnrollmentCertificateJSONRequestBody defines body for FetchEnrollmentCertificate for application/json ContentType.
+type FetchEnrollmentCertificateJSONRequestBody = FetchCertificateRequest
+
+// EnrollmentAttemptStatusJSONRequestBody defines body for EnrollmentAttemptStatus for application/json ContentType.
+type EnrollmentAttemptStatusJSONRequestBody = EmptyObject
+
+// ClaimEnrollmentJSONRequestBody defines body for ClaimEnrollment for application/json ContentType.
+type ClaimEnrollmentJSONRequestBody = ClaimEnrollmentRequest

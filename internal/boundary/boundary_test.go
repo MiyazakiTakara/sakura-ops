@@ -153,6 +153,10 @@ var agentSourceDirs = []string{"cmd/sakuraops-agent", "internal/agent", "interna
 // agentTransportDir is the ONLY place of the agent that may import gRPC and crypto/tls and dial out (NEXT-017b).
 const agentTransportDir = "internal/agent/transport"
 
+// agentEnrollDir is the agent's only OTHER outbound client (NEXT-023): the HTTPS enrollment client, pinned to an explicit CA file, no
+// redirects, no proxy. It may import net/http and crypto/tls and nothing else of the network stack; listening and processes stay forbidden everywhere.
+const agentEnrollDir = "internal/agent/enroll"
+
 // forbiddenAgentCalls applies to every agent source file outside the transport: no network I/O, no TLS, no HTTP, no process.
 var forbiddenAgentCalls = regexp.MustCompile(`\bnet\.(Listen|Dial|ListenUnix|DialUnix|ListenPacket|Lookup|Resolver)|"net/http"|"os/exec"|"crypto/tls"|exec\.Command|os\.StartProcess|google\.golang\.org/grpc`)
 
@@ -178,7 +182,7 @@ func TestAgentLinksNoHubCode(t *testing.T) {
 	for _, p := range []string{"schemas", "internal/task", "internal/signing", "internal/buildinfo", "internal/agent/action",
 		"internal/agent/config", "internal/agent/core", "internal/agent/journal", "cmd/sakuraops-agent",
 		"internal/agentident", "internal/agentident/agentkey", "internal/agentident/secretfile",
-		"internal/agent/transport", "internal/agentproto/agentv1"} {
+		"internal/agent/transport", "internal/agentproto/agentv1", "internal/agent/enroll", "internal/agent/enrolltoken"} {
 		allowed[mod+p] = true
 	}
 	set := map[string]bool{}
@@ -199,7 +203,7 @@ func TestAgentLinksNoHubCode(t *testing.T) {
 			if !strings.HasPrefix(imp, mod) {
 				continue // the standard library and third parties import each other freely
 			}
-			if imp == mod+"internal/agent/transport" || (path == "google.golang.org/grpc" && imp == mod+"internal/agentproto/agentv1") {
+			if imp == mod+"internal/agent/transport" || (imp == mod+"internal/agent/enroll" && (path == "crypto/tls" || path == "net/http")) || (path == "google.golang.org/grpc" && imp == mod+"internal/agentproto/agentv1") {
 				continue
 			}
 			t.Errorf("%s imports %s: only internal/agent/transport may (the agent's single network client)", strings.TrimPrefix(imp, mod), path)
@@ -247,7 +251,7 @@ func TestAgentLinksNoHubCode(t *testing.T) {
 			if m := forbiddenAgentEverywhere.Find(b); m != nil {
 				t.Errorf("%s uses %q: the agent has no listener, no server and no process API", rel, m)
 			}
-			if !inTransport {
+			if !inTransport && !strings.HasPrefix(rel, agentEnrollDir+"/") {
 				if m := forbiddenAgentCalls.Find(b); m != nil {
 					t.Errorf("%s uses %q: only %s may use the network stack", rel, m, agentTransportDir)
 				}
@@ -457,5 +461,77 @@ func TestWorkerBoundaries(t *testing.T) {
 	hub := linked(deps(t, root, "./cmd/sakuraops-server"))
 	if !hub[mod+"internal/runs"] {
 		t.Error("the hub no longer links internal/runs: the guard is out of date")
+	}
+}
+
+// TestEnrollmentListenerOnlyInTheHub (NEXT-023): the agent-facing enrollment listener is hub code. No other binary may link it, and the
+// hub must still link no issuer code (the certificate comes through the issuer socket client's adapter).
+func TestEnrollmentListenerOnlyInTheHub(t *testing.T) {
+	root := moduleRoot(t)
+	hub := linked(deps(t, root, "./cmd/sakuraops-server"))
+	if !hub[mod+"internal/enrollhttp"] || !hub[mod+"internal/enrollment"] {
+		t.Fatal("the hub no longer links the enrollment listener: the guard is out of date")
+	}
+	for _, bin := range []string{"./cmd/sakuraops-agent", "./cmd/sakuraops-gateway", "./cmd/sakuraops-issuer", "./cmd/sakuraops-signer", "./cmd/sakuraops-worker", "./cmd/sakuraops-migrate"} {
+		if linked(deps(t, root, bin))[mod+"internal/enrollhttp"] {
+			t.Errorf("%s links internal/enrollhttp: only the hub serves the enrollment listener", bin)
+		}
+	}
+	for _, bad := range []string{"internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore"} {
+		if hub[mod+bad] {
+			t.Errorf("the hub links %s", bad)
+		}
+	}
+}
+
+// forbiddenEnrollClient: the enrollment client is allowed net/http and crypto/tls, but only in the pinned form it builds itself: no
+// package-level client or helper (they use the default transport, which follows redirects and reads the proxy environment), no proxy
+// from the environment, no switch that turns certificate verification off.
+var forbiddenEnrollClient = regexp.MustCompile(`http\.DefaultClient|http\.DefaultTransport|\bhttp\.(Get|Post|PostForm|Head)\(|ProxyFromEnvironment|InsecureSkipVerify|VerifyPeerCertificate|VerifyConnection`)
+
+func enrollClientViolations(src []byte) []string {
+	var out []string
+	for _, line := range strings.Split(string(src), "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "//") {
+			continue // prose may name what it forbids
+		}
+		if m := forbiddenEnrollClient.FindString(line); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// TestAgentEnrollClientIsPinnedAndHasNoDefaults (NEXT-023 review F7): internal/agent/enroll gets net/http and crypto/tls, so it is
+// scanned for the ways a client quietly stops being pinned.
+func TestAgentEnrollClientIsPinnedAndHasNoDefaults(t *testing.T) {
+	// The scan is not vacuous: each of these must be reported.
+	for _, probe := range []string{`resp, err := http.Get(u)`, `http.DefaultClient.Do(req)`, `http.Post(u, "x", nil)`, `http.Head(u)`, `Proxy: http.ProxyFromEnvironment,`,
+		`&tls.Config{InsecureSkipVerify: true}`, `c := http.DefaultTransport`, `VerifyPeerCertificate: f,`} {
+		if len(enrollClientViolations([]byte(probe))) == 0 {
+			t.Errorf("the scan misses %q", probe)
+		}
+	}
+	if v := enrollClientViolations([]byte("// no http.Get, no InsecureSkipVerify here\nx := 1")); len(v) != 0 {
+		t.Errorf("a comment was reported: %v", v)
+	}
+	root := moduleRoot(t)
+	scanned := 0
+	err := filepath.WalkDir(filepath.Join(root, agentEnrollDir), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		scanned++
+		for _, v := range enrollClientViolations(b) {
+			t.Errorf("%s uses %s: the enrollment client must stay pinned (no defaults, no environment proxy, no verification switch)", strings.TrimPrefix(path, root+"/"), v)
+		}
+		return nil
+	})
+	if err != nil || scanned < 2 {
+		t.Fatalf("scanned %d files: %v", scanned, err)
 	}
 }

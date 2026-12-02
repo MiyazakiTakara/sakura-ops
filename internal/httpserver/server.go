@@ -22,6 +22,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
@@ -90,6 +91,12 @@ func WithAgents(a *agents.Service) Option {
 	return func(s *server) { s.agents = a }
 }
 
+// WithEnrollments enables the administrator's enrollment API (needs WithAuth). The agent-facing endpoints are served by the
+// separate enrollment listener (internal/enrollhttp), never by this handler.
+func WithEnrollments(e *enrollment.Service) Option {
+	return func(s *server) { s.enrollments = e }
+}
+
 // WithBuildInfo overrides the build identity reported by GET /api/v1/status (tests).
 func WithBuildInfo(b buildinfo.Info) Option {
 	return func(s *server) { s.build = b }
@@ -128,21 +135,22 @@ type server struct {
 	csp   string
 	ready Readiness
 
-	auth     *auth.Service
-	admin    *admin.Service
-	tokens   *apitoken.Service
-	settings *settings.Service
-	hosts    *hosts.Service
-	tasks    *catalog.Service
-	profiles *profiles.Service
-	audit    *audit.Service
-	plans    *plans.Service
-	runs     *runs.Service
-	agents   *agents.Service
-	build    buildinfo.Info
-	routes   []RouteInfo
-	authCfg  AuthConfig
-	log      *slog.Logger
+	auth        *auth.Service
+	admin       *admin.Service
+	tokens      *apitoken.Service
+	settings    *settings.Service
+	hosts       *hosts.Service
+	tasks       *catalog.Service
+	profiles    *profiles.Service
+	audit       *audit.Service
+	plans       *plans.Service
+	runs        *runs.Service
+	agents      *agents.Service
+	enrollments *enrollment.Service
+	build       buildinfo.Info
+	routes      []RouteInfo
+	authCfg     AuthConfig
+	log         *slog.Logger
 
 	streamCfg RunStreamConfig
 	streams   streamSlots

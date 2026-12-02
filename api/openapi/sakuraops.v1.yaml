@@ -42,6 +42,16 @@ tags:
       are issued only by the separate issuer process, never by the hub, and the hub never sees a private key. Revoking
       an identity revokes all its certificates in the same transaction and bumps the host's `policy_rev`. Reads need
       `host.read` on the host and never return certificate bytes. Enrollment (invite, CSR claim, approval) is a later stage.
+  - name: enrollments
+    description: |
+      Enrollment invites for the administrator (NEXT-023). `enrollment.manage` globally, session only; every mutation needs a fresh
+      password confirmation. An invite is one host; its token is shown once. Approval compares the fingerprint the administrator
+      typed from the host's console with the claimed key's; the API never shows that fingerprint before approval.
+  - name: enroll-agent
+    description: |
+      The agent-facing enrollment endpoints (NEXT-023), served by a SEPARATE HTTPS listener of the hub (`-enroll-listen`), never by
+      the browser API: bearer secrets (a one-time token, then a short-lived attempt credential) instead of sessions, strict JSON with
+      small body limits, no redirects, rate limits per source and per invite or attempt.
   - name: profiles
     description: |
       Versioned profiles (NEXT-013c). MVP: the builtin `linux-basic` only, read-only. Reads need `host.read` in some
@@ -2235,6 +2245,376 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollments:
+    get:
+      tags: [enrollments]
+      operationId: listEnrollments
+      summary: List enrollment invites
+      description: |
+        Needs `enrollment.manage` globally; session only. Newest first (creation time, then id), keyset paging, no total. Only invites
+        of hosts the caller may read are returned (the filter is in the query). `state` is derived: an open invite past its deadline is
+        `expired` even before a transaction has recorded it. The token is never returned, and the claimed key's fingerprint only once
+        the invite is approved (before that the operator reads it from the host's own console).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: host_id
+          in: query
+          required: false
+          description: Only the invites of this host.
+          schema:
+            $ref: "#/components/schemas/UUID"
+      responses:
+        "200":
+          description: One page of invites.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [enrollments]
+      operationId: createEnrollment
+      summary: Issue an enrollment invite for one host (the token is shown once)
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. The host must exist, be readable by the
+        caller (404 otherwise), be `pending` or `active`, have no active agent identity (409 `identity_exists`) and no open invite
+        (409 `invite_exists`; a due one is closed first). `ttl_seconds` is 60 to 3600, default 900 (15 minutes). The response carries
+        the one-time token (256 random bits, `enr_...`); only its SHA-256 is stored, it is never shown again and never logged. One
+        invite is one host and is consumed by one claim. Audited `enrollment.create` (never the token).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEnrollmentRequest"
+      responses:
+        "201":
+          description: Created. `Location` names the invite.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollments/{enrollment_id}:
+    parameters:
+      - name: enrollment_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    get:
+      tags: [enrollments]
+      operationId: getEnrollment
+      summary: Read one enrollment invite
+      description: |
+        Needs `enrollment.manage` globally; session only. An invite of a host the caller may not read is 404, as is a missing one.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The invite.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Enrollment"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollments/{enrollment_id}/revoke:
+    parameters:
+      - name: enrollment_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [enrollments]
+      operationId: revokeEnrollment
+      summary: Revoke an open enrollment
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. Works on an open invite (`issued`,
+        `pending_verification`, `approved`); anything else is 409 `invalid_state`. A `reason` from the closed vocabulary is required.
+        An approved enrollment also revokes the agent identity its approval created (and any certificate issued from it) in the same
+        transaction. Revoking and approving the same invite race on the host and invite row locks: whichever commits first wins and
+        the other is 409 `invalid_state`. Audited `enrollment.revoke` (and `agent.revoke` when an identity was revoked).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeAgentRequest"
+      responses:
+        "200":
+          description: The revoked invite.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Enrollment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollments/{enrollment_id}/approve:
+    parameters:
+      - name: enrollment_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [enrollments]
+      operationId: approveEnrollment
+      summary: Approve a claimed key by typing the fingerprint the host's console shows
+      description: |
+        Needs `enrollment.manage` globally and a fresh password confirmation; session only. The invite must be
+        `pending_verification`. The administrator types or pastes the fingerprint printed by `sakuraops-agent enroll` on the host
+        (`SHA256:` and 64 hex digits; case, spaces, colons and dashes are tolerated). The API deliberately never shows the claimed
+        key's fingerprint before approval, so approving is a comparison with an independent channel and not a copy from this
+        screen. The server compares it with the key it holds, in constant time, and re-checks state, the attempt's expiry and the
+        host inside the transaction. A mismatch is 422 `fingerprint_mismatch`, audited, and counted; the third one rejects the
+        enrollment (409 `enrollment_rejected`, state `rejected`, a new invite is needed). An expired attempt is 409
+        `enrollment_expired` (and recorded). On a match the agent identity is created and the invite becomes `approved`; the
+        certificate itself is issued later, to the agent, by the issuer process. Audited `enrollment.approve` and
+        `agent.identity_create`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveEnrollmentRequest"
+      responses:
+        "200":
+          description: The approved invite.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Enrollment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /enroll/v1/enrollments/{enrollment_id}/claim:
+    servers:
+      - url: https://enroll.example.test
+        description: The separate agent-facing enrollment listener (HTTPS, not the browser origin).
+    parameters:
+      - name: enrollment_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [enroll-agent]
+      operationId: claimEnrollment
+      summary: Claim an invite with its token and a certificate request (agent)
+      description: |
+        Served only by the enrollment listener (`-enroll-listen`), never by the browser API: no session, no cookie, no CSRF, no
+        permission model; the credential is the one-time token in `Authorization: Bearer enr_...` (never in the URL, argv or a
+        log). Strict JSON, at most 16 KiB, `Content-Type: application/json`. The request is a PEM `CERTIFICATE REQUEST` with an
+        ECDSA P-256 key, a valid signature (proof of possession) and no names or extensions. In one transaction the token is
+        checked in constant time and consumed (exactly one concurrent claim wins), the key is bound to the new attempt and the
+        invite becomes `pending_verification`. A request that fails any check consumes nothing. The answer is declarative only:
+        the attempt and a credential for status and certificate, never a certificate. An unknown id, a malformed token and a wrong
+        token are the same 401. Rate limited per source and per invite (429 `rate_limited`, `Retry-After`). No redirect is ever
+        issued.
+      security:
+        - enrollToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimEnrollmentRequest"
+      responses:
+        "201":
+          description: Claimed. The credential is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimEnrollmentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/EnrollUnauthenticated"
+        "409":
+          $ref: "#/components/responses/EnrollConflict"
+        "410":
+          $ref: "#/components/responses/EnrollGone"
+        "413":
+          $ref: "#/components/responses/EnrollTooLarge"
+        "415":
+          $ref: "#/components/responses/EnrollUnsupported"
+        "422":
+          $ref: "#/components/responses/EnrollInvalidRequest"
+        "429":
+          $ref: "#/components/responses/EnrollRateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /enroll/v1/attempts/{attempt_id}/status:
+    servers:
+      - url: https://enroll.example.test
+        description: The separate agent-facing enrollment listener (HTTPS, not the browser origin).
+    parameters:
+      - name: attempt_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [enroll-agent]
+      operationId: enrollmentAttemptStatus
+      summary: Poll the state of an attempt (agent)
+      description: |
+        Authenticated by the attempt credential (`Authorization: Bearer att_...`). Body `{}`. Returns the state; while the enrollment is
+        `approved` it also returns a fresh single-use challenge (`nonce`, valid 2 minutes, replacing any earlier one) to sign for the
+        certificate request. Never returns the key fingerprint. An unknown attempt and a wrong credential are the same 401; an
+        attempt past its deadline is 410 `attempt_expired`.
+      security:
+        - attemptCredential: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyObject"
+      responses:
+        "200":
+          description: The state of the attempt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/EnrollUnauthenticated"
+        "410":
+          $ref: "#/components/responses/EnrollGone"
+        "413":
+          $ref: "#/components/responses/EnrollTooLarge"
+        "415":
+          $ref: "#/components/responses/EnrollUnsupported"
+        "429":
+          $ref: "#/components/responses/EnrollRateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /enroll/v1/attempts/{attempt_id}/certificate:
+    servers:
+      - url: https://enroll.example.test
+        description: The separate agent-facing enrollment listener (HTTPS, not the browser origin).
+    parameters:
+      - name: attempt_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+    post:
+      tags: [enroll-agent]
+      operationId: fetchEnrollmentCertificate
+      summary: Fetch the certificate of an approved enrollment with a proof of possession (agent)
+      description: |
+        Authenticated by the attempt credential. The body carries the challenge from the status call and an ECDSA signature
+        (ASN.1, SHA-256) made with the key of the claimed request over the message
+        `sakuraops-enroll-pop-v1\n<attempt_id>\n<hex nonce>\n<key fingerprint>\n`; a signature made with another key, for another
+        attempt or with a spent, expired or other nonce is 401 `invalid_proof`. State, deadlines and revocation are re-checked under
+        the invite's row lock; the certificate is then issued by the issuer process for the identity the approval created (never by
+        this API) and returned. A repeat after a lost response (with a new challenge) returns the same certificate. After
+        activation, revocation, rejection or expiry nothing is returned (409 `not_approved`, 410 `enrollment_closed`).
+      security:
+        - attemptCredential: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FetchCertificateRequest"
+      responses:
+        "200":
+          description: The certificate and the CA certificate to pin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentCertificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/EnrollUnauthenticated"
+        "409":
+          $ref: "#/components/responses/EnrollConflict"
+        "410":
+          $ref: "#/components/responses/EnrollGone"
+        "413":
+          $ref: "#/components/responses/EnrollTooLarge"
+        "415":
+          $ref: "#/components/responses/EnrollUnsupported"
+        "429":
+          $ref: "#/components/responses/EnrollRateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/plans:
     get:
       tags: [plans]
@@ -2691,6 +3071,16 @@ components:
         ignored. A request that carries both a session cookie and this header is refused (400
         `ambiguous_credentials`). Requests with a token need no CSRF token and no `Origin`. Endpoints
         that do not list this scheme answer 403 `token_not_allowed`.
+    enrollToken:
+      type: http
+      scheme: bearer
+      description: |
+        The one-time enrollment token (`enr_...`) in the `Authorization` header, on the enrollment listener only. Never in a URL.
+    attemptCredential:
+      type: http
+      scheme: bearer
+      description: |
+        The attempt credential (`att_...`, 30 minutes, bound to one key) in the `Authorization` header, on the enrollment listener only.
   parameters:
     Limit:
       name: limit
@@ -2859,6 +3249,58 @@ components:
         (the settings changed since they were read), `alias_taken`, `host_retired` (a retired host cannot change)
         or `invalid_state` (the lifecycle change is not allowed from the host's current state);
         for agent identities `identity_exists` (the host already has an active identity) and `already_revoked`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollUnauthenticated:
+      description: |
+        `invalid_credential`: an unknown invite or attempt, a malformed secret and a wrong secret are indistinguishable; also
+        `invalid_proof` for a proof of possession that does not verify.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollConflict:
+      description: |
+        `invite_consumed` (the token was already used), `not_approved` (the enrollment is not approved yet) or `key_reused` (this
+        key already belongs to another enrollment).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollGone:
+      description: |
+        `invite_expired`, `invite_revoked`, `attempt_expired` or `enrollment_closed`: this enrollment will not proceed; ask the
+        administrator for a new invite.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollTooLarge:
+      description: The body is larger than the endpoint accepts (`payload_too_large`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollUnsupported:
+      description: Content-Type is not `application/json` (`unsupported_media_type`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollInvalidRequest:
+      description: The certificate request is refused (`csr_malformed`, `csr_signature`, `csr_key_type`, `csr_not_minimal`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EnrollRateLimited:
+      description: Too many requests from this source or for this invite or attempt (`rate_limited`); wait `Retry-After` seconds.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
       content:
         application/json:
           schema:
@@ -4070,6 +4512,210 @@ components:
           type: integer
           minimum: 1
           description: The host's policy revision after the bump.
+    EnrollmentState:
+      type: string
+      enum: [issued, claimed, pending_verification, approved, active, expired, revoked, rejected]
+      description: |
+        `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
+        `approved` (identity created, certificate not yet confirmed by a connection), `active` (the gateway accepted the agent's
+        first mTLS stream), and the terminal `expired`, `revoked` and `rejected` (three fingerprint mismatches).
+    EnrollmentClosedReason:
+      type: string
+      enum: [expired, fingerprint_mismatch, host_retired, identity_revoked, key_compromise, host_compromise, decommissioned, replaced, registered_in_error, other]
+    EnrollmentAttempt:
+      type: object
+      additionalProperties: false
+      required: [id, expires_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        source_addr:
+          type: string
+          description: Where the claim came from. Informative, never proof of identity.
+        expires_at:
+          type: string
+          format: date-time
+          description: Deadline of the attempt credential. Approval and the certificate fetch must happen before it.
+        key_fingerprint:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: Present only once the invite is approved (or active), as a record. Never before approval.
+        certificate_serial:
+          type: string
+          description: Serial of the certificate the issuer issued for this attempt, once it did.
+    Enrollment:
+      type: object
+      additionalProperties: false
+      required: [id, host_id, state, created_at, created_by, expires_at, mismatches]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/EnrollmentState"
+        created_at:
+          type: string
+          format: date-time
+        created_by:
+          $ref: "#/components/schemas/UUID"
+        expires_at:
+          type: string
+          format: date-time
+          description: The claim deadline of the invite.
+        claimed_at:
+          type: string
+          format: date-time
+        approved_at:
+          type: string
+          format: date-time
+        approved_by:
+          $ref: "#/components/schemas/UUID"
+        activated_at:
+          type: string
+          format: date-time
+        closed_at:
+          type: string
+          format: date-time
+        closed_reason:
+          $ref: "#/components/schemas/EnrollmentClosedReason"
+        agent_id:
+          $ref: "#/components/schemas/UUID"
+        mismatches:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Fingerprint mismatches at approval; the third rejects the enrollment.
+        attempt:
+          $ref: "#/components/schemas/EnrollmentAttempt"
+    EnrollmentPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Enrollment"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+    CreateEnrollmentRequest:
+      type: object
+      additionalProperties: false
+      required: [host_id]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 3600
+          default: 900
+          description: How long the invite can be claimed. Default 15 minutes.
+    EnrollmentCreated:
+      type: object
+      additionalProperties: false
+      required: [enrollment, token]
+      properties:
+        enrollment:
+          $ref: "#/components/schemas/Enrollment"
+        token:
+          type: string
+          pattern: "^enr_[A-Za-z0-9_-]{43}$"
+          description: |
+            The one-time enrollment token. Shown in this response only; the server keeps its SHA-256 and cannot show it again.
+            Hand it to the host through a 0600 file or a prompt, never through a URL, an argument or the environment.
+    ApproveEnrollmentRequest:
+      type: object
+      additionalProperties: false
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+          minLength: 64
+          maxLength: 160
+          description: The key fingerprint the host's console printed (`SHA256:` and 64 hex digits, separators tolerated).
+    EmptyObject:
+      type: object
+      additionalProperties: false
+      maxProperties: 0
+    ClaimEnrollmentRequest:
+      type: object
+      additionalProperties: false
+      required: [csr_pem]
+      properties:
+        csr_pem:
+          type: string
+          maxLength: 8192
+          description: PEM `CERTIFICATE REQUEST`, ECDSA P-256, no names or extensions.
+    ClaimEnrollmentResponse:
+      type: object
+      additionalProperties: false
+      required: [attempt_id, attempt_credential, expires_at, state]
+      properties:
+        attempt_id:
+          $ref: "#/components/schemas/UUID"
+        attempt_credential:
+          type: string
+          pattern: "^att_[A-Za-z0-9_-]{43}$"
+          description: Short-lived (30 minutes) credential for status and certificate, bound to the claimed key. Shown once.
+        expires_at:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [pending_verification]
+    AttemptStatus:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          $ref: "#/components/schemas/EnrollmentState"
+        nonce:
+          type: string
+          description: Base64url (no padding) of 32 random bytes; present only while `approved`.
+        nonce_expires_at:
+          type: string
+          format: date-time
+    FetchCertificateRequest:
+      type: object
+      additionalProperties: false
+      required: [nonce, signature]
+      properties:
+        nonce:
+          type: string
+          maxLength: 64
+          description: The challenge from the status call (base64url).
+        signature:
+          type: string
+          maxLength: 256
+          description: Base64url (no padding) of the ASN.1 ECDSA signature over SHA-256 of the proof message.
+    EnrollmentCertificate:
+      type: object
+      additionalProperties: false
+      required: [agent_id, host_id, certificate_pem, ca_pem, serial, issuer_key_id, not_before, not_after]
+      properties:
+        agent_id:
+          $ref: "#/components/schemas/UUID"
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        certificate_pem:
+          type: string
+        ca_pem:
+          type: string
+          description: The issuing CA certificate, delivered over the pinned controller connection.
+        serial:
+          type: string
+        issuer_key_id:
+          type: string
+        not_before:
+          type: string
+          format: date-time
+        not_after:
+          type: string
+          format: date-time
     HostProfileRef:
       type: object
       additionalProperties: false

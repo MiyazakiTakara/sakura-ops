@@ -1203,6 +1203,199 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List enrollment invites
+         * @description Needs `enrollment.manage` globally; session only. Newest first (creation time, then id), keyset paging, no total. Only invites
+         *     of hosts the caller may read are returned (the filter is in the query). `state` is derived: an open invite past its deadline is
+         *     `expired` even before a transaction has recorded it. The token is never returned, and the claimed key's fingerprint only once
+         *     the invite is approved (before that the operator reads it from the host's own console).
+         */
+        get: operations["listEnrollments"];
+        put?: never;
+        /**
+         * Issue an enrollment invite for one host (the token is shown once)
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. The host must exist, be readable by the
+         *     caller (404 otherwise), be `pending` or `active`, have no active agent identity (409 `identity_exists`) and no open invite
+         *     (409 `invite_exists`; a due one is closed first). `ttl_seconds` is 60 to 3600, default 900 (15 minutes). The response carries
+         *     the one-time token (256 random bits, `enr_...`); only its SHA-256 is stored, it is never shown again and never logged. One
+         *     invite is one host and is consumed by one claim. Audited `enrollment.create` (never the token).
+         */
+        post: operations["createEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/enrollments/{enrollment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one enrollment invite
+         * @description Needs `enrollment.manage` globally; session only. An invite of a host the caller may not read is 404, as is a missing one.
+         */
+        get: operations["getEnrollment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/enrollments/{enrollment_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an open enrollment
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. Works on an open invite (`issued`,
+         *     `pending_verification`, `approved`); anything else is 409 `invalid_state`. A `reason` from the closed vocabulary is required.
+         *     An approved enrollment also revokes the agent identity its approval created (and any certificate issued from it) in the same
+         *     transaction. Revoking and approving the same invite race on the host and invite row locks: whichever commits first wins and
+         *     the other is 409 `invalid_state`. Audited `enrollment.revoke` (and `agent.revoke` when an identity was revoked).
+         */
+        post: operations["revokeEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/enrollments/{enrollment_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a claimed key by typing the fingerprint the host's console shows
+         * @description Needs `enrollment.manage` globally and a fresh password confirmation; session only. The invite must be
+         *     `pending_verification`. The administrator types or pastes the fingerprint printed by `sakuraops-agent enroll` on the host
+         *     (`SHA256:` and 64 hex digits; case, spaces, colons and dashes are tolerated). The API deliberately never shows the claimed
+         *     key's fingerprint before approval, so approving is a comparison with an independent channel and not a copy from this
+         *     screen. The server compares it with the key it holds, in constant time, and re-checks state, the attempt's expiry and the
+         *     host inside the transaction. A mismatch is 422 `fingerprint_mismatch`, audited, and counted; the third one rejects the
+         *     enrollment (409 `enrollment_rejected`, state `rejected`, a new invite is needed). An expired attempt is 409
+         *     `enrollment_expired` (and recorded). On a match the agent identity is created and the invite becomes `approved`; the
+         *     certificate itself is issued later, to the agent, by the issuer process. Audited `enrollment.approve` and
+         *     `agent.identity_create`.
+         */
+        post: operations["approveEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/v1/enrollments/{enrollment_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim an invite with its token and a certificate request (agent)
+         * @description Served only by the enrollment listener (`-enroll-listen`), never by the browser API: no session, no cookie, no CSRF, no
+         *     permission model; the credential is the one-time token in `Authorization: Bearer enr_...` (never in the URL, argv or a
+         *     log). Strict JSON, at most 16 KiB, `Content-Type: application/json`. The request is a PEM `CERTIFICATE REQUEST` with an
+         *     ECDSA P-256 key, a valid signature (proof of possession) and no names or extensions. In one transaction the token is
+         *     checked in constant time and consumed (exactly one concurrent claim wins), the key is bound to the new attempt and the
+         *     invite becomes `pending_verification`. A request that fails any check consumes nothing. The answer is declarative only:
+         *     the attempt and a credential for status and certificate, never a certificate. An unknown id, a malformed token and a wrong
+         *     token are the same 401. Rate limited per source and per invite (429 `rate_limited`, `Retry-After`). No redirect is ever
+         *     issued.
+         */
+        post: operations["claimEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/v1/attempts/{attempt_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll the state of an attempt (agent)
+         * @description Authenticated by the attempt credential (`Authorization: Bearer att_...`). Body `{}`. Returns the state; while the enrollment is
+         *     `approved` it also returns a fresh single-use challenge (`nonce`, valid 2 minutes, replacing any earlier one) to sign for the
+         *     certificate request. Never returns the key fingerprint. An unknown attempt and a wrong credential are the same 401; an
+         *     attempt past its deadline is 410 `attempt_expired`.
+         */
+        post: operations["enrollmentAttemptStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/v1/attempts/{attempt_id}/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the certificate of an approved enrollment with a proof of possession (agent)
+         * @description Authenticated by the attempt credential. The body carries the challenge from the status call and an ECDSA signature
+         *     (ASN.1, SHA-256) made with the key of the claimed request over the message
+         *     `sakuraops-enroll-pop-v1\n<attempt_id>\n<hex nonce>\n<key fingerprint>\n`; a signature made with another key, for another
+         *     attempt or with a spent, expired or other nonce is 401 `invalid_proof`. State, deadlines and revocation are re-checked under
+         *     the invite's row lock; the certificate is then issued by the issuer process for the identity the approval created (never by
+         *     this API) and returned. A repeat after a lost response (with a new challenge) returns the same certificate. After
+         *     activation, revocation, rejection or expiry nothing is returned (409 `not_approved`, 410 `enrollment_closed`).
+         */
+        post: operations["fetchEnrollmentCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans": {
         parameters: {
             query?: never;
@@ -2099,6 +2292,121 @@ export interface components {
             /** @description The host's policy revision after the bump. */
             host_policy_rev: number;
         };
+        /**
+         * @description `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
+         *     `approved` (identity created, certificate not yet confirmed by a connection), `active` (the gateway accepted the agent's
+         *     first mTLS stream), and the terminal `expired`, `revoked` and `rejected` (three fingerprint mismatches).
+         * @enum {string}
+         */
+        EnrollmentState: "issued" | "claimed" | "pending_verification" | "approved" | "active" | "expired" | "revoked" | "rejected";
+        /** @enum {string} */
+        EnrollmentClosedReason: "expired" | "fingerprint_mismatch" | "host_retired" | "identity_revoked" | "key_compromise" | "host_compromise" | "decommissioned" | "replaced" | "registered_in_error" | "other";
+        EnrollmentAttempt: {
+            id: components["schemas"]["UUID"];
+            /** @description Where the claim came from. Informative, never proof of identity. */
+            source_addr?: string;
+            /**
+             * Format: date-time
+             * @description Deadline of the attempt credential. Approval and the certificate fetch must happen before it.
+             */
+            expires_at: string;
+            /** @description Present only once the invite is approved (or active), as a record. Never before approval. */
+            key_fingerprint?: string;
+            /** @description Serial of the certificate the issuer issued for this attempt, once it did. */
+            certificate_serial?: string;
+        };
+        Enrollment: {
+            id: components["schemas"]["UUID"];
+            host_id: components["schemas"]["UUID"];
+            state: components["schemas"]["EnrollmentState"];
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["UUID"];
+            /**
+             * Format: date-time
+             * @description The claim deadline of the invite.
+             */
+            expires_at: string;
+            /** Format: date-time */
+            claimed_at?: string;
+            /** Format: date-time */
+            approved_at?: string;
+            approved_by?: components["schemas"]["UUID"];
+            /** Format: date-time */
+            activated_at?: string;
+            /** Format: date-time */
+            closed_at?: string;
+            closed_reason?: components["schemas"]["EnrollmentClosedReason"];
+            agent_id?: components["schemas"]["UUID"];
+            /** @description Fingerprint mismatches at approval; the third rejects the enrollment. */
+            mismatches: number;
+            attempt?: components["schemas"]["EnrollmentAttempt"];
+        };
+        EnrollmentPage: {
+            items: components["schemas"]["Enrollment"][];
+            /** @description Absent on the last page. */
+            next_cursor?: string;
+        };
+        CreateEnrollmentRequest: {
+            host_id: components["schemas"]["UUID"];
+            /**
+             * @description How long the invite can be claimed. Default 15 minutes.
+             * @default 900
+             */
+            ttl_seconds: number;
+        };
+        EnrollmentCreated: {
+            enrollment: components["schemas"]["Enrollment"];
+            /**
+             * @description The one-time enrollment token. Shown in this response only; the server keeps its SHA-256 and cannot show it again.
+             *     Hand it to the host through a 0600 file or a prompt, never through a URL, an argument or the environment.
+             */
+            token: string;
+        };
+        ApproveEnrollmentRequest: {
+            /** @description The key fingerprint the host's console printed (`SHA256:` and 64 hex digits, separators tolerated). */
+            fingerprint: string;
+        };
+        EmptyObject: Record<string, never>;
+        ClaimEnrollmentRequest: {
+            /** @description PEM `CERTIFICATE REQUEST`, ECDSA P-256, no names or extensions. */
+            csr_pem: string;
+        };
+        ClaimEnrollmentResponse: {
+            attempt_id: components["schemas"]["UUID"];
+            /** @description Short-lived (30 minutes) credential for status and certificate, bound to the claimed key. Shown once. */
+            attempt_credential: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @enum {string} */
+            state: "pending_verification";
+        };
+        AttemptStatus: {
+            state: components["schemas"]["EnrollmentState"];
+            /** @description Base64url (no padding) of 32 random bytes; present only while `approved`. */
+            nonce?: string;
+            /** Format: date-time */
+            nonce_expires_at?: string;
+        };
+        FetchCertificateRequest: {
+            /** @description The challenge from the status call (base64url). */
+            nonce: string;
+            /** @description Base64url (no padding) of the ASN.1 ECDSA signature over SHA-256 of the proof message. */
+            signature: string;
+        };
+        EnrollmentCertificate: {
+            agent_id: components["schemas"]["UUID"];
+            host_id: components["schemas"]["UUID"];
+            certificate_pem: string;
+            /** @description The issuing CA certificate, delivered over the pinned controller connection. */
+            ca_pem: string;
+            serial: string;
+            issuer_key_id: string;
+            /** Format: date-time */
+            not_before: string;
+            /** Format: date-time */
+            not_after: string;
+        };
         /** @description The profile version pinned to the host. Absent when the host has no profile (created before the builtin profile was loaded). */
         HostProfileRef: {
             version_id: components["schemas"]["UUID"];
@@ -2628,6 +2936,79 @@ export interface components {
          */
         Conflict: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `invalid_credential`: an unknown invite or attempt, a malformed secret and a wrong secret are indistinguishable; also
+         *     `invalid_proof` for a proof of possession that does not verify.
+         */
+        EnrollUnauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `invite_consumed` (the token was already used), `not_approved` (the enrollment is not approved yet) or `key_reused` (this
+         *     key already belongs to another enrollment).
+         */
+        EnrollConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `invite_expired`, `invite_revoked`, `attempt_expired` or `enrollment_closed`: this enrollment will not proceed; ask the
+         *     administrator for a new invite.
+         */
+        EnrollGone: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The body is larger than the endpoint accepts (`payload_too_large`). */
+        EnrollTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Content-Type is not `application/json` (`unsupported_media_type`). */
+        EnrollUnsupported: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The certificate request is refused (`csr_malformed`, `csr_signature`, `csr_key_type`, `csr_not_minimal`). */
+        EnrollInvalidRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Too many requests from this source or for this invite or attempt (`rate_limited`); wait `Retry-After` seconds. */
+        EnrollRateLimited: {
+            headers: {
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -4659,6 +5040,272 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listEnrollments: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200, default 50. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only the invites of this host. */
+                host_id?: components["schemas"]["UUID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of invites. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createEnrollment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEnrollmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. `Location` names the invite. */
+            201: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrollment"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeEnrollment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The revoked invite. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrollment"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    approveEnrollment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveEnrollmentRequest"];
+            };
+        };
+        responses: {
+            /** @description The approved invite. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrollment"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    claimEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimEnrollmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Claimed. The credential is shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimEnrollmentResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["EnrollUnauthenticated"];
+            409: components["responses"]["EnrollConflict"];
+            410: components["responses"]["EnrollGone"];
+            413: components["responses"]["EnrollTooLarge"];
+            415: components["responses"]["EnrollUnsupported"];
+            422: components["responses"]["EnrollInvalidRequest"];
+            429: components["responses"]["EnrollRateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    enrollmentAttemptStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyObject"];
+            };
+        };
+        responses: {
+            /** @description The state of the attempt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttemptStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["EnrollUnauthenticated"];
+            410: components["responses"]["EnrollGone"];
+            413: components["responses"]["EnrollTooLarge"];
+            415: components["responses"]["EnrollUnsupported"];
+            429: components["responses"]["EnrollRateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    fetchEnrollmentCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchCertificateRequest"];
+            };
+        };
+        responses: {
+            /** @description The certificate and the CA certificate to pin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentCertificate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["EnrollUnauthenticated"];
+            409: components["responses"]["EnrollConflict"];
+            410: components["responses"]["EnrollGone"];
+            413: components["responses"]["EnrollTooLarge"];
+            415: components["responses"]["EnrollUnsupported"];
+            429: components["responses"]["EnrollRateLimited"];
             503: components["responses"]["Unavailable"];
         };
     };

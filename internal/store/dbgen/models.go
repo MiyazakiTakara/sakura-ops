@@ -154,6 +154,44 @@ type SakuraopsCommandResult struct {
 	ReceivedAt pgtype.Timestamptz
 }
 
+type SakuraopsEnrollmentAttempt struct {
+	ID                  pgtype.UUID
+	InviteID            pgtype.UUID
+	HostID              pgtype.UUID
+	CredentialHash      []byte
+	CreatedAt           pgtype.Timestamptz
+	CredentialExpiresAt pgtype.Timestamptz
+	CsrPem              string
+	KeyFingerprint      string
+	SourceAddr          string
+	NonceHash           []byte
+	NonceExpiresAt      pgtype.Timestamptz
+	CertIssuerKeyID     pgtype.Text
+	CertSerial          pgtype.Text
+	CertIssuedAt        pgtype.Timestamptz
+}
+
+type SakuraopsEnrollmentInvite struct {
+	ID           pgtype.UUID
+	HostID       pgtype.UUID
+	TokenHash    []byte
+	State        string
+	CreatedAt    pgtype.Timestamptz
+	CreatedBy    pgtype.UUID
+	ExpiresAt    pgtype.Timestamptz
+	ClaimedAt    pgtype.Timestamptz
+	PendingAt    pgtype.Timestamptz
+	ApprovedAt   pgtype.Timestamptz
+	ApprovedBy   pgtype.UUID
+	AgentID      pgtype.UUID
+	ActivatedAt  pgtype.Timestamptz
+	ClosedAt     pgtype.Timestamptz
+	ClosedReason pgtype.Text
+	ClosedBy     pgtype.UUID
+	Mismatches   int16
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SakuraopsGooseDbVersion struct {
 	ID        int32
 	VersionID int64
