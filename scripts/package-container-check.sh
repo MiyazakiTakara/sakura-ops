@@ -36,15 +36,7 @@ info "SELinux enforcing, systemd start under hardening, a real VM: NOT RUN (a co
 pass "Go verifier accepts the signed release directory"
 if "$tool" verify -dir "$dist_b" -public-key "$pub" -min-version "$ver_b" -arch amd64 >/dev/null; then pass "the later release verifies against its own minimum"; else die "later release refused"; fi
 if "$tool" verify -dir "$dist_a" -public-key "$pub" -min-version "$ver_b" >/dev/null 2>&1; then die "downgrade was accepted"; else pass "the earlier release is refused as a downgrade"; fi
-if ver openssl; then
-	if openssl pkeyutl -verify -rawin -pubin -inkey "$pub" -in "$dist_a/manifest.json" -sigfile "$dist_a/manifest.json.sig" >/dev/null 2>&1; then
-		info "$(openssl version): pkeyutl -verify -rawin verifies the Ed25519 signature"
-	else
-		info "$(openssl version): cannot verify Ed25519 with -rawin (expected before OpenSSL 3.0); the Go verifier is the path on this image"
-	fi
-else
-	info "no openssl in this image; the openssl check runs on the runner"
-fi
+info "openssl is checked in a separate container step (scripts/package-openssl-check.sh)"
 
 # 2. Preconditions.
 getent passwd "$user" >/dev/null 2>&1 && die "account exists before install"

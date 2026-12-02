@@ -7,7 +7,7 @@
 #
 #   scripts/package-ci.sh [--no-containers]
 #
-# Containers (docker, images pinned by digest, --network none): ubuntu:24.04 for the deb and oraclelinux:8 for the rpm. A container
+# Containers (docker, images pinned by digest; the install checks run with --network none): ubuntu:24.04 for the deb and oraclelinux:8 for the rpm. A container
 # is not a VM: no systemd runs and SELinux is not enforcing there, so those checks are NOT RUN (docs/dev/release.md).
 set -euo pipefail
 
@@ -122,7 +122,7 @@ ok "deb: no setuid/setgid/sticky/world-writable entry, no sudoers, no PATH binar
 
 step "ShellCheck (POSIX sh for package scripts, bash for the rest)"
 command -v shellcheck >/dev/null || die "shellcheck is required"
-shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh
+shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh scripts/package-openssl-check.sh
 shellcheck -s bash scripts/package-ci.sh scripts/release-build.sh
 ok "ShellCheck clean"
 sh scripts/package-scripts_test.sh | tail -1
@@ -155,6 +155,8 @@ if [[ "${containers}" == 1 ]]; then
 			pa="sakuraops-agent-${ver_a}.x86_64.rpm"
 			pb="sakuraops-agent-${ver_b}.x86_64.rpm"
 		fi
+		# The only step with network access: install openssl in the image and verify with it. No secret is mounted (public key, signed directory).
+		docker run --rm -v "${work}/dist-a:/dist-a:ro" -v "${work}/pin:/pin:ro" -v "${root}/scripts:/ci:ro" "${image}" sh /ci/package-openssl-check.sh "${fmt}" /dist-a /pin/release.pub
 		docker run --rm --network none \
 			-v "${work}/dist-a:/dist-a:ro" -v "${work}/dist-b:/dist-b:ro" -v "${work}/pin:/pin:ro" -v "${work}/bin:/tools:ro" -v "${root}/scripts:/ci:ro" \
 			"${image}" sh /ci/package-container-check.sh "${fmt}" /dist-a "/dist-a/${pa}" /dist-b "/dist-b/${pb}" /pin/release.pub /tools/sakuraops-release "${ver_a}" "${ver_b}"

@@ -305,3 +305,12 @@ Not covered:
   prove that identifier is correct.
 - PostgreSQL client libraries: checked automatically once they enter `go.mod`; nothing is added
   to the policy for them in advance.
+
+## Pending exception proposal: GHSA-8r27-mm5g-38ww (NEXT-024, PENDING owner approval)
+
+`github.com/blakesmith/ar` (indirect, via the release packager nfpm in `tools/nfpm`) has GHSA-8r27-mm5g-38ww (high; denial of service through a
+negative member size while reading an archive; no patched version exists, the vulnerable range ends at the only commit). nfpm only writes ar
+archives (`ar.NewWriter` in `deb/deb.go`); the vulnerable reader is not used, and `govulncheck -mode=binary bin/tools/nfpm` reports no reachable
+vulnerability. The `Dependency review` job (`fail-on-severity: high`) therefore fails on the go.mod of `tools/nfpm`. **No allow entry has been
+added and the job is not weakened.** Proposal for the owner: add `allow-ghsas: GHSA-8r27-mm5g-38ww` to the dependency-review step, with this paragraph as the recorded reason, or
+replace nfpm by an in-repo writer. See docs/dev/release.md.

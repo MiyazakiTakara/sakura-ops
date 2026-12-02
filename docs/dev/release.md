@@ -83,11 +83,11 @@ No setuid or setgid file, no sudoers entry, no binary on `PATH`, no secret, no l
 **The skeleton configuration.** Issue #97 (coordinator decision): the installed configuration allows exactly `agent.ping`,
 `agent.version` and `linux.facts` (version 1). `agent.json` also needs a `host_id` and 1 to 8 `trust_keys` before the agent accepts it, and
 neither exists before enrollment. The package ships `host_id` = the all-zero UUID and `"trust_keys": []`, so `sakuraops-agent check` and `run`
-**refuse** it (`config: trust_keys needs 1 to 8 entries`, exit 3) until enrollment (NEXT-025) writes the real values. The binary's built-in
-default (simulator only) is unchanged. A test adds a throwaway trust key to the skeleton and asserts `allow` is exactly the three actions.
+**refuse** it until the installer (NEXT-025) provisions both: the all-zero `host_id` is refused (`config: host_id is the all-zero placeholder UUID`, added in the NEXT-024 review) and so is an empty `trust_keys`. `sakuraops-agent enroll` (NEXT-023) needs that pre-provisioned configuration (docs/dev/enrollment.md) and adds only `agent_id`, the certificate and the gateway. The binary's built-in
+default (simulator only) is unchanged. A test provisions the skeleton with a real-looking host id and a throwaway trust key and asserts `allow` is exactly the three actions.
 
 **Maintainer scripts** (`deployment/package/agent/scripts`, POSIX sh, ShellCheck clean): `preinstall` creates the account if it is
-missing and refuses an existing one with UID 0 or a login shell; `postinstall` prints one line; `preremove` runs
+missing and refuses an existing one that is root-equivalent: UID 0 or outside 1..999, primary gid 0, any supplementary group (systemd applies them via initgroups), a login shell, and an existing group of that name with gid 0; `postinstall` prints one line; `preremove` runs
 `systemctl disable --now sakuraops-agent.service` on removal only, when systemd is running. They never enable, start, restart or
 reload anything, contain no `curl`, `eval`, `sudo` or `set -x` (a test scans for them), and there is no `postrm`: removing the package
 keeps the account and the state directory, because deleting an agent identity is the explicit de-enroll step (docs/05).
@@ -113,8 +113,8 @@ Tests (`internal/release/unit_runtime_test.go`, `package_test.go`):
 `systemd-analyze security --offline=true` (systemd 259.9, local): overall exposure **1.3** on the staged unit and **1.6** with the unit
 copied next to a dummy executable (the CI job runs the second form; its exposure is printed in the job log and the job fails above
 3.0). The remaining findings are `PrivateNetwork` (the agent needs the network), `IPAddressDeny`, `PrivateUsers`, `ProcSubset`, `ProtectClock`
-(deliberately not set), the `@clock` exception for `adjtimex` and the address families the agent needs. The score on Ubuntu 24.04
-(systemd 255) is from the CI log only; **it was not measured here**.
+(deliberately not set), the `@clock` exception for `adjtimex` and the address families the agent needs. The CI job is pinned to `runs-on: ubuntu-24.04` so that
+it runs systemd 255; its score will be in the job log, but **that job has not run yet, so the 255 score is not measured**.
 
 ## What the CI job (`Package`) runs
 
@@ -127,8 +127,10 @@ Pull requests only; pinned action SHAs; no secrets; no upload; nothing is publis
 
 | Image | Package manager | Checked |
 | --- | --- | --- |
-| `ubuntu@sha256:261d8cb4...` (24.04) | `dpkg` | verification (Go; openssl if present), install, account (system UID, nologin, locked password, no sudo, no privileged group), owners and modes, no setuid, unit not enabled and no process, agent runs as the service user and refuses root, skeleton refused and accepted with a trust key (exactly three actions, state dir 0700), reinstall and upgrade keep state and edited configuration, remove keeps account and state, purge removes the configuration only |
+| `ubuntu@sha256:261d8cb4...` (24.04) | `dpkg` | verification (Go), install, account (system UID, nologin, locked password, no sudo, no privileged group), owners and modes, no setuid, unit not enabled and no process, agent runs as the service user and refuses root, skeleton refused and accepted with a trust key (exactly three actions, state dir 0700), reinstall and upgrade keep state and edited configuration, remove keeps account and state, purge removes the configuration only |
 | `oraclelinux@sha256:732d6210...` (8) | `rpm` | the same with `rpm -U`, `rpm -V`, `rpm -e` |
+
+Before the install checks, each image runs `scripts/package-openssl-check.sh` in its own container (the only step with network, to `apt-get`/`dnf install openssl`; no secret is mounted): on Ubuntu 24.04 (OpenSSL 3.0.x) `pkeyutl -verify -rawin` must verify the signature and refuse a tampered manifest; on Oracle Linux 8 (OpenSSL 1.1.1) the same command is **asserted to fail** on the valid signature (the documented limit; the test fails if it ever works, so the docs get corrected). Hostile pre-existing accounts (login shell, supplementary `docker` group, primary gid 0) are created first and the install must be refused with nothing installed. **None of this has run yet**: it needs the CI job.
 
 ### What a container cannot show (NOT RUN until a lab VM exists)
 
@@ -151,7 +153,8 @@ Each line was applied to the code, the tests were run, and the change was revert
 | `key_id` not bound to the pinned key | KILLED |
 | anti-downgrade comparison disabled | KILLED |
 | artefact SHA-256 comparison disabled | KILLED |
-| unlisted `.deb`/`.rpm` allowed | KILLED |
+| unlisted `.deb` allowed | KILLED |
+| unlisted `.rpm`, or an upper-case `.DEB`/`.Rpm` extension, allowed | found by the review: the old code and tests missed the case-insensitive and `.rpm` forms; fixed with tests that fail on the old code |
 | signature length check removed | KILLED |
 | required architecture not enforced | KILLED |
 | canonical-form comparison removed | KILLED |
@@ -178,6 +181,21 @@ nfpm binary and scans it with the pinned syft; `make license-check` then checks 
 licence placeholder in nfpm itself) that need exceptions; they are in the policy marked **PENDING owner approval** with file hashes in
 [licence-exceptions.md](licence-exceptions.md). `github.com/xi2/xz` (public domain) is in nfpm's module graph for its rpm tests only and is not linked.
 `govulncheck -mode=binary` on nfpm: no vulnerability reachable.
+
+## Installer requirements (NEXT-025)
+
+`Verify` returns file paths, so verification and use are separate steps. The installer must copy the downloaded files into a fresh
+root-owned 0700 directory, verify inside that copy, and run `dpkg`/`rpm` on the same copy; never verify in a directory another user can write.
+
+## Pending owner decision: GHSA-8r27-mm5g-38ww (`github.com/blakesmith/ar`)
+
+The CI job `Dependency review` fails on this advisory (high, denial of service through a negative archive-member size when **reading** an
+archive). `tools/nfpm/go.mod` requires `github.com/blakesmith/ar@v0.0.0-20190502131153-809d4375e1fb` (nfpm's deb writer). Checked: the advisory has no patched
+version; upstream has no tags and its `master` is that same commit; nfpm v2.49.0 is the newest nfpm; nfpm uses only `ar.NewWriter`
+(`deb/deb.go`), and `govulncheck -mode=binary` on nfpm reports nothing reachable. A `replace` cannot remove the `require` line that the
+dependency graph reads. **Proposal, PENDING owner approval:** allow `GHSA-8r27-mm5g-38ww` in the dependency-review step (`allow-ghsas`) with the reasons above.
+No allow entry was added and the job is unchanged. Alternatives for the owner: drop nfpm and write the deb (and rpm) in-repo with the standard library, or accept the failing check.
+Details: [supply-chain.md](supply-chain.md).
 
 ## Honest limits
 

@@ -18,7 +18,7 @@ package-scripts-test:
 
 ## package-shellcheck: ShellCheck for the package scripts and the CI scripts of this feature.
 package-shellcheck:
-	shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh
+	shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh scripts/package-openssl-check.sh
 	shellcheck -s bash scripts/package-ci.sh scripts/release-build.sh
 
 ## package-ci: build, sign (ephemeral key), verify, inspect and install in disposable containers (needs docker, openssl 3, dpkg-deb).
