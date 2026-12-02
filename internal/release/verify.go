@@ -140,7 +140,7 @@ func checkArtefacts(dir string, m *Manifest) (map[string]string, error) {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if (strings.HasSuffix(n, ".deb") || strings.HasSuffix(n, ".rpm")) && !listed[n] {
+		if l := strings.ToLower(n); (strings.HasSuffix(l, ".deb") || strings.HasSuffix(l, ".rpm")) && !listed[n] {
 			return nil, fmt.Errorf("%w: %s is in the directory but not in the signed manifest", ErrDigest, n)
 		}
 	}

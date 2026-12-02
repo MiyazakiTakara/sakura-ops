@@ -281,6 +281,15 @@ func TestVerifyRefusesUnlistedPackageAndSymlinks(t *testing.T) {
 	if _, err := f.verify("0.0.0", ""); !errors.Is(err, ErrDigest) {
 		t.Fatalf("unlisted package: %v", err)
 	}
+	for _, name := range []string{"evil.rpm", "evil.DEB", "Evil.Rpm", "x.dEb"} {
+		g := newFixture(t)
+		if err := os.WriteFile(filepath.Join(g.dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.verify("0.0.0", ""); !errors.Is(err, ErrDigest) {
+			t.Errorf("unlisted %s: %v", name, err)
+		}
+	}
 	g := newFixture(t)
 	p := filepath.Join(g.dir, "sakuraops-agent_0.2.0_amd64.deb")
 	other := filepath.Join(t.TempDir(), "same-bytes")
