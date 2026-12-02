@@ -148,6 +148,7 @@ type deliveryState struct {
 	wake       chan struct{}
 	mu         sync.Mutex
 	lastOffer  map[string]time.Time
+	capLogged  map[string]bool // commands whose capability refusal was already logged and counted (once per command)
 	lastCancel map[string]time.Time
 }
 
@@ -155,6 +156,7 @@ func (d *deliveryState) init() {
 	d.once.Do(func() {
 		d.wake = make(chan struct{}, 1)
 		d.lastOffer = map[string]time.Time{}
+		d.capLogged = map[string]bool{}
 		d.lastCancel = map[string]time.Time{}
 	})
 }
@@ -274,8 +276,14 @@ func (ss *session) deliverOnce() {
 	ok, err := s.cfg.Commands.MarkOffered(ctx, ss.id.AgentID, s.cfg.InstanceID, ss.epoch, c.ID, offerMargin)
 	var refused *OfferRefusedError
 	if errors.As(err, &refused) {
-		s.stats.OffersCapabilityRefused.Add(1)
-		s.log.Info("command not offered: the agent does not report its action", "agent_id", ss.id.AgentID, "command_id", c.ID, "code", refused.Code, "action", refused.Action, "rejected", refused.Rejected)
+		ss.dl.mu.Lock()
+		first := !ss.dl.capLogged[c.ID]
+		ss.dl.capLogged[c.ID] = true
+		ss.dl.mu.Unlock()
+		if first { // an already offered command stays refused on every poll: log and count it once
+			s.stats.OffersCapabilityRefused.Add(1)
+			s.log.Info("command not offered: the agent does not report its action", "agent_id", ss.id.AgentID, "command_id", c.ID, "code", refused.Code, "action", refused.Action, "rejected", refused.Rejected)
+		}
 		return
 	}
 	if err != nil {

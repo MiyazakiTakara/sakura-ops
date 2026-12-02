@@ -1536,8 +1536,9 @@ export interface paths {
          *     the same rule as plan creation, on what the ACTIVE agent identity of each target host has reported now: 424
          *     `capability_missing` / `capability_unknown` (a separate status with its own body, so the 422 vocabulary stays as it was;
          *     nothing was created, audited as a failed `run.create`). The same check runs again in the worker before each command is
-         *     signed and in the gateway before each command is offered; there it ends the step as failed with that code as its `reason`
-         *     (and the command's `reason`). 201 means the run is QUEUED: nothing
+         *     signed and in the gateway before each command is offered. In the worker the host run and the step end `blocked` with that code as
+         *     their `reason` (later steps `cancelled` / `host_run_blocked`); in the gateway the command ends `rejected` with that `reason` and the
+         *     step and host run end `failed` with it. 201 means the run is QUEUED: nothing
          *     has executed and nothing is promised about when it will.
          */
         post: operations["createRun"];

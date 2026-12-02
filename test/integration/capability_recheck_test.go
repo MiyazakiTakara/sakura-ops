@@ -88,14 +88,9 @@ func (d *delWorld) stepOf(runID string, i int) apitypes.RunStep {
 func (d *delWorld) staleHubSet(t *testing.T, actions ...string) {
 	t.Helper()
 	su, ctx := d.e.c.superConn(t, d.e.db), context.Background()
-	for _, q := range []string{
-		`ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard`,
-		`UPDATE sakuraops.agent_connections SET action_capabilities = '{` + strings.Join(actions, ",") + `}' WHERE host_id = '` + d.host.Id + `'`,
-		`ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard`,
-	} {
-		if _, err := su.Exec(ctx, q); err != nil {
-			t.Fatal(describe(err))
-		}
+	// One transaction: a failure rolls back, so the guard is never left disabled.
+	if _, err := su.Exec(ctx, `BEGIN; ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard; `+`UPDATE sakuraops.agent_connections SET action_capabilities = '{`+strings.Join(actions, ",")+`}' WHERE host_id = '`+d.host.Id+`'`+`; ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard; COMMIT`); err != nil {
+		t.Fatal(describe(err))
 	}
 }
 

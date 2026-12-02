@@ -182,14 +182,9 @@ func TestFactsRefusedByTheAgentsLocalPolicy(t *testing.T) {
 	// agent's allow-list and the agent has not said Hello again): the set can only change with an epoch increase, which would fence
 	// the live stream, so the owner role switches the guard off for this one statement.
 	su := d.e.c.superConn(t, d.e.db)
-	for _, q := range []string{
-		`ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard`,
-		`UPDATE sakuraops.agent_connections SET action_capabilities = array_append(action_capabilities, 'linux.facts@1') WHERE host_id = '` + d.host.Id + `'`,
-		`ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard`,
-	} {
-		if _, err := su.Exec(context.Background(), q); err != nil {
-			t.Fatal(describe(err))
-		}
+	// One transaction: a failure rolls back, so the guard is never left disabled.
+	if _, err := su.Exec(context.Background(), `BEGIN; ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard; `+`UPDATE sakuraops.agent_connections SET action_capabilities = array_append(action_capabilities, 'linux.facts@1') WHERE host_id = '`+d.host.Id+`'`+`; ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard; COMMIT`); err != nil {
+		t.Fatal(describe(err))
 	}
 	run := d.run(d.mustPlanBuiltin("linux-facts").Id)
 	done := d.waitRun(t, run.Id, 60*time.Second, "failed")

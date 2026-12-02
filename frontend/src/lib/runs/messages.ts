@@ -268,7 +268,7 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 			return (
 				`Agent na wybranym serwerze nie zgłosił jeszcze obsługiwanych akcji, więc nie wiadomo, czy obsłuży ${f.action ?? 'akcję tego zadania'}. ` +
 				(ctx === 'run_create'
-					? 'Uruchomienie nie zostało utworzone, dopóki agent się nie połączy i nie zgłosi akcji.'
+					? 'Uruchomienie nie zostało utworzone: agent musi się najpierw połączyć i zgłosić obsługiwane akcje.'
 					: 'Plan nie powstaje, dopóki agent się nie połączy i nie zgłosi akcji. Nic nie zostało utworzone.')
 			);
 		case 'action_unavailable':

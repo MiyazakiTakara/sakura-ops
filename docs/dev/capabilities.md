@@ -121,7 +121,7 @@ events), and of the command when the gateway ended it; the run page and `skr run
 durable state itself (the step's and the command's `reason`, written in the same transaction as the decision, never changed afterwards by
 the guard triggers) and in a structured log line (`host run blocked: the agent does not report the action of the step`,
 `command not offered: ...`, with action id and code, no secret). Counters: `worker.Stats.CapabilityBlocked`,
-`server.Stats.OffersCapabilityRefused`. Whether these two roles should also write audit events is an open question for the owner.
+`server.Stats.OffersCapabilityRefused`. Refusals of an already offered command are logged and counted once per command and stream. Whether these two roles should also write audit events is tracked as a follow-up (they follow the repo rule that they hold no audit grant).
 
 ### Simulator exemption at execution time
 
@@ -154,6 +154,14 @@ delivery reads them in **one statement that locks the command row `FOR UPDATE` a
 Tests: `TestGatewayCheckAndHelloAreOrderedByTheConnectionRowLock` (a Hello in flight makes the delivery wait, then fences it),
 `TestGatewayNeverOffersOnASetThatAHelloHasReplaced` (Hellos flip the set while offers run; every successful offer carries an epoch whose
 set contained the action; both outcomes happen thousands of times).
+
+An already `offered` command whose capability dropped is not offered again and ends `expired` with reason `command_expired_undelivered` (the
+reconciler's rule). Until then it is the oldest open command of that agent, and delivery is oldest-first with one command in flight, so it also
+blocks later commands to that agent for at most its remaining validity (the signer TTL, 120 s by default plus grace).
+
+**Rolling upgrade.** A gateway binary from before this change does not make the delivery check: while old and new gateways run side by side,
+an old one offers without it (the migration is applied first, so the schema is ready). Upgrade the gateways together, or accept that the
+agent's allow-list is the only gate on streams served by an old instance.
 
 ### Migration 00025 and recovery
 

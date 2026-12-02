@@ -82,7 +82,7 @@ BEGIN
     IF NEW.status <> OLD.status AND NOT (
            (OLD.status = 'ready'   AND NEW.status IN ('offered', 'expired', 'cancelled'))
         -- Issue #106: the gateway refuses to offer a command whose action the agent no longer reports (never sent, so never "offered").
-        OR (OLD.status = 'ready'   AND NEW.status = 'rejected' AND NEW.reason IN ('capability_missing', 'capability_unknown'))
+        OR (OLD.status = 'ready'   AND NEW.status = 'rejected' AND NEW.reason IS NOT NULL AND NEW.reason IN ('capability_missing', 'capability_unknown'))
         OR (OLD.status = 'offered' AND NEW.status IN ('acked', 'rejected', 'expired', 'cancelled', 'unknown'))
         OR (OLD.status = 'acked'   AND NEW.status IN ('running', 'succeeded', 'failed', 'cancelled', 'unknown'))
         OR (OLD.status = 'running' AND NEW.status IN ('succeeded', 'failed', 'cancelled', 'unknown'))) THEN
