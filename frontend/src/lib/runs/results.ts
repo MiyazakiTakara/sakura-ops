@@ -70,6 +70,7 @@ export const REJECTED_LABEL: Record<string, string> = {
 	output_not_declared: 'wynik zawiera wartość, której kontrakt akcji nie przewiduje',
 	output_type_mismatch: 'wartość wyniku ma zły typ',
 	output_type_unsupported: 'nieobsługiwany typ wartości',
+	output_value_invalid: 'wartość zawiera znaki sterujące lub formatujące',
 	result_too_large: 'wynik jest zbyt duży',
 	effect_not_allowed_for_d0: 'agent zgłosił zmianę w poleceniu tylko do odczytu',
 	outcome_unsupported: 'nieobsługiwany rodzaj wyniku'

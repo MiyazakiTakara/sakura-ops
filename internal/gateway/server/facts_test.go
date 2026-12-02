@@ -1,10 +1,15 @@
 package server
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 var factsCmd = Command{ID: "c", Envelope: []byte(`{"action_id":"linux.facts","action_version":1,"timeout_seconds":10}`)}
@@ -62,5 +67,99 @@ func TestFactsAreRecordedOnlyFromACompleteSucceededLinuxFactsResult(t *testing.T
 	r.ObservedAt = nil
 	if rep := s.checkResult(factsCmd, r); rep.Facts != nil {
 		t.Error("facts without an observation time")
+	}
+}
+
+func TestObservedAtOutsideTheWindowStoresTheResultButNoFact(t *testing.T) {
+	t.Parallel()
+	s := srvForResults(t)
+	mk := func(sec int64) *pb.CommandResult {
+		r := result(pb.CommandResult_OUTCOME_SUCCEEDED, pb.CommandResult_EFFECT_NONE, goodFacts)
+		r.ObservedAt = &timestamppb.Timestamp{Seconds: sec}
+		return r
+	}
+	now := time.Now()
+	for name, sec := range map[string]int64{
+		"seconds = 1e13 (not representable)": 1e13,
+		"negative beyond the year 1":         -1e13,
+		"two days ago":                       now.Add(-48 * time.Hour).Unix(),
+		"two days ahead":                     now.Add(48 * time.Hour).Unix(),
+	} {
+		rep := s.checkResult(factsCmd, mk(sec))
+		if rep.Final == nil || rep.Final.Status != StatusSucceeded || rep.Facts != nil {
+			t.Errorf("%s: final %+v facts %+v (the result must be stored and succeeded, without a fact)", name, rep.Final, rep.Facts)
+		}
+		var top map[string]any
+		if err := json.Unmarshal(rep.Payload, &top); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := top["observed_at"]; has && sec == 1e13 {
+			t.Errorf("%s: an unrepresentable time was formatted into the payload: %s", name, rep.Payload)
+		}
+	}
+	if rep := s.checkResult(factsCmd, mk(now.Add(-time.Hour).Unix())); rep.Facts == nil {
+		t.Error("an observation an hour ago must be a fact")
+	}
+}
+
+func TestStringOutputsRefuseControlAndFormatCharacters(t *testing.T) {
+	t.Parallel()
+	s := srvForResults(t)
+	for name, v := range map[string]string{
+		"ESC (CSI)":              "a\\u001b[2Jb",
+		"OSC 52 clipboard":       "\\u001b]52;c;Zm9v\\u0007",
+		"BEL":                    "x\\u0007",
+		"newline":                "a\\nb",
+		"C1 CSI":                 "a\\u009bb",
+		"right-to-left override": "gpj.\\u202Eexe",
+		"zero width space":       "a\\u200bb",
+		"isolate":                "a\\u2066b",
+		"DEL":                    "a\\u007fb",
+	} {
+		body := `{"outputs":{"echo":"` + v + `"}}`
+		rep := s.checkResult(echoCmd, result(pb.CommandResult_OUTCOME_SUCCEEDED, pb.CommandResult_EFFECT_NONE, body))
+		if rep.Final.Status != StatusFailed || rep.Final.Reason != ReasonResultInvalid || !strings.Contains(string(rep.Payload), "output_value_invalid") {
+			t.Errorf("%s accepted: %+v %s", name, rep.Final, rep.Payload)
+		}
+	}
+	ok := s.checkResult(echoCmd, result(pb.CommandResult_OUTCOME_SUCCEEDED, pb.CommandResult_EFFECT_NONE, `{"outputs":{"echo":"Zażółć gęślą jaźń 日本語 $(x)"}}`))
+	if ok.Final.Status != StatusSucceeded {
+		t.Errorf("printable text, including non-ASCII, must pass: %+v %s", ok.Final, ok.Payload)
+	}
+}
+
+// The facts gate is on the action id and version, not on the outputs: a contract that declares all six outputs under another id must not
+// write facts (agent.version with facts outputs is refused earlier by checkOutputs, which made the old check vacuous).
+func TestFactsGateIsTheActionIDAndVersion(t *testing.T) {
+	t.Parallel()
+	c := task.ActionContract{ID: "other.facts", Version: 1, Title: "x", Risk: task.RiskD0, Capabilities: []string{"x"}, Timeout: time.Second, Adapters: []string{"linux-common"}}
+	lf, _ := task.BuiltinRegistry().Lookup("linux.facts", 1)
+	c.Outputs = lf.Outputs
+	reg, err := task.NewRegistry(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{reg: reg}
+	cmd := Command{ID: "c", Envelope: []byte(`{"action_id":"other.facts","action_version":1,"timeout_seconds":10}`)}
+	rep := s.checkResult(cmd, result(pb.CommandResult_OUTCOME_SUCCEEDED, pb.CommandResult_EFFECT_NONE, goodFacts))
+	if rep.Final == nil || rep.Final.Status != StatusSucceeded {
+		t.Fatalf("the control must be a valid succeeded result: %+v %s", rep.Final, rep.Payload)
+	}
+	if rep.Facts != nil {
+		t.Errorf("an action other than linux.facts wrote facts: %+v", rep.Facts)
+	}
+}
+
+func TestIntegerOutputsAreBoundedToTheSafeRange(t *testing.T) {
+	t.Parallel()
+	s := srvForResults(t)
+	for v, want := range map[string]string{
+		"9007199254740991": StatusSucceeded, "-9007199254740991": StatusSucceeded,
+		"9007199254740992": StatusFailed, "-9007199254740992": StatusFailed, "9223372036854775807": StatusFailed, "99999999999999999999": StatusFailed,
+	} {
+		rep := s.checkResult(echoCmd, result(pb.CommandResult_OUTCOME_SUCCEEDED, pb.CommandResult_EFFECT_NONE, `{"outputs":{"count":`+v+`}}`))
+		if rep.Final.Status != want {
+			t.Errorf("count=%s: %s, want %s", v, rep.Final.Status, want)
+		}
 	}
 }

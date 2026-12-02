@@ -224,6 +224,9 @@ describe('results in live events', () => {
 		const b = applyEvent(a?.run ?? null, 5, e);
 		expect(needsResult(b?.run ?? null, e)).toBe(true);
 		expect(needsResult(b?.run ?? null, stepEvent('running'))).toBe(false);
+		// A step that failed in the agent also has a result to read (its code), so it asks for one too.
+		expect(needsResult(b?.run ?? null, stepEvent('failed'))).toBe(true);
+		expect(needsResult(b?.run ?? null, stepEvent('cancelled'))).toBe(false);
 		const c = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: withResult });
 		const d = applyEvent(c?.run ?? null, 5, e);
 		expect(needsResult(d?.run ?? null, e)).toBe(false);

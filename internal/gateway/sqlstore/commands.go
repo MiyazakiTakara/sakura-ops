@@ -253,7 +253,7 @@ func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.Even
 						return err
 					}
 				}
-				n, err = q.GatewayFinishCommand(ctx, dbgen.GatewayFinishCommandParams{CommandID: cid, Status: e.Final.Status, Reason: pgtype.Text{String: e.Final.Reason, Valid: e.Final.Reason != ""}})
+				n, err = q.GatewayFinishCommand(ctx, dbgen.GatewayFinishCommandParams{CommandID: cid, Status: e.Final.Status, Reason: pgtype.Text{String: e.Final.Reason, Valid: e.Final.Reason != ""}, ResultSeq: int32(e.Seq)})
 				if err != nil {
 					return err
 				}

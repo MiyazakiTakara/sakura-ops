@@ -9,6 +9,9 @@ import (
 // FactsActionID is the action whose success updates a host's facts.
 const FactsActionID = "linux.facts"
 
+// factsClockWindow is how far the agent's observation time may differ from the hub's clock for the result to become a host fact.
+const factsClockWindow = 24 * time.Hour
+
 var (
 	factOSID    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	factOSVer   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$`)
@@ -21,9 +24,13 @@ var (
 // factsFrom builds HostFacts from the outputs of a succeeded linux.facts result, or returns nil: the facts are recorded only from a
 // COMPLETE result (status "ok", every one of the six facts present) whose values obey the same rules as the table's constraints. A
 // partial or odd result is still stored as a result event, and shown as such; it is just not a host fact.
-func factsFrom(outputs map[string]any, observed time.Time) *HostFacts {
+//
+// The observation time must be a valid timestamp within factsClockWindow of the hub's clock (an agent with a wrong clock, or a hostile
+// value, would otherwise make the database refuse the row and the whole result transaction fail, so the result would never be acknowledged).
+// Outside the window the result is still stored as a result; it just is not a host fact.
+func factsFrom(outputs map[string]any, observed, now time.Time) *HostFacts {
 	str := func(k string) (string, bool) { s, ok := outputs[k].(string); return s, ok }
-	if st, _ := str("status"); st != "ok" || observed.IsZero() {
+	if st, _ := str("status"); st != "ok" || observed.IsZero() || observed.Before(now.Add(-factsClockWindow)) || observed.After(now.Add(factsClockWindow)) {
 		return nil
 	}
 	f := &HostFacts{ObservedAt: observed}

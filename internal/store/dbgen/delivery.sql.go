@@ -30,18 +30,24 @@ func (q *Queries) GatewayBackoffOffer(ctx context.Context, arg GatewayBackoffOff
 }
 
 const gatewayFinishCommand = `-- name: GatewayFinishCommand :execrows
-UPDATE sakuraops.commands SET status = $1::text, reason = $2::text, finished_at = now()
-WHERE command_id = $3::uuid AND status IN ('acked', 'running')
+UPDATE sakuraops.commands SET status = $1::text, reason = $2::text, finished_at = now(), result_seq = $3::int
+WHERE command_id = $4::uuid AND status IN ('acked', 'running')
 `
 
 type GatewayFinishCommandParams struct {
 	Status    string
 	Reason    pgtype.Text
+	ResultSeq int32
 	CommandID pgtype.UUID
 }
 
 func (q *Queries) GatewayFinishCommand(ctx context.Context, arg GatewayFinishCommandParams) (int64, error) {
-	result, err := q.db.Exec(ctx, gatewayFinishCommand, arg.Status, arg.Reason, arg.CommandID)
+	result, err := q.db.Exec(ctx, gatewayFinishCommand,
+		arg.Status,
+		arg.Reason,
+		arg.ResultSeq,
+		arg.CommandID,
+	)
 	if err != nil {
 		return 0, err
 	}

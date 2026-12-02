@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
@@ -21,8 +24,11 @@ const (
 func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 	rep := EventReport{CommandID: r.GetCommandId(), Seq: r.GetEventSeq(), Kind: "result"}
 	base := map[string]any{"outcome": outcomeName(r.GetOutcome()), "effect": effectName(r.GetEffect()), "schema": r.GetResultSchema()}
-	if t := r.GetObservedAt(); t != nil {
-		base["observed_at"] = t.AsTime().UTC().Format("2006-01-02T15:04:05Z")
+	// An agent-supplied timestamp outside the representable range (seconds=1e13) is left out of the stored payload, never formatted.
+	var observed time.Time
+	if t := r.GetObservedAt(); t != nil && t.CheckValid() == nil {
+		observed = t.AsTime().UTC()
+		base["observed_at"] = observed.Format("2006-01-02T15:04:05Z")
 	}
 	invalid := func(why string) EventReport {
 		base["rejected"] = why
@@ -83,9 +89,8 @@ func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 		}
 		rep.Final = &Final{Status: StatusSucceeded}
 		if cl.ActionID == FactsActionID && cl.ActionVersion == 1 {
-			if t := r.GetObservedAt(); t != nil {
-				rep.Facts = factsFrom(body.Outputs, t.AsTime())
-			}
+			// The result is stored whatever the agent's clock says; a fact is recorded only from a plausible observation time.
+			rep.Facts = factsFrom(body.Outputs, observed, s.clock())
 		}
 	case pb.CommandResult_OUTCOME_FAILED:
 		rep.Final = &Final{Status: StatusFailed, Reason: sanitizeCode(body.Code, "action_failed")}
@@ -121,6 +126,9 @@ func checkOutputs(c task.ActionContract, out map[string]any) string {
 			if !ok || len(str) > 1024 {
 				return "output_type_mismatch"
 			}
+			if !printableOutput(str) {
+				return "output_value_invalid"
+			}
 		case task.TypeBoolean:
 			if _, ok := v.(bool); !ok {
 				return "output_type_mismatch"
@@ -139,6 +147,27 @@ func checkOutputs(c task.ActionContract, out map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// printableOutput refuses what must not reach a terminal or a page from an agent: control characters (C0 and C1, so ESC and the OSC
+// sequences built on them), format characters (bidirectional overrides such as U+202E, zero-width and isolate marks) and invalid UTF-8.
+func printableOutput(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Cs, r) || unicode.Is(unicode.Co, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 func marshalBounded(m map[string]any) []byte {

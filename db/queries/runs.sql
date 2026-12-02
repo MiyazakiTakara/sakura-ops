@@ -42,8 +42,7 @@ SELECT s.id, s.host_run_id, s.step_index, s.step_id, s.state, s.reason, s.comman
 FROM sakuraops.step_runs s
 JOIN sakuraops.host_runs h ON h.id = s.host_run_id
 LEFT JOIN sakuraops.commands c ON c.step_run_id = s.id
-LEFT JOIN LATERAL (SELECT e.payload, e.received_at FROM sakuraops.command_events e
-                   WHERE e.command_id = c.command_id AND e.kind = 'result' ORDER BY e.seq LIMIT 1) r ON true
+LEFT JOIN sakuraops.command_results r ON r.command_id = c.command_id
 WHERE h.run_id = @run_id::uuid
 ORDER BY s.host_run_id, s.step_index;
 

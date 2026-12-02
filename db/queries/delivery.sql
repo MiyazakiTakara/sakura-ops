@@ -51,7 +51,7 @@ UPDATE sakuraops.commands SET status = 'running', started_at = now(), deadline_a
 WHERE command_id = @command_id::uuid AND status = 'acked';
 
 -- name: GatewayFinishCommand :execrows
-UPDATE sakuraops.commands SET status = @status::text, reason = sqlc.narg(reason)::text, finished_at = now()
+UPDATE sakuraops.commands SET status = @status::text, reason = sqlc.narg(reason)::text, finished_at = now(), result_seq = @result_seq::int
 WHERE command_id = @command_id::uuid AND status IN ('acked', 'running');
 
 -- name: GatewayRejectCommand :execrows

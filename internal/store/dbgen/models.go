@@ -136,12 +136,20 @@ type SakuraopsCommand struct {
 	CancelSignature   []byte
 	CancelKeyID       pgtype.Text
 	CancelExpiresAt   pgtype.Timestamptz
+	ResultSeq         pgtype.Int4
 }
 
 type SakuraopsCommandEvent struct {
 	CommandID  pgtype.UUID
 	Seq        int32
 	Kind       string
+	Payload    []byte
+	ReceivedAt pgtype.Timestamptz
+}
+
+type SakuraopsCommandResult struct {
+	CommandID  pgtype.UUID
+	Seq        int32
 	Payload    []byte
 	ReceivedAt pgtype.Timestamptz
 }

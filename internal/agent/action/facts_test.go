@@ -169,6 +169,16 @@ func TestFactsErrorsAreExplicitAndNothingIsGuessed(t *testing.T) {
 	}
 }
 
+// The hub only records a boot_id in lower case; the agent normalises what the kernel printed.
+func TestFactsBootIDIsLowerCased(t *testing.T) {
+	m := goodFS(t, "ubuntu-24.04")
+	m["proc/sys/kernel/random/boot_id"] = &fstest.MapFile{Data: []byte(strings.ToUpper(testBootID) + "\n")}
+	out := runFacts(t, Sources{FS: m, Uname: unameOf("6.8.0", "x86_64")})
+	if out["boot_id"] != testBootID || out["status"] != "ok" {
+		t.Fatalf("%v", out)
+	}
+}
+
 func TestFactsMissingProcEntirely(t *testing.T) {
 	m := fstest.MapFS{"etc/os-release": {Data: fixture(t, "ubuntu-24.04")}}
 	out := runFacts(t, Sources{FS: m, Uname: unameOf("6.8.0", "x86_64")})

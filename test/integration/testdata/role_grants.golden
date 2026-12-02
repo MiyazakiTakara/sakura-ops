@@ -16,6 +16,7 @@ acl relation sakuraops.api_tokens [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.audit_denied_buckets [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.audit_events [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.command_events [r] sakuraops_gateway: INSERT SELECT
+acl relation sakuraops.command_results [v] sakuraops_app: SELECT
 acl relation sakuraops.commands [r] sakuraops_worker: INSERT SELECT
 acl relation sakuraops.host_facts [r] sakuraops_app: SELECT
 acl relation sakuraops.host_facts [r] sakuraops_gateway: INSERT SELECT
@@ -103,6 +104,7 @@ owner api_tokens: sakuraops_migrator
 owner audit_denied_buckets: sakuraops_migrator
 owner audit_events: sakuraops_migrator
 owner command_events: sakuraops_migrator
+owner command_results: sakuraops_migrator
 owner commands: sakuraops_migrator
 owner goose_db_version: sakuraops_migrator
 owner host_facts: sakuraops_migrator
@@ -149,11 +151,12 @@ relation audit_denied_buckets [r] sakuraops_app: SELECT INSERT UPDATE(client_net
 relation audit_denied_buckets [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation audit_events [r] sakuraops_app: SELECT INSERT
 relation audit_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
-relation command_events [r] sakuraops_app: SELECT(command_id,kind,payload,received_at,seq)
 relation command_events [r] sakuraops_gateway: SELECT INSERT
 relation command_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation command_results [v] sakuraops_app: SELECT
+relation command_results [v] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_app: SELECT(acked_at,agent_id,command_id,created_at,envelope_digest,expires_at,fence,finished_at,host_id,host_run_id,key_id,offered_at,plan_id,reason,started_at,status,step_run_id)
-relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelope,cancel_expires_at,cancel_key_id,cancel_signature,command_id,created_at,deadline_at,envelope,expires_at,host_id,key_id,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,signature,started_at,status) UPDATE(acked_at,deadline_at,finished_at,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,started_at,status)
+relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelope,cancel_expires_at,cancel_key_id,cancel_signature,command_id,created_at,deadline_at,envelope,expires_at,host_id,key_id,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,signature,started_at,status) UPDATE(acked_at,deadline_at,finished_at,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,result_seq,started_at,status)
 relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
 relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER

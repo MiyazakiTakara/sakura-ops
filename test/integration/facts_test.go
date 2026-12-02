@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
+	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
 )
 
 func (d *delWorld) mustPlanBuiltin(slug string) apitypes.Plan {
@@ -266,16 +268,107 @@ func TestMigration00019Upgrade(t *testing.T) {
 	if err != nil || len(applied) != 1 || applied[0].Version != 19 {
 		t.Fatalf("upgrade must apply only 00019: %v %v", applied, err)
 	}
+	if _, err := su.Exec(ctx, `SELECT result_seq FROM sakuraops.commands`); pgCode(err) != "42703" {
+		t.Fatalf("result_seq must not exist before 00020: %v", err)
+	}
+	if applied, err = newRunner(t, c, db, migrationsUpTo(t, 20)).Up(ctx); err != nil || len(applied) != 1 || applied[0].Version != 20 {
+		t.Fatalf("upgrade must apply only 00020: %v %v", applied, err)
+	}
 	if _, err := su.Exec(ctx, `SELECT count(*) FROM sakuraops.host_facts`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.Exec(ctx, `SELECT payload FROM sakuraops.command_events`); err != nil {
-		t.Fatalf("the hub reads command events after 00019: %s", describe(err))
+	if _, err := app.Exec(ctx, `SELECT payload FROM sakuraops.command_results`); err != nil {
+		t.Fatalf("the hub reads result events through the view after 00019: %s", describe(err))
+	}
+	if _, err := app.Exec(ctx, `SELECT payload FROM sakuraops.command_events`); pgCode(err) != "42501" {
+		t.Fatalf("the hub must not read the events table itself: %v", err)
 	}
 	if _, err := app.Exec(ctx, `SELECT envelope FROM sakuraops.commands`); pgCode(err) != "42501" {
 		t.Fatalf("the hub still must not read envelopes: %v", err)
 	}
-	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 19)).Up(ctx); err != nil || len(applied) != 0 {
+	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 20)).Up(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("second up: %v %v", applied, err)
+	}
+}
+
+// F2 and F5: the hub shows exactly the result that decided the command, whatever arrives later, in either seq order; a late result never
+// touches the host's facts; and the database refuses a fact whose command did not succeed. The gateway's store is driven directly (no
+// agent): the command is made `offered` by the owner, as the gateway would have done, then results are applied as the agent would send them.
+func TestTheShownResultIsTheOneThatDecidedTheCommand(t *testing.T) {
+	d := newDelWorld(t)
+	d.startWorker(t, "w-f2", nil)
+	ctx := context.Background()
+	gws := gwsql.NewCommands(d.gst)
+
+	// A run whose command is signed and offered, with no agent.
+	runCmd := func() (runID, cmdID, agentID string) {
+		run := d.run(d.mustPlanBuiltin("linux-facts").Id)
+		d.eventually(t, 30*time.Second, "the command is signed", func() bool {
+			return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
+		})
+		cmdID = d.q(`SELECT c.command_id::text FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id)
+		agentID = d.q(`SELECT agent_id::text FROM sakuraops.commands WHERE command_id = $1`, cmdID)
+		d.exec(`UPDATE sakuraops.commands SET status = 'offered', offer_epoch = 1, offer_attempts = 1, offered_at = now() WHERE command_id = $1`, cmdID)
+		return run.Id, cmdID, agentID
+	}
+	payload := func(outcome, osID string) []byte {
+		return []byte(`{"outcome":"` + outcome + `","effect":"none","schema":"sakuraops.agent.core-result/draft1","observed_at":"` + time.Now().UTC().Format(time.RFC3339) +
+			`","outputs":{"os_id":"` + osID + `","status":"ok"}}`)
+	}
+	apply := func(agentID, cmdID string, seq uint64, kind string, final *server.Final, facts *server.HostFacts, osID, outcome string) {
+		t.Helper()
+		if _, err := gws.ApplyEvent(ctx, agentID, server.EventReport{CommandID: cmdID, Seq: seq, Kind: kind, Payload: payload(outcome, osID), Final: final, Facts: facts}); err != nil {
+			t.Fatal(describe(err))
+		}
+	}
+	fact := func(os string) *server.HostFacts {
+		return &server.HostFacts{OSID: os, OSVersion: "24.04", Kernel: "6.8.0", Arch: "amd64", BootID: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", UptimeSeconds: 5, ObservedAt: time.Now()}
+	}
+	shown := func(runID string) *apitypes.RunStepResult {
+		t.Helper()
+		run := d.getRun(runID)
+		return (*run.HostRuns)[0].Steps[0].Result
+	}
+
+	runID, cmd, ag := runCmd()
+	apply(ag, cmd, 5, "result", &server.Final{Status: "succeeded"}, fact("deciding"), "deciding", "succeeded")       // decides the command
+	apply(ag, cmd, 3, "result", &server.Final{Status: "failed", Reason: "forged"}, fact("lower"), "lower", "failed") // late, LOWER seq
+	apply(ag, cmd, 7, "result", &server.Final{Status: "succeeded"}, fact("higher"), "higher", "succeeded")           // late, HIGHER seq
+	if got := d.q(`SELECT string_agg(seq::text, ',' ORDER BY seq) FROM sakuraops.command_events WHERE command_id = $1 AND kind = 'result'`, cmd); got != "3,5,7" {
+		t.Fatalf("late results are still stored as events: %s", got)
+	}
+	if got := d.q(`SELECT status || '/' || result_seq FROM sakuraops.commands WHERE command_id = $1`, cmd); got != "succeeded/5" {
+		t.Fatalf("command: %s", got)
+	}
+	r := shown(runID)
+	if r == nil || r.Outcome != "succeeded" || r.Outputs["os_id"] != "deciding" {
+		t.Fatalf("the hub must show the deciding result (seq 5), got %+v", r)
+	}
+	// The facts are the deciding command's: a late result changes nothing (the n > 0 guard).
+	if got := d.q(`SELECT os_id FROM sakuraops.host_facts`); got != "deciding" {
+		t.Fatalf("a late result changed the host facts: %s", got)
+	}
+	// The hub role reads results only through the view, and only the deciding one.
+	app := mustConnect(t, d.e.c.appDSN(d.e.db))
+	var n int
+	if err := app.QueryRow(ctx, `SELECT count(*) FROM sakuraops.command_results WHERE command_id = $1`, cmd).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("view rows: %d %v", n, err)
+	}
+	if _, err := app.Exec(ctx, `SELECT payload FROM sakuraops.command_events`); pgCode(err) != "42501" {
+		t.Fatalf("the hub must not read the events table: %v", err)
+	}
+
+	// A command that ended without a result (failed by the worker, expiry...) shows none, even if a result event arrives afterwards.
+	run2, cmd2, ag2 := runCmd()
+	d.exec(`UPDATE sakuraops.commands SET status = 'expired', reason = 'command_expired_undelivered', finished_at = now() WHERE command_id = $1`, cmd2)
+	apply(ag2, cmd2, 2, "result", &server.Final{Status: "succeeded"}, fact("after-expiry"), "after-expiry", "succeeded")
+	if r := shown(run2); r != nil {
+		t.Fatalf("a result that arrived after the command ended must not be shown: %+v", r)
+	}
+
+	// F5: a fact cannot point at a command that did not succeed (the trigger's status check).
+	gw := mustConnect(t, d.e.c.gatewayDSN(d.e.db))
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_facts SET command_id = $1`, cmd2); pgCode(err) != "23000" {
+		t.Fatalf("a fact from an expired command: %v", err)
 	}
 }

@@ -7,8 +7,8 @@
 --                 only once). The row says which command it came from; the trigger refuses a command of another host, a command
 --                 that is not `succeeded`, and an older result (by the hub's clock) replacing a newer one. `observed_at` is the agent's
 --                 clock, shown but never used for ordering or freshness.
--- * grants        hub (sakuraops_app): reads host_facts, and the result events of commands (kind `result` is what it queries;
---                 the payload is bounded to 8 KiB by 00015 and was checked against the action's contract by the gateway).
+-- * grants        hub (sakuraops_app): reads host_facts, and the result events of commands through the view command_results (the payload
+--                 is bounded to 8 KiB by 00015 and was checked against the action's contract by the gateway); not the events table.
 --                 gateway: inserts and updates host_facts. Nobody deletes.
 --
 -- No role is created here. UPGRADE: apply this migration; a running hub or gateway of the previous version keeps working
@@ -46,9 +46,12 @@ END $$;
 CREATE TRIGGER host_facts_guard BEFORE INSERT OR UPDATE ON sakuraops.host_facts FOR EACH ROW EXECUTE FUNCTION sakuraops.host_facts_guard();
 REVOKE ALL ON FUNCTION sakuraops.host_facts_guard() FROM PUBLIC;
 
--- Hub: the facts of a host and the result events of its commands. Column-level on the events: the hub reads no more than it shows.
+-- Hub: the facts of a host and the RESULT events of its commands, through a view (not the events table: other event kinds carry
+-- agent-supplied metadata the hub has no reason to read). 00020 narrows the view to the one result that decided the command.
+CREATE VIEW sakuraops.command_results AS
+    SELECT command_id, seq, payload, received_at FROM sakuraops.command_events WHERE kind = 'result';
 GRANT SELECT ON sakuraops.host_facts TO sakuraops_app;
-GRANT SELECT (command_id, seq, kind, payload, received_at) ON sakuraops.command_events TO sakuraops_app;
+GRANT SELECT ON sakuraops.command_results TO sakuraops_app;
 
 -- Gateway: writes the facts when it finishes a linux.facts command.
 GRANT SELECT, INSERT ON sakuraops.host_facts TO sakuraops_gateway;
