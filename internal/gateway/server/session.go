@@ -554,6 +554,11 @@ func (ss *session) report(m *pb.AgentMessage) *closeErr {
 		if !okString(e.GetCommandId(), maxCommandIDLen) || e.GetEventSeq() == 0 || e.GetEventSeq() > MaxEventSeq || len(e.GetKind()) > maxEventKind || len(e.GetMetadata()) > maxEventPayload {
 			return bad("invalid command event")
 		}
+		// "result" is the kind under which a CommandResult is stored, after checkResult. No plain event may claim it: the hub would show
+		// it as the step's result without any contract check.
+		if e.GetKind() == "result" {
+			return bad("the result kind is reserved for CommandResult")
+		}
 	case *pb.AgentMessage_CommandResult:
 		r := b.CommandResult
 		if !okString(r.GetCommandId(), maxCommandIDLen) || r.GetEventSeq() == 0 || r.GetEventSeq() > MaxEventSeq || len(r.GetResult()) > maxEventPayload {
