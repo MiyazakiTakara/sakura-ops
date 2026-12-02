@@ -123,8 +123,13 @@ test.describe('skr with a session', () => {
 
 			await signInAndOpen(a.page, authCreds());
 			await run(a.page, 'users list');
-			await expect.poll(() => outputText(a.page)).toContain(viewer.username);
-			expect(await outputText(a.page)).toContain('aktywny');
+			// The list is one page (200 users). The throwaway database of the whole e2e run holds more users than that, so the viewer made
+			// above is on the page or the command says honestly that the list was cut; it never silently drops users.
+			await expect.poll(() => outputText(a.page)).toContain('aktywny');
+			const listed = await outputText(a.page);
+			expect(
+				listed.includes(viewer.username) || listed.includes('Lista skrócona do 200 pozycji')
+			).toBe(true);
 			await shot(a.page, 'skr-admin-users');
 		} finally {
 			await v.ctx.close();
