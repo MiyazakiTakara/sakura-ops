@@ -78,3 +78,19 @@ func TestGoldenDirectoryVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The duplicate-key scan is a second line of defence behind the canonical-form comparison; test it on its own so that removing it
+// cannot hide behind the other check.
+func TestRejectDuplicateKeys(t *testing.T) {
+	bad := []string{`{"a":1,"a":2}`, `{"a":{"b":1,"b":2}}`, `{"x":[{"k":1,"k":2}]}`, `{"a":1,"b":{"c":1},"a":3}`}
+	for _, s := range bad {
+		if err := rejectDuplicateKeys([]byte(s)); err == nil {
+			t.Errorf("%s accepted", s)
+		}
+	}
+	for _, s := range []string{`{"a":1,"b":2}`, `{"a":{"x":1},"b":{"x":2}}`, `{"a":[{"k":1},{"k":2}]}`, `[]`, `{}`} {
+		if err := rejectDuplicateKeys([]byte(s)); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+}

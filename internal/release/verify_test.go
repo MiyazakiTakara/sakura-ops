@@ -338,3 +338,23 @@ func TestSignDirRefusals(t *testing.T) {
 		t.Fatalf("a directory signed by SignDir does not verify: %v", err)
 	}
 }
+
+func TestVerifyNeedsAPinnedKeyOfTheRightSize(t *testing.T) {
+	f := newFixture(t)
+	for _, k := range []ed25519.PublicKey{nil, make(ed25519.PublicKey, 31), make(ed25519.PublicKey, 33)} {
+		if _, err := Verify(VerifyOptions{Dir: f.dir, PublicKey: k, MinVersion: "0.0.0"}); err == nil || !strings.Contains(err.Error(), "pinned public key") {
+			t.Errorf("key of %d bytes: %v", len(k), err)
+		}
+	}
+}
+
+func TestParseManifestLimitsAndStrictness(t *testing.T) {
+	f := newFixture(t)
+	good, _ := f.m.Canonical()
+	if _, err := ParseManifest(good); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseManifest(append(bytes.Clone(good), bytes.Repeat([]byte(" "), MaxManifestBytes)...)); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("oversized input: %v", err)
+	}
+}
