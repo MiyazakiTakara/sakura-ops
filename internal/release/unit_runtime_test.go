@@ -291,6 +291,7 @@ func TestUnitSyscallFilterCoversTheAgent(t *testing.T) {
 		wd, _ := filepath.Abs(filepath.Join("../..", pkg))
 		merge(straceSet(t, wd, bin, "-test.count=1"))
 	}
+	t.Logf("traced %d distinct system calls, the unit's filter allows %d", len(used), len(allowed))
 	if !used["adjtimex"] {
 		t.Error("expected the clock check to be traced (adjtimex); the trace is incomplete")
 	}

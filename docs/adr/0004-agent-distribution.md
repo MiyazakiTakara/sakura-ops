@@ -1,0 +1,123 @@
+# ADR-0004: Dystrybucja agenta, podpis wydań i układ plików na hoście
+
+- Status: **Proposed (awaiting owner acceptance)**. Status Accepted nadaje wyłącznie właściciel; wykonawca nie akceptuje własnego ADR.
+- Data: 2026-12-02
+- Decydent: właściciel projektu
+- Zakres NEXT: NEXT-024 (issue #30, P08, odroczona Gate 5c: „podpisany pakiet agenta i weryfikacja podpisu zgodnie z 19-release-plan.md”). Zależy od: [ADR-0001](0001-agent-hub-linux-browser-only.md), [ADR-0002](0002-stack-go-svelte-postgres.md); odrębne od [ADR-0003](0003-production-ca-and-agent-identity-recovery.md) (CA agentów).
+- Szczegóły techniczne: [release.md](../dev/release.md), [05-enrollment.md](../05-enrollment.md), [16-linux-compatibility.md](../16-linux-compatibility.md), [19-release-plan.md](../19-release-plan.md), [20-threat-model.md](../20-threat-model.md), [agent.md](../dev/agent.md).
+
+## Zakres i granica (przeczytaj najpierw)
+
+To jest **rekord decyzji i implementacja formatu**, nie wydanie. **Nie utworzono żadnego klucza wydania** (ani produkcyjnego, ani długowiecznego), **nie opublikowano żadnego artefaktu**, nie ma tagu, GitHub release ani repozytorium pakietów. Testy i CI generują efemeryczny klucz w czasie działania i go wyrzucają. Zarządzanie kluczem produkcyjnym (sekcja 5) jest **wyłącznie planem**. Pakiet nie jest instalowany na żadnym rzeczywistym hoście; instalacja w kontenerach jednorazowych na runnerze CI to nie VM (sekcja 9).
+
+## Kontekst
+
+docs/05 mówi o „zweryfikowanym pakiecie z release”, a docs/19 o „podpisanym pakiecie deb/rpm lub sprawdzonym installerze/manifeście, checksum, SBOM, provenance”, kluczach wydania odrębnych od CA i command signera, reproducible build i weryfikacji podpisu i arch przed modyfikacją. docs/05 zostawia „ostateczny layout w ADR dystrybucji”. Instalator (NEXT-025) musi mieć co zweryfikować, zanim cokolwiek zmieni. Agent jest statyczną binarką Go bez cgo, bez `os/exec`, nie-root (NEXT-016).
+
+## Decyzja
+
+### 1. Format artefaktu: deb i rpm z jednego źródła, plus podpisany manifest
+
+| Element | Decyzja |
+| --- | --- |
+| Pakiety | `.deb` (Ubuntu/Debian) i `.rpm` (Oracle Linux/RHEL), budowane przypiętym narzędziem **nfpm v2.49.0** (MIT) w osobnym module `tools/nfpm` (jak actionlint). nfpm nie jest zależnością żadnej binarki SakuraOps; jest budowany i uruchamiany tylko przez `scripts/release-build.sh`. Licencje: sprawdzane przez skan zbudowanego binarium nfpm w `make license-check` (dwie propozycje wyjątków czekają na zgodę właściciela, [licence-exceptions.md](../dev/licence-exceptions.md)). |
+| Architektury | `amd64` (lab, P0) i `arm64` (budowane, **oznaczone `build-only-untested`**: weryfikator odrzuca manifest, który dla arm64 deklaruje cokolwiek więcej; zgodnie z docs/16 arm64 dopiero po osobnym teście). |
+| Manifest | `manifest.json`: kanoniczny JSON (zwarty, kolejność pól jak w strukturze, bez HTML-escape, bez końcowego newline), pola: `schema`, `product`, `version`, `source_date_epoch`, `commit`, `go_version`, `key_id`, `artefacts[]` (`file`, `format`, `os_family`, `arch`, `size`, `sha256`, `min_protocol`, `maturity`). Artefakty posortowane po nazwie; para format/arch jednoznaczna. |
+| Co nie jest dostarczane | Tarball, skrypt instalacyjny pobierany z sieci, repozytorium APT/DNF, sygnatury PGP pakietów. Powody w „Rozważone alternatywy”. Instalator NEXT-025 pobiera plik z panelu, weryfikuje manifest i dopiero wtedy wywołuje `dpkg`/`rpm` na zweryfikowanej ścieżce. |
+
+Uzasadnienie względem docs/05 i docs/19: deb/rpm daje własność plików, konto, jednostkę i odinstalowanie rozumiane przez menedżer pakietów; jedno źródło (`deployment/package/agent`) i jeden manifest dla obu rodzin; instalator weryfikuje podpis i arch przed modyfikacją (docs/19).
+
+### 2. Schemat podpisu: Ed25519 detached nad surowymi bajtami manifestu
+
+- `manifest.json.sig` = 64 surowe bajty podpisu Ed25519 (RFC 8032, bez prehash, bez kontekstu) nad **dokładnymi bajtami** `manifest.json`. Brak koperty, brak dopisywanego prefiksu: te same bajty weryfikuje `openssl pkeyutl -verify -rawin` i weryfikator Go. Separacja domen wynika z `schema` na początku podpisywanych bajtów i z odrębnego klucza (nie istnieje klucz, który podpisuje i wydania, i polecenia).
+- Klucze: prywatny PKCS#8 PEM, publiczny SPKI PEM (formaty czytane przez `openssl pkey`). `key_id` = `rel-ed25519:` + pierwsze 16 bajtów SHA-256 surowego klucza w hex; prefiks `rel-` odróżnia go od `ed25519:` command signera.
+- Weryfikacja (`sakuraops-release verify`) w kolejności: (1) długość podpisu = 64; (2) podpis z **przypiętym** kluczem **przed** jakimkolwiek parsowaniem manifestu; (3) ścisłe dekodowanie: nieznane pola, powtórzone klucze, inna wielkość liter, białe znaki, brakujące pola, każda różnica względem postaci kanonicznej, rozmiar ≤ 64 KiB; (4) `key_id` w manifeście = przypięty klucz; (5) wersja >= wymagane minimum; (6) wymagana arch; (7) rozmiar i SHA-256 każdego pliku (plik regularny, bez symlinku, rozmiar ograniczony do zadeklarowanego, ≤ 256 MiB); (8) odmowa dla `.deb`/`.rpm` w katalogu, którego manifest nie wymienia.
+- **Minimalna wersja OpenSSL: 3.0** dla `pkeyutl -verify -rawin` z Ed25519 (Ubuntu 24.04 ma 3.0.x: zweryfikowane w CI na runnerze 24.04; lokalnie 3.5.5). **Oracle Linux 8 ma OpenSSL 1.1.1: nie ma `-rawin`**, więc tam ścieżką weryfikacji jest **statyczny weryfikator Go** (`sakuraops-release verify`), a nie `openssl`. Job CI wypisuje wynik próby `openssl` w kontenerze `oraclelinux:8` jako INFO, bez założeń; to jedyny sposób, w jaki ADR deklaruje to zachowanie, i **nie jest zmierzone na VM**.
+- Wspólne bajty: golden fixture `internal/release/testdata/manifest.golden.json` (+ `.sig`) przypina postać kanoniczną i podpis (Ed25519 jest deterministyczny); zmiana któregokolwiek bajtu wymaga świadomej decyzji, bo zmienia każdy zainstalowany weryfikator.
+
+### 3. Bootstrap zaufania
+
+Klucz publiczny wydania **nie pochodzi z pobranego katalogu** (tam leży tylko manifest i podpis). Źródła: (a) panel/hub (konfiguracja kontrolera, pokazana przy tworzeniu zaproszenia, razem z odciskiem `key_id`), (b) niezależny kanał (dokumentacja projektu i strona, którą operator porównuje z odciskiem w panelu). Weryfikator dostaje klucz jako plik podany jawnie (`-public-key`) i minimum wersji jako **wymagany** argument (`0.0.0-0` oznacza „dowolna” i trzeba je wpisać). Sam weryfikator: statyczna binarka budowana z tego samego źródła, reprodukowalnie; jej dystrybucja (z panelu) i weryfikacja digestu poza pasmem to zadanie NEXT-025. Ryzyko, którego ten ADR nie usuwa: operator, który zaufa kluczowi z tego samego, skompromitowanego kanału, co pakiet.
+
+### 4. Anti-downgrade
+
+1. Weryfikator odmawia wersji < `-min-version` (SemVer 2.0 bez build metadata; prerelease < release; `ErrDowngrade`). Instalator podaje **zainstalowaną** wersję (lub próg z panelu) jako minimum.
+2. Stary, **poprawnie podpisany** manifest nie przejdzie pod nowym minimum: to jest właściwy mechanizm przeciw podstawieniu starego wydania.
+3. Menedżery pakietów dostają wersje porównywalne: deb `0.2.0~alpha.1-1`, rpm z równoważną relacją prerelease.
+4. **Nie rozwiązane w v1 (jawne ograniczenie):** atak „freeze” (serwowanie starego, ale >= minimum manifestu zamiast nowszej poprawki) i brak unieważniania. Propozycja na później: pole `valid_until` lub monotoniczny `sequence` w manifeście i próg z panelu; wymaga zmiany `schema` (v2), więc osobnej decyzji.
+
+### 5. Przechowywanie i rotacja klucza wydania: wyłącznie plan
+
+Nic z poniższego nie istnieje; żaden klucz nie został wygenerowany. Plan do zatwierdzenia przez właściciela przed pierwszym wydaniem (docs/19: „ograniczony dostęp do signing key, rotacja i awaryjne odwołanie”).
+
+- **Odrębność:** klucz wydania ≠ klucz CA agentów (ADR-0003) ≠ klucz command signera (docs/dev/signing.md): inny algorytm lub co najmniej inny klucz, inny proces, inny użytkownik systemu, inna ceremonia, inna rotacja. Nie ma kodu, który użyłby jednego klucza do dwóch celów (inne `key_id`, inny prefiks, inny format).
+- **Generacja i przechowywanie:** ceremonia offline z dwiema osobami i protokołem; klucz na nośniku offline lub tokenie sprzętowym; kopia zapasowa szyfrowana, w drugiej lokalizacji. Nigdy w repozytorium, sekretach CI, obrazie, logu ani na runnerze.
+- **Podpisywanie:** budowa na CI jest bez klucza (daje katalog niepodpisany z digestami); podpisuje człowiek offline po porównaniu digestów z niezależną, reprodukowalną przebudową (drugi builder), po ręcznej akceptacji wydania (docs/19: protected release/manual approval). CI nigdy nie dostaje klucza i nic nie publikuje.
+- **Rotacja:** nowy klucz jest dodawany do zestawu przypiętych kluczy (panel) przed pierwszym użyciem, z nakładką obu kluczy; zestaw zmienia się komunikatem podpisanym poprzednim kluczem lub ręcznie (docs/05, rotacja kluczy kontrolera). `key_id` w manifeście wskazuje klucz.
+- **Kompromitacja:** właściciel ogłasza nowy `key_id` niezależnym kanałem, panel przestaje przyjmować stary, minimum wersji idzie do wydania podpisanego nowym kluczem; hosty z wcześniej zaufanym kluczem wymagają ręcznej wymiany przypiętego klucza (to jest koszt braku PKI i jest jawny).
+
+### 6. Układ plików
+
+| Ścieżka | Właściciel i tryb | Uwagi |
+| --- | --- | --- |
+| `/usr/lib/sakuraops/agent/sakuraops-agent` | root:root 0755 | statyczna binarka; agent nie ma uprawnień do jej zmiany (docs/05) |
+| `/usr/lib/systemd/system/sakuraops-agent.service` | root:root 0644 | utwardzona jednostka (pkt 8); nie włączona, nie uruchomiona |
+| `/usr/lib/sysusers.d/sakuraops-agent.conf` | root:root 0644 | deklaratywny bliźniak konta; test utrzymuje zgodność ze skryptem |
+| `/etc/sakuraops/` | root:sakuraops-agent 0750 | |
+| `/etc/sakuraops/agent.json` | root:sakuraops-agent 0640, **conffile (noreplace)** | **JSON, nie TOML**: to istniejący format `internal/agent/config` (docs/dev/agent.md); drugi format byłby błędem. Bez tokenu i sekretu. |
+| `/var/lib/sakuraops-agent/` | sakuraops-agent:sakuraops-agent 0700 | katalog stanu (klucz, dziennik); dokładnie to, czego wymaga agent |
+
+`/var/lib/sakuraops-enroll` (stan instalatora, root-only, docs/05) **nie jest częścią pakietu**: należy do NEXT-025. **Brak tmpfiles.d:** katalog stanu jest własnością pakietu (tworzony z właścicielem i trybem 0700 przy rozpakowaniu) oraz `StateDirectory=`/`StateDirectoryMode=0700` w jednostce; drugi mechanizm tworzenia tego samego katalogu byłby źródłem rozjazdu.
+
+`agent.json` w pakiecie jest **szkieletem** zgodnie z decyzją koordynatora (issue #97): `allow` = dokładnie `agent.ping`, `agent.version`, `linux.facts` (v1), `host_id` = UUID zerowy, `trust_keys` = `[]`. Agent **odmawia** takiej konfiguracji (`trust_keys needs 1 to 8 entries`), dopóki enrollment nie wpisze `host_id`, kluczy i tożsamości: nie da się go uruchomić „na pół”. Domyślna konfiguracja wbudowana w binarkę (tylko symulator) pozostaje bez zmian.
+
+### 7. Konto systemowe
+
+`sakuraops-agent` (UID systemowy < 1000, własna grupa), powłoka `/usr/sbin/nologin`, katalog domowy `/var/lib/sakuraops-agent` (nie tworzony przez useradd), zablokowane hasło, **bez sudo** (pakiet nie instaluje wpisów sudoers, konto nie należy do grup uprzywilejowanych; kontener-test to sprawdza). Skrypt `preinstall` tworzy konto tylko gdy go brak; **istniejące** konto o UID 0 lub z powłoką logowania powoduje odmowę instalacji bez zmian w systemie (nie przejmujemy cudzych kont). Konto i stan **nie są usuwane** przy `remove`/`purge`: usunięcie tożsamości agenta jest jawnym krokiem de-enroll (docs/05), nie skutkiem ubocznym pakietu.
+
+### 8. Skrypty maintainera i jednostka
+
+- Skrypty: `preinstall` (konto), `postinstall` (komunikat; nic nie zmienia), `preremove` (przy usuwaniu, nie przy upgrade: `systemctl disable --now` gdy systemd działa). Minimalne, idempotentne, POSIX `sh`, ShellCheck czysty; **brak `curl`, `eval`, `set -x`, `sudo`; nic nie włącza ani nie uruchamia usługi** (robi to enrollment, NEXT-025); upgrade nie restartuje agenta. Brak `postrm`: nic, co kasuje stan lub konto.
+- Jednostka: `User=Group=sakuraops-agent`, `NoNewPrivileges`, `ProtectSystem=strict` + `ReadWritePaths=/var/lib/sakuraops-agent`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectKernel{Tunables,Modules,Logs}`, `ProtectControlGroups`, `ProtectHostname`, `ProtectProc=invisible`, `CapabilityBoundingSet=` i `AmbientCapabilities=` puste, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute=true`, `RestrictRealtime`, `RestrictNamespaces`, `RemoveIPC`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `SystemCallFilter=@system-service` bez `@privileged @resources`, `StateDirectory=sakuraops-agent`, `StateDirectoryMode=0700`, `UMask=0077`, `LimitCORE=0`, `RestartPreventExitStatus=2 3`; brak gniazd nasłuchujących (agent tylko wychodzi, brak `.socket`).
+- **Trzy zweryfikowane poprawki względem przykładu z NEXT-016** (przykład zostaje usunięty; szczegóły i dowody w release.md): (1) agent czyta stan zegara przez `adjtimex`, którego nie ma w `@system-service`, a `@privileged` zawiera `@clock`; przykład zabiłby agenta SIGSYS przy pierwszym sprawdzeniu zegara; jednostka dopuszcza `adjtimex` **po** listą zakazów (systemd stosuje linie po kolei); zmiana zegara nadal wymaga `CAP_SYS_TIME`, którego nie ma; (2) `ProtectClock=true` blokuje `adjtimex` w całości, więc go nie ustawiamy; (3) `ProcSubset=pid` ukrywa `/proc/uptime` i `/proc/sys/kernel/random/boot_id`, które czyta `linux.facts`, więc go nie ustawiamy. `MemoryDenyWriteExecute=true` jest zgodne z agentem Go: test uruchamia prawdziwą binarkę pod `PR_SET_MDWE` i `NoNewPrivileges` (po dowodzie, że ograniczenie działa).
+- Nie dodajemy `SocketBindDeny=` ani `PrivateUsers=`: nie da się ich zweryfikować bez systemd na hoście (NOT RUN), a mogłyby zepsuć połączenia wychodzące.
+- `systemd` 239 (Oracle Linux 8) ignoruje dyrektywy, których nie zna (m.in. `ProtectKernelLogs`, `ProtectProc`, `RestrictSUIDSGID`, `ProtectHostname`); jednostka na OL8 jest więc mniej utwardzona niż na Ubuntu 24.04 (systemd 255). **Niezmierzone na VM.**
+
+### 9. SELinux
+
+Nie wyłączamy i nie przełączamy w permissive; pakiet nie instaluje modułu polityki i nie wywołuje `semanage`/`restorecon`. Pliki dostają domyślne konteksty (`usr_t`/`lib_t` pod `/usr/lib`, `etc_t`, `var_lib_t`); oczekiwany efekt to uruchomienie jako `unconfined_service_t` (**oczekiwanie, niezweryfikowane**). Własny moduł polityki (`sakuraops_agent_t`, dostęp tylko do stanu, konfiguracji i wychodzącego TLS) jest **planowany** po powstaniu prawdziwej VM Oracle Linux w trybie enforcing. **Oracle Linux 8 enforcing: NOT RUN.** Kontener nie ma SELinux w trybie enforcing; jego wynik nie jest dowodem.
+
+### 10. Powtarzalność
+
+Build jest funkcją źródła, toolchainu Go, przypiętego nfpm i `SOURCE_DATE_EPOCH`: `-trimpath`, `-buildvcs=false`, `-buildid=`, `CGO_ENABLED=0`, `GOAMD64=v1`, stały czas dla wszystkich plików pakietu, stała kolejność, czysty gzip. Dwa buildy (inny katalog wyjściowy i TMPDIR) dają identyczne bajty. Powtarzalność jest zmierzona na jednym toolchainie (Go 1.27.4 z `go.mod`, `GOTOOLCHAIN=local`) i jednym nfpm; na innym toolchainie digesty będą inne, co manifest zapisuje w `go_version`.
+
+## Rozważone alternatywy
+
+| Alternatywa | Powód odrzucenia |
+| --- | --- |
+| Tarball z manifestem i własnym skryptem instalacyjnym | Własny instalator musiałby powtórzyć własność plików, konto, jednostkę i odinstalowanie; skrypt pobierany z sieci jest dokładnie tym, czego AGENTS.md zabrania. |
+| Natywne podpisy pakietów (rpm PGP, dpkg-sig) | Dwa różne mechanizmy i łańcuchy zaufania, GnuPG jako zależność, brak wspólnej weryfikacji przed instalacją; deb nie ma standardowego podpisu pliku. |
+| Repozytoria APT/DNF z podpisanymi metadanymi | Wymaga hostingu i publikacji (zabronione tu); to możliwa przyszła warstwa nad tym samym manifestem. |
+| cosign/minisign/sigstore | Nowe narzędzie na hoście, brak w bazowych systemach, sigstore wymaga sieci i logu przejrzystości; Ed25519 + openssl/Go używa tego, co już jest. |
+| ECDSA/RSA przez `openssl dgst` (działa na OpenSSL 1.1.1) | Rozwiązałoby OL8, ale to kolejny algorytm obok Ed25519 command signera; wybieramy jeden algorytm i statyczny weryfikator Go jako ścieżkę dla OpenSSL 1.1.1. |
+| Podpisywanie koperty z prefiksem domeny (jak polecenia) | Uniemożliwia `openssl pkeyutl -verify -rawin` na tym samym pliku; domenę daje `schema` wewnątrz podpisanych bajtów. |
+| Własny kod zapisu deb/rpm | Mniej zależności, ale format rpm jest rozległy; nie do przetestowania lokalnie bez `rpm`. nfpm jest przypięty, licencjonowany i skanowany. |
+
+## Konsekwencje i ryzyka
+
+- Operator, który zaufa złemu kluczowi publicznemu, zweryfikuje złośliwy pakiet: stąd bootstrap z dwóch kanałów (pkt 3). Podpis nie zastępuje dyscypliny kanału.
+- Weryfikator Go musi być dostarczony na hosta niezależnie od pakietu (NEXT-025); bez niego na OL8 nie ma weryfikacji bazowymi narzędziami.
+- Skrypt `preinstall` zakłada `useradd` i `getent` (pakiety `passwd`/`shadow-utils`, zadeklarowane jako zależności).
+- Konto i stan zostają po usunięciu pakietu (celowo); sprzątanie wymaga de-enroll.
+- Dwie propozycje wyjątków licencyjnych (artefakty wykrywania: pliki testowe w `mergo` i `nfpm`) czekają na zgodę właściciela; PR nie może być scalony bez niej.
+- Repozytorium nie ma pliku licencji; pole `license` pakietów to `UNLICENSED`. Decyzja właściciela (otwarte pytanie).
+- Testy w kontenerze nie dowodzą zachowania pod systemd, SELinux ani na prawdziwym hoście.
+
+## Kryteria akceptacji (właściciel)
+
+1. Akceptacja formatu (deb/rpm przez nfpm, manifest kanoniczny, Ed25519 detached, rawin) i granicy „klucz wydania istnieje wyłącznie jako plan”.
+2. Akceptacja układu plików i konta (sekcje 6–7), w tym JSON zamiast TOML i skeletonu konfiguracji.
+3. Zgoda na dwa wyjątki licencyjne albo wybór innego narzędzia pakującego.
+4. Decyzja o licencji repozytorium (pole `license` pakietu).
+5. Decyzja, kto wygeneruje klucz wydania, kiedy i gdzie będzie przechowywany (sekcja 5), przed jakimkolwiek wydaniem.
+6. Osobna zgoda na VM lab (Ubuntu 24.04, Oracle Linux 8 enforcing) dla testów oznaczonych NOT RUN.
