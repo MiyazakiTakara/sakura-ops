@@ -9,8 +9,7 @@ UI: `frontend/src/lib/runs/results.ts`, `RunDetail.svelte`, `frontend/src/lib/ho
 **What exists:** three real D0 actions run end to end (hub, worker, signer, gateway, agent): `agent.ping@1` and `agent.version@1` (adapter
 `agent-native`) and `linux.facts@1` (adapter `linux-common`), their builtin tasks `agent-ping`, `agent-version` and `linux-facts`, typed
 results in `GET /runs/{id}`, and the last known facts of a host in `GET /hosts/{id}/facts`. **What does not:** the other 15 builtin tasks have no
-adapter and stay non-runnable; no real-distribution VM test was run (NOT RUN, docs/16); no per-host record of what an agent supports (see "Which
-actions are runnable"); no profile-driven freshness of facts.
+adapter and stay non-runnable; no real-distribution VM test was run (NOT RUN, docs/16); no profile-driven freshness of facts.
 
 ## Which actions are runnable
 
@@ -21,10 +20,9 @@ fails when the hub's table and the agent's registry (`action.Default()`) disagre
 
 The agent opts in locally: `allow` in `agent.json` (docs/dev/agent.md). **Default is unchanged: absent = only `sakura.simulator.echo@1`.** An agent
 whose allow-list does not name `linux.facts` answers the command `rejected` / `action_not_allowed` (since issue #97 planning refuses such a host earlier, 424 `capability_missing` or `capability_unknown`, docs/dev/capabilities.md); the step fails with that code and no fact appears
-(integration test `TestFactsRefusedByTheAgentsLocalPolicy`, lab agents are configured with the four actions). There is **no per-host record of the
-agent's capabilities on the hub** (the Hello message carries them, the gateway validates and discards them), so the hub cannot refuse at planning
-time an action this particular agent lacks; the agent's own refusal is the control. Persisting capabilities is a possible follow-up (a table and a
-plan-time check), not done here.
+(integration test `TestFactsRefusedByTheAgentsLocalPolicy`, lab agents are configured with the four actions). Since issue #97 the hub keeps, per agent identity, the action set the agent reported in its latest Hello and refuses at planning time a host whose
+agent lacks an action (424 `capability_missing`, or `capability_unknown` when nothing was reported); the agent's own refusal stays as the
+last control. See docs/dev/capabilities.md.
 
 ## Results
 

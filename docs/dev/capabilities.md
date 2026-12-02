@@ -41,9 +41,10 @@ successor. A separate table would need its own grants and a second write to keep
 ### Database guarantees
 
 - CHECK: at most 128 entries, no NULL element, every entry has the id@version syntax (checked on the joined text, so a comma inside an
-  entry is refused as well).
-- An ordinary (not SECURITY DEFINER) trigger `agent_connections_caps_guard` refuses a change of either column unless the epoch increases
-  in the same UPDATE, i.e. the set can change only with an accepted Hello (for every role).
+  entry is refused as well), and the action id of an entry is at most 128 characters (the gateway's bound).
+- An ordinary (not SECURITY DEFINER) BEFORE INSERT OR UPDATE trigger `agent_connections_caps_guard` refuses an INSERT that carries a set
+  (a row starts with both columns NULL) and refuses a change of either column unless the epoch increases in the same UPDATE, i.e. the set
+  can change only with an accepted Hello (for every role, the gateway included).
 - Grants (see `test/integration/testdata/role_grants.golden`): the gateway gets `UPDATE (action_capabilities, capabilities_reported_at)`
   and nothing else new; the hub (`sakuraops_app`) already had table-wide `SELECT` on `agent_connections`, so it reads the columns and has
   no `UPDATE` on them (a test proves it). **No SECURITY DEFINER function was added**: the new trigger only compares `OLD` and `NEW`.
@@ -78,6 +79,12 @@ Real actions have no exception.
 The agent's own allow-list refusal stays: this is an additional, earlier refusal, not a replacement. A set can be out of date (the
 operator edits the agent's allow-list and restarts it, which makes the agent say Hello again; until then the hub's set is the old one),
 so the agent remains the authority at execution time.
+
+### The agent reports at most 127 entries
+
+The agent puts two wire entries per action (`action/...` and `adapter/...`) and stops at 127 (`internal/agent/transport/client.go`, `maxCaps-1`),
+so it can report about 63 actions. Beyond that the set the hub stores is partial and an action cut off is refused as `capability_missing`,
+which fails closed. The agent has far fewer actions today.
 
 ### What is deliberately not done here
 

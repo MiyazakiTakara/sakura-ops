@@ -79,6 +79,19 @@ describe('plan refusals about one host and action (issue #97)', () => {
 		expect(res.action).toBeUndefined();
 	});
 
+	it('host_id and action are accepted only on a plan refusal (422, 424), not on any other error answer', async () => {
+		for (const status of [400, 403, 404, 409, 500]) {
+			const res = await createPlan(
+				answer(status, refusal({ host_id: HOST, action: 'linux.facts@1' })),
+				body
+			);
+			if (res.ok) throw new Error('failure expected');
+			expect(res.code, String(status)).toBe('bad_response');
+			expect(res.hostId).toBeUndefined();
+			expect(res.action).toBeUndefined();
+		}
+	});
+
 	it('without a host or action the message still reads', () => {
 		const text = runFailureMessage(
 			{ ok: false, status: 424, code: 'capability_missing', fieldErrors: [] },

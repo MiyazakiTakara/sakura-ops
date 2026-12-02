@@ -157,9 +157,10 @@ const HOST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const ACTION_REF_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+(@[1-9][0-9]{0,8})?$/;
 
 /**
- * The error envelope, plus what a 422 adds to it: the `issues` list of the task endpoints and the `host_id` and
- * `action` of a plan refusal about one host. Extra members are validated and removed before the strict envelope
- * check, so a malformed one makes the whole answer a generic failure (never shown raw).
+ * The error envelope, plus what a 422 adds to it: the `issues` list of the task endpoints and, only for the plan
+ * refusals (status 422 and 424), the `host_id` and `action` about one host. Extra members are validated and removed
+ * before the strict envelope check, so a malformed one makes the whole answer a generic failure (never shown raw);
+ * on any other status they stay unknown members and fail the strict check as before.
  */
 async function readFailure(res: Response): Promise<{
 	err: ReturnType<typeof parseApiError>;
@@ -174,17 +175,30 @@ async function readFailure(res: Response): Promise<{
 		return { err: null };
 	}
 	if (!isRecord(body)) return { err: parseApiError(body) };
-	const { issues, host_id: hostId, action, ...rest } = body;
-	if (hostId !== undefined && !(typeof hostId === 'string' && HOST_ID_RE.test(hostId))) {
+	const planRefusal = res.status === 422 || res.status === 424;
+	const { issues, ...withExtra } = body;
+	const { host_id: hostId, action, ...plain } = withExtra;
+	const rest = planRefusal ? plain : withExtra;
+	if (
+		planRefusal &&
+		hostId !== undefined &&
+		!(typeof hostId === 'string' && HOST_ID_RE.test(hostId))
+	) {
 		return { err: null };
 	}
-	if (action !== undefined && !(typeof action === 'string' && ACTION_REF_RE.test(action))) {
+	if (
+		planRefusal &&
+		action !== undefined &&
+		!(typeof action === 'string' && ACTION_REF_RE.test(action))
+	) {
 		return { err: null };
 	}
-	const extra = {
-		...(typeof hostId === 'string' ? { hostId } : {}),
-		...(typeof action === 'string' ? { action } : {})
-	};
+	const extra = planRefusal
+		? {
+				...(typeof hostId === 'string' ? { hostId } : {}),
+				...(typeof action === 'string' ? { action } : {})
+			}
+		: {};
 	if ('issues' in body) {
 		const parsed = toIssues(issues);
 		return parsed ? { err: parseApiError(rest), issues: parsed, ...extra } : { err: null };

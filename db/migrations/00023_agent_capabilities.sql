@@ -15,11 +15,12 @@
 -- * action_capabilities       sorted, distinct "<action id>@<version>" strings (the "action/" prefix of the wire is dropped).
 --                             NULL = never reported (unknown); an empty array = reported, supports nothing. Bounded: at most 128
 --                             entries, the wire limit; every entry has the action id and version syntax (checked on the joined
---                             text, so a comma inside an entry is refused as well).
+--                             text, so a comma inside an entry is refused as well); the action id of an entry is at most 128 characters, as in the gateway.
 -- * capabilities_reported_at  the hub's clock (now()) at the Hello that stored the set; NULL exactly when the set is NULL.
 --
--- Integrity: the set can change only together with an epoch increase (an accepted Hello); a plain UPDATE of the set is refused
--- for every role by an ordinary (not SECURITY DEFINER) trigger, which only compares OLD and NEW.
+-- Integrity: a row is INSERTED without a set (both columns NULL), and the set can change only together with an epoch increase (an
+-- accepted Hello); anything else is refused for every role by an ordinary (not SECURITY DEFINER) BEFORE INSERT OR UPDATE trigger,
+-- which only looks at NEW and OLD. So a set cannot be planted by an INSERT (the gateway has INSERT on the table) nor by a plain UPDATE.
 --
 -- Grants: the hub (sakuraops_app) already has SELECT on agent_connections, so it reads the new columns and gets no UPDATE on
 -- them. The gateway gets UPDATE on exactly these two columns, no more.
@@ -33,11 +34,18 @@ ALTER TABLE sakuraops.agent_connections
         AND array_position(action_capabilities, NULL) IS NULL
         AND cardinality(string_to_array(array_to_string(action_capabilities, ','), ',')) = cardinality(action_capabilities)
         AND array_to_string(action_capabilities, ',') ~ '^([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+@[1-9][0-9]{0,8}(,|$))*$'
+        AND array_to_string(action_capabilities, ',') !~ '[^@,]{129,}'
         AND octet_length(array_to_string(action_capabilities, ',')) <= 128 * 140));
 
 -- +goose StatementBegin
 CREATE FUNCTION sakuraops.agent_connections_caps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.action_capabilities IS NOT NULL OR NEW.capabilities_reported_at IS NOT NULL THEN
+            RAISE EXCEPTION 'a connection row starts without reported capabilities' USING ERRCODE = '23514', CONSTRAINT = 'agent_connections_caps_start_empty';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF (NEW.action_capabilities IS DISTINCT FROM OLD.action_capabilities
         OR NEW.capabilities_reported_at IS DISTINCT FROM OLD.capabilities_reported_at) AND NEW.epoch = OLD.epoch THEN
         RAISE EXCEPTION 'the reported capabilities change only with an accepted Hello' USING ERRCODE = '23514', CONSTRAINT = 'agent_connections_caps_with_epoch';
@@ -45,7 +53,7 @@ BEGIN
     RETURN NEW;
 END $$;
 -- +goose StatementEnd
-CREATE TRIGGER agent_connections_caps_guard BEFORE UPDATE ON sakuraops.agent_connections
+CREATE TRIGGER agent_connections_caps_guard BEFORE INSERT OR UPDATE ON sakuraops.agent_connections
     FOR EACH ROW EXECUTE FUNCTION sakuraops.agent_connections_caps_guard();
 REVOKE ALL ON FUNCTION sakuraops.agent_connections_caps_guard() FROM PUBLIC;
 

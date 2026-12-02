@@ -4,7 +4,14 @@
 // API and the UI shows it. Real agents producing the same data are covered by `make lab-test`. Users, hosts and values are fictional.
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { adminApi, axeScan, openShellTerminal, outputText, run as termRun } from './helpers';
-import { activeHost, agentIdentity, driveResult, driveSigning, idFrom } from './runs-support';
+import {
+	activeHost,
+	agentIdentity,
+	driveResult,
+	driveSigning,
+	idFrom,
+	reportCapabilities
+} from './runs-support';
 
 type Playwright = PlaywrightWorkerArgs['playwright'];
 
@@ -44,6 +51,8 @@ async function world(pw: Playwright, baseURL: string | undefined) {
 	try {
 		const host = await activeHost(api);
 		await agentIdentity(api, host.id);
+		// What the agent of this host said in its Hello: the three real D0 actions (the planner refuses anything it did not say).
+		reportCapabilities(host.id, ['agent.ping@1', 'agent.version@1', 'linux.facts@1']);
 		const op = await api.makeUser('operator');
 		return { host, op };
 	} finally {
@@ -70,6 +79,59 @@ async function noViolations(page: Page): Promise<void> {
 		r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 	).toEqual([]);
 }
+
+test.describe("a plan the host's agent cannot run (issue #97)", () => {
+	async function refusedFor(
+		page: Page,
+		playwright: Playwright,
+		baseURL: string | undefined,
+		caps: string[] | null
+	) {
+		const api = await adminApi(playwright, baseURL!);
+		let host: { id: string; alias: string };
+		let op: { username: string; password: string };
+		try {
+			host = await activeHost(api);
+			await agentIdentity(api, host.id);
+			if (caps) reportCapabilities(host.id, caps);
+			op = await api.makeUser('operator');
+		} finally {
+			await api.dispose();
+		}
+		await signIn(page, op, '/');
+		await page.goto('/tasks/linux-facts/versions/1');
+		const form = page.getByTestId('plan-form');
+		await expect(form).toBeVisible();
+		await form.getByLabel(host.alias, { exact: false }).check();
+		await form.getByTestId('plan-submit').click();
+		return { form, host };
+	}
+
+	test('the agent reported a set without the action: the form says so and nothing is created', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const { form, host } = await refusedFor(page, playwright, baseURL, ['agent.ping@1']);
+		const err = form.getByTestId('plan-error');
+		await expect(err).toContainText('nie obsługuje akcji linux.facts@1');
+		await expect(err).toContainText(host.alias);
+		await expect(err).toContainText('Nic nie zostało utworzone');
+		await expect(page).toHaveURL(/\/tasks\/linux-facts\/versions\/1$/);
+	});
+
+	test('the agent never reported: the form says support is unknown (fail closed)', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const { form } = await refusedFor(page, playwright, baseURL, null);
+		const err = form.getByTestId('plan-error');
+		await expect(err).toContainText('nie zgłosił jeszcze obsługiwanych akcji');
+		await expect(err).toContainText('linux.facts@1');
+		await expect(page).toHaveURL(/\/tasks\/linux-facts\/versions\/1$/);
+	});
+});
 
 test.describe('typed results of a run', () => {
 	test('linux-facts: the outputs appear live under the step, with the hub measurement labelled as such', async ({

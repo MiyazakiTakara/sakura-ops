@@ -162,6 +162,16 @@ func TestMigration00023Upgrade(t *testing.T) {
 			_, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET epoch = epoch + 1, action_capabilities = ARRAY[E'a.b@1\n']::text[], capabilities_reported_at = now()`)
 			return err
 		}, "23514"},
+		{"an action id longer than 128 characters", func() error {
+			_, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET epoch = epoch + 1, capabilities_reported_at = now(),
+				action_capabilities = ARRAY[repeat('a', 64) || '.' || repeat('b', 65) || '@1']`)
+			return err
+		}, "23514"},
+		{"an action id of exactly 128 characters", func() error {
+			_, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET epoch = epoch + 1, capabilities_reported_at = now(),
+				action_capabilities = ARRAY[repeat('a', 64) || '.' || repeat('b', 63) || '@1']`)
+			return err
+		}, ""},
 		{"more than 128 entries", func() error {
 			_, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET epoch = epoch + 1, capabilities_reported_at = now(),
 				action_capabilities = (SELECT array_agg('a.b' || i || '@1') FROM generate_series(1, 129) i)`)
@@ -179,6 +189,26 @@ func TestMigration00023Upgrade(t *testing.T) {
 			_, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET host_id = host_id`)
 			return err
 		}, "42501"},
+	}
+	// The gateway has INSERT on the table: a new row must not carry a set (it would be honoured by planning without any Hello).
+	var host2, agent2 string
+	if err := su.QueryRow(ctx, `INSERT INTO sakuraops.hosts (alias, alias_norm, env, state) VALUES ('Lab-Cap2', 'lab-cap2', 'lab', 'active') RETURNING id::text`).Scan(&host2); err != nil {
+		t.Fatal(describe(err))
+	}
+	if err := su.QueryRow(ctx, `INSERT INTO sakuraops.agent_identities (host_id) VALUES ($1) RETURNING id::text`, host2).Scan(&agent2); err != nil {
+		t.Fatal(describe(err))
+	}
+	for name, q := range map[string]string{
+		"an insert with a set":              `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{linux.facts@1}', now())`,
+		"an insert with an empty set":       `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{}', now())`,
+		"an insert with only a time":        `INSERT INTO sakuraops.agent_connections (agent_id, host_id, capabilities_reported_at) VALUES ($1, $2, now())`,
+	} {
+		if _, err := gw.Exec(ctx, q, agent2, host2); pgCode(err) != "23514" {
+			t.Errorf("gateway %s: %v, want 23514", name, err)
+		}
+	}
+	if _, err := gw.Exec(ctx, `INSERT INTO sakuraops.agent_connections (agent_id, host_id) VALUES ($1, $2)`, agent2, host2); err != nil {
+		t.Errorf("a plain gateway insert must still work: %s", describe(err))
 	}
 	for _, c := range cases {
 		if got := pgCode(c.do()); got != c.want {
