@@ -14,7 +14,8 @@
 | P06 | 016–017 | agent, gRPC/mTLS, issuer | P05 | [#28](https://github.com/MiyazakiTakara/sakura-ops/issues/28) |
 | P07 | 018–021 | worker, audit, lab security | P06 | [#29](https://github.com/MiyazakiTakara/sakura-ops/issues/29) |
 | P08 | 022–024 | fakty, enrollment, pakiet | P07 | [#30](https://github.com/MiyazakiTakara/sakura-ops/issues/30) |
-| P09 | 025–029 | installer, wizard, revoke, lab QA | P08 | [#31](https://github.com/MiyazakiTakara/sakura-ops/issues/31) |
+| P08L | 046L (podzbiór 046/047) | LAB-only centralne wdrożenie Compose (przesunięte z P14, decyzja ownera 2026-12-02) | P08 | [#105](https://github.com/MiyazakiTakara/sakura-ops/issues/105) |
+| P09 | 025–029 | installer, wizard, revoke, lab QA | P08L | [#31](https://github.com/MiyazakiTakara/sakura-ops/issues/31) |
 | P10 | 030–032 | adaptery D0, audyt | P09 | [#32](https://github.com/MiyazakiTakara/sakura-ops/issues/32) |
 | P11 | 033–036 | dashboard, katalog, skr, MVP QA | P10 | [#33](https://github.com/MiyazakiTakara/sakura-ops/issues/33) |
 | P12 | 037–041 | scheduler i SMTP | P11 | [#34](https://github.com/MiyazakiTakara/sakura-ops/issues/34) |
