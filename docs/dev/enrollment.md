@@ -38,6 +38,8 @@ enrollment past its deadline is reported expired before anything has recorded it
 the invite until the claim (15 min default, 1 min to 1 h), then the attempt credential (30 min from the claim) for approval and the certificate fetch.
 An approved enrollment whose certificate was already issued does not expire; it waits for the first connection or a revoke.
 
+**Which clock.** The trigger decides every deadline with the database's `clock_timestamp()`, never with a timestamp the writer supplies (`claimed_at`, `approved_at`, `closed_at` are the writer's account and are checked for order only). A writer that back-dates a column cannot revive an expired invite or approve an expired attempt, and one that forward-dates cannot expire a live one (`TestEnrollmentDeadlinesAreTheDatabasesClockNotTheCallers`, under the hub's own role). Tests that need time to pass age the stored rows (superuser, replica role); the database clock cannot be moved.
+
 The database enforces the machine with the trigger `enrollment_invites_guard` for EVERY role, a superuser included: only the legal transitions, the
 precondition of each (a stored attempt for `pending_verification`; an unexpired attempt and an active identity of the same host for `approved`; an accepted
 connection of the agent, `agent_connections.epoch >= 1`, for `active`; a passed deadline for `expired`; three mismatches for `rejected`), immutable binding
@@ -96,9 +98,21 @@ Flags of `sakuraops-server` (all four together or none): `-enroll-listen ADDR`, 
 
 ## Limits and rate limits
 
-Per process (not cluster-wide): 120 requests per minute per source address (the TCP peer; no forwarding header is trusted), 20 claims per minute per invite id, 30 status or
-certificate requests per minute per attempt id; at most 10000 tracked keys per limiter (a full table refuses new keys instead of growing). Residual: anyone who knows an invite id can
-use up its per-invite budget and delay the legitimate agent for a minute; guessing the token is not possible (256 bits). The administrator can revoke and re-issue.
+Admission is checked in this order, all before a body is read (`ServeHTTP`): (1) the per-source request budget, (2) the per-source slot cap, (3) the listener's global slots, then (4) the per-invite
+and per-attempt budgets inside the service. Per process, not cluster-wide:
+
+| Limit | Default | Key |
+| --- | --- | --- |
+| requests per source | 120 / minute | IPv4 address as is; IPv6 by its **/64** (one subscriber owns a whole /64); IPv4-mapped IPv6 is the IPv4 address; zone ignored |
+| in-flight requests per source | 4 | the same key; the slot is held while a body is being read, so a source that sends slow bodies runs out of ITS slots, not the listener's |
+| in-flight requests, total | 64 | one process |
+| claims per invite id | 20 / minute | invite id |
+| status and certificate requests per attempt id | 30 / minute | attempt id |
+
+Bodies of at most 1 KiB (status, certificate) must arrive within 3 s; the claim (16 KiB) within the server's 10 s read timeout. A limiter table holds at most 10000 keys; when it is full it
+drops expired windows and then evicts the OLDEST one, so memory stays bounded and spraying random ids cannot make the table refuse real invites. The spray itself is bounded by the per-source
+budget, which is checked first. Residual: anyone who knows an invite id can use up its per-invite budget and delay the legitimate agent for a minute (the token cannot be guessed: 256 bits); a
+distributed flood needs a proxy or firewall (issue #93).
 
 ## The agent
 
@@ -127,7 +141,7 @@ on `reauth_required` it says so and changes nothing.
 ## Audit
 
 `enrollment.create`, `enrollment.claim` (no actor; client address), `enrollment.approve` (success or failure with `fingerprint_mismatch`), `enrollment.reject`, `enrollment.revoke`, `enrollment.expire`,
-`enrollment.activate` (written by the trigger on the gateway's connection row), plus the existing `agent.identity_create`, `agent.cert_issue` (hub, at the first certificate fetch) and `agent.revoke`.
+`enrollment.activate` (written by the trigger on the gateway's connection row), `enrollment.cert_fetch` (EVERY delivery of the certificate: `delivery` is `first` or `repeat`, with the source address and the attempt id; a repeat is what a cloned host would produce), plus the existing `agent.identity_create`, `agent.cert_issue` (hub, once, at the first delivery) and `agent.revoke`. The audit API (`GET /api/v1/audit`) shows `enrollment_id`, `attempt_id`, `mismatches`, `from_state` and `delivery`; it never shows `key_fingerprint` (the claimed key's fingerprint is what the operator reads from the host console, so no read API serves it before approval, and the audit API does not serve it afterwards either).
 Rows carry ids, codes and counters, never a token, credential, challenge, request or typed fingerprint. Refusals of unauthenticated callers (unknown id, wrong token) are not audited (an
 anonymous caller could grow the table); they are counted by the rate limiter and the response is the same for all of them.
 
