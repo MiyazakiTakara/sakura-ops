@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
@@ -37,7 +38,13 @@ const (
 	MaxSmallBody  = 1 << 10
 	maxInFlight   = 64
 	maxHeaderSize = 8 << 10
+	// maxSlotsPerSource is how many requests of one source (an IPv4 address, an IPv6 /64) may be in flight at once. The listener has
+	// maxInFlight slots in total; without this cap one source holding slow bodies could take all of them.
+	maxSlotsPerSource = 4
 )
+
+// smallBodyDeadline bounds how long a body of at most 1 KiB (status, certificate) may take to arrive. A variable only for tests.
+var smallBodyDeadline = 3 * time.Second
 
 // Route describes one registered route for tests and documentation.
 type Route struct {
@@ -59,11 +66,34 @@ type handler struct {
 	mux    *http.ServeMux
 	routes []Route
 	sem    chan struct{}
+
+	slotMu sync.Mutex
+	slots  map[string]int // in-flight requests per source key; an entry exists only while it is above zero
+}
+
+func (h *handler) acquire(key string) bool {
+	h.slotMu.Lock()
+	defer h.slotMu.Unlock()
+	if h.slots[key] >= maxSlotsPerSource {
+		return false
+	}
+	h.slots[key]++
+	return true
+}
+
+func (h *handler) release(key string) {
+	h.slotMu.Lock()
+	defer h.slotMu.Unlock()
+	if h.slots[key] <= 1 {
+		delete(h.slots, key)
+		return
+	}
+	h.slots[key]--
 }
 
 // New builds the handler. It serves exactly the claim, status and certificate routes.
 func New(svc *enrollment.AgentService, o Options) http.Handler {
-	h := &handler{svc: svc, log: o.Log, rid: o.NewRequestID, mux: http.NewServeMux(), sem: make(chan struct{}, maxInFlight)}
+	h := &handler{svc: svc, log: o.Log, rid: o.NewRequestID, mux: http.NewServeMux(), sem: make(chan struct{}, maxInFlight), slots: map[string]int{}}
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
 	}
@@ -96,19 +126,14 @@ func (h *handler) route(path string, maxBody int64, fn func(w http.ResponseWrite
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		if maxBody <= MaxSmallBody {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(smallBodyDeadline))
+		}
 		fn(w, r)
 	})
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	select {
-	case h.sem <- struct{}{}:
-		defer func() { <-h.sem }()
-	default:
-		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusServiceUnavailable, "busy", "Busy. Try again shortly.")
-		return
-	}
 	hd := w.Header()
 	hd.Set("X-Request-ID", h.rid())
 	hd.Set("Cache-Control", "no-store")
@@ -116,6 +141,28 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Referrer-Policy", "no-referrer")
 	hd.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	hd.Set("X-Frame-Options", "DENY")
+	// Per-source admission BEFORE a slot is taken and before any body is read: the request rate of the source, then its share of the
+	// slots. A source that holds slow bodies runs out of its own slots, never of the listener's.
+	src := source(r)
+	if err := h.svc.AllowSource(src); err != nil {
+		h.fail(w, err)
+		return
+	}
+	key := enrollment.SourceKey(src)
+	if !h.acquire(key) {
+		hd.Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests in flight from this source.")
+		return
+	}
+	defer h.release(key)
+	select {
+	case h.sem <- struct{}{}:
+		defer func() { <-h.sem }()
+	default:
+		hd.Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "busy", "Busy. Try again shortly.")
+		return
+	}
 	// The route patterns are literal; a path that is not already in canonical form must not be redirected to one (the mux would
 	// answer 301), and a query string has no meaning here: a secret must never travel in a URL.
 	if r.URL.RawQuery != "" || r.URL.Path != cleanPath(r.URL.Path) || strings.Contains(r.URL.RawPath, "%") {
@@ -135,6 +182,9 @@ func cleanPath(p string) string {
 // noRedirect turns any 3xx a lower layer would write into a plain 404: this listener never redirects (an agent must never be
 // sent to another origin with a credential in hand).
 type noRedirect struct{ http.ResponseWriter }
+
+// Unwrap lets http.ResponseController reach the connection (read deadlines).
+func (n *noRedirect) Unwrap() http.ResponseWriter { return n.ResponseWriter }
 
 func (n *noRedirect) WriteHeader(code int) {
 	if code >= 300 && code < 400 {

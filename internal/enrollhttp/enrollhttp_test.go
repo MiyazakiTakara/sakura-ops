@@ -2,6 +2,7 @@ package enrollhttp
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -190,5 +191,79 @@ func TestLimiterIsBounded(t *testing.T) {
 	}
 	if ok, _ := l.Allow("d", now.Add(2*time.Minute)); !ok {
 		t.Fatal("expired windows must be reclaimed")
+	}
+}
+
+// slowConn opens a connection from the given local address and sends the head of a claim whose body never arrives.
+func slowConn(t *testing.T, addr, local string) net.Conn {
+	t.Helper()
+	c, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}, Timeout: 3 * time.Second}).Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Write([]byte("POST /enroll/v1/enrollments/" + id0 + "/claim HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer " + tok0 +
+		"\r\nContent-Length: 100\r\n\r\n{"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func postFrom(t *testing.T, base, local string) int {
+	t.Helper()
+	cl := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}).DialContext, DisableKeepAlives: true}}
+	req, _ := http.NewRequest("POST", base+"/enroll/v1/attempts/"+id0+"/status", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cred)
+	res, err := cl.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// F1: one source holding many slow bodies must not take the listener away from everybody else.
+func TestSlowBodiesFromOneSourceDoNotBlockAnotherSource(t *testing.T) {
+	srv := httptest.NewServer(newH(t, enrollment.RateConfig{PerSource: 100000, PerInvite: 100000, PerAttempt: 100000}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	var conns []net.Conn
+	defer func() { // runs before srv.Close, which waits for open requests
+		for _, c := range conns {
+			c.Close()
+		}
+	}()
+	for i := 0; i < 80; i++ {
+		conns = append(conns, slowConn(t, addr, "127.0.0.1"))
+	}
+	time.Sleep(300 * time.Millisecond)
+	if c := postFrom(t, srv.URL, "127.0.0.2"); c != 401 {
+		t.Fatalf("another source got %d while one source held slow bodies", c)
+	}
+	// The flooding source itself is refused, not served, once it holds its share.
+	if c := postFrom(t, srv.URL, "127.0.0.1"); c != 429 {
+		t.Fatalf("the flooding source got %d", c)
+	}
+}
+
+// A small body must arrive quickly; the slot is freed when it does not.
+func TestSmallBodiesHaveAShortReadDeadline(t *testing.T) {
+	old := smallBodyDeadline
+	smallBodyDeadline = 300 * time.Millisecond
+	defer func() { smallBodyDeadline = old }()
+	srv := httptest.NewServer(newH(t, enrollment.RateConfig{}))
+	defer srv.Close()
+	c, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte("POST /enroll/v1/attempts/" + id0 + "/status HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer " + cred + "\r\nContent-Length: 50\r\n\r\n{"))
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 64)
+	n, err := c.Read(buf)
+	if err != nil || !strings.HasPrefix(string(buf[:n]), "HTTP/1.1 400") {
+		t.Fatalf("the slow small body was not cut off: %q %v", buf[:n], err)
 	}
 }

@@ -180,6 +180,13 @@ func NewAgent(st AgentStore, cfg AgentConfig, log *slog.Logger) (*AgentService, 
 
 func (s *AgentService) now() time.Time { return s.cfg.Now().UTC() }
 
+// AllowSource counts one request of a source against its per-source budget. The HTTP layer calls it first, before it takes a slot or
+// reads a body, so the per-id limiters below are only reached by requests the source may still make (spraying random ids is
+// bounded by this budget). IPv6 sources are counted by /64.
+func (s *AgentService) AllowSource(source string) error {
+	return s.limit(s.source, "src:"+SourceKey(source))
+}
+
 func (s *AgentService) limit(l *Limiter, key string) error {
 	if ok, wait := l.Allow(key, s.now()); !ok {
 		return &RateError{RetryAfter: wait}
@@ -204,9 +211,6 @@ type ClaimResult struct {
 // Claim consumes an invite with its token and binds the CSR's key to the attempt. The token is checked before anything is stored;
 // a request that fails any check consumes nothing.
 func (s *AgentService) Claim(ctx context.Context, r ClaimRequest) (ClaimResult, error) {
-	if err := s.limit(s.source, "src:"+r.Source); err != nil {
-		return ClaimResult{}, err
-	}
 	if !isUUID(r.InviteID) || r.InviteID != lower(r.InviteID) || !ValidToken(r.Token) {
 		return ClaimResult{}, ErrInvalidCredential
 	}
@@ -245,9 +249,6 @@ func lower(s string) string {
 // authAttempt finds the attempt and checks the credential in constant time. An unknown attempt, a malformed credential and a
 // wrong one are the same error. A right credential past its deadline is a *StateError{expired}.
 func (s *AgentService) authAttempt(ctx context.Context, source, attemptID, credential string) (AttemptRecord, error) {
-	if err := s.limit(s.source, "src:"+source); err != nil {
-		return AttemptRecord{}, err
-	}
 	if !isUUID(attemptID) || attemptID != lower(attemptID) || !ValidCredential(credential) {
 		return AttemptRecord{}, ErrInvalidCredential
 	}

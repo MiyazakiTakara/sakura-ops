@@ -1,6 +1,8 @@
 package enrollment
 
 import (
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 )
@@ -54,4 +56,21 @@ func (l *Limiter) Allow(key string, now time.Time) (bool, time.Duration) {
 		return false, w.start.Add(l.window).Sub(now)
 	}
 	return true, 0
+}
+
+// SourceKey is the key a source address is limited by: an IPv4 address as is, an IPv6 address by its /64 (one subscriber holds
+// a whole /64, so per-address counting would let it multiply its budget at will). An IPv4-mapped IPv6 address is the IPv4 one.
+func SourceKey(addr string) string {
+	if i := strings.IndexByte(addr, '%'); i >= 0 {
+		addr = addr[:i]
+	}
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	a = a.Unmap()
+	if a.Is6() {
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+	return a.String()
 }
