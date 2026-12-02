@@ -2307,7 +2307,7 @@ type RunCommand struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	KeyId     string    `json:"key_id"`
 
-	// Reason Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...).
+	// Reason Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`, `capability_missing` / `capability_unknown` when the hub refused to offer it because the agent's reported actions no longer contain its action...).
 	Reason *string       `json:"reason,omitempty"`
 	Status CommandStatus `json:"status"`
 }
@@ -2923,6 +2923,10 @@ type PreconditionRequired = Error
 // ResourceNotFound Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type ResourceNotFound = Error
+
+// RunCapabilityRefused The host's agent does not support an action of the task (issue #97). `capability_missing`: the agent reported its
+// actions and this one is not among them. `capability_unknown`: it has not reported any (fail closed).
+type RunCapabilityRefused = PlanCapabilityRefusedError
 
 // RunConflict defines model for RunConflict.
 type RunConflict = RunConflictError

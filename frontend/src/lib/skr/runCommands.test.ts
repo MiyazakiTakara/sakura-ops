@@ -363,6 +363,45 @@ describe('runs and run-status', () => {
 		expect(text(o)).toContain('zablokowany');
 		expect(text(o)).toContain('stan serwera zmienił się');
 	});
+	it.each([
+		['capability_missing', 'zgłosił listę akcji bez tej akcji'],
+		['capability_unknown', 'nie zgłosił listy akcji']
+	])(
+		'run-status shows the execution-time capability reason %s on host, step and command',
+		async (code, part) => {
+			const body = {
+				...runBody('failed', 'blocked', 'blocked'),
+				host_runs: [
+					{
+						...runBody().host_runs[0],
+						state: 'failed',
+						reason: code,
+						steps: [
+							{
+								index: 0,
+								step_id: 'one',
+								state: 'failed',
+								reason: code,
+								command: {
+									command_id: '44444444-4444-4444-8444-444444444444',
+									status: 'rejected',
+									key_id: 'ed25519:00',
+									expires_at: 'x',
+									reason: code
+								}
+							}
+						]
+					}
+				]
+			};
+			const { s } = make((c) =>
+				c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, body)
+			);
+			const o = text(await run(s, `run-status ${RID}`));
+			expect(o).toContain(part);
+			expect(o).not.toContain('nieznana tej wersji');
+		}
+	);
 });
 
 describe('run-status shows the typed outputs of a step', () => {

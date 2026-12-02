@@ -1532,7 +1532,13 @@ export interface paths {
          *     and the audit row `run.create`. The same key with the same request returns the existing run with 200 (whatever the plan is
          *     now); the same key for another plan is 409 `idempotency_conflict`; a plan that already started a run is 409
          *     `plan_already_run`; a plan that fails its recheck is 409 `plan_stale` with the `reasons`; a task with a `when` or an
-         *     `{output: ...}` parameter is 422 `runtime_params_unsupported` (documented limitation). 201 means the run is QUEUED: nothing
+         *     `{output: ...}` parameter is 422 `runtime_params_unsupported` (documented limitation). Capabilities are rechecked here, with
+         *     the same rule as plan creation, on what the ACTIVE agent identity of each target host has reported now: 424
+         *     `capability_missing` / `capability_unknown` (a separate status with its own body, so the 422 vocabulary stays as it was;
+         *     nothing was created, audited as a failed `run.create`). The same check runs again in the worker before each command is
+         *     signed and in the gateway before each command is offered. In the worker the host run and the step end `blocked` with that code as
+         *     their `reason` (later steps `cancelled` / `host_run_blocked`); in the gateway the command ends `rejected` with that `reason` and the
+         *     step and host run end `failed` with it. 201 means the run is QUEUED: nothing
          *     has executed and nothing is promised about when it will.
          */
         post: operations["createRun"];
@@ -2700,7 +2706,7 @@ export interface components {
             key_id: string;
             /** Format: date-time */
             expires_at: string;
-            /** @description Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...). */
+            /** @description Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`, `capability_missing` / `capability_unknown` when the hub refused to offer it because the agent's reported actions no longer contain its action...). */
             reason?: string;
         };
         /**
@@ -3079,6 +3085,19 @@ export interface components {
          *     action as `<id>@<version>`, only after the caller was authorized on every target. Nothing was stored.
          */
         PlanCapabilityRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PlanCapabilityRefusedError"];
+            };
+        };
+        /**
+         * @description At run start the agent of a target host does not support an action of the task (`capability_missing`: its active identity
+         *     reported a set without it; `capability_unknown`: it has reported none, fail closed). Same body as for plan creation. Nothing
+         *     was created.
+         */
+        RunCapabilityRefused: {
             headers: {
                 [name: string]: unknown;
             };
@@ -5531,6 +5550,7 @@ export interface operations {
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["RunConflict"];
             422: components["responses"]["RunRefused"];
+            424: components["responses"]["RunCapabilityRefused"];
             503: components["responses"]["Unavailable"];
         };
     };

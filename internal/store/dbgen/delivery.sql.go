@@ -158,6 +158,61 @@ func (q *Queries) GatewayLockCommand(ctx context.Context, commandID pgtype.UUID)
 	return i, err
 }
 
+const gatewayLockOfferContext = `-- name: GatewayLockOfferContext :one
+SELECT c.command_id, c.host_id, c.status, c.envelope,
+       a.epoch, a.gateway_instance_id, a.stream_open, a.state AS connection_state, a.action_capabilities, a.capabilities_reported_at,
+       COALESCE(i.state = 'active', false)::boolean AS identity_active
+FROM sakuraops.commands c
+JOIN sakuraops.agent_connections a ON a.agent_id = c.agent_id
+LEFT JOIN sakuraops.agent_identities i ON i.id = c.agent_id
+WHERE c.command_id = $1::uuid AND c.agent_id = $2::uuid
+FOR UPDATE OF c
+FOR SHARE OF a
+`
+
+type GatewayLockOfferContextParams struct {
+	CommandID pgtype.UUID
+	AgentID   pgtype.UUID
+}
+
+type GatewayLockOfferContextRow struct {
+	CommandID              pgtype.UUID
+	HostID                 pgtype.UUID
+	Status                 string
+	Envelope               []byte
+	Epoch                  int64
+	GatewayInstanceID      pgtype.Text
+	StreamOpen             bool
+	ConnectionState        string
+	ActionCapabilities     []string
+	CapabilitiesReportedAt pgtype.Timestamptz
+	IdentityActive         bool
+}
+
+// The state a delivery decision rests on, read under locks (issue #106): the command row FOR UPDATE and the agent's connection row
+// FOR SHARE, in one statement. The connection row carries the epoch, the stream owner AND the reported action set, all written by the
+// same UPDATE of an accepted Hello, so what is read here is one consistent version of them; and a Hello (which updates the row) cannot
+// commit a different set between this read and the offer that follows in the same transaction: it waits for the lock. The identity
+// is read without a lock (the gateway has no UPDATE on agent_identities); a revocation is fenced by the revocation watcher as before.
+func (q *Queries) GatewayLockOfferContext(ctx context.Context, arg GatewayLockOfferContextParams) (GatewayLockOfferContextRow, error) {
+	row := q.db.QueryRow(ctx, gatewayLockOfferContext, arg.CommandID, arg.AgentID)
+	var i GatewayLockOfferContextRow
+	err := row.Scan(
+		&i.CommandID,
+		&i.HostID,
+		&i.Status,
+		&i.Envelope,
+		&i.Epoch,
+		&i.GatewayInstanceID,
+		&i.StreamOpen,
+		&i.ConnectionState,
+		&i.ActionCapabilities,
+		&i.CapabilitiesReportedAt,
+		&i.IdentityActive,
+	)
+	return i, err
+}
+
 const gatewayMarkOffered = `-- name: GatewayMarkOffered :one
 UPDATE sakuraops.commands c SET status = 'offered', offer_epoch = $1::bigint, offer_attempts = c.offer_attempts + 1,
     offered_at = COALESCE(c.offered_at, now()), next_offer_at = NULL
@@ -310,6 +365,26 @@ func (q *Queries) GatewayOpenCommands(ctx context.Context, arg GatewayOpenComman
 		return nil, err
 	}
 	return items, nil
+}
+
+const gatewayRefuseReadyCommand = `-- name: GatewayRefuseReadyCommand :execrows
+UPDATE sakuraops.commands SET status = 'rejected', reason = $1::text, finished_at = now()
+WHERE command_id = $2::uuid AND status = 'ready'
+`
+
+type GatewayRefuseReadyCommandParams struct {
+	Reason    string
+	CommandID pgtype.UUID
+}
+
+// A command that was never offered ends as rejected when the agent's reported actions do not contain its action (issue #106). The
+// guard trigger allows ready -> rejected only with a capability_* reason.
+func (q *Queries) GatewayRefuseReadyCommand(ctx context.Context, arg GatewayRefuseReadyCommandParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayRefuseReadyCommand, arg.Reason, arg.CommandID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const gatewayRejectCommand = `-- name: GatewayRejectCommand :execrows

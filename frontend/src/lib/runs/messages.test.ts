@@ -129,6 +129,27 @@ describe('runFailureMessage', () => {
 	])('%s', (code, status, part) => {
 		expect(runFailureMessage(f(code, status), 'run_create')).toContain(part);
 	});
+	it('a run start refused for a capability says so, with the action, and that nothing was created (424)', () => {
+		const missing = runFailureMessage(
+			{ ...f('capability_missing', 424), action: 'linux.facts@1' },
+			'run_create'
+		);
+		expect(missing).toContain('linux.facts@1');
+		expect(missing).toContain('Uruchomienie nie zostało utworzone');
+		const unknown = runFailureMessage(f('capability_unknown', 424), 'run_create');
+		expect(unknown).toContain('nie zgłosił jeszcze');
+		expect(unknown).toContain('Uruchomienie nie zostało utworzone');
+		// the plan form keeps its own wording
+		expect(runFailureMessage(f('capability_unknown', 424), 'plan_create')).toContain(
+			'Plan nie powstaje'
+		);
+	});
+	it('wording for the execution-time reasons of a step, a host run and a command', () => {
+		for (const c of ['capability_missing', 'capability_unknown']) {
+			expect(KNOWN_REASONS.has(c), c).toBe(true);
+			expect(reasonLabel(c)).toContain('polecenie nie zostało wysłane');
+		}
+	});
 	it('falls back to the work of the context', () => {
 		expect(runFailureMessage(f('weird', 500), 'run_create')).toContain('uruchomić planu');
 		expect(runFailureMessage(f('x', 503), 'runs_list')).toContain('niedostępna');

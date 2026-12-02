@@ -180,6 +180,10 @@ func TestDeliveryAgentRejectsTheStepFailsWithItsCodeAndNothingIsRetried(t *testi
 	ag := d.startAgent(t, cfg)
 	d.waitConn(t, 30*time.Second, "online", status("online"))
 	d.startWorker(t, "w-1", nil)
+	// Since issue #106 the hub itself refuses to start a run for an action the agent's Hello did not list (424 at run start, see
+	// capability_recheck_test.go). The agent stays the final authority, so reach ITS refusal with a stale hub set (the operator
+	// narrowed the allow-list and the agent has not said Hello again).
+	d.staleHubSet(t, "sakura.simulator.echo@1")
 	run := d.run(p.Id)
 	done := d.waitRun(t, run.Id, 60*time.Second, "failed")
 	if got := d.q(`SELECT c.status || '/' || c.reason || '/' || c.offer_attempts FROM sakuraops.commands c`); got != "rejected/action_not_allowed/1" {

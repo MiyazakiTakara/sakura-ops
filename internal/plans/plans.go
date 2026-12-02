@@ -469,21 +469,25 @@ func CheckTarget(r TaskRule, h HostFacts) *RefusedError {
 			return &RefusedError{Code: CodeTaskNotInProfile, Message: "The host's profile does not pin this task version.", HostID: h.ID}
 		}
 	}
-	return checkCapabilities(r, h)
+	return CheckCapabilities(r.ActionRefs, h)
 }
 
-// checkCapabilities refuses a host whose agent does not support an action@version of the task (issue #97). The agent keeps its own
-// allow-list refusal (action_not_allowed); this is the early one, visible when the plan is made.
+// CheckCapabilities refuses a host whose agent does not support an action@version in refs (issue #97). It is THE capability rule: plan
+// creation (CheckTarget), run creation, the worker before a command is signed and the gateway before a command is offered all call
+// it, so the four stages cannot disagree. The agent keeps its own allow-list refusal (action_not_allowed); this is the earlier,
+// visible one.
 //   - reported set without the pair: capability_missing;
-//   - never reported: capability_unknown (fail closed), EXCEPT for a simulator action: the simulator is a lab-only test double with
-//     no effect on a host (simulator_lab_only is checked before), and the lab and test hosts that run it have no agent identity.
-//     A reported set is enforced for simulator actions too.
-func checkCapabilities(r TaskRule, h HostFacts) *RefusedError {
+//   - never reported (or no active identity): capability_unknown (fail closed), EXCEPT for a simulator action on a host whose
+//     environment is lab (h.Env == EnvLab): the simulator is a lab-only test double with no effect on a host, and the lab and test
+//     hosts that run it have no agent identity. The exemption is the same condition as simulator_lab_only, evaluated here again
+//     from h.Env, so a caller that does not know the environment (h.Env == "") or a non-lab host never gets it. A reported set is
+//     enforced for simulator actions too, and a real action is never excused.
+func CheckCapabilities(refs []string, h HostFacts) *RefusedError {
 	have := make(map[string]bool, len(h.Capabilities))
 	for _, c := range h.Capabilities {
 		have[c] = true
 	}
-	for _, ref := range r.ActionRefs {
+	for _, ref := range refs {
 		if have[ref] {
 			continue
 		}
@@ -492,7 +496,7 @@ func checkCapabilities(r TaskRule, h HostFacts) *RefusedError {
 		case h.CapabilitiesReported:
 			return &RefusedError{Code: CodeCapabilityMissing, HostID: h.ID, Action: ref,
 				Message: "The agent on this host does not support " + ref + "."}
-		case IsSimulatorAction(id):
+		case IsSimulatorAction(id) && h.Env == EnvLab:
 			continue
 		default:
 			return &RefusedError{Code: CodeCapabilityUnknown, HostID: h.ID, Action: ref,

@@ -16,12 +16,14 @@ import {
 } from './helpers';
 import {
 	activeHost,
+	agentIdentity,
 	driveCancelled,
 	driveFailed,
 	driveSigning,
 	group,
 	idFrom,
-	publish
+	publish,
+	reportCapabilities
 } from './runs-support';
 
 type Admin = Awaited<ReturnType<typeof adminApi>>;
@@ -222,6 +224,30 @@ test.describe('plan, review, run, live', () => {
 		await page.getByRole('dialog').getByRole('button', { name: 'Anuluj plan' }).click();
 		await expect(page.getByTestId('plan-status')).toHaveText('anulowany');
 		await expect(page.getByTestId('plan-said')).toContainText('anulowany');
+	});
+
+	test('a capability dropped after planning refuses the run start (424): the page says so and nothing is queued', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const w = await world(playwright, baseURL);
+		await withApi(playwright, baseURL, async (api) => {
+			await agentIdentity(api, w.host.id);
+		});
+		reportCapabilities(w.host.id, ['sakura.simulator.echo@1']);
+		await signIn(page, w.op, '/');
+		await planOn(page, w.slug, [w.host.alias]);
+		reportCapabilities(w.host.id, ['agent.ping@1']); // a later Hello: the simulator action is gone
+		await page.getByTestId('plan-run').click();
+		await expect(page.getByTestId('plan-problem')).toContainText(
+			'nie obsługuje akcji sakura.simulator.echo@1'
+		);
+		await expect(page.getByTestId('plan-problem')).toContainText(
+			'Uruchomienie nie zostało utworzone'
+		);
+		await expect(page).toHaveURL(/\/plans\/[0-9a-f-]{36}$/);
+		await noViolations(page);
 	});
 
 	test('keyboard only: create the plan and run it without a pointer', async ({

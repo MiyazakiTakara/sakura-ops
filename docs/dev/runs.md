@@ -16,7 +16,7 @@ stops on failure, handles timeout, expiry, unknown and cancel. SSE, the runs UI 
 | Process | Role | Does |
 | --- | --- | --- |
 | `sakuraops-server` (hub) | `sakuraops_app` | creates runs (INSERT), reads them. Never signs, never calls the signer, never updates the queue |
-| `sakuraops-worker` | `sakuraops_worker` | the only writer of the queue state; reads what the recheck reads; inserts `commands`; calls the signer over its Unix socket |
+| `sakuraops-worker` | `sakuraops_worker` | the only writer of the queue state; reads what the recheck reads (and, since migration 00025, the reported action set of the host's active agent identity: `SELECT` on four columns of `agent_connections` and three of `agent_identities`, no write); inserts `commands`; calls the signer over its Unix socket |
 | `sakuraops-signer` | `sakuraops_signer` | signs (unchanged: docs/dev/signing.md) |
 
 The worker holds no key, links no signer logic (`internal/signerwire` has only frames and codes) and no HTTP server
@@ -79,6 +79,9 @@ Session only (tokens: `token_not_allowed`). `Idempotency-Key` required (8-128 ch
 5. the **recheck with locks** (`recheckPlan(..., lock=true)`); any reason: 409 `plan_stale` with the `reasons`;
 6. the step check: a step with `when` or an `{output: ...}` parameter: 422 `runtime_params_unsupported` with `step_id`. **Documented limitation:**
    the signer cannot sign them before step results exist, so they are refused at creation instead of being accepted and blocked later;
+   6a. **capabilities** (issue #106): every `action@version` of the task must be in the set reported by the ACTIVE agent identity of every
+   target (`plans.CheckCapabilities`, the rule of plan creation): else 424 `capability_missing` / `capability_unknown` with `host_id` and
+   `action`, nothing created, audited as a failed `run.create` with the code (docs/dev/capabilities.md "Execution time");
 7. insert the run, one host run per target, one step run per step, the `run.start` outbox row, `pg_notify('sakuraops_work')` (delivered at
    commit) and the audit row `run.create` (also written, as a failure, for `plan_stale`, `idempotency_conflict`, `plan_already_run`,
    `runtime_params_unsupported`). A deferred constraint trigger refuses a run without its host runs, step runs and outbox row.
@@ -113,8 +116,12 @@ the source of truth** (docs/10-stack.md). A lost notification costs one polling 
 3. *Prepare* (repeatable read; the first statement locks the row **only if** `fence` and `lease_owner` still match, else `ErrFenceLost`):
    verify the plan (digest, canonical form), run the same recheck as everywhere (`RecheckNoLock`: the worker role cannot take
    `FOR SHARE`; the window is the signer TTL and the signer rechecks again) and keep the reasons that concern this host (`plans.HostReasons`).
-   Reasons: the step is not started, nothing is signed (*Refuse*, below). No reasons: reserve `command_id` for the current step (a
-   `uuid` persisted with the step in state `signing`; if it is already there, **reuse it**).
+   Reasons: the step is not started, nothing is signed (*Refuse*, below). No reasons: **capabilities** (issue #106): the action@version of
+   THIS step must be in the set the host's active agent identity has reported now (`plans.CheckCapabilities`, live host environment, same
+   snapshot); if not, `PrepareUnsupported`: host run and step `blocked` with reason `capability_missing` / `capability_unknown`, the signer is
+   not called, later steps `cancelled` / `host_run_blocked`. This runs for every step, so a capability dropped between step one and step two
+   blocks step two. Otherwise reserve `command_id` for the current step (a `uuid` persisted with the step in state `signing`; if it is
+   already there, **reuse it**).
 4. *Sign.* Outside any transaction: `sign_command(command_id, plan_id, host_id, step_id)` over the Unix socket (10 s). The signer derives
    everything itself, rechecks, binds the host's active agent identity and journals before answering; the same command id returns the same
    bytes (`replay`). The worker cross-checks the answer (`command_id`, plan, host, step, key, agent present, signature length): a mismatch
@@ -143,6 +150,9 @@ within a small fraction of the lease (the fence, not the clock, is what protects
 | `internal_error`, socket error, timeout | stays `running`, released, **retried** with 2^n s back-off (`next_attempt_at`) | `signing` | after `5` attempts: `failed` / `signer_unavailable` |
 
 The recheck inside Prepare gives `blocked` with the recheck reason (`host_state_changed`, `cancelled`, `expired`, ...) **without calling the signer**.
+The capability check of Prepare gives `blocked` with `capability_missing` / `capability_unknown`, also without calling the signer. After signing,
+the gateway makes the same check before it offers the command; there a `ready` command ends `rejected` with that reason and the step and host run
+end `failed` with it (a rejected command fails its step with the command's reason).
 
 ## Progression, delivery, timeout, cancel (NEXT-018b part 1)
 

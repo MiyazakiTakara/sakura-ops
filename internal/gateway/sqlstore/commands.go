@@ -8,8 +8,10 @@ package sqlstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +19,7 @@ import (
 
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
+	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
 )
@@ -74,7 +77,19 @@ func (c *Commands) Open(ctx context.Context, agentID string, limit int) ([]serve
 	return out, nil
 }
 
-// MarkOffered implements server.Commands.
+// MarkOffered implements server.Commands. One read-committed transaction (issue #106):
+//
+//  1. GatewayLockOfferContext reads the command and the agent's connection row under FOR UPDATE / FOR SHARE. The epoch, the stream
+//     owner and the reported action set are columns of the same row, written by the same UPDATE of an accepted Hello, so they are one
+//     consistent version; and no Hello can commit a different set (or epoch) until this transaction ends.
+//  2. If the stream does not own the agent, or the command is not ready/offered: false, as before (the fence is unchanged).
+//  3. plans.CheckCapabilities on the command's action@version (from the signed envelope) against the set of the ACTIVE identity. A
+//     refusal ends a still-`ready` command as `rejected` (capability_missing / capability_unknown, in this transaction) and returns an
+//     *server.OfferRefusedError after the commit; an already `offered` command is left as it is and is not offered again.
+//  4. Otherwise the original fenced UPDATE marks the command offered.
+//
+// The gateway has no host environment (no grant), so it passes none: the simulator exemption of plan time (a lab host) does not apply
+// here, which is narrower, never wider. An open stream implies an accepted Hello, which always stores a set.
 func (c *Commands) MarkOffered(ctx context.Context, agentID, instanceID string, epoch uint64, commandID string, margin time.Duration) (bool, error) {
 	aid, err := uuid(agentID)
 	if err != nil {
@@ -85,15 +100,62 @@ func (c *Commands) MarkOffered(ctx context.Context, agentID, instanceID string, 
 		return false, err
 	}
 	ok := false
+	var refusal *server.OfferRefusedError
 	err = c.st.ReadCommitted(ctx, func(t *store.Tx) error {
-		_, e := t.Queries().GatewayMarkOffered(ctx, dbgen.GatewayMarkOfferedParams{Epoch: int64(epoch), CommandID: cid, AgentID: aid, MarginSecs: int32(margin.Seconds()), InstanceID: instanceID})
+		q := t.Queries()
+		row, e := q.GatewayLockOfferContext(ctx, dbgen.GatewayLockOfferContextParams{CommandID: cid, AgentID: aid})
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if row.Epoch != int64(epoch) || row.GatewayInstanceID.String != instanceID || !row.GatewayInstanceID.Valid || !row.StreamOpen || row.ConnectionState == "frozen" ||
+			(row.Status != server.StatusReady && row.Status != server.StatusOffered) {
+			return nil // the stream does not own the agent, or the command moved on: the original fence, nothing marked
+		}
+		// The stored envelope is the signer's output (checked by the commands trigger when it was stored); only the action is read, and
+		// the gateway links no signing package (it holds no key and verifies nothing: the agent does). Unreadable: fail closed, no offer.
+		var cl struct {
+			ActionID      string `json:"action_id"`
+			ActionVersion int64  `json:"action_version"`
+		}
+		if e := json.Unmarshal(row.Envelope, &cl); e != nil || cl.ActionID == "" || cl.ActionVersion < 1 {
+			return fmt.Errorf("stored envelope of command %s does not name its action", commandID)
+		}
+		ref := cl.ActionID + "@" + strconv.FormatInt(cl.ActionVersion, 10)
+		// A set counts only for an identity that is active now (the same rule as plans: ListHostActionCapabilities joins state = 'active').
+		facts := plans.HostFacts{ID: row.HostID.String()}
+		if row.IdentityActive && row.ActionCapabilities != nil && row.CapabilitiesReportedAt.Valid {
+			facts.CapabilitiesReported, facts.Capabilities = true, row.ActionCapabilities
+		}
+		if refused := plans.CheckCapabilities([]string{ref}, facts); refused != nil {
+			refusal = &server.OfferRefusedError{Code: refused.Code, Action: ref}
+			if row.Status == server.StatusReady {
+				if _, e := q.GatewayRefuseReadyCommand(ctx, dbgen.GatewayRefuseReadyCommandParams{CommandID: cid, Reason: refused.Code}); e != nil {
+					return e
+				}
+				refusal.Rejected = true
+			}
+			return nil
+		}
+		_, e = q.GatewayMarkOffered(ctx, dbgen.GatewayMarkOfferedParams{Epoch: int64(epoch), CommandID: cid, AgentID: aid, MarginSecs: int32(margin.Seconds()), InstanceID: instanceID})
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
 		ok = e == nil
 		return e
 	})
-	return ok, err
+	if err != nil {
+		return false, err
+	}
+	if refusal != nil {
+		if refusal.Rejected {
+			c.notifyWorker(ctx) // the worker settles the step: a rejected command fails it with the command's reason
+		}
+		return false, refusal
+	}
+	return ok, nil
 }
 
 // Get implements server.Commands.
