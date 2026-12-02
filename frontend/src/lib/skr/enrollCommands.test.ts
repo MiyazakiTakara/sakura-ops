@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { registry } from './commands';
+import type { SkrHost } from './context';
+import { History } from './history';
+import { SkrSession } from './session';
+
+const ID = '3f2b6c1e-8a4d-4c5e-9b7a-1d2e3f4a5b6c';
+const HOST = '5a2b6c1e-8a4d-4c5e-9b7a-1d2e3f4a5b6c';
+const TOKEN = 'enr_' + 'A'.repeat(43);
+const json = (status: number, body: unknown): Response =>
+	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const enr = (extra: object = {}) => ({
+	id: ID,
+	host_id: HOST,
+	state: 'pending_verification',
+	created_at: '2026-01-01T00:00:00Z',
+	expires_at: '2026-01-01T00:15:00Z',
+	mismatches: 0,
+	attempt: { source_addr: '192.0.2.10', expires_at: '2026-01-01T00:30:00Z' },
+	...extra
+});
+
+function make(routes: (path: string, method: string, body: string) => Response, answer = true) {
+	const history = new History(null);
+	const calls: string[] = [];
+	const asked: string[] = [];
+	const h: SkrHost = {
+		mode: 'signed_in',
+		username: 'alice',
+		globalPermissions: ['enrollment.manage'],
+		fetch: async (path, init) => {
+			calls.push(`${init?.method ?? 'GET'} ${path}`);
+			return routes(path, init?.method ?? 'GET', String(init?.body ?? ''));
+		},
+		navigate: async () => {},
+		logout: async () => true
+	};
+	const s = new SkrSession(h, {
+		history,
+		confirm: async (q) => (asked.push(q), answer)
+	});
+	return { s, calls, asked, history };
+}
+const run = (s: SkrSession, line: string) => s.run(line, new AbortController().signal);
+const text = (o: Awaited<ReturnType<typeof run>>) => (o?.lines ?? []).map((l) => l.text).join('\n');
+
+describe('enrollment commands', () => {
+	it('registers the five commands', () => {
+		const names = registry.specs.map((s) => s.path.join(' '));
+		for (const n of ['create', 'list', 'show', 'revoke', 'approve'])
+			expect(names).toContain(`enrollment ${n}`);
+	});
+
+	it('create shows the token once, with the warning, and sends the ttl', async () => {
+		const { s, calls } = make((_p, _m, body) => {
+			expect(JSON.parse(body)).toEqual({ host_id: HOST, ttl_seconds: 300 });
+			return json(201, { enrollment: enr({ state: 'issued', attempt: undefined }), token: TOKEN });
+		});
+		const o = await run(s, `enrollment create ${HOST} --ttl 300`);
+		expect(o?.ok).toBe(true);
+		expect(calls).toEqual(['POST /api/v1/enrollments']);
+		expect(text(o)).toContain(TOKEN);
+		expect(text(o)).toContain('tylko teraz');
+		expect(text(o)).toContain('nigdy w adresie URL');
+	});
+
+	it('create refuses a bad ttl and a bad host before any request', async () => {
+		const { s, calls } = make(() => json(500, {}));
+		expect((await run(s, `enrollment create ${HOST} --ttl 5`))?.ok).toBe(false);
+		expect((await run(s, 'enrollment create not-a-uuid'))?.ok).toBe(false);
+		expect(calls).toEqual([]);
+	});
+
+	it('explains a missing password confirmation and changes nothing', async () => {
+		const { s } = make(() =>
+			json(403, { code: 'reauth_required', message: 'x', request_id: 'r1' })
+		);
+		const o = await run(s, `enrollment create ${HOST}`);
+		expect(o?.ok).toBe(false);
+		expect(text(o)).toContain('potwierdzenia hasła');
+		expect(text(o)).not.toContain(TOKEN);
+	});
+
+	it('list and show never print a token or a fingerprint', async () => {
+		const { s } = make((p) => (p.includes('?') ? json(200, { items: [enr()] }) : json(200, enr())));
+		const l = await run(s, 'enrollment list');
+		expect(text(l)).toContain(ID);
+		const o = await run(s, `enrollment show ${ID}`);
+		expect(text(o)).toContain('czeka na porównanie');
+		expect(text(o)).not.toContain('sha256:');
+	});
+
+	it('approve and revoke ask first, and a "no" sends nothing', async () => {
+		const { s, calls, asked } = make(() => json(200, enr()), false);
+		const fp = 'SHA256:' + 'ab'.repeat(32);
+		const a = await run(s, `enrollment approve ${ID} ${fp}`);
+		const r = await run(s, `enrollment revoke ${ID}`);
+		expect(asked).toHaveLength(2);
+		expect(calls).toEqual([]);
+		expect(text(a)).toContain('Nic nie zatwierdzono');
+		expect(text(r)).toContain('Nic nie zmieniono');
+	});
+
+	it('approve sends the typed fingerprint and reports a mismatch as such', async () => {
+		const fp = 'sha256:' + 'cd'.repeat(32);
+		const { s, calls } = make((_p, _m, body) => {
+			expect(JSON.parse(body)).toEqual({ fingerprint: fp });
+			return json(422, { code: 'fingerprint_mismatch', message: 'x', request_id: 'r2' });
+		});
+		const o = await run(s, `enrollment approve ${ID} ${fp}`);
+		expect(o?.ok).toBe(false);
+		expect(calls).toEqual([`POST /api/v1/enrollments/${ID}/approve`]);
+		expect(text(o)).toContain('NIE zgadza się');
+	});
+
+	it('approve is not kept in the history (the line holds a typed value)', async () => {
+		const { s, history } = make(() => json(200, enr({ state: 'approved' })));
+		await run(s, `enrollment approve ${ID} sha256:${'ef'.repeat(32)}`);
+		expect(history.entries.join('\n')).not.toContain('ef'.repeat(32));
+		expect(history.entries.join('\n')).not.toContain('approve');
+	});
+});

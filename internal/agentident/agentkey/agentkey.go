@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -75,6 +76,22 @@ func CSR(priv *ecdsa.PrivateKey, agentID string) ([]byte, error) {
 		return nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
+}
+
+// EnrollCSR builds the certificate request of an enrollment claim: the key and its proof of possession, nothing else (no subject,
+// no names, no extensions). The agent id is not known yet at claim time; the issuer ignores the subject in any case.
+func EnrollCSR(priv *ecdsa.PrivateKey) ([]byte, error) {
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{SignatureAlgorithm: x509.ECDSAWithSHA256}, priv)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
+}
+
+// SignPoP signs msg (agentident.PoPMessage) with the agent's key: ECDSA over SHA-256, ASN.1 encoded.
+func SignPoP(priv *ecdsa.PrivateKey, msg []byte) ([]byte, error) {
+	h := sha256.Sum256(msg)
+	return ecdsa.SignASN1(rand.Reader, priv, h[:])
 }
 
 // Matches reports whether priv is the private half of the certificate's key.

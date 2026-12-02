@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SakuraOps local full-stack lab (NEXT-020, docs/dev/lab.md).
 #
-#   scripts/lab.sh up [-dir DIR] [-agents N] [-hub-port P] [-gateway-port P] [-pg-bin DIR] [-no-build]
+#   scripts/lab.sh up [-dir DIR] [-agents N] [-hub-port P] [-gateway-port P] [-enroll-port P] [-pg-bin DIR] [-no-build]
 #   scripts/lab.sh status [-dir DIR]
 #   scripts/lab.sh logs [-f] [-dir DIR] COMPONENT
 #   scripts/lab.sh smoke [-dir DIR]
@@ -30,7 +30,7 @@ info() { echo "lab: $*"; }
 usage() {
   cat >&2 <<'EOF'
 usage:
-  scripts/lab.sh up [-dir DIR] [-agents N] [-hub-port P] [-gateway-port P] [-pg-bin DIR] [-no-build]
+  scripts/lab.sh up [-dir DIR] [-agents N] [-hub-port P] [-gateway-port P] [-enroll-port P] [-pg-bin DIR] [-no-build]
   scripts/lab.sh status [-dir DIR]
   scripts/lab.sh logs [-f] [-dir DIR] COMPONENT
   scripts/lab.sh smoke [-dir DIR]
@@ -46,6 +46,7 @@ LAB=${SAKURAOPS_LAB_DIR:-${ROOT}/bin/lab/default}
 AGENTS=""
 HUB_PORT=""
 GW_PORT=""
+ENROLL_PORT=""
 PG_BIN=${SAKURAOPS_LAB_PG_BIN:-}
 NO_BUILD=0
 PURGE=0
@@ -60,6 +61,7 @@ parse_opts() {
       -agents) [ "$#" -ge 2 ] || usage; AGENTS=$2; shift 2 ;;
       -hub-port) [ "$#" -ge 2 ] || usage; HUB_PORT=$2; shift 2 ;;
       -gateway-port) [ "$#" -ge 2 ] || usage; GW_PORT=$2; shift 2 ;;
+      -enroll-port) [ "$#" -ge 2 ] || usage; ENROLL_PORT=$2; shift 2 ;;
       -pg-bin) [ "$#" -ge 2 ] || usage; PG_BIN=$2; shift 2 ;;
       -no-build) NO_BUILD=1; shift ;;
       -purge) PURGE=1; shift ;;
@@ -101,6 +103,7 @@ write_env() {
     echo "LAB_DIR=${LAB}"
     echo "HUB_PORT=${HUB_PORT}"
     echo "GW_PORT=${GW_PORT}"
+    echo "ENROLL_PORT=${ENROLL_PORT}"
     echo "PG_BIN=${PG_BIN}"
     echo "PG_SOCK=${LAB}/pg/sock"
     echo "DB_NAME=${DB_NAME}"
@@ -310,6 +313,10 @@ crypto_material() {
   if [ ! -f "${LAB}/issuer/ca.key" ]; then
     "${LAB}/bin/sakuraops-issuer" init-ca -out-dir "${LAB}/issuer" -name "SakuraOps lab agent CA" >/dev/null
   fi
+  if [ ! -f "${LAB}/enroll-tls/server.key" ]; then
+    # The hub's agent-facing enrollment listener has its own certificate (never the gateway's); the agent pins server-ca.crt.
+    "${LAB}/bin/sakuraops-gateway" init-tls -out-dir "${LAB}/enroll-tls" -name "enroll.lab.test,127.0.0.1" -valid-days 30 >/dev/null
+  fi
   if [ ! -f "${LAB}/gateway-tls/server.key" ]; then
     "${LAB}/bin/sakuraops-gateway" init-tls -out-dir "${LAB}/gateway-tls" -name "${GW_NAME},127.0.0.1" -valid-days 30 >/dev/null
   fi
@@ -333,7 +340,9 @@ launch() {
     worker)
       start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s ;;
     hub)
-      start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url"
+      start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url" \
+        -enroll-listen "127.0.0.1:${ENROLL_PORT}" -enroll-tls-cert-file "${LAB}/enroll-tls/server.crt" -enroll-tls-key-file "${LAB}/enroll-tls/server.key" \
+        -issuer-socket "${LAB}/run/issuer.sock"
       wait_for "the hub" 30 curl -fsS "http://127.0.0.1:${HUB_PORT}/readyz" ;;
     agent-*)
       local cfg
@@ -395,9 +404,13 @@ cmd_up() {
   : "${HUB_PORT:=18480}"
   : "${GW_PORT:=$(env_get GW_PORT)}"
   : "${GW_PORT:=18443}"
+  : "${ENROLL_PORT:=$(env_get ENROLL_PORT)}"
+  : "${ENROLL_PORT:=18444}"
   [[ "${AGENTS}" =~ ^[0-9]+$ ]] && [ "${AGENTS}" -le 20 ] || die "-agents must be a number from 0 to 20 (use the lab test's simulated fleet for more)"
   validate_port "-hub-port" "${HUB_PORT}"
   validate_port "-gateway-port" "${GW_PORT}"
+  validate_port "-enroll-port" "${ENROLL_PORT}"
+  [ "${ENROLL_PORT}" != "${HUB_PORT}" ] && [ "${ENROLL_PORT}" != "${GW_PORT}" ] || die "the enrollment listener needs its own port"
   [ "${HUB_PORT}" != "${GW_PORT}" ] || die "the hub and the gateway need different ports"
   : "${PG_BIN:=$(env_get PG_BIN)}"
   find_pg_bin
@@ -406,6 +419,7 @@ cmd_up() {
 
   # Anything already running keeps its port; a port that is taken by something else is refused.
   running hub || need_free_port "${HUB_PORT}" "-hub-port"
+  running hub || need_free_port "${ENROLL_PORT}" "-enroll-port"
   running gateway || need_free_port "${GW_PORT}" "-gateway-port"
 
   fail() {

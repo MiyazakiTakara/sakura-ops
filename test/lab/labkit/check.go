@@ -356,10 +356,15 @@ func (l *Lab) CheckProcesses(extra map[string]int) (*Report, error) {
 		}
 		switch {
 		case p.Name == "hub":
-			if len(listen) != 1 || listen[0].Local != hub {
-				rep.bad("hub: listening sockets %v, want exactly TCP %s", listen, hub)
+			enr := "127.0.0.1:" + strconv.Itoa(l.EnrollPort)
+			got := map[string]bool{}
+			for _, s := range listen {
+				got[s.Local] = true
 			}
-			rep.fact("hub listens on exactly TCP %s", hub)
+			if len(listen) != 2 || !got[hub] || !got[enr] {
+				rep.bad("hub: listening sockets %v, want exactly TCP %s (browser API) and %s (enrollment, HTTPS)", listen, hub, enr)
+			}
+			rep.fact("hub listens on exactly TCP %s (browser API) and %s (agent enrollment)", hub, enr)
 		case p.Name == "gateway":
 			if len(listen) != 1 || listen[0].Local != gw {
 				rep.bad("gateway: listening sockets %v, want exactly TCP %s", listen, gw)
