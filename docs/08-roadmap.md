@@ -41,6 +41,8 @@ Odbiór: fixed lab action działa, zły podpis i dowolna akcja odrzucone, bez pr
 - 027 Cert renewal/revoke, suspend/de-enroll, reinstall i lokalny uninstall.
 - 028 Lab QA: dwie różne dystrybucje, niedostępny host, zły CA, mismatch, expired/replayed token, klon, brak sudo i nowego listenera.
 - 029 Odbiór UX i instrukcja dodawania hosta, pomiar czasu i poprawki.
+Przed 025 (decyzja ownera 2026-12-02, [#105](https://github.com/MiyazakiTakara/sakura-ops/issues/105)): **046L** LAB-only centralne wdrożenie Compose na dedykowaną VM Ubuntu 24.04 w homelabie (hub, PostgreSQL, worker, signer, gateway, issuer, później osobny enrollment), trwałe dane, izolacja ról/sekretów/CA, TLS i L4 mTLS passthrough dla gateway, health/readiness, bezpieczny bootstrap admina, powtarzalna instalacja/aktualizacja, backup i nieniszczący rollback. HTTP domyślnie na loopback, bez ekspozycji, bez produkcyjnego CA/kluczy, symulator wyłączony. To podzbiór 046/047; P14 pozostaje otwarty i nie oznacza gotowości produkcyjnej.
+
 Odbiór: jedno zaproszenie + jedno uruchomienie zweryfikowanego skryptu + niezależny fingerprint, host online i fakty. Brak ręcznego YAML/SSH key do automatyzacji. Tylko hosty lab.
 
 ## 4. Użyteczny MVP diagnostyczny (NEXT-030..036)
@@ -66,7 +68,7 @@ Odbiór: brak nakładających się runów per host i powtórek po awarii, brak b
 - 043 Osobna karta SSH w pływającym terminalu WWW, host/account/status, disconnect, keyboard/resize i accessibility.
 - 044 Wydzielony SSH gateway przez istniejącą sieć administracyjną, host/service allowlist, pin, normalny login, revoke/idle/timeout, bez shell interpolation.
 - 045 Testy SSH lab, key mismatch, user identity, input injection, token expiry, WSS origin, SSRF, revoke i audyt metadanych wariantu A.
-- 046 Podpisane obrazy centralnego systemu i gateway, install.sh, konfiguracja pierwszego startu; bez klienta do instalowania.
+- 046 (podzbiór lab-only wykonany wcześniej jako 046L, #105) Podpisane obrazy centralnego systemu i gateway, install.sh, konfiguracja pierwszego startu; bez klienta do instalowania.
 - 047 Reverse proxy/mTLS, backup/restore, retencja, monitorowanie, upgrade/rollback.
 - 048 Opcjonalne OIDC Keycloak z local fallback, test awarii i mappingu.
 - 049 Statyczny import/eksport inventory/CSV bez sekretów i automatycznej aktywacji.
