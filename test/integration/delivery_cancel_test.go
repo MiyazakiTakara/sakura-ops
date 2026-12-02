@@ -202,7 +202,8 @@ func TestDeliveryStaleEpochCannotOfferAndForeignAgentsCannotReport(t *testing.T)
 	st := gwsql.New(d.gst)
 	cs := gwsql.NewCommands(d.gst)
 	op := server.OpenParams{AgentID: d.id.AgentId, HostID: d.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'), KeyFingerprint: "sha256:" + hex64('c'),
-		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, OfflineAfter: 90 * time.Second}
+		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, OfflineAfter: 90 * time.Second,
+		ActionCapabilities: []string{"sakura.simulator.echo@1"}} // the Hello reports the action (issue #106: delivery checks it)
 	if r, err := st.Open(ctx, op); err != nil || r.Epoch != 1 {
 		t.Fatalf("open: %+v %v", r, err)
 	}

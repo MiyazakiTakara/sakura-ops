@@ -81,6 +81,24 @@ func (d *delWorld) stepOf(runID string, i int) apitypes.RunStep {
 	return (*d.getRun(runID).HostRuns)[0].Steps[i]
 }
 
+// staleHubSet simulates a hub set that is out of date (the operator narrowed the agent's allow-list and the agent has not said Hello
+// again) in the throwaway database: the set can only change with an epoch increase, which would fence the live stream, so the owner role
+// switches the guard off for this one statement and back on (the same seam as TestFactsNegative..., facts_test.go). The agent's own
+// allow-list refusal is then what ends the command.
+func (d *delWorld) staleHubSet(t *testing.T, actions ...string) {
+	t.Helper()
+	su, ctx := d.e.c.superConn(t, d.e.db), context.Background()
+	for _, q := range []string{
+		`ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard`,
+		`UPDATE sakuraops.agent_connections SET action_capabilities = '{` + strings.Join(actions, ",") + `}' WHERE host_id = '` + d.host.Id + `'`,
+		`ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard`,
+	} {
+		if _, err := su.Exec(ctx, q); err != nil {
+			t.Fatal(describe(err))
+		}
+	}
+}
+
 // capRefusal is the 424 body.
 func capRefusal(t *testing.T, r resp) refusalBody {
 	t.Helper()
@@ -156,6 +174,22 @@ func TestRunStartUnknownSetRealActionRefusedSimulatorOnLabExempt(t *testing.T) {
 	d.exec(`UPDATE sakuraops.agent_connections SET epoch = epoch + 1, action_capabilities = NULL, capabilities_reported_at = NULL WHERE host_id = $1`, d.host.Id)
 	if b := capRefusal(t, d.postRun(real.Id)); b.Code != "capability_unknown" {
 		t.Fatalf("real action, unknown set: %+v", b)
+	}
+}
+
+// TestRunStartNonLabHostGetsNoSimulatorExemption: the lab-only gate is enforced on the run path. A simulator plan made on a lab host (unknown
+// set, exempt) does not start once the host is no longer lab: the plan recheck says host_policy_changed, and the capability rule itself
+// (plans.CheckCapabilities, unit-tested for every environment) would answer capability_unknown, never "exempt".
+func TestRunStartNonLabHostGetsNoSimulatorExemption(t *testing.T) {
+	d := newDelWorld(t)
+	p := d.plan("cap-two", d.host.Id)
+	d.exec(`UPDATE sakuraops.hosts SET env = 'prod', policy_rev = policy_rev + 1 WHERE id = $1`, d.host.Id)
+	r := d.postRun(p.Id)
+	if r.code != 409 || !strings.Contains(string(r.body), "host_policy_changed") {
+		t.Fatalf("a simulator run on a host that is no longer lab must not start: %d %s", r.code, r.body)
+	}
+	if n := d.count(`SELECT count(*) FROM sakuraops.runs`); n != 0 {
+		t.Fatalf("%d runs", n)
 	}
 }
 
