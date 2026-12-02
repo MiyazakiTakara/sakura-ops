@@ -3,6 +3,7 @@
 	// (GET /plans/{id}/check) and the explicit step "Uruchom". Creating a plan never ran anything; running is this button.
 	import { goto } from '$app/navigation';
 	import { onMount, tick, untrack } from 'svelte';
+	import ConfirmDialog from '../account/ConfirmDialog.svelte';
 	import { formatDate } from '../account/format';
 	import type { ApiFailure, ApiResult } from '../api/client';
 	import { cancelPlan, checkPlan, getPlan, type Plan, type PlanCheck } from '../api/plans';
@@ -25,6 +26,7 @@
 	let checkFailure = $state<string | null>(null);
 	const hostNames = new HostNames();
 	let busy = $state<null | 'run' | 'cancel' | 'check' | 'load'>(null);
+	let confirming = $state(false);
 	let problem = $state<string | null>(null);
 	let staleReasons = $state<string[]>([]);
 	let said = $state<string | null>(null);
@@ -103,6 +105,7 @@
 		problem = null;
 		try {
 			const res = await cancelPlan(auth, plan.id);
+			confirming = false; // a refusal is shown on the page, where the focus goes
 			if (res.ok) {
 				view = { kind: 'ok', data: res.data, at: Date.now() };
 				await recheck();
@@ -281,7 +284,7 @@
 						type="button"
 						class="acc-btn"
 						disabled={busy !== null}
-						onclick={cancel}
+						onclick={() => (confirming = true)}
 						data-testid="plan-cancel"
 					>
 						Anuluj plan
@@ -295,4 +298,14 @@
 			</p>
 		{/if}
 	</div>
+	{#if confirming && plan}
+		<ConfirmDialog
+			title="Anulować plan?"
+			message={`Plan zadania ${plan.task.id}, wersja ${plan.task.version}, serwerów: ${plan.targets.length}, zostanie anulowany. Tego nie można cofnąć: aby wykonać zadanie, trzeba będzie utworzyć nowy plan. Nic nie zostało uruchomione.`}
+			confirmLabel="Anuluj plan"
+			pending={busy === 'cancel'}
+			onconfirm={cancel}
+			oncancel={() => (confirming = false)}
+		/>
+	{/if}
 {/if}

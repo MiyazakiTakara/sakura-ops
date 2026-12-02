@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { complete } from './complete';
 import { registry } from './commands';
 import type { SkrHost } from './context';
@@ -151,6 +151,50 @@ const planRoutes = (c: Call): Response => {
 	if (c.method === 'POST' && c.path === '/api/v1/plans') return json(201, plan);
 	return json(404, { code: 'not_found', message: '', request_id: 'r' });
 };
+
+describe('plan --host lookup', () => {
+	const hostRow = (alias: string, id: string) => ({ ...host, alias, id });
+	const ids = (n: number) => `44444444-4444-4444-8444-${String(n).padStart(12, '0')}`;
+	it('pages until the exact alias is found and never takes a near match', async () => {
+		const first = Array.from({ length: 50 }, (_, i) => hostRow(`lab-01x${i}`, ids(i + 1)));
+		const { s, calls } = make((c) => {
+			if (c.path.startsWith('/api/v1/hosts?')) {
+				return c.path.includes('cursor=c2')
+					? json(200, { items: [hostRow('LAB-01', HID)] })
+					: json(200, { items: first, next_cursor: 'c2' });
+			}
+			return planRoutes(c);
+		});
+		const o = await run(s, 'plan echo --host lab-01 --input msg=hi');
+		expect(o?.ok).toBe(true);
+		const post = calls.find((c) => c.method === 'POST');
+		expect(JSON.parse(post?.body ?? '{}').targets).toEqual({ host_ids: [HID] });
+	});
+	it('refuses when the exact alias is on no page, even if near matches exist', async () => {
+		const { s, calls } = make((c) =>
+			c.path.startsWith('/api/v1/hosts?')
+				? json(200, { items: [hostRow('lab-010', ids(1))] })
+				: planRoutes(c)
+		);
+		const o = await run(s, 'plan echo --host lab-01 --input msg=hi');
+		expect(o?.ok).toBe(false);
+		expect(text(o)).toContain('Nie znaleziono serwera');
+		expect(calls.some((c) => c.method === 'POST')).toBe(false);
+	});
+	it('stops on a cursor that does not advance', async () => {
+		let n = 0;
+		const { s } = make((c) => {
+			if (c.path.startsWith('/api/v1/hosts?')) {
+				n++;
+				return json(200, { items: [hostRow('lab-010', ids(1))], next_cursor: 'same' });
+			}
+			return planRoutes(c);
+		});
+		const o = await run(s, 'plan echo --host lab-01 --input msg=hi');
+		expect(o?.ok).toBe(false);
+		expect(n).toBeLessThanOrEqual(2);
+	});
+});
 
 describe('plan', () => {
 	it('creates a plan from aliases and typed inputs and says nothing ran', async () => {
@@ -364,6 +408,77 @@ describe('run-watch', () => {
 	});
 });
 
+describe('run-watch reconnects by the reason of the closed frame', () => {
+	afterEach(() => vi.useRealTimers());
+	const sse = (text: string): Response =>
+		new Response(
+			new ReadableStream({
+				start(c) {
+					c.enqueue(new TextEncoder().encode(text));
+					c.close();
+				}
+			}),
+			{ headers: { 'Content-Type': 'text/event-stream' } }
+		);
+	const closed = (reason: string) => `id: 2\nevent: closed\ndata: {"reason":"${reason}"}\n\n`;
+	const END = 'id: 3\nevent: end\ndata: {}\n\n';
+	function watch(frames: string[]) {
+		let opened = 0;
+		const m = make((c) => {
+			if (c.path.endsWith('/events'))
+				return sse(frames[Math.min(opened++, frames.length - 1)] ?? '');
+			if (c.path.startsWith('/api/v1/hosts/')) return json(200, host);
+			return json(200, runBody('running'));
+		});
+		return { ...m, opens: () => opened };
+	}
+	it('reconnects at once after lifetime and goes on', async () => {
+		const w = watch([closed('lifetime'), END]);
+		const o = await run(w.s, `run-watch ${RID}`);
+		expect(w.opens()).toBe(2);
+		expect(text(o)).toContain('Koniec śledzenia');
+	});
+	it('reconnects with a back-off after shutdown and unavailable', async () => {
+		vi.useFakeTimers();
+		for (const reason of ['shutdown', 'unavailable']) {
+			const w = watch([closed(reason), closed(reason), END]);
+			const p = run(w.s, `run-watch ${RID}`);
+			await vi.advanceTimersByTimeAsync(60_000);
+			const o = await p;
+			expect(w.opens(), reason).toBe(3);
+			expect(text(o), reason).toContain('Koniec śledzenia');
+		}
+	});
+	it('gives up after a bounded number of failures', async () => {
+		vi.useFakeTimers();
+		const w = watch([closed('shutdown')]);
+		const p = run(w.s, `run-watch ${RID}`);
+		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		const o = await p;
+		expect(o?.ok).toBe(false);
+		expect(w.opens()).toBeLessThanOrEqual(7);
+	});
+	it('stops on session_ended, not_visible and forbidden and does not reconnect', async () => {
+		for (const reason of ['session_ended', 'not_visible', 'forbidden']) {
+			const w = watch([closed(reason), END]);
+			const o = await run(w.s, `run-watch ${RID}`);
+			expect(w.opens(), reason).toBe(1);
+			expect(text(o), reason).toContain('Koniec śledzenia');
+		}
+	});
+	it('Ctrl+C during the back-off only stops watching', async () => {
+		vi.useFakeTimers();
+		const ctl = new AbortController();
+		const w = watch([closed('shutdown')]);
+		const p = run(w.s, `run-watch ${RID}`, ctl.signal);
+		await vi.advanceTimersByTimeAsync(100);
+		ctl.abort();
+		const o = await p;
+		expect(text(o)).toContain('nie jest anulowanie');
+		expect(w.calls.every((c) => c.method === 'GET')).toBe(true);
+	});
+});
+
 describe('completion and help', () => {
 	it('completes the new command names and the options of plan', async () => {
 		expect((await complete('run', registry))?.candidates).toEqual([
@@ -415,6 +530,16 @@ describe('run-cancel', () => {
 		const c = make(() => json(200, { ...running, cancel_requested_at: '2026-03-04T05:07:00Z' }));
 		expect(text(await run(c.s, `run-cancel ${RID}`))).toContain('już zażądane');
 		expect(b.calls.concat(c.calls).some((x) => x.method === 'POST')).toBe(false);
+	});
+	it('does not claim a cancellation when the server recorded none', async () => {
+		const { s } = make((c) =>
+			c.method === 'POST' ? json(200, runBody('succeeded')) : json(200, running)
+		);
+		const o = await run(s, `run-cancel ${RID}`);
+		expect(o?.ok).toBe(false);
+		expect(o?.summary).not.toContain('Anulowanie zlecone');
+		expect(text(o)).toContain('Nic do anulowania');
+		expect(text(o)).not.toContain('Anulowanie zlecone');
 	});
 	it('shows the refusal of the server', async () => {
 		const { s } = make((c) =>

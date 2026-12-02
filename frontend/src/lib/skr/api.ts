@@ -188,13 +188,18 @@ export const getGroupPage = (ctx: SkrContext) =>
 	apiGet(ctx, '/api/v1/groups?limit=200', by(isGroupPage));
 export const getGroup = (ctx: SkrContext, id: string) =>
 	apiGet(ctx, `/api/v1/groups/${encodeURIComponent(id)}`, by(isHostGroup));
-/** First page of hosts (at most `limit` rows), optionally narrowed by a validated alias prefix. */
+/** A page of hosts (at most `limit` rows), optionally narrowed by a validated alias prefix and continued from a cursor. */
 export const getHostPage = (
 	ctx: SkrContext,
 	q: string,
-	limit: number
+	limit: number,
+	cursor?: string
 ): Promise<ApiResult<HostPage>> =>
-	apiGet(ctx, `/api/v1/hosts?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`, toHostPage);
+	apiGet(
+		ctx,
+		`/api/v1/hosts?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+		toHostPage
+	);
 /** Latest audit events (at most `limit`), optionally narrowed by a validated action prefix. Administrators only. */
 export const getAuditPage = (
 	ctx: SkrContext,

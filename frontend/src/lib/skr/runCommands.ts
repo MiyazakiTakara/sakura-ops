@@ -2,6 +2,7 @@
 // REST endpoints as the screens; there is no other path to execution. `run` asks for a confirmation and uses the
 // deterministic Idempotency-Key of its plan, so a retry can never start a second run. `run-watch` follows the event
 // stream; Ctrl+C stops WATCHING, it never cancels the run. `run-cancel` is the explicit, confirmed request to cancel.
+import type { Host } from '../api/hosts';
 import { canRequestCancel, RUN_STATES, runKey, type Run } from '../api/runs';
 import {
 	getHostPage,
@@ -170,11 +171,30 @@ function eventLine(e: LiveEvent, names: Map<string, string>): OutLine | null {
 	return null;
 }
 
+/** `closed` reasons after which the watch ends: the next read of the run says what is true (401, 404). Others reconnect. */
+const STOP_WATCHING = new Set(['session_ended', 'not_visible', 'forbidden']);
+
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
 	new Promise((resolve) => {
 		const t = setTimeout(resolve, ms);
 		signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
 	});
+
+const MAX_ALIAS_PAGES = 200;
+async function findHostByAlias(ctx: SkrContext, alias: string): Promise<ApiResult<Host | null>> {
+	const want = alias.toLowerCase();
+	let cursor: string | undefined;
+	for (let page = 0; page < MAX_ALIAS_PAGES; page++) {
+		const p = await getHostPage(ctx, want, 50, cursor);
+		if (!p.ok) return p;
+		const h = p.data.items.find((x) => x.alias.toLowerCase() === want);
+		if (h) return { ok: true, data: h };
+		const next = p.data.nextCursor;
+		if (!next || next === cursor) break;
+		cursor = next;
+	}
+	return { ok: true, data: null };
+}
 
 export const RUN_SPECS: CommandSpec<SkrContext>[] = [
 	{
@@ -238,9 +258,11 @@ export const RUN_SPECS: CommandSpec<SkrContext>[] = [
 			const ids: string[] = [];
 			const names = new Map<string, string>();
 			for (const alias of aliases.value) {
-				const p = await getHostPage(ctx, alias.toLowerCase(), 50);
-				if (!p.ok) return failure('plan', p);
-				const h = p.data.items.find((x) => x.alias.toLowerCase() === alias.toLowerCase());
+				// The API has no exact lookup: the prefix query lists candidates in alias order, so page until the alias is
+				// equal (case-insensitively) or the list is exhausted. A near match is never taken.
+				const found = await findHostByAlias(ctx, alias);
+				if (!found.ok) return failure('plan', found);
+				const h = found.data;
 				if (!h)
 					return bad(
 						`Nie znaleziono serwera „${alias}” (nie istnieje albo nie masz do niego dostępu).`,
@@ -449,13 +471,22 @@ export const RUN_SPECS: CommandSpec<SkrContext>[] = [
 			}
 			const r = await postRunCancel(ctx, id);
 			if (!r.ok) return refusal('run-cancel', r);
+			if (!r.data.cancelRequestedAt) {
+				// The server recorded no request (the run finished in the meantime): never claim one.
+				return {
+					ok: false,
+					lines: [
+						{
+							text: 'Nic do anulowania: uruchomienie zakończyło się, zanim prośba dotarła.',
+							tone: 'warn'
+						}
+					],
+					summary: 'Nic do anulowania.'
+				};
+			}
 			return ok(
 				[
-					{
-						text: r.data.cancelRequestedAt
-							? 'Anulowanie zlecone.'
-							: 'Nic do anulowania: uruchomienie jest zakończone.'
-					},
+					{ text: 'Anulowanie zlecone.' },
 					{
 						text: 'To prośba, nie koniec. Stan zobaczysz poleceniem run-status lub run-watch.',
 						tone: 'muted'
@@ -512,10 +543,16 @@ export const RUN_SPECS: CommandSpec<SkrContext>[] = [
 				}
 				if (
 					end.kind === 'ended' ||
-					end.kind === 'closed' ||
+					(end.kind === 'closed' && STOP_WATCHING.has(end.reason)) ||
 					(end.kind === 'http' && end.status !== 429 && end.status < 500)
 				)
 					break;
+				if (end.kind === 'closed' && end.reason === 'lifetime') {
+					// The connection reached its maximum age: a plain reconnect, not a failure.
+					fails = 0;
+					continue;
+				}
+				// shutdown, unavailable (and anything unknown), 429, 5xx, a dropped line: back off, bounded.
 				if (++fails > 5)
 					return {
 						ok: false,

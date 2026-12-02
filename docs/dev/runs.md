@@ -262,17 +262,30 @@ missing run). Every `Recheck` (15 s) the session is validated again with `auth.S
 uses the subject as it is now; logout, revocation, expiry, a disabled user or any change of the user's grants (revision)
 end the stream with `closed: session_ended`; losing visibility is `not_visible`, losing the permission `forbidden`. A
 stream also ends at `MaxLife` (30 min, `lifetime`; the client reconnects) and `Quiesce` (5 s) after the run is terminal
-and unchanged (`end`). CSP and the other headers are those of every response (tested); `connect-src 'self'` covers it.
+and unchanged (`end`). A transient failure of the session lookup keeps the stream open with the subject it already has (never an
+empty one); three consecutive failed rechecks (3 x `Recheck`, 45 s) end it with `unavailable`, so one dropped connection is not a
+reconnect storm and a session that cannot be verified is not kept forever. A user who must change the password ends the stream
+(`session_ended`). CSP and the other headers are those of every response (tested); `connect-src 'self'` covers it.
 Bounds: 5 streams per user and 100 per hub (429 `too_many_streams`, `Retry-After`), counters released on every exit
 (tested under churn), one poll per stream per second (about 5 queries), heartbeat comment `: hb` after 15 s of silence.
 
 **Server details.** `WriteTimeout` (30 s) would end any stream and `ReadTimeout` (15 s) would cancel the request
 context of a long response, so the handler clears the read deadline and gives every write its own 10 s deadline
-(`TestRunEventsOutliveServerTimeouts` runs behind the real timeouts and fails without either). `cmd/sakuraops-server`
-gives every request context a base context that is cancelled first on shutdown, otherwise `Shutdown` would wait for the
-streams. A first-read failure after the client left is not logged as a fault.
+(`TestRunEventsOutliveServerTimeouts` runs behind the real timeouts and fails without either). On shutdown
+`cmd/sakuraops-server` does **not** cancel request contexts (that aborted POSTs and logins in the middle of their
+transaction). `http.Server.RegisterOnShutdown` closes a stream-only signal (`httpserver.WithShutdownSignal`); every open stream
+sends `closed: shutdown` and returns, so `Shutdown` does not wait for them while ordinary requests finish
+(`TestRunEventsShutdownEndsStreamsButNotRequestsInFlight`, `TestShutdownLetsRequestsInFlightFinish`). `shutdown` is an additive
+value of the `closed` reason enum. A first-read failure after the client left is not logged as a fault.
 
 `GET /runs?state=` (additive) filters before paging (a bad value is 400).
+
+**Clients.** The UI and `run-watch` treat the `closed` reasons alike: `lifetime` reconnects at once; `shutdown` and
+`unavailable` reconnect with a bounded back-off (the watch gives up after five failures and points at `run-status`);
+`session_ended`, `not_visible` and `forbidden` stop (the next read says what is true). Ctrl+C in `run-watch` only stops
+watching. `plan --host` finds an alias exactly (case-insensitive) by paging the prefix query until it is found or the list is
+exhausted; a near match is never taken. `run-cancel` reports success only when the server recorded a cancel request.
+"Anuluj plan" in the plan view asks for a confirmation naming the task, the version and the number of servers.
 
 **Limits.** Polling, not push: a change appears within about a second. A run with many hosts is re-read whole each tick.
 Per-host sub-selection and `NOTIFY` are possible later without changing the contract.

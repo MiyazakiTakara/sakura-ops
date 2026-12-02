@@ -211,6 +211,15 @@ test.describe('plan, review, run, live', () => {
 		await expect(page.getByTestId('plan-check-failed')).toContainText('stan serwera zmienił się');
 		await expect(page.getByTestId('plan-run')).toBeDisabled();
 		await page.getByTestId('plan-cancel').click();
+		// A destructive click asks first: the dialog names the task, the version and the number of servers.
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toContainText(`Plan zadania ${w.slug}, wersja 1, serwerów: 1`);
+		await expect(dialog).toContainText('Tego nie można cofnąć');
+		await dialog.getByRole('button', { name: 'Anuluj', exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(page.getByTestId('plan-status')).not.toHaveText('anulowany');
+		await page.getByTestId('plan-cancel').click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Anuluj plan' }).click();
 		await expect(page.getByTestId('plan-status')).toHaveText('anulowany');
 		await expect(page.getByTestId('plan-said')).toContainText('anulowany');
 	});
