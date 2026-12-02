@@ -179,7 +179,7 @@ BEGIN
   UPDATE sakuraops.step_runs SET state = 'running', updated_at = now() WHERE id = sr.id;
   INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 1, 'started', '{}'::jsonb, now());
   INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 2, 'result', '${payload}'::jsonb, now());
-  UPDATE sakuraops.commands SET status = '${status}', reason = ${reason}, finished_at = now() WHERE command_id = sr.command_id;
+  UPDATE sakuraops.commands SET status = '${status}', reason = ${reason}, finished_at = now(), result_seq = 2 WHERE command_id = sr.command_id;
   ${fact}
   UPDATE sakuraops.step_runs SET state = '${status}', reason = ${reason}, updated_at = now() WHERE id = sr.id;
   UPDATE sakuraops.host_runs SET state = '${status}', reason = ${reason}, finished_at = now(), lease_owner = NULL, lease_until = NULL WHERE id = hr.id;
