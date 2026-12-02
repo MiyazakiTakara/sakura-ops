@@ -1208,6 +1208,8 @@ type CommandEvent struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
 	// Monotonic per command; the hub deduplicates on (command_id, event_seq).
+	// Numbered from 1; the gateway refuses 0 and anything above 4096 with
+	// CODE_INVALID_FIELD (NEXT-021), far beyond what a command produces.
 	EventSeq uint64 `protobuf:"varint,2,opt,name=event_seq,json=eventSeq,proto3" json:"event_seq,omitempty"`
 	Kind     string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Bounded typed metadata as canonical JSON, described by metadata_schema.
@@ -1293,8 +1295,9 @@ func (x *CommandEvent) GetObservedAt() *timestamppb.Timestamp {
 type CommandResult struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
-	EventSeq  uint64                 `protobuf:"varint,2,opt,name=event_seq,json=eventSeq,proto3" json:"event_seq,omitempty"`
-	Outcome   CommandResult_Outcome  `protobuf:"varint,3,opt,name=outcome,proto3,enum=sakuraops.agent.v1.CommandResult_Outcome" json:"outcome,omitempty"`
+	// Same rules as CommandEvent.event_seq: from 1, at most 4096.
+	EventSeq uint64                `protobuf:"varint,2,opt,name=event_seq,json=eventSeq,proto3" json:"event_seq,omitempty"`
+	Outcome  CommandResult_Outcome `protobuf:"varint,3,opt,name=outcome,proto3,enum=sakuraops.agent.v1.CommandResult_Outcome" json:"outcome,omitempty"`
 	// Typed result as canonical JSON bytes, described by result_schema. There is
 	// deliberately no map<string,string>: typed result schemas arrive with NEXT-016/NEXT-022
 	// and until then this payload is opaque to the protocol.

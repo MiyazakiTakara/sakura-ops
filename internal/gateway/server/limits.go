@@ -52,6 +52,10 @@ const (
 	maxNonce          = 64
 	maxEventKind      = 64
 	maxEventPayload   = 200 << 10
+	// MaxEventSeq (exported: the store applies the same bound) is the highest event_seq the gateway accepts from an agent (events are numbered from 1 per command: started,
+	// a few progress events, the result). The agent chooses the number, the column is a 32-bit integer and the ResultAck scans
+	// 1..max(seq), so an unbounded value was a wrapping conversion and an expensive query (NEXT-021).
+	MaxEventSeq = 4096
 
 	// Inbound message budget per stream: a burst after a reconnect (a spool of results) plus a sustained rate far above
 	// anything a heartbeat/ack/result stream needs.

@@ -9,6 +9,7 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -196,6 +197,11 @@ func (c *Commands) ApplyAck(ctx context.Context, agentID string, a server.AckRep
 
 // ApplyEvent implements server.Commands.
 func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.EventReport) (server.EventOutcome, error) {
+	// The same bound the server applies to the wire: the agent chooses the number, the column is a 32-bit integer and the highest
+	// contiguous sequence is a generate_series over 1..max(seq). Checked before any lookup so an unknown command cannot hide it.
+	if e.Seq == 0 || e.Seq > server.MaxEventSeq {
+		return server.EventOutcome{}, fmt.Errorf("gateway: event sequence number %d out of range 1..%d", e.Seq, server.MaxEventSeq)
+	}
 	aid, err := uuid(agentID)
 	if err != nil {
 		return server.EventOutcome{}, err

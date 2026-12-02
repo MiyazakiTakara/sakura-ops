@@ -551,12 +551,12 @@ func (ss *session) report(m *pb.AgentMessage) *closeErr {
 		}
 	case *pb.AgentMessage_CommandEvent:
 		e := b.CommandEvent
-		if !okString(e.GetCommandId(), maxCommandIDLen) || e.GetEventSeq() == 0 || len(e.GetKind()) > maxEventKind || len(e.GetMetadata()) > maxEventPayload {
+		if !okString(e.GetCommandId(), maxCommandIDLen) || e.GetEventSeq() == 0 || e.GetEventSeq() > MaxEventSeq || len(e.GetKind()) > maxEventKind || len(e.GetMetadata()) > maxEventPayload {
 			return bad("invalid command event")
 		}
 	case *pb.AgentMessage_CommandResult:
 		r := b.CommandResult
-		if !okString(r.GetCommandId(), maxCommandIDLen) || r.GetEventSeq() == 0 || len(r.GetResult()) > maxEventPayload {
+		if !okString(r.GetCommandId(), maxCommandIDLen) || r.GetEventSeq() == 0 || r.GetEventSeq() > MaxEventSeq || len(r.GetResult()) > maxEventPayload {
 			return bad("invalid command result")
 		}
 	}

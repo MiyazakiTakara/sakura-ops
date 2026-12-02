@@ -150,6 +150,8 @@ message CommandAck {
 message CommandEvent {
   string command_id = 1;
   // Monotonic per command; the hub deduplicates on (command_id, event_seq).
+  // Numbered from 1; the gateway refuses 0 and anything above 4096 with
+  // CODE_INVALID_FIELD (NEXT-021), far beyond what a command produces.
   uint64 event_seq = 2;
   string kind = 3;
   // Bounded typed metadata as canonical JSON, described by metadata_schema.
@@ -160,6 +162,7 @@ message CommandEvent {
 
 message CommandResult {
   string command_id = 1;
+  // Same rules as CommandEvent.event_seq: from 1, at most 4096.
   uint64 event_seq = 2;
   Outcome outcome = 3;
   // Typed result as canonical JSON bytes, described by result_schema. There is

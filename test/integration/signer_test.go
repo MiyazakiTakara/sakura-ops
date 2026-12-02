@@ -62,6 +62,9 @@ type signerOpts struct {
 	allowed []uint32
 	avail   func([]string) (bool, string)
 	ttl     time.Duration
+	// maxConns and timeout override the server's connection bound and request deadline (0 = the test default).
+	maxConns int
+	timeout  time.Duration
 }
 
 func openSigner(t testing.TB, c *cluster, db string) *store.Store {
@@ -113,7 +116,11 @@ func newSignerEnv(t *testing.T, w *planWorld, o signerOpts) *signerEnv {
 		allowed = []uint32{uint32(os.Getuid())}
 	}
 	sock := filepath.Join(dir, "s.sock")
-	srv, err := signer.NewServer(svc, signer.ServerConfig{Socket: sock, AllowedUIDs: allowed, RequestTimeout: 10 * time.Second,
+	timeout := 10 * time.Second
+	if o.timeout > 0 {
+		timeout = o.timeout
+	}
+	srv, err := signer.NewServer(svc, signer.ServerConfig{Socket: sock, AllowedUIDs: allowed, RequestTimeout: timeout, MaxConns: o.maxConns,
 		Logger: slog.New(slog.NewTextHandler(w.e.logs, nil))})
 	if err != nil {
 		t.Fatal(err)

@@ -348,3 +348,39 @@ func TestSignerRefusesACommandWhoseRunIsNotRunning(t *testing.T) {
 	}
 	_ = run
 }
+
+// NEXT-021 F1: the agent chooses event_seq. The gateway server refuses what no real command produces, and the store, which
+// is the last line before the 32-bit column and the generate_series scan of the highest contiguous sequence, bounds it too:
+// 0, one past the bound and the int32 sign bit are errors and leave no row.
+func TestEventSeqIsBoundedByTheStore(t *testing.T) {
+	d := newDelWorld(t)
+	p := d.plan("two-steps", d.host.Id)
+	run := d.run(p.Id)
+	stop := d.startWorker(t, "w-1", func(c *worker.Config) { c.Grace = time.Second })
+	cmd := d.craftRunningPastDeadline(t, run.Id)
+	d.waitRun(t, run.Id, 30*time.Second, "failed")
+	stop()
+	cs := gwsql.NewCommands(d.gst)
+	ctx := context.Background()
+	for _, seq := range []uint64{0, server.MaxEventSeq + 1, 1 << 31, 1<<32 + 1, ^uint64(0)} {
+		for _, final := range []*server.Final{nil, {Status: "succeeded"}} {
+			kind := "progress"
+			if final != nil {
+				kind = "result"
+			}
+			if out, err := cs.ApplyEvent(ctx, d.id.AgentId, server.EventReport{CommandID: cmd, Seq: seq, Kind: kind, Payload: []byte(`{}`), Final: final}); err == nil {
+				t.Errorf("seq %d (%s) accepted: %+v", seq, kind, out)
+			}
+		}
+	}
+	if n := d.count(`SELECT count(*) FROM sakuraops.command_events`); n != 0 {
+		t.Fatalf("%d rows stored for refused sequence numbers", n)
+	}
+	// The control: the bound itself is accepted.
+	if _, err := cs.ApplyEvent(ctx, d.id.AgentId, server.EventReport{CommandID: cmd, Seq: server.MaxEventSeq, Kind: "progress", Payload: []byte(`{}`)}); err != nil {
+		t.Fatalf("seq at the bound refused: %v", err)
+	}
+	if n := d.count(`SELECT count(*) FROM sakuraops.command_events`); n != 1 {
+		t.Fatalf("%d rows after the control", n)
+	}
+}
