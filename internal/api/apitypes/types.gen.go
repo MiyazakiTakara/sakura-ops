@@ -571,6 +571,24 @@ func (e Permission) Valid() bool {
 	}
 }
 
+// Defines values for PlanCapabilityRefusedErrorCode.
+const (
+	CapabilityMissing PlanCapabilityRefusedErrorCode = "capability_missing"
+	CapabilityUnknown PlanCapabilityRefusedErrorCode = "capability_unknown"
+)
+
+// Valid indicates whether the value is a known member of the PlanCapabilityRefusedErrorCode enum.
+func (e PlanCapabilityRefusedErrorCode) Valid() bool {
+	switch e {
+	case CapabilityMissing:
+		return true
+	case CapabilityUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlanReason.
 const (
 	PlanReasonActionUnavailable   PlanReason = "action_unavailable"
@@ -1996,6 +2014,22 @@ type Plan struct {
 	Task    PlanTask     `json:"task"`
 }
 
+// PlanCapabilityRefusedError The host's agent does not support an action of the task (issue #97). `capability_missing`: the agent reported its
+// actions and this one is not among them. `capability_unknown`: it has not reported any (fail closed).
+type PlanCapabilityRefusedError struct {
+	// Action The action as `<id>@<version>`.
+	Action string                         `json:"action"`
+	Code   PlanCapabilityRefusedErrorCode `json:"code"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId    UUID   `json:"host_id"`
+	Message   string `json:"message"`
+	RequestId string `json:"request_id"`
+}
+
+// PlanCapabilityRefusedErrorCode defines model for PlanCapabilityRefusedError.Code.
+type PlanCapabilityRefusedErrorCode string
+
 // PlanCheck defines model for PlanCheck.
 type PlanCheck struct {
 	CheckedAt  time.Time `json:"checked_at"`
@@ -2870,6 +2904,10 @@ type OriginForbidden = Error
 // PayloadTooLarge Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type PayloadTooLarge = Error
+
+// PlanCapabilityRefused The host's agent does not support an action of the task (issue #97). `capability_missing`: the agent reported its
+// actions and this one is not among them. `capability_unknown`: it has not reported any (fail closed).
+type PlanCapabilityRefused = PlanCapabilityRefusedError
 
 // PlanRefused defines model for PlanRefused.
 type PlanRefused = PlanRefusedError

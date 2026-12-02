@@ -99,7 +99,10 @@ type OpenParams struct {
 	BuildDigest                 string
 	ProtoMajor, ProtoMinor      uint32
 	NonceDigest                 [32]byte
-	OfflineAfter                time.Duration
+	// ActionCapabilities is the validated action set of this Hello (ActionCapabilities); Open stores it, replacing the previous
+	// set, in the same transaction that accepts the Hello. Never nil: empty means "supports nothing".
+	ActionCapabilities []string
+	OfflineAfter       time.Duration
 }
 
 // OpenResult is the outcome of a successful Open.

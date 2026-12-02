@@ -261,6 +261,41 @@ func (q *Queries) InsertPlanTarget(ctx context.Context, arg InsertPlanTargetPara
 	return err
 }
 
+const listHostActionCapabilities = `-- name: ListHostActionCapabilities :many
+SELECT i.host_id, c.action_capabilities, c.capabilities_reported_at
+FROM sakuraops.agent_identities i
+JOIN sakuraops.agent_connections c ON c.agent_id = i.id AND c.host_id = i.host_id
+WHERE i.host_id = ANY($1::uuid[]) AND i.state = 'active'
+`
+
+type ListHostActionCapabilitiesRow struct {
+	HostID                 pgtype.UUID
+	ActionCapabilities     []string
+	CapabilitiesReportedAt pgtype.Timestamptz
+}
+
+// The action set the agent of each host reported in its latest accepted Hello (issue #97). A host has at most one active identity
+// (agent_identities_one_active_per_host). No row, or a NULL set, means "never reported": planning refuses that fail-closed.
+func (q *Queries) ListHostActionCapabilities(ctx context.Context, ids []pgtype.UUID) ([]ListHostActionCapabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, listHostActionCapabilities, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHostActionCapabilitiesRow{}
+	for rows.Next() {
+		var i ListHostActionCapabilitiesRow
+		if err := rows.Scan(&i.HostID, &i.ActionCapabilities, &i.CapabilitiesReportedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHostGroupMemberships = `-- name: ListHostGroupMemberships :many
 SELECT m.host_id, m.group_id, g.revision
 FROM sakuraops.host_group_members m

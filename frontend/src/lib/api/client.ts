@@ -30,6 +30,10 @@ export interface ApiFailure {
 	retryAfterSec?: number;
 	/** Validation issues of a 422 `invalid_task` answer. */
 	issues?: TaskIssue[];
+	/** Of a 422 plan refusal that is about one host: its id (well-formed, else absent). */
+	hostId?: string;
+	/** Of a 422 plan refusal that is about one action: an action id, with `@<version>` for a capability refusal (well-formed, else absent). */
+	action?: string;
 }
 
 export type ApiResult<T> =
@@ -106,7 +110,7 @@ export async function call<T = undefined>(
 					...(res.headers.get('ETag') ? { etag: res.headers.get('ETag') as string } : {})
 				};
 	}
-	const { err, issues } = await readFailure(res);
+	const { err, issues, hostId, action } = await readFailure(res);
 	const retry = parseRetryAfter(res.headers.get('Retry-After'));
 	return {
 		ok: false,
@@ -115,7 +119,9 @@ export async function call<T = undefined>(
 		requestId: err?.request_id || undefined,
 		fieldErrors: err?.field_errors ?? [],
 		...(retry === null ? {} : { retryAfterSec: retry }),
-		...(issues ? { issues } : {})
+		...(issues ? { issues } : {}),
+		...(hostId ? { hostId } : {}),
+		...(action ? { action } : {})
 	};
 }
 
@@ -147,20 +153,55 @@ export function toIssues(v: unknown): TaskIssue[] | null {
 	return out;
 }
 
-/** The error envelope, plus the `issues` list the task endpoints add to it (422). */
-async function readFailure(
-	res: Response
-): Promise<{ err: ReturnType<typeof parseApiError>; issues?: TaskIssue[] }> {
+const HOST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACTION_REF_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+(@[1-9][0-9]{0,8})?$/;
+
+/**
+ * The error envelope, plus what a 422 adds to it: the `issues` list of the task endpoints and, only for the plan
+ * refusals (status 422 and 424), the `host_id` and `action` about one host. Extra members are validated and removed
+ * before the strict envelope check, so a malformed one makes the whole answer a generic failure (never shown raw);
+ * on any other status they stay unknown members and fail the strict check as before.
+ */
+async function readFailure(res: Response): Promise<{
+	err: ReturnType<typeof parseApiError>;
+	issues?: TaskIssue[];
+	hostId?: string;
+	action?: string;
+}> {
 	let body: unknown;
 	try {
 		body = await res.json();
 	} catch {
 		return { err: null };
 	}
-	if (isRecord(body) && 'issues' in body) {
-		const { issues, ...rest } = body;
-		const parsed = toIssues(issues);
-		return parsed ? { err: parseApiError(rest), issues: parsed } : { err: null };
+	if (!isRecord(body)) return { err: parseApiError(body) };
+	const planRefusal = res.status === 422 || res.status === 424;
+	const { issues, ...withExtra } = body;
+	const { host_id: hostId, action, ...plain } = withExtra;
+	const rest = planRefusal ? plain : withExtra;
+	if (
+		planRefusal &&
+		hostId !== undefined &&
+		!(typeof hostId === 'string' && HOST_ID_RE.test(hostId))
+	) {
+		return { err: null };
 	}
-	return { err: parseApiError(body) };
+	if (
+		planRefusal &&
+		action !== undefined &&
+		!(typeof action === 'string' && ACTION_REF_RE.test(action))
+	) {
+		return { err: null };
+	}
+	const extra = planRefusal
+		? {
+				...(typeof hostId === 'string' ? { hostId } : {}),
+				...(typeof action === 'string' ? { action } : {})
+			}
+		: {};
+	if ('issues' in body) {
+		const parsed = toIssues(issues);
+		return parsed ? { err: parseApiError(rest), issues: parsed, ...extra } : { err: null };
+	}
+	return { err: parseApiError(rest), ...extra };
 }

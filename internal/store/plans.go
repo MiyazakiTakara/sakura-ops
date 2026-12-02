@@ -127,6 +127,10 @@ func (s *Store) CreatePlan(ctx context.Context, c admin.Check, np plans.NewPlan,
 				return &admin.DeniedError{Decision: d}
 			}
 		}
+		caps, err := hostCapabilities(ctx, q, ids)
+		if err != nil {
+			return err
+		}
 		now := c.Now.UTC().Truncate(time.Second)
 		n, err := q.CountReadyPlans(ctx, dbgen.CountReadyPlansParams{Creator: actor, Now: ts(now)})
 		if err != nil {
@@ -146,6 +150,7 @@ func (s *Store) CreatePlan(ctx context.Context, c admin.Check, np plans.NewPlan,
 		for _, id := range np.HostIDs {
 			h := byID[id]
 			facts := plans.HostFacts{ID: id, Env: h.Env, State: h.State}
+			facts.Capabilities, facts.CapabilitiesReported = caps[id], caps[id] != nil
 			t := plans.Target{HostID: id, Env: h.Env, State: h.State, PolicyRev: h.PolicyRev}
 			if h.ProfileVersionID.Valid {
 				pid := h.ProfileVersionID.String()
@@ -569,4 +574,21 @@ func (s *Store) RecheckPlan(ctx context.Context, planID string, now time.Time, a
 		return plans.Result{}, err
 	}
 	return s.recheckPlan(ctx, q, p, now, avail, false)
+}
+
+// hostCapabilities returns, per host id, the action set reported by the agent of its active identity in its latest accepted Hello.
+// A host with no active identity, no connection row or a NULL set is absent from the map; a reported empty set is a non-nil empty slice.
+func hostCapabilities(ctx context.Context, q *dbgen.Queries, ids []pgtype.UUID) (map[string][]string, error) {
+	rows, err := q.ListHostActionCapabilities(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(rows))
+	for _, r := range rows {
+		if r.ActionCapabilities == nil || !r.CapabilitiesReportedAt.Valid {
+			continue
+		}
+		out[r.HostID.String()] = append([]string{}, r.ActionCapabilities...)
+	}
+	return out, nil
 }
