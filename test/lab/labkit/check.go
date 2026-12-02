@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 )
@@ -550,4 +551,20 @@ func (l *Lab) CheckNoSecretLeak() (*Report, error) {
 	}
 	rep.fact("%d generated secrets (passwords, database URLs), %d session credentials and no private key material, envelope or credential header in %d logs and in the command line and environment of every lab process", len(values), len(sessions), len(logs))
 	return rep, nil
+}
+
+// WaitProcessGone waits until /proc/<pid> no longer exists. After a SIGKILL the process is not gone at once: the thread group leader can
+// already have released its address space (so /proc/<pid>/exe is unreadable and "is it running" says no) while another thread is still
+// finishing a write or fsync with the journal's lock file open. A restart in that window finds the state directory locked.
+func WaitProcessGone(pid int, bound time.Duration) error {
+	deadline := time.Now().Add(bound)
+	for {
+		if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); os.IsNotExist(err) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("process %d still exists after %s", pid, bound)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }

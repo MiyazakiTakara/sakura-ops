@@ -117,6 +117,16 @@ func (w *world) restart(t *testing.T, comp string) {
 	}
 }
 
+// kill9 sends SIGKILL and waits until the process is really gone: its journal lock is released only when its last thread has ended, and a
+// restart before that fails with "state directory is locked by another agent".
+func (w *world) kill9(t *testing.T, pid int) {
+	t.Helper()
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	if err := labkit.WaitProcessGone(pid, 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (w *world) agentComp(n labkit.Node) string { return "agent-" + n.Alias }
 
 func (w *world) waitOnline(t *testing.T, n labkit.Node, bound time.Duration) labkit.Connection {
@@ -509,7 +519,7 @@ func TestLab(t *testing.T) {
 		waitDB(t, 30*time.Second, "the first command to be offered", func() bool {
 			return int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1 AND c.status = 'offered'`, run) == 1
 		})
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		w.kill9(t, pid)
 		w.restart(t, w.agentComp(n3))
 		v, err := w.op.WaitRun(w.ctx, run, 120*time.Second)
 		if err != nil {
@@ -545,7 +555,7 @@ func TestLab(t *testing.T) {
 			for time.Now().Before(deadline) && !killed {
 				n := int64Of(t, `SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1 AND c.status IN ('acked','running')`, run)
 				if n > 0 {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+					w.kill9(t, pid)
 					killed = true
 				}
 				time.Sleep(2 * time.Millisecond)
