@@ -16,6 +16,7 @@
 	import EditHostDialog from '../../../../lib/hosts/EditHostDialog.svelte';
 	import EnvBadge from '../../../../lib/hosts/EnvBadge.svelte';
 	import EnvDialog from '../../../../lib/hosts/EnvDialog.svelte';
+	import HostFactsCard from '../../../../lib/hosts/HostFactsCard.svelte';
 	import GroupsDialog from '../../../../lib/hosts/GroupsDialog.svelte';
 	import '../../../../lib/hosts/hosts.css';
 	import LifecycleDialog from '../../../../lib/hosts/LifecycleDialog.svelte';
@@ -256,6 +257,8 @@
 					{/if}
 				</dl>
 			</section>
+
+			{#key h.id}<HostFactsCard {auth} hostId={h.id} />{/key}
 
 			{#if canGroups}
 				{#key h.id}<HostHistory {auth} hostId={h.id} />{/key}

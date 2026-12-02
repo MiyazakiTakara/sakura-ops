@@ -110,4 +110,44 @@ describe('LiveRun', () => {
 		expect(l.state.kind).toBe('refused');
 		l.stop();
 	});
+
+	it('reads the run again when a step ends, so its outputs appear without waiting for the end of the run', async () => {
+		const step = (state: string, result?: object) => ({
+			index: 0,
+			step_id: 'one',
+			state,
+			command: { command_id: 'c1', status: state, key_id: 'ed25519:00', expires_at: 'x' },
+			...(result ? { result } : {})
+		});
+		const body = (stepState: string, result?: object) => ({
+			...run('running', 'running'),
+			host_runs: [{ ...run('running', 'running').host_runs[0], steps: [step(stepState, result)] }]
+		});
+		const res = {
+			outcome: 'succeeded',
+			effect: 'none',
+			received_at: 't',
+			outputs: { os_id: 'ubuntu' }
+		};
+		let gets = 0;
+		const l = new LiveRun(
+			{
+				fetch: async (path: string) => {
+					if (path.endsWith('/events'))
+						return sse(
+							`id: 3\nevent: snapshot\ndata: ${JSON.stringify(body('running'))}\n\n` +
+								'id: 4\nevent: step.status\ndata: {"run_id":"r1","host_id":"h1","index":0,"step_id":"one","state":"succeeded","command":{"command_id":"c1","status":"succeeded","key_id":"ed25519:00","expires_at":"x"}}\n\n'
+						);
+					gets++;
+					return json(gets === 1 ? body('running') : body('succeeded', res));
+				}
+			},
+			'r1',
+			{ sleep: () => new Promise((r) => setTimeout(r, 5)) }
+		);
+		l.start();
+		await until(() => l.run?.hostRuns?.[0]?.steps[0]?.result?.outputs['os_id'] === 'ubuntu');
+		expect(gets).toBeGreaterThanOrEqual(2);
+		l.stop();
+	});
 });

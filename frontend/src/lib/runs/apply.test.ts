@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '../api/runs';
-import { announcement, applyEvent } from './apply';
+import { announcement, applyEvent, needsResult } from './apply';
 import type { LiveEvent } from './stream';
 
 const snapshot = {
@@ -165,5 +165,69 @@ describe('cancel request and command reason', () => {
 			}
 		});
 		expect(b?.run.hostRuns?.[0]?.steps[0]?.command?.reason).toBe('result_timeout');
+	});
+});
+
+describe('results in live events', () => {
+	const cmd = {
+		command_id: 'c1',
+		status: 'succeeded',
+		key_id: 'ed25519:00',
+		expires_at: '2026-03-04T05:08:07Z'
+	};
+	const withResult = {
+		...snapshot,
+		state: 'running',
+		host_runs: [
+			{
+				...snapshot.host_runs[0],
+				state: 'running',
+				steps: [
+					{
+						index: 0,
+						step_id: 'one',
+						state: 'running',
+						command: { ...cmd, status: 'running' },
+						result: {
+							outcome: 'succeeded',
+							effect: 'none',
+							received_at: 't',
+							outputs: { os_id: 'ubuntu' }
+						}
+					}
+				]
+			}
+		]
+	};
+	const stepEvent = (state: string, commandId = 'c1'): LiveEvent => ({
+		type: 'step.status',
+		id: 9,
+		hostId: 'h1',
+		index: 0,
+		stepId: 'one',
+		state,
+		command: { commandId, status: 'succeeded', keyId: 'ed25519:00', expiresAt: 'x' }
+	});
+	it('a result the view has survives an event for the same command', () => {
+		const a = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: withResult });
+		const b = applyEvent(a?.run ?? null, 5, stepEvent('succeeded'));
+		expect(b?.run.hostRuns?.[0]?.steps[0]?.result?.outputs['os_id']).toBe('ubuntu');
+	});
+	it('a result never moves to another command', () => {
+		const a = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: withResult });
+		const b = applyEvent(a?.run ?? null, 5, stepEvent('succeeded', 'other'));
+		expect(b?.run.hostRuns?.[0]?.steps[0]?.result).toBeUndefined();
+	});
+	it('asks for a read when a step ended and the view has no result yet, and only then', () => {
+		const a = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: snapshot });
+		const e = stepEvent('succeeded');
+		const b = applyEvent(a?.run ?? null, 5, e);
+		expect(needsResult(b?.run ?? null, e)).toBe(true);
+		expect(needsResult(b?.run ?? null, stepEvent('running'))).toBe(false);
+		const c = applyEvent(null, 0, { type: 'snapshot', id: 5, raw: withResult });
+		const d = applyEvent(c?.run ?? null, 5, e);
+		expect(needsResult(d?.run ?? null, e)).toBe(false);
+		expect(needsResult(null, e)).toBe(false);
+		expect(needsResult(b?.run ?? null, { type: 'run.status', id: 1, state: 'failed' })).toBe(false);
 	});
 });
