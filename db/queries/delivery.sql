@@ -51,7 +51,7 @@ UPDATE sakuraops.commands SET status = 'running', started_at = now(), deadline_a
 WHERE command_id = @command_id::uuid AND status = 'acked';
 
 -- name: GatewayFinishCommand :execrows
-UPDATE sakuraops.commands SET status = @status::text, reason = sqlc.narg(reason)::text, finished_at = now()
+UPDATE sakuraops.commands SET status = @status::text, reason = sqlc.narg(reason)::text, finished_at = now(), result_seq = @result_seq::int
 WHERE command_id = @command_id::uuid AND status IN ('acked', 'running');
 
 -- name: GatewayRejectCommand :execrows
@@ -153,3 +153,14 @@ SELECT requested_at FROM sakuraops.run_cancels WHERE run_id = @run_id::uuid;
 -- Without a lock: the owner and the immutable envelope are all that is used.
 SELECT command_id, agent_id, host_id, status, envelope, offer_epoch, offer_attempts, started_at
 FROM sakuraops.commands WHERE command_id = @command_id::uuid;
+
+-- name: GatewayUpsertHostFacts :execrows
+-- The last known facts of a host (NEXT-022). Called in the transaction that finishes a linux.facts command as succeeded; an older
+-- result (by the hub's clock) never replaces a newer one. The table's trigger checks the command is a succeeded one of this host.
+INSERT INTO sakuraops.host_facts (host_id, command_id, os_id, os_version, kernel, arch, uptime_seconds, boot_id, observed_at, received_at)
+VALUES (@host_id::uuid, @command_id::uuid, @os_id::text, @os_version::text, @kernel::text, @arch::text, @uptime_seconds::bigint, @boot_id::text,
+        @observed_at::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, os_id = EXCLUDED.os_id, os_version = EXCLUDED.os_version,
+    kernel = EXCLUDED.kernel, arch = EXCLUDED.arch, uptime_seconds = EXCLUDED.uptime_seconds, boot_id = EXCLUDED.boot_id,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_facts.received_at <= EXCLUDED.received_at;

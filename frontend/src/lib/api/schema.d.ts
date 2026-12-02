@@ -547,6 +547,33 @@ export interface paths {
         patch: operations["updateHost"];
         trace?: never;
     };
+    "/api/v1/hosts/{host_id}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Last known facts of one host
+         * @description The operating system, kernel, architecture, uptime and boot id of the host as reported by its latest succeeded, complete
+         *     `linux.facts` command (NEXT-022). Same visibility as `getHost`: a host the caller may not read, or that does not exist, or
+         *     a malformed id, answers 404 `not_found`. A readable host that has no facts yet answers 200 with `collected: false` and
+         *     nothing else (no fake values). `stale` is true when the hub stored the result more than `stale_after_seconds` ago (the hub's
+         *     clock, not the agent's); `observed_at` is the agent's clock when it read the facts. `uptime_seconds` is the uptime at
+         *     `observed_at`, not at the time of reading this response.
+         */
+        get: operations["getHostFacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/hosts/{host_id}/env": {
         parameters: {
             query?: never;
@@ -1416,7 +1443,8 @@ export interface paths {
          *     connection; clients ignore events whose id is lower than the newest they applied and re-read `getRun` after a
          *     terminal state. When the run has been terminal and unchanged for a few seconds the server sends `end` and closes.
          *     A comment line `: hb` is sent every 15 s. Nothing but the fields below is sent: no envelope, no signature, no agent
-         *     output (typed results arrive with the result contract of NEXT-018b part 1).
+         *     output beyond what `snapshot` carries: the snapshot is the whole run as `getRun` returns it, so it includes the `result` of steps that
+         *     already have one; `step.status` and the other events carry no outputs, a client re-reads `getRun` when a step reaches a terminal state.
          */
         get: operations["streamRunEvents"];
         put?: never;
@@ -1915,6 +1943,37 @@ export interface components {
             /** Format: date-time */
             retired_at?: string;
         };
+        HostFacts: {
+            host_id: components["schemas"]["UUID"];
+            /** @description False when no linux.facts command of this host has succeeded completely yet; then no other member is present. */
+            collected: boolean;
+            /** @description The `ID` of os-release, lower case (for example `ubuntu`, `ol`). */
+            os_id?: string;
+            /** @description The `VERSION_ID` of os-release (for example `24.04`, `8.10`). */
+            os_version?: string;
+            /** @description The kernel release of uname (for example `6.8.0-45-generic`). */
+            kernel?: string;
+            /** @enum {string} */
+            arch?: "amd64" | "arm64" | "386" | "arm" | "ppc64le" | "s390x" | "riscv64";
+            /** Format: int64 */
+            uptime_seconds?: number;
+            /** @description The kernel's boot id (a UUID that changes at every boot). */
+            boot_id?: string;
+            /**
+             * Format: date-time
+             * @description The agent's clock when it read the facts.
+             */
+            observed_at?: string;
+            /**
+             * Format: date-time
+             * @description The hub's clock when it stored the result.
+             */
+            received_at?: string;
+            /** @description True when `received_at` is older than `stale_after_seconds`. */
+            stale?: boolean;
+            /** @description The age after which facts are stale (86400). */
+            stale_after_seconds?: number;
+        };
         HostPage: {
             items: components["schemas"]["Host"][];
             next_cursor?: string;
@@ -2319,12 +2378,56 @@ export interface components {
             /** @description Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...). */
             reason?: string;
         };
+        /**
+         * @description What the hub measured with its own clock, as opposed to what the agent reported. The agent has no common clock with the hub
+         *     and cannot know its own network latency; the contract outputs `latency_ms` and `last_seen` of `agent.ping` are therefore never
+         *     reported by the agent (docs/dev/facts.md).
+         */
+        RunStepHubMeasured: {
+            /**
+             * Format: int64
+             * @description Milliseconds between offering the command to the agent and receiving its acknowledgement (one round trip plus the agent's journal write). Absent when either time is unknown.
+             */
+            offer_to_ack_ms?: number;
+        };
+        /**
+         * @description The agent's result of the step's command. `outputs` holds only members the action contract declares, with the declared
+         *     type (string, integer or boolean); the gateway refused the result otherwise (then `rejected` says why, `outputs` is empty
+         *     and the command is `failed` with reason `result_invalid`). An output the agent could not read is absent, never guessed:
+         *     `status` `partial` and `error_code` name what is missing.
+         */
+        RunStepResult: {
+            /** @description What the agent reported (`succeeded`, `failed`, `expired`, `cancelled`, `timed_out`, `unknown`). */
+            outcome: string;
+            /** @description `none` for every D0 action; anything else on a success is refused by the gateway. */
+            effect: string;
+            /** @description The agent's stable code, when it gave one. */
+            code?: string;
+            /** @description Why the gateway did not believe the result (a stable code). */
+            rejected?: string;
+            /**
+             * Format: date-time
+             * @description The agent's clock when it finished.
+             */
+            observed_at?: string;
+            /**
+             * Format: date-time
+             * @description The hub's clock when it stored the result.
+             */
+            received_at: string;
+            /** @description Typed outputs by name; values are strings, integers or booleans. */
+            outputs: {
+                [key: string]: unknown;
+            };
+            hub_measured?: components["schemas"]["RunStepHubMeasured"];
+        };
         RunStep: {
             index: number;
             step_id: string;
             state: components["schemas"]["StepRunState"];
             reason?: string;
             command?: components["schemas"]["RunCommand"];
+            result?: components["schemas"]["RunStepResult"];
         };
         RunHost: {
             host_id: components["schemas"]["UUID"];
@@ -3585,6 +3688,32 @@ export interface operations {
             412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["Invalid"];
             428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHostFacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The facts, or a body with `collected` false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFacts"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
             503: components["responses"]["Unavailable"];
         };
     };

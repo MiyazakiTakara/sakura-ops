@@ -6,10 +6,13 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/apitoken"
 )
@@ -216,5 +219,30 @@ func TestNoSecretLeakFlagsTokensAndEveryPrivateKeyBody(t *testing.T) {
 		if len(rep.Problems) == 0 {
 			t.Errorf("%s in a log was not flagged", name)
 		}
+	}
+}
+
+// A killed process is "gone" only when /proc/<pid> is: until its parent reaps it (or its last thread ends) it can still hold files.
+func TestWaitProcessGoneWaitsForTheReap(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	if err := WaitProcessGone(pid, 100*time.Millisecond); err == nil {
+		t.Fatal("a live process is not gone")
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	time.Sleep(50 * time.Millisecond) // dead, but a zombie: not reaped yet
+	if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); err != nil {
+		t.Skip("the zombie was reaped already")
+	}
+	if err := WaitProcessGone(pid, 100*time.Millisecond); err == nil {
+		t.Fatal("an unreaped process was reported gone")
+	}
+	go func() { time.Sleep(100 * time.Millisecond); _ = cmd.Wait() }()
+	start := time.Now()
+	if err := WaitProcessGone(pid, 5*time.Second); err != nil || time.Since(start) < 50*time.Millisecond {
+		t.Fatalf("%v after %s", err, time.Since(start))
 	}
 }

@@ -30,18 +30,24 @@ func (q *Queries) GatewayBackoffOffer(ctx context.Context, arg GatewayBackoffOff
 }
 
 const gatewayFinishCommand = `-- name: GatewayFinishCommand :execrows
-UPDATE sakuraops.commands SET status = $1::text, reason = $2::text, finished_at = now()
-WHERE command_id = $3::uuid AND status IN ('acked', 'running')
+UPDATE sakuraops.commands SET status = $1::text, reason = $2::text, finished_at = now(), result_seq = $3::int
+WHERE command_id = $4::uuid AND status IN ('acked', 'running')
 `
 
 type GatewayFinishCommandParams struct {
 	Status    string
 	Reason    pgtype.Text
+	ResultSeq int32
 	CommandID pgtype.UUID
 }
 
 func (q *Queries) GatewayFinishCommand(ctx context.Context, arg GatewayFinishCommandParams) (int64, error) {
-	result, err := q.db.Exec(ctx, gatewayFinishCommand, arg.Status, arg.Reason, arg.CommandID)
+	result, err := q.db.Exec(ctx, gatewayFinishCommand,
+		arg.Status,
+		arg.Reason,
+		arg.ResultSeq,
+		arg.CommandID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -348,6 +354,48 @@ type GatewaySetRunningParams struct {
 
 func (q *Queries) GatewaySetRunning(ctx context.Context, arg GatewaySetRunningParams) (int64, error) {
 	result, err := q.db.Exec(ctx, gatewaySetRunning, arg.DeadlineSecs, arg.CommandID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const gatewayUpsertHostFacts = `-- name: GatewayUpsertHostFacts :execrows
+INSERT INTO sakuraops.host_facts (host_id, command_id, os_id, os_version, kernel, arch, uptime_seconds, boot_id, observed_at, received_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::bigint, $8::text,
+        $9::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, os_id = EXCLUDED.os_id, os_version = EXCLUDED.os_version,
+    kernel = EXCLUDED.kernel, arch = EXCLUDED.arch, uptime_seconds = EXCLUDED.uptime_seconds, boot_id = EXCLUDED.boot_id,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_facts.received_at <= EXCLUDED.received_at
+`
+
+type GatewayUpsertHostFactsParams struct {
+	HostID        pgtype.UUID
+	CommandID     pgtype.UUID
+	OsID          string
+	OsVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    pgtype.Timestamptz
+}
+
+// The last known facts of a host (NEXT-022). Called in the transaction that finishes a linux.facts command as succeeded; an older
+// result (by the hub's clock) never replaces a newer one. The table's trigger checks the command is a succeeded one of this host.
+func (q *Queries) GatewayUpsertHostFacts(ctx context.Context, arg GatewayUpsertHostFactsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayUpsertHostFacts,
+		arg.HostID,
+		arg.CommandID,
+		arg.OsID,
+		arg.OsVersion,
+		arg.Kernel,
+		arg.Arch,
+		arg.UptimeSeconds,
+		arg.BootID,
+		arg.ObservedAt,
+	)
 	if err != nil {
 		return 0, err
 	}

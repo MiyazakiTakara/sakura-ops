@@ -57,12 +57,35 @@ export interface RunCommand {
 	reason?: string;
 }
 
+/** A typed output value: the contract declares string, integer or boolean. */
+export type OutputValue = string | number | boolean;
+
+/**
+ * The agent's result of a step's command as the hub stored it. `outputs` has only members the action's contract
+ * declares, with the declared type; an output the agent could not read is absent (never guessed).
+ */
+export interface StepResult {
+	outcome: string;
+	effect: string;
+	code?: string;
+	/** The gateway did not believe the result (a stable code); then `outputs` is empty. */
+	rejected?: string;
+	/** The agent's clock when it finished. */
+	observedAt?: string;
+	/** The hub's clock when it stored the result. */
+	receivedAt: string;
+	outputs: Record<string, OutputValue>;
+	/** What the hub measured itself (never the agent): milliseconds from offering the command to its acknowledgement. */
+	offerToAckMs?: number;
+}
+
 export interface RunStep {
 	index: number;
 	stepId: string;
 	state: StepState;
 	reason?: string;
 	command?: RunCommand;
+	result?: StepResult;
 }
 
 export interface RunHost {
@@ -114,6 +137,41 @@ export function toCommand(v: unknown): RunCommand | null {
 	};
 }
 
+export function toResult(v: unknown): StepResult | null {
+	if (!isRecord(v) || !str(v.outcome) || !str(v.effect) || !str(v.received_at)) return null;
+	if (!optStr(v.code) || !optStr(v.rejected) || !optStr(v.observed_at)) return null;
+	if (!isRecord(v.outputs)) return null;
+	const outputs: Record<string, OutputValue> = {};
+	for (const [k, x] of Object.entries(v.outputs)) {
+		if (
+			typeof x === 'string' ||
+			typeof x === 'boolean' ||
+			(typeof x === 'number' && Number.isInteger(x))
+		)
+			outputs[k] = x;
+		else return null; // nested, null or fractional: not a typed output
+	}
+	let offerToAckMs: number | undefined;
+	if (v.hub_measured !== undefined) {
+		const m = v.hub_measured;
+		if (!isRecord(m)) return null;
+		if (m.offer_to_ack_ms !== undefined) {
+			if (!int(m.offer_to_ack_ms) || m.offer_to_ack_ms < 0) return null;
+			offerToAckMs = m.offer_to_ack_ms;
+		}
+	}
+	return {
+		outcome: v.outcome,
+		effect: v.effect,
+		receivedAt: v.received_at,
+		outputs,
+		...(typeof v.code === 'string' && v.code !== '' ? { code: v.code } : {}),
+		...(typeof v.rejected === 'string' && v.rejected !== '' ? { rejected: v.rejected } : {}),
+		...(typeof v.observed_at === 'string' ? { observedAt: v.observed_at } : {}),
+		...(offerToAckMs !== undefined ? { offerToAckMs } : {})
+	};
+}
+
 export function toStep(v: unknown): RunStep | null {
 	if (!isRecord(v) || !int(v.index) || v.index < 0 || !str(v.step_id)) return null;
 	if (!oneOf(STEP_STATES, v.state) || !optStr(v.reason)) return null;
@@ -123,12 +181,19 @@ export function toStep(v: unknown): RunStep | null {
 		if (!c) return null;
 		command = c;
 	}
+	let result: StepResult | undefined;
+	if (v.result !== undefined) {
+		const r = toResult(v.result);
+		if (!r) return null;
+		result = r;
+	}
 	return {
 		index: v.index,
 		stepId: v.step_id,
 		state: v.state,
 		...(typeof v.reason === 'string' && v.reason !== '' ? { reason: v.reason } : {}),
-		...(command ? { command } : {})
+		...(command ? { command } : {}),
+		...(result ? { result } : {})
 	};
 }
 

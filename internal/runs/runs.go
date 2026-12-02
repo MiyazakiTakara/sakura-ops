@@ -80,6 +80,7 @@ type StepRun struct {
 	State   string
 	Reason  string
 	Command *CommandRef
+	Result  *StepResult // the agent's result of the step's command, when one was stored
 }
 
 // HostRun is the run of one target host.

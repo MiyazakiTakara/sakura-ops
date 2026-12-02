@@ -114,8 +114,16 @@ func TestBuiltinCatalog(t *testing.T) {
 		t.Fatalf("catalog has %d items", len(page.Items))
 	}
 	for _, it := range page.Items {
-		if it.Source != "builtin" || it.Availability.Runnable || it.Availability.Reason == nil || *it.Availability.Reason != "adapter_not_accepted" || it.Retired {
-			t.Errorf("builtin %s must be published, not runnable and not retired: %+v", it.Slug, it)
+		// NEXT-022: exactly the three tasks whose adapters exist are runnable; the other fifteen stay refused.
+		switch it.Slug {
+		case "agent-ping", "agent-version", "linux-facts":
+			if it.Source != "builtin" || !it.Availability.Runnable || it.Availability.Reason != nil || it.Retired {
+				t.Errorf("builtin %s must be published, runnable and not retired: %+v", it.Slug, it)
+			}
+		default:
+			if it.Source != "builtin" || it.Availability.Runnable || it.Availability.Reason == nil || *it.Availability.Reason != "adapter_not_accepted" || it.Retired {
+				t.Errorf("builtin %s must be published, not runnable and not retired: %+v", it.Slug, it)
+			}
 		}
 	}
 
@@ -180,7 +188,7 @@ func TestBuiltinCatalog(t *testing.T) {
 	if err != nil || def.Digest != v.Definition.Digest || etagOf(vr) != `"`+def.Digest+`"` {
 		t.Fatalf("digest of the served document: %v %v", err, def)
 	}
-	if v.PublishedBy != nil || v.Definition.Availability.Runnable || len(v.Definition.Steps) != 1 {
+	if v.PublishedBy != nil || !v.Definition.Availability.Runnable || len(v.Definition.Steps) != 1 {
 		t.Errorf("version = %+v", v)
 	}
 	var stored []byte

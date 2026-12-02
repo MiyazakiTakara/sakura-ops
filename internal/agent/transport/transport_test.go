@@ -3,6 +3,7 @@ package transport_test
 import (
 	"context"
 	"errors"
+	"github.com/MiyazakiTakara/sakura-ops/internal/agent/action"
 	"net"
 	"sync"
 	"testing"
@@ -277,3 +278,24 @@ func TestExpiredCertificateIsNotPresentedAfterTheGatewayClosesAtNotAfter(t *test
 
 var _ = errors.New
 var _ = agentident.CodeChain
+
+// agent.version reports the protocol check of the session: unknown before any session, compatible while one is established, unknown
+// again when it ends.
+func TestProtocolCheckFollowsTheSession(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	c := e.newCore()
+	var p action.Protocol
+	if _, known := p.Compatible(); known {
+		t.Fatal("known before any session")
+	}
+	cfg := e.clientCfg(c)
+	cfg.Protocol = &p
+	cl, _ := e.run(cfg)
+	eventually(t, 5*time.Second, "established", func() bool { return cl.Stats().Established.Load() == 1 })
+	if ok, known := p.Compatible(); !known || !ok {
+		t.Fatalf("compatible=%v known=%v during a session", ok, known)
+	}
+	e.stop()
+	eventually(t, 5*time.Second, "reset after the session ended", func() bool { _, known := p.Compatible(); return !known })
+}

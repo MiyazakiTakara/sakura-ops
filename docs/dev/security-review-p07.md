@@ -218,6 +218,8 @@ Each control was broken on purpose, the named tests were run, and the change was
   hostile-input probes.
 - **A new log attribute that looks like a credential** (in Debug/Info/Warn/Error and their Context variants, `Log`, `LogAttrs`, or `With`, also inside `slog.String(...)`-style attributes) fails `TestNoSecretShapedValueIsLogged` until it is added to `allowedLogAttrs` with the reason. Matching is by receiver name containing `log`; a logger held in a variable of another name is not seen, and `TestLogScannerFlagsEveryLoggingForm` documents the forms that are.
 - **The privilege matrix pins roles and memberships too.** A role or a `GRANT role TO role` shows up as a `role` or `membership` line; the `it_%` roles other tests create on the shared cluster and the server's own `pg_%` memberships are not pinned. Objects owned by extensions are skipped, and the owner's own implicit entry is not listed (the `owner` lines pin the owner).
+- **The hub reads agent results only through `command_results`** (NEXT-022, migrations 00019/00020): the one result that decided a command, never the
+  events table, an envelope or a signature. A new hub read of agent-supplied data goes through a view of this kind and a golden-file review.
 - **A new binary or dependency that links `os/exec`, plugins or debug handlers** fails `TestNoBinaryCanSpawnAProcessOrExposeADebugSurface`.
 
 ## Follow-ups

@@ -29,7 +29,7 @@ Opaque UUID, RFC3339 UTC, integer revisions, cursor pagination `{items,next_curs
 | POST /runs; GET /runs; GET /runs/:id | plan_id + idempotency, 202; history/detail |
 | POST /runs/:id/cancel | request cancel, 202, eventual outcome |
 | GET /runs/:id/events | SSE with id and Last-Event-ID, scope recheck; replay from DB or resync code. Implemented (NEXT-018b2) as **resync, not replay**: session only, snapshot first, then `run.status`/`host.status`/`step.status` changes; ids derived from the state; `step.result` waits for the result contract of NEXT-018b1. `GET /runs?state=` filter. See docs/dev/runs.md "Live events" |
-| GET /runs/:id/results | per-host/step typed results, paging |
+| GET /runs/:id/results | per-host/step typed results, paging. Implemented differently (NEXT-022): the typed `result` of each step is part of `GET /runs/{id}` (same visibility, no second route); `GET /api/v1/hosts/{id}/facts` returns the last known facts of a host (docs/dev/facts.md) |
 | GET/POST/PATCH /schedules; /pause,/resume | after MVP; task/version/grant/rule/timezone |
 | POST /console/execute; /console/complete | bounded command/mode, result and allowed suggestions; same services, no PTY |
 | GET/PUT /workspace/:file_id | safe workspace IDs/ETag, max bytes, no arbitrary filesystem |

@@ -3,7 +3,14 @@
 // deterministic Idempotency-Key of its plan, so a retry can never start a second run. `run-watch` follows the event
 // stream; Ctrl+C stops WATCHING, it never cancels the run. `run-cancel` is the explicit, confirmed request to cancel.
 import type { Host } from '../api/hosts';
-import { canRequestCancel, RUN_STATES, runKey, type Run } from '../api/runs';
+import {
+	canRequestCancel,
+	RUN_STATES,
+	runKey,
+	type Run,
+	type RunStep,
+	type StepResult
+} from '../api/runs';
 import {
 	getHostPage,
 	getHostView,
@@ -36,6 +43,7 @@ import {
 	RUN_STATE_LABEL,
 	STEP_STATE_LABEL
 } from '../runs/messages';
+import { adapterText, outputRows, rejectedLabel } from '../runs/results';
 import { readRunStream, type LiveEvent } from '../runs/stream';
 import { PLAN_STATUS_LABEL } from '../runs/model';
 import { runFailureMessage } from '../runs/messages';
@@ -104,6 +112,39 @@ async function hostName(ctx: SkrContext, cache: Map<string, string>, id: string)
 	return name;
 }
 
+/** The typed outputs of one step. Values come from the agent: kv() strips control characters and bounds the length. */
+function resultLines(s: RunStep): OutLine[] {
+	const r = s.result as StepResult;
+	const out: OutLine[] = [
+		{ text: '' },
+		{ text: `Wynik kroku ${s.index + 1}. ${sanitizeLine(s.stepId, 63)}:`, tone: 'head' }
+	];
+	if (r.rejected) {
+		out.push({
+			text: `  Hub nie uznał wyniku agenta: ${rejectedLabel(r.rejected)} (${sanitizeLine(r.rejected, 63)}). Wartości nie są pokazywane.`,
+			tone: 'error'
+		});
+	} else {
+		const rows = outputRows(r);
+		if (r.outputs['status'] === 'partial')
+			out.push({
+				text: '  Odczyt częściowy: brakujących wartości nie ma poniżej i żadna nie została zgadnięta.',
+				tone: 'warn'
+			});
+		if (rows.length === 0)
+			out.push({ text: '  Agent nie zgłosił żadnych wartości.', tone: 'muted' });
+		for (const row of rows) out.push(kv(`  ${row.label}:`, row.value));
+	}
+	const ad = adapterText(r);
+	if (ad) out.push(kv('  Adapter:', ad));
+	out.push(kv('  Wynik zapisany:', r.receivedAt), kv('  Zegar agenta:', r.observedAt ?? '-'));
+	if (r.offerToAckMs !== undefined)
+		out.push(
+			kv('  Pomiar huba:', `potwierdzenie przyjęcia po ${r.offerToAckMs} ms (nie czas wykonania)`)
+		);
+	return out;
+}
+
 function runLines(run: Run, names: Map<string, string>): OutLine[] {
 	const lines: OutLine[] = [
 		kv('Uruchomienie:', run.id),
@@ -145,6 +186,7 @@ function runLines(run: Run, names: Map<string, string>): OutLine[] {
 				])
 			)
 		);
+		for (const s of h.steps) if (s.result) lines.push(...resultLines(s));
 	}
 	return lines;
 }

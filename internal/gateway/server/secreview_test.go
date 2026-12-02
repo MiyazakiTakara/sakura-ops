@@ -195,3 +195,16 @@ func TestEventSequenceNumbersAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// F1: a CommandEvent is not a way to store a result. Only a CommandResult passes checkResult, so an event of kind "result" would be
+// shown by the hub as the step's result without any contract check. (The control, kind "started", is in TestEventSequenceNumbersAreBounded.)
+func TestACommandEventCannotCarryTheResultKind(t *testing.T) {
+	r := newRig(t)
+	c := r.dial(r.agent(agentA, hostA))
+	c.hello(agentA, hostA, "b", 1)
+	m := &pb.AgentMessage{Version: ver(), Body: &pb.AgentMessage_CommandEvent{CommandEvent: &pb.CommandEvent{CommandId: "11111111-1111-4111-8111-111111111111", EventSeq: 1, Kind: "result"}}}
+	_ = c.st.Send(m)
+	if ms, err := c.drain(3 * time.Second); err == nil || !hasCode(ms, pb.ProtocolError_CODE_INVALID_FIELD) {
+		t.Errorf("a plain event of kind result was accepted: %v %v", ms, err)
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/agent/action"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/core"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
@@ -74,11 +75,15 @@ type Config struct {
 
 	AgentVersion string
 	BuildDigest  string
-	Logger       *slog.Logger
-	Now          func() time.Time
-	Backoff      Backoff
-	StableAfter  time.Duration // 0: StableAfter
-	PollOutbox   time.Duration // 0: 1 s; how often the core's outbox is read
+	// Protocol, when set, receives the outcome of the protocol version check of each session (agent.version reports it): compatible after
+	// a ServerHello OK whose negotiated major is the agent's, incompatible after an INCOMPATIBLE_VERSION refusal, unknown again when
+	// the session ends.
+	Protocol    *action.Protocol
+	Logger      *slog.Logger
+	Now         func() time.Time
+	Backoff     Backoff
+	StableAfter time.Duration // 0: StableAfter
+	PollOutbox  time.Duration // 0: 1 s; how often the core's outbox is read
 	// Sleep waits d or until ctx ends (tests inject a recorder); nil: a real timer.
 	Sleep func(ctx context.Context, d time.Duration)
 	// KeepaliveTime/Timeout: client pings (0: 30 s / 10 s). The gateway's enforcement minimum is 10 s.
@@ -350,12 +355,17 @@ func (c *Client) serve(ctx context.Context, cancel context.CancelFunc, st pb.Age
 		}
 		return 0, errors.New("the first frame from the gateway is not ServerHello")
 	}
+	if sh.GetStatus() == pb.ServerHello_STATUS_INCOMPATIBLE_VERSION {
+		c.cfg.Protocol.Set(false)
+	}
 	if sh.GetStatus() != pb.ServerHello_STATUS_OK {
 		return 0, fmt.Errorf("the gateway refused the connection (%s): %s", sh.GetStatus(), sh.GetReason())
 	}
 	if sh.GetNegotiated().GetMajor() != ProtocolMajor || sh.GetConnectionEpoch() == 0 || sh.GetHeartbeatIntervalSeconds() == 0 {
 		return 0, errors.New("the gateway sent an invalid ServerHello")
 	}
+	c.cfg.Protocol.Set(true) // status OK and negotiated major == ProtocolMajor, both checked above
+	defer c.cfg.Protocol.Reset()
 	epoch := sh.GetConnectionEpoch()
 	hb := time.Duration(min(sh.GetHeartbeatIntervalSeconds(), maxHeartbeatSec)) * time.Second
 	c.stats.Established.Add(1)

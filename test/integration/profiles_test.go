@@ -620,8 +620,13 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 		t.Fatalf("tasks: %+v", eff.Tasks)
 	}
 	for _, tk := range eff.Tasks {
-		// Nothing becomes runnable through a profile: no adapter is accepted yet, and the host is pending.
-		if tk.Runnable || tk.Reason == nil || *tk.Reason != "adapter_not_accepted" || tk.Risk != "D0" || tk.Digest != e.taskDigest(tk.Slug, tk.Version) {
+		// Nothing becomes runnable on a pending host. The tasks whose adapters exist (NEXT-022) say so; the others still lack an adapter.
+		wantReason := "adapter_not_accepted"
+		switch tk.Slug {
+		case "agent-ping", "agent-version", "linux-facts":
+			wantReason = "host_not_active"
+		}
+		if tk.Runnable || tk.Reason == nil || string(*tk.Reason) != wantReason || tk.Risk != "D0" || tk.Digest != e.taskDigest(tk.Slug, tk.Version) {
 			t.Errorf("task %+v", tk)
 		}
 	}

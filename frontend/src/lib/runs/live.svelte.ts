@@ -5,7 +5,7 @@ import type { Requester } from '../api/client';
 import { LOADING, reduceResource, type ResourceState } from '../api/resource';
 import { getRun, type Run } from '../api/runs';
 import { toCallResult } from '../hosts/adapt';
-import { announcement, applyEvent } from './apply';
+import { announcement, applyEvent, needsResult } from './apply';
 import { HOST_STATE_LABEL, isTerminalRun, RUN_STATE_LABEL } from './messages';
 import { readRunStream, type LiveEvent } from './stream';
 
@@ -50,6 +50,7 @@ export class LiveRun {
 	#rev = 0;
 	#ctl: AbortController | null = null;
 	#verified = false;
+	#resultRead = false;
 	#saidAt = 0;
 
 	constructor(r: Requester, id: string, opts: LiveOptions = {}) {
@@ -115,6 +116,11 @@ export class LiveRun {
 		this.state = { kind: 'ok', data: a.run, at: Date.now() };
 		void s;
 		if (prev) this.#say(prev, a.run);
+		// A step ended: its result (outputs) exists on the server now, events do not carry it. One read, coalesced.
+		if (needsResult(a.run, e) && !this.#resultRead) {
+			this.#resultRead = true;
+			void this.#load().finally(() => (this.#resultRead = false));
+		}
 		if (isTerminalRun(a.run.state) && !this.#verified) {
 			this.#verified = true;
 			void this.#load();

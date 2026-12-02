@@ -5,7 +5,8 @@ Code: `cmd/sakuraops-agent` (binary), `internal/agent/core` (verification, polic
 Design: docs/13-agent-protocol.md, docs/dev/signing.md, docs/05-enrollment.md ("Lokalny układ"), docs/20-threat-model.md.
 
 **What exists:** the logic that decides whether a signed command may run, runs the one simulator action, and remembers everything durably.
-**What does not:** no listener, ever (since NEXT-017b the agent dials the gateway outbound only, docs/dev/gateway.md), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no real adapters (NEXT-018, P10),
+Since NEXT-022 three real D0 adapters exist (`agent.ping`, `agent.version`, `linux.facts`: see "Actions" and docs/dev/facts.md).
+**What does not:** no listener, ever (since NEXT-017b the agent dials the gateway outbound only, docs/dev/gateway.md), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no other real adapters (P10),
 no installer or update (P08), no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
 
 ## Binary
@@ -37,7 +38,7 @@ writable by group or others, owned by root or the agent user. It holds no secret
 | `cert_file`, `ca_bundle` | NEXT-017a, optional until enrollment: absolute paths of the agent's client certificate and the pinned CA bundle. Both need `agent_id`; at start the certificate must chain to the bundle, satisfy the agent profile, name exactly this `agent_id` and `host_id`, belong to `<state_dir>/agent.key` and be valid now, otherwise exit 3 before the journal is opened (docs/dev/issuer.md) |
 | `gateway` | NEXT-017b, optional (needs `cert_file`): `{"address":"host:port","server_name":"...","server_ca":"/abs/path"}`. The agent connects there over TLS 1.3 with its client certificate, pinned server CA and verified name; no insecure option (docs/dev/gateway.md) |
 | `trust_keys` | 1 to 8 pinned public keys: `key_id` (`ed25519:` + 32 hex) and `public_key` (hex of 32 bytes); the key id must match the key. Never taken from the network |
-| `allow` | local allow-list of `{action_id, version}`; absent = only `sakura.simulator.echo@1`; present and empty = nothing. An entry the binary does not implement stops the start |
+| `allow` | local allow-list of `{action_id, version}`; absent = only `sakura.simulator.echo@1`; present and empty = nothing. An entry the binary does not implement stops the start. **The real adapters are opt-in:** to let this agent run the NEXT-022 tasks list `agent.ping`, `agent.version` and `linux.facts` (version 1); a command for an action that is not listed is `rejected` / `action_not_allowed` |
 | `max_concurrent` | 1 (the only value in this release) |
 | `max_skew_seconds` | 1..30 (default 30); can only tighten the verifier's 30 s |
 
@@ -117,7 +118,14 @@ for a running one it cancels the context (the simulator honours it; the result i
 
 ## Actions
 
-The registry is compiled in: `sakura.simulator.echo@1` only (param `message` <= 256, outputs `echo`, `count` = number of characters, and the common outputs `status`, `error_code`,
+The registry is compiled in (`action.Default()`; the binary uses `action.DefaultWith` to connect the transport's protocol check): `sakura.simulator.echo@1` and, since NEXT-022,
+`agent.ping@1`, `agent.version@1` (adapter `agent-native` 1) and `linux.facts@1` (adapter `linux-common` 1). Their design, results and error codes are in docs/dev/facts.md. Each
+action honours its context and the contract timeout (30 s for the three) and the local policy (allow-list, adapter id, parameters, `timeout_seconds` <= contract) applies before it
+runs; none of them runs a process, uses a shell or the network, or reads anything but `/etc/os-release` (fallback `/usr/lib/os-release`), `/proc/uptime`,
+`/proc/sys/kernel/random/boot_id` and `uname(2)`; `TestNoBinaryCanSpawnAProcessOrExposeADebugSurface` keeps `os/exec` out of the binary. Inputs are injectable (`action.Options`: an `fs.FS`, a uname function,
+the protocol state), so tests use fixtures and never the host.
+
+The simulator: `sakura.simulator.echo@1` (param `message` <= 256, outputs `echo`, `count` = number of characters, and the common outputs `status`, `error_code`,
 `changed=false`, `observed_at`, `adapter_id=simulator`, `adapter_version=1`). Its contract is the hub's `task.BuiltinRegistry` entry, so both sides share one definition (reuse chosen over a second
 table; `go list -deps` shows `internal/task` brings `schemas`, `jsonschema`, `yaml` and `x/text` but no hub, database or network code, and `internal/signing` imports it anyway). No `os/exec`, no shell, no file writes outside the state directory.
 Failures carry a stable code, never raw error text from the host.
@@ -153,7 +161,7 @@ The `key_id` of `CommandOffer` is informational: the verifier reads the key id f
 
 ## Limitations and deferred
 
-- The transport is `internal/agent/transport` (NEXT-017b, docs/dev/gateway.md), no `agent_id` source (P08: it is configured by hand), no key rotation procedure beyond editing `trust_keys` (docs/dev/signing.md), no real adapters or capabilities facts (NEXT-018, P10).
+- The transport is `internal/agent/transport` (NEXT-017b, docs/dev/gateway.md), no `agent_id` source (P08: it is configured by hand), no key rotation procedure beyond editing `trust_keys` (docs/dev/signing.md), no further real adapters (P10); the agent's capabilities are sent in Hello but the hub does not keep them (docs/dev/facts.md).
 - `internal/task` is linked for the contract and the strict decoder; a verification-only package without YAML and JSON Schema would shrink the binary (168 packages today) and is a later refactor.
 - A cancel is verified but not journaled; a cancel nonce is not recorded (it is idempotent and starts nothing).
 - Compaction runs under the core lock and rewrites the file; fine at 1000 commands, to be revisited for larger spools.

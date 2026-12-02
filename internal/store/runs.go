@@ -189,6 +189,9 @@ func loadRun(ctx context.Context, q *dbgen.Queries, id pgtype.UUID) (runs.Run, e
 		if st.CommandID.Valid && st.CommandStatus.Valid {
 			sr.Command = &runs.CommandRef{CommandID: st.CommandID.String(), Status: st.CommandStatus.String, KeyID: st.CommandKeyID.String, ExpiresAt: tsOut(st.CommandExpiresAt),
 				Reason: st.CommandReason.String}
+			if len(st.ResultPayload) > 0 && st.ResultReceivedAt.Valid {
+				sr.Result = runs.ParseResult(st.ResultPayload, tsOut(st.ResultReceivedAt), optTime(st.CommandOfferedAt), optTime(st.CommandAckedAt))
+			}
 		}
 		k := st.HostRunID.String()
 		byHR[k] = append(byHR[k], sr)

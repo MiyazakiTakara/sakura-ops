@@ -123,6 +123,19 @@ describe('commands against the API', () => {
 		expect(text(o)).toContain('decyzja serwera');
 		expect(text(o)).toContain('req-1');
 	});
+	it('users list says so when the page is cut, never silently', async () => {
+		const u = {
+			id: GID,
+			username: 'alice',
+			disabled: false,
+			revision: 1,
+			created_at: '2026-01-01T00:00:00Z'
+		};
+		const { s } = make({ '/api/v1/users': () => json(200, { items: [u], next_cursor: 'abc' }) });
+		const o = await run(s, 'users list');
+		expect(text(o)).toContain('alice');
+		expect(text(o)).toContain('Lista skrócona do 200 pozycji');
+	});
 	it('renders 403 password_change_required as such', async () => {
 		const { s } = make({ '/api/v1/tokens': () => json(403, err('password_change_required')) });
 		const o = await run(s, 'tokens list');

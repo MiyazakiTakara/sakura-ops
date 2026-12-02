@@ -237,7 +237,7 @@ message closes the stream and the agent reconnects.
 Reconnect backoff: uniform in `[2 s, cap]`, `cap = min(60 s, 10 s * 2^attempt)` (windows 2-10, 2-20, 2-40, 2-60 s). The counter resets only after a
 stream stayed established for 60 s. A first window of 8 s rather than 2 s is what spreads a fleet that lost its gateway together.
 
-The provisional result payload is JSON `{"code","outputs"}` with `result_schema = sakuraops.agent.core-result/draft1`; typed schemas arrive with NEXT-022.
+The provisional result payload is JSON `{"code","outputs"}` with `result_schema = sakuraops.agent.core-result/draft1`; since NEXT-022 the stored result is shown typed (docs/dev/facts.md) and a complete `linux.facts` result also updates the host's facts in the same transaction; the wire schema is unchanged.
 
 ## Lab runbook (loopback, fictional ids)
 
@@ -340,7 +340,7 @@ See `docs/dev/spike-results.md` (rows 3d, 3e, 3i) for the status with SHA and CI
 
 ## Limits and open items
 
-- No dispatch (P07). Results are not stored (no sink in production). Typed result schemas: NEXT-022.
+- Results are stored as `result` events and read by the hub (NEXT-022, docs/dev/facts.md); the wire schema is still `core-result/draft1`.
 - Revocation latency is polling (the recheck interval, default 5 s, at most 30 s); a PostgreSQL LISTEN/NOTIFY push is possible later.
 - Two database statements per open stream per recheck interval (lookup + fence check): measured below for 200 and 500 streams; a fleet of 10 000 at 5 s would be about 4 000 statements/s (extrapolation, not measured; NEXT-050 owns the production load model).
 - The gateway uses the hub's `internal/store` package; a smaller store split is possible later.

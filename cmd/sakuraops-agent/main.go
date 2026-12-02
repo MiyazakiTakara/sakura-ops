@@ -118,8 +118,9 @@ func run(args []string, e env) int {
 	if args[0] == "check" {
 		return check(cfg, ident, e)
 	}
+	proto := &action.Protocol{} // fed by the transport, read by agent.version
 	c, err := core.Open(cfg.StateDir, core.Config{
-		Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.Default(),
+		Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.DefaultWith(action.Options{Protocol: proto}),
 		MaxConcurrent: cfg.MaxConcurrent, MaxSkew: time.Duration(cfg.MaxSkewSecs) * time.Second, ClockSynced: e.clockSynced,
 	})
 	if err != nil {
@@ -130,7 +131,7 @@ func run(args []string, e env) int {
 	if args[0] == "offer-file" {
 		return offerFile(c, *envPath, *sigPath, e)
 	}
-	return serve(c, cfg, e)
+	return serve(c, cfg, e, proto)
 }
 
 // check validates and prints a summary without secrets.
@@ -163,7 +164,7 @@ func check(cfg *config.Loaded, ident *config.Identity, e env) int {
 	return exitOK
 }
 
-func serve(c *core.Core, cfg *config.Loaded, e env) int {
+func serve(c *core.Core, cfg *config.Loaded, e env, proto *action.Protocol) int {
 	log := slog.New(slog.NewTextHandler(e.stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -171,7 +172,7 @@ func serve(c *core.Core, cfg *config.Loaded, e env) int {
 		log.Info("agent core started without a gateway (no gateway configured: not enrolled or offline-only)", "enrolled", cfg.AgentID != "", "capabilities", len(c.Capabilities()))
 	} else {
 		bi := buildinfo.Get()
-		cl, err := transport.FromConfig(cfg, c, bi.Version, bi.Commit, log)
+		cl, err := transport.FromConfig(cfg, c, bi.Version, bi.Commit, log, proto)
 		if err != nil {
 			fmt.Fprintln(e.stderr, "sakuraops-agent:", err)
 			return exitConfig

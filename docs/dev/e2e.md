@@ -197,6 +197,8 @@ SPA bundle. Versions are pinned exactly in `frontend/package.json`.
 
 ## Run specs and the owner SQL seam (NEXT-018b2)
 
+`e2e/results-auth.spec.ts` (NEXT-022) covers typed step results and host facts: no worker, signer, gateway or agent runs, so `driveResult` (runs-support.ts) stores, as the owner of the throwaway database, what they would store (the signed command with a valid envelope, offer, ack, start, the result event, the finish, optionally the host fact) with every trigger and constraint enabled; the hub's own code reads it back and the UI shows it (outputs, partial and refused results, the hub measurement, skr `run-status`, the host card fresh, stale and absent, a user who may not read the host). Real agents producing the same data: `make lab-test`.
+
 `e2e/runs-auth.spec.ts` (and the phone test in `mobile.spec.ts`) cover plans, runs and live events on the real hub. The hub
 runs without a worker or an agent, so a run honestly stays queued; the specs move its state the way the worker would with
 `ownerSql()` (`e2e/helpers.ts`), which runs SQL as the owner of the **throwaway** database through

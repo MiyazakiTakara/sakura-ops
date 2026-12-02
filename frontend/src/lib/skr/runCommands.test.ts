@@ -365,6 +365,109 @@ describe('runs and run-status', () => {
 	});
 });
 
+describe('run-status shows the typed outputs of a step', () => {
+	const stepWith = (result: object) => ({
+		...runBody('succeeded', 'succeeded', 'succeeded'),
+		host_runs: [
+			{
+				...runBody().host_runs[0],
+				state: 'succeeded',
+				steps: [
+					{
+						index: 0,
+						step_id: 'main',
+						state: 'succeeded',
+						command: {
+							command_id: '44444444-4444-4444-8444-444444444444',
+							status: 'succeeded',
+							key_id: 'ed25519:00',
+							expires_at: 'x'
+						},
+						result
+					}
+				]
+			}
+		]
+	});
+	const facts = {
+		outcome: 'succeeded',
+		effect: 'none',
+		received_at: '2026-03-04T05:06:08Z',
+		observed_at: '2026-03-04T05:06:07Z',
+		outputs: {
+			os_id: 'ubuntu',
+			os_version: '24.04',
+			kernel: '6.8.0-45-generic',
+			arch: 'amd64',
+			uptime_seconds: 93784,
+			boot_id: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+			status: 'ok',
+			error_code: '',
+			changed: false,
+			adapter_id: 'linux-common',
+			adapter_version: '1',
+			observed_at: '2026-03-04T05:06:07Z'
+		},
+		hub_measured: { offer_to_ack_ms: 12 }
+	};
+	it('prints each output in Polish, with the adapter and the hub measurement labelled as such', async () => {
+		const { s } = make((c) =>
+			c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, stepWith(facts))
+		);
+		const t = text(await run(s, `run-status ${RID}`));
+		expect(t).toContain('Wynik kroku 1. main');
+		expect(t).toMatch(/System:\s+ubuntu/);
+		expect(t).toMatch(/Wersja systemu:\s+24\.04/);
+		expect(t).toMatch(/Architektura:\s+amd64/);
+		expect(t).toMatch(/Czas działania:\s+1 d 2 h 3 min/);
+		expect(t).toContain('linux-common 1');
+		expect(t).toContain('potwierdzenie przyjęcia po 12 ms (nie czas wykonania)');
+		expect(t).not.toContain('Odczyt częściowy');
+	});
+	it('says a partial reading is partial and shows no value that was not reported', async () => {
+		const partial = {
+			...facts,
+			outputs: { os_id: 'ubuntu', status: 'partial', error_code: 'uptime_unavailable' }
+		};
+		const { s } = make((c) =>
+			c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, stepWith(partial))
+		);
+		const t = text(await run(s, `run-status ${RID}`));
+		expect(t).toContain('Odczyt częściowy');
+		expect(t).toContain('brak czasu działania');
+		expect(t).not.toContain('Identyfikator rozruchu');
+	});
+	it('does not show the values of a result the hub refused, and cleans control characters of agent text', async () => {
+		const refused = {
+			outcome: 'succeeded',
+			effect: 'none',
+			received_at: 'x',
+			rejected: 'output_type_mismatch',
+			outputs: {}
+		};
+		const { s } = make((c) =>
+			c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, stepWith(refused))
+		);
+		const t = text(await run(s, `run-status ${RID}`));
+		expect(t).toContain('Hub nie uznał wyniku agenta');
+		const evil = { ...facts, outputs: { ...facts.outputs, kernel: 'a\u001b[2Jb\u0007c' } };
+		const { s: s2 } = make((c) =>
+			c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, stepWith(evil))
+		);
+		const t2 = text(await run(s2, `run-status ${RID}`));
+		expect(t2).not.toContain('\u001b');
+		expect(t2).not.toContain('\u0007');
+	});
+	it('a body whose result is not a typed object is not shown at all', async () => {
+		const bad = { ...facts, outputs: { os_id: { nested: 1 } } };
+		const { s } = make((c) =>
+			c.path.startsWith('/api/v1/hosts/') ? json(200, host) : json(200, stepWith(bad))
+		);
+		const o = await run(s, `run-status ${RID}`);
+		expect(o?.ok).toBe(false);
+	});
+});
+
 describe('run-watch', () => {
 	const sse = (text: string): Response =>
 		new Response(
