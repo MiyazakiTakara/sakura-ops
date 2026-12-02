@@ -71,9 +71,9 @@
 		</div>
 
 		<p class="acc-notice warn ts-banner" data-testid="not-runnable-banner">
-			Zadań nie można jeszcze uruchamiać: katalog jest do przeglądania, kopiowania i tworzenia
-			własnych definicji. Plany i uruchomienia nie są wdrożone, a żadne zadanie nie ma
-			zaakceptowanego adaptera.
+			Uruchamianie jest ograniczone: plan można utworzyć tylko dla zadania z zaakceptowanym
+			adapterem (dziś wyłącznie symulator, na serwerach lab). Pozostałe zadania są do przeglądania,
+			kopiowania i tworzenia własnych definicji.
 		</p>
 
 		{#if canWrite}

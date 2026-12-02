@@ -4,6 +4,7 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -96,9 +97,12 @@ func WithBuildInfo(b buildinfo.Info) Option {
 
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
-	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get()}
+	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get(), streamCfg: RunStreamConfig{}.withDefaults()}
 	for _, o := range opts {
 		o(s)
+	}
+	if s.peek == nil && s.auth != nil {
+		s.peek = s.auth.Peek
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
@@ -139,6 +143,12 @@ type server struct {
 	routes   []RouteInfo
 	authCfg  AuthConfig
 	log      *slog.Logger
+
+	streamCfg RunStreamConfig
+	streams   streamSlots
+	stop      <-chan struct{} // closed when the hub shuts down; nil never fires
+	peekFault func(context.Context) error
+	peek      func(context.Context, string) (auth.Session, error) // s.auth.Peek unless a unit test replaces it
 }
 
 func (s *server) middleware(next http.Handler) http.Handler {

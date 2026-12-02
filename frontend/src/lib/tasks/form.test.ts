@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskInput } from '../api/tasks';
-import { buildForm, checkField, initialValues, listItems, validateForm } from './form';
+import {
+	buildForm,
+	checkField,
+	initialValues,
+	listItems,
+	toInputValues,
+	validateForm
+} from './form';
 
 const inputs: TaskInput[] = [
 	{ name: 'host_note', type: 'string', label: 'Notatka', required: true },
@@ -80,5 +87,23 @@ describe('validateForm', () => {
 	it('boolean is always valid as a checkbox', () => {
 		expect(checkField(f('quiet'), false)).toBeNull();
 		expect(checkField(f('verbose'), true)).toBeNull();
+	});
+});
+
+describe('toInputValues', () => {
+	const fields = buildForm([
+		{ name: 'msg', type: 'string', label: 'M', required: true },
+		{ name: 'n', type: 'integer', label: 'N', required: false },
+		{ name: 'flag', type: 'boolean', label: 'F', required: false },
+		{ name: 'l', type: 'string_list', label: 'L', required: false },
+		{ name: 'd', type: 'string', label: 'D', required: false, default: 'x' }
+	]);
+	it('types values, leaves empty optionals out and keeps defaults prefilled', () => {
+		const out = toInputValues(fields, { msg: ' hi ', n: '7', flag: true, l: 'a\n\n b ', d: 'x' });
+		expect(out).toEqual({ msg: 'hi', n: 7, flag: true, l: ['a', 'b'], d: 'x' });
+		expect(toInputValues(fields, { msg: 'hi', n: '', flag: false, l: '', d: '' })).toEqual({
+			msg: 'hi',
+			flag: false
+		});
 	});
 });

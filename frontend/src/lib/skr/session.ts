@@ -6,7 +6,7 @@ import { describe, helpFor, registry, unknownOutput } from './commands';
 import type { SkrContext, SkrHost } from './context';
 import type { History } from './history';
 import { lex } from './lex';
-import type { CommandOutput, CommandSpec } from './registry';
+import type { CommandOutput, CommandSpec, OutLine } from './registry';
 import { UUID, usageLine } from './registry';
 
 const GROUP_CACHE_MS = 30_000;
@@ -16,6 +16,8 @@ export interface SessionOptions {
 	confirm: (question: string, signal: AbortSignal) => Promise<boolean>;
 	/** Opens the editor (CodeMirror, loaded on demand). Omitted where there is no editor. */
 	edit?: (text: string, signal: AbortSignal) => Promise<{ saved: boolean; text: string }>;
+	/** Prints lines of a running command (the terminal writes them below the command line). */
+	print?: (lines: readonly OutLine[]) => void;
 	now?: () => number;
 }
 
@@ -37,6 +39,7 @@ export class SkrSession {
 			history: this.#opts.history,
 			confirm: (q) => this.#opts.confirm(q, signal),
 			draft: this.#draft,
+			print: this.#opts.print,
 			edit: this.#opts.edit
 				? (t) => (this.#opts.edit as NonNullable<SessionOptions['edit']>)(t, signal)
 				: undefined

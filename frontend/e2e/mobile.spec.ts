@@ -13,6 +13,7 @@ import {
 	watchPage,
 	win
 } from './helpers';
+import { activeHost, driveSigning, idFrom, publish } from './runs-support';
 
 const menu = (p: Page) => p.getByRole('button', { name: 'Menu' });
 const nav = (p: Page) => p.getByRole('navigation', { name: 'Główna nawigacja' });
@@ -24,8 +25,10 @@ async function noOverflow(page: Page): Promise<void> {
 	expect(over).toBeLessThanOrEqual(0);
 }
 
-async function tapLogin(page: Page): Promise<void> {
-	const c = authCreds();
+async function tapLogin(
+	page: Page,
+	c: { username: string; password: string } = authCreds()
+): Promise<void> {
 	await page.goto('/');
 	await page.getByLabel('Nazwa użytkownika').tap();
 	await page.keyboard.type(c.username);
@@ -291,5 +294,52 @@ test.describe('phone, touch only', () => {
 		await page.getByRole('button', { name: 'Wyloguj' }).tap();
 		await expect(page.getByRole('heading', { level: 1, name: 'Logowanie' })).toBeVisible();
 		expect(problems.filter((p) => !p.includes('Failed to load resource'))).toEqual([]);
+	});
+
+	test('Plan and run by tap: the form, the review and the live run reflow at 360 px', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const slug = `echo-${Math.random().toString(16).slice(2, 8)}`;
+		const api = await adminApi(playwright, baseURL!);
+		await publish(api, slug);
+		const host = await activeHost(api);
+		const operator = await api.makeUser('operator');
+		await api.dispose();
+		await tapLogin(page, operator);
+		await page.goto(`/tasks/${slug}/versions/1`);
+		const form = page.getByTestId('plan-form');
+		await expect(form).toBeVisible();
+		await noOverflow(page);
+		await form.getByLabel('Wiadomość').tap();
+		await page.keyboard.type('telefon');
+		const box = form.getByLabel(host.alias);
+		await box.scrollIntoViewIfNeeded();
+		await box.check();
+		for (const b of [form.getByTestId('plan-submit'), form.getByLabel('Wiadomość')]) {
+			await b.scrollIntoViewIfNeeded();
+			expect((await b.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		}
+		await form.getByTestId('plan-submit').tap();
+		await expect(page).toHaveURL(/\/plans\//);
+		await expect(page.getByTestId('plan-check-ok')).toBeVisible();
+		await noOverflow(page);
+		const planAxe = await axeScan(page).analyze();
+		expect(planAxe.violations.map((v) => v.id)).toEqual([]);
+		const run = page.getByTestId('plan-run');
+		await run.scrollIntoViewIfNeeded();
+		expect((await run.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		await run.tap();
+		await expect(page).toHaveURL(/\/runs\//);
+		await expect(page.getByTestId('run-state')).toHaveText('w kolejce');
+		await expect(page.getByTestId('run-link')).toHaveAttribute('data-link', 'live');
+		driveSigning(idFrom(page.url()));
+		await expect(page.getByTestId('run-state')).toHaveText('trwa');
+		await noOverflow(page);
+		const head = await page.locator('thead').first().boundingBox();
+		expect(head === null || head.height <= 1).toBe(true); // stacked rows, as the other tables
+		const runAxe = await axeScan(page).analyze();
+		expect(runAxe.violations.map((v) => v.id)).toEqual([]);
 	});
 });

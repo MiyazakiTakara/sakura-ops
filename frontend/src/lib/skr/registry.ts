@@ -32,12 +32,24 @@ export interface ArgSpec {
 	complete?: 'groupId';
 }
 
+/** A named option: `--name value` or `--name=value`. Only declared options are accepted; nothing is passed through. */
+export interface OptionSpec {
+	name: string;
+	/** Placeholder shown in usage, e.g. "alias[,alias]". */
+	value: string;
+	help: string;
+	required?: boolean;
+	/** May appear several times; the values are joined with a newline in `args[name]`. */
+	repeatable?: boolean;
+}
+
 export interface CommandSpec<Ctx> {
 	/** Words that select the command, e.g. ['groups', 'list']. */
 	path: readonly string[];
 	/** Polish one-line description. */
 	summary: string;
 	args: readonly ArgSpec[];
+	options?: readonly OptionSpec[];
 	/** Global permission that normally allows this (hint only). */
 	permission?: string;
 	/** True when the command sends API requests and therefore needs a signed-in session. */
@@ -175,16 +187,34 @@ export class Registry<Ctx> {
 		return { kind: 'unknown', suggestions: this.suggest(words) };
 	}
 
-	#bind(spec: CommandSpec<Ctx>, rest: readonly string[]): Parsed<Ctx> {
+	#bind(spec: CommandSpec<Ctx>, words: readonly string[]): Parsed<Ctx> {
 		const args: Record<string, string> = {};
-		for (const w of rest) {
-			if (w.startsWith('-') && w.length > 1) {
-				return {
-					kind: 'usage',
-					spec,
-					message: `Nieznana opcja. Użyj: help ${spec.path.join(' ')}`
-				};
+		const rest: string[] = [];
+		const options = spec.options ?? [];
+		const bad = (message: string): Parsed<Ctx> => ({ kind: 'usage', spec, message });
+		for (let i = 0; i < words.length; i++) {
+			const w = words[i] as string;
+			if (!(w.startsWith('-') && w.length > 1)) {
+				rest.push(w);
+				continue;
 			}
+			const eq = w.indexOf('=');
+			const name = w.startsWith('--') ? w.slice(2, eq < 0 ? undefined : eq) : '';
+			const opt = options.find((o) => o.name === name);
+			if (!opt) return bad(`Nieznana opcja. Użyj: help ${spec.path.join(' ')}`);
+			let value: string | undefined;
+			if (eq >= 0) value = w.slice(eq + 1);
+			else if (i + 1 < words.length && !(words[i + 1] as string).startsWith('--'))
+				value = words[++i];
+			if (value === undefined || value === '')
+				return bad(`Opcja --${opt.name} wymaga wartości <${opt.value}>.`);
+			if (name in args) {
+				if (!opt.repeatable) return bad(`Opcja --${opt.name} może wystąpić tylko raz.`);
+				args[name] += `\n${value}`;
+			} else args[name] = value;
+		}
+		for (const o of options) {
+			if (o.required && !(o.name in args)) return bad(`Brak opcji --${o.name} <${o.value}>.`);
 		}
 		if (rest.length > spec.args.length) {
 			return {
@@ -224,5 +254,13 @@ function validateArg(a: ArgSpec, v: string): string | null {
 
 export function usageLine<Ctx>(spec: CommandSpec<Ctx>): string {
 	const args = spec.args.map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`)).join(' ');
-	return `${spec.path.join(' ')}${args ? ` ${args}` : ''}`;
+	const opts = (spec.options ?? [])
+		.map((o) => {
+			const t = `--${o.name} <${o.value}>`;
+			const x = o.repeatable ? `${t} ...` : t;
+			return o.required ? x : `[${x}]`;
+		})
+		.join(' ');
+	const tail = [args, opts].filter((x) => x !== '').join(' ');
+	return `${spec.path.join(' ')}${tail ? ` ${tail}` : ''}`;
 }

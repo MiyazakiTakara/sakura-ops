@@ -691,6 +691,36 @@ func (e RunConflictErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for RunEventClosedReason.
+const (
+	RunEventClosedReasonForbidden    RunEventClosedReason = "forbidden"
+	RunEventClosedReasonLifetime     RunEventClosedReason = "lifetime"
+	RunEventClosedReasonNotVisible   RunEventClosedReason = "not_visible"
+	RunEventClosedReasonSessionEnded RunEventClosedReason = "session_ended"
+	RunEventClosedReasonShutdown     RunEventClosedReason = "shutdown"
+	RunEventClosedReasonUnavailable  RunEventClosedReason = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the RunEventClosedReason enum.
+func (e RunEventClosedReason) Valid() bool {
+	switch e {
+	case RunEventClosedReasonForbidden:
+		return true
+	case RunEventClosedReasonLifetime:
+		return true
+	case RunEventClosedReasonNotVisible:
+		return true
+	case RunEventClosedReasonSessionEnded:
+		return true
+	case RunEventClosedReasonShutdown:
+		return true
+	case RunEventClosedReasonUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunRefusedErrorCode.
 const (
 	RuntimeParamsUnsupported RunRefusedErrorCode = "runtime_params_unsupported"
@@ -1938,6 +1968,67 @@ type RunConflictError struct {
 // RunConflictErrorCode defines model for RunConflictError.Code.
 type RunConflictErrorCode string
 
+// RunEventClosed Data of the SSE event `closed`: the server ended the stream and the client must NOT reconnect blindly. `session_ended`
+// (logout, revoked, expired, user disabled or its grants changed), `not_visible` (the run is no longer visible),
+// `forbidden` (the permission is gone), `lifetime` (the connection reached its maximum age; reconnecting is fine),
+// `unavailable` (the hub could not read the run or verify the session repeatedly; reconnect with back-off), `shutdown` (the hub is stopping; reconnect with back-off).
+type RunEventClosed struct {
+	Reason RunEventClosedReason `json:"reason"`
+}
+
+// RunEventClosedReason defines model for RunEventClosed.Reason.
+type RunEventClosedReason string
+
+// RunEventHostStatus Data of the SSE event `host.status`.
+type RunEventHostStatus struct {
+	CurrentStep int        `json:"current_step"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID    `json:"host_id"`
+	Reason *string `json:"reason,omitempty"`
+
+	// RunId UUID, lower-case canonical form.
+	RunId     UUID       `json:"run_id"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+	// `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+	// plan went stale; `reason` says why).
+	State     HostRunState `json:"state"`
+	StepCount int          `json:"step_count"`
+}
+
+// RunEventRunStatus Data of the SSE event `run.status`.
+type RunEventRunStatus struct {
+	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+
+	// RunId UUID, lower-case canonical form.
+	RunId     UUID       `json:"run_id"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+	// succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+	// `blocked`, `failed` and `unknown` host runs count as not succeeded.
+	State RunState `json:"state"`
+}
+
+// RunEventStepStatus Data of the SSE event `step.status`.
+type RunEventStepStatus struct {
+	Command *RunCommand `json:"command,omitempty"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID    `json:"host_id"`
+	Index  int     `json:"index"`
+	Reason *string `json:"reason,omitempty"`
+
+	// RunId UUID, lower-case canonical form.
+	RunId  UUID         `json:"run_id"`
+	State  StepRunState `json:"state"`
+	StepId string       `json:"step_id"`
+}
+
 // RunHost defines model for RunHost.
 type RunHost struct {
 	CurrentStep int        `json:"current_step"`
@@ -2636,6 +2727,9 @@ type ListRunsParams struct {
 
 	// Cursor Opaque `next_cursor` of the previous page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// State Only runs in this state (an unknown value is 400).
+	State *RunState `form:"state,omitempty" json:"state,omitempty"`
 }
 
 // CancelRunParams defines parameters for CancelRun.

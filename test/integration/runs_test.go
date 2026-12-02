@@ -45,9 +45,11 @@ type runWorld struct {
 	signed atomic.Int64 // calls the counting signer saw
 }
 
-func newRunWorld(t *testing.T) *runWorld {
+func newRunWorld(t *testing.T) *runWorld { return newRunWorldOpts(t, authOpts{}) }
+
+func newRunWorldOpts(t *testing.T, o authOpts) *runWorld {
 	t.Helper()
-	w := newPlanWorld(t, authOpts{})
+	w := newPlanWorld(t, o)
 	cl, pub, logs := startSignerProcess(t, w.e)
 	st, _, err := store.OpenFromFile(context.Background(), writeDSNFile(t, w.e.c.workerDSN(w.e.db)), store.Options{ApplicationName: "sakuraops-it-worker"})
 	if err != nil {

@@ -194,3 +194,12 @@ These stay open on issue #26 until someone does them and records the result. The
 `@playwright/test` is Apache-2.0. `@axe-core/playwright` is MPL-2.0 (and axe-core, which it pulls in,
 too); both are development dependencies only and are not shipped in the server binary or the
 SPA bundle. Versions are pinned exactly in `frontend/package.json`.
+
+## Run specs and the owner SQL seam (NEXT-018b2)
+
+`e2e/runs-auth.spec.ts` (and the phone test in `mobile.spec.ts`) cover plans, runs and live events on the real hub. The hub
+runs without a worker or an agent, so a run honestly stays queued; the specs move its state the way the worker would with
+`ownerSql()` (`e2e/helpers.ts`), which runs SQL as the owner of the **throwaway** database through
+`bin/e2e-auth-<port>/sql-command.json` (written by `auth-server.mjs` next to the admin password: mode 0600 in the 0700
+git-ignored directory, deleted on exit). The same seam simulates enrollment (a host becomes `active`, which no product path
+does yet). Never point it at anything else. Shared setup: `e2e/runs-support.ts`.

@@ -93,3 +93,31 @@ export function validateForm(fields: readonly FormField[], values: FormValues): 
 	}
 	return errors;
 }
+
+/**
+ * The values of a plan request: only what the operator filled in or the form prefilled. An empty optional field is left
+ * out (the server applies the declared default once, at creation); a required empty one is an error found by validateForm.
+ */
+export function toInputValues(
+	fields: readonly FormField[],
+	values: FormValues
+): Record<string, string | number | boolean | string[]> {
+	const out: Record<string, string | number | boolean | string[]> = {};
+	for (const f of fields) {
+		const v = values[f.name] ?? f.initial;
+		if (f.type === 'boolean') {
+			out[f.name] = v === true;
+			continue;
+		}
+		if (typeof v !== 'string') continue;
+		if (f.type === 'string_list') {
+			const items = listItems(v);
+			if (items.length > 0) out[f.name] = items;
+			continue;
+		}
+		const t = v.trim();
+		if (t === '') continue;
+		out[f.name] = f.type === 'integer' ? Number(t) : t;
+	}
+	return out;
+}

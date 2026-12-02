@@ -247,3 +247,44 @@ nieodebrany` in words (dashed badge, not colour alone) while `availability.runna
 - **Not yet.** Plans, running, history, per-step availability, import from a file, diff between versions,
   the blocky builder. An operator who holds `task.write` without `task.publish` cannot be created yet (the
   roles do not allow it); the 403 on publish is covered with a stubbed answer.
+
+## Plan and run screens (NEXT-018b2)
+
+Frontend against the NEXT-015a/018a APIs and the event stream of docs/dev/runs.md. Code: `frontend/src/lib/runs`,
+routes `/plans/[id]`, `/runs`, `/runs/[id]`, the "Zaplanuj" section of `/tasks/[slug]/versions/[n]`, nav entry
+"Uruchomienia".
+
+- **Plan form (task version page).** Shown only when the version is runnable and not retired. With `run.plan` in
+  some scope (a hint from the session) the section "Zaplanuj" has the inputs of the version as a real form (the
+  014c field rules, `toInputValues` types them; an empty optional field is left out so the server applies the
+  default once), a host picker and a time to live (5 min to 24 h, default 15 min). Without `run.plan` the page says
+  so (`plan-no-permission`) and offers nothing; the server refuses the call anyway (tested). The picker lists the
+  hosts the caller can read (the API filters before paging); hosts that cannot be planned against stay in the list
+  **disabled with the reason** (not `active`; simulator tasks only on `lab`), a host the caller cannot read is absent.
+  `run.plan` per host is not known to the GUI: the server's 403 is worded (`plan_create`). A 422 `invalid_inputs`
+  marks the fields named by the issue paths.
+- **Plan review (`/plans/[id]`).** Frozen task version, bound inputs, digest, expiry with a ticking "zostało",
+  targets (alias, environment, state at freezing, state now from `GET /plans/{id}/check`), the recheck panel with
+  Polish reasons and "Sprawdź ponownie". "Uruchom" is disabled for a plan that is not `ready`, expired, or failing its
+  recheck; it posts with `Idempotency-Key: ui-<plan id>` (a plan starts at most one run, so a retry replays the same
+  run) and opens the run. "Anuluj plan" cancels the plan (not a run).
+- **Runs (`/runs`).** The caller's runs, newest first; the state filter is `?stan=` and a server filter (`GET
+  /runs?state=`), so a page is never empty while more exist; cursor "Pokaż więcej"; loading, empty (with and without a
+  filter), error, forbidden and stale states as the other lists.
+- **Run (`/runs/[id]`).** Per host a section with its state and reason, per step a table row (state, command status,
+  reason). A queued run says it is queued and that nothing executed. Data path: GET, then the event stream with
+  snapshot resync, reconnect with back-off (1 s doubling to 30 s, jitter) and, while the stream is down, polling of
+  the API; the page says which of "na żywo", "ponawiam", "odświeżam z API", "stan końcowy potwierdzony" it is in
+  (`data-link`). A terminal state is always confirmed by a fresh GET before the link is declared ended. The polite live
+  region says only changes of the run state and finished hosts (changes that arrive together are said together), never
+  every tick. Reasons come from `lib/runs/messages.ts`; a drift test reads the OpenAPI enums, the signer wire codes and the
+  worker's reason strings and fails when one has no Polish wording. Cancel: "Anuluj uruchomienie" (a run that is queued or
+  running and has no request yet) opens a confirmation whose safe choice is focused first and says that cancelling does not
+  undo what already ran; it calls `POST /runs/{id}/cancel` (202 recorded, 200 nothing to record). A recorded request is
+  shown as a request ("To prośba, nie koniec"), the run keeps its state until the worker and the agents settle it, and the
+  button is gone. Reasons of delivery, results, timeouts and cancel (`result_timeout`, `command_expired_undelivered`,
+  `host_run_<state>`, the agent's rejection codes ...) are worded from `lib/runs/messages.ts`; the drift test reads the
+  constants of `internal/worker/decide.go`, `internal/gateway/server/resultcheck.go`, `internal/agent/core/types.go`,
+  `internal/signing/errors.go` and `internal/signerwire/wire.go`.
+- **Accessibility.** Real tables with captions and `scope`, labelled fieldsets, 44 px targets, reflow to stacked rows at
+  360 px (tested on the phone project), focus moves to errors, axe in e2e.

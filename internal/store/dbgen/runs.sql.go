@@ -209,19 +209,21 @@ const listRunsOfCreator = `-- name: ListRunsOfCreator :many
 SELECT r.id
 FROM sakuraops.runs r
 WHERE r.created_by = $1::uuid
-  AND (NOT $2::bool OR r.created_at < $3::timestamptz OR (r.created_at = $3::timestamptz AND r.id < $4::uuid))
+  AND ($2::text = '' OR r.state = $2::text)
+  AND (NOT $3::bool OR r.created_at < $4::timestamptz OR (r.created_at = $4::timestamptz AND r.id < $5::uuid))
   AND NOT EXISTS (
       SELECT 1 FROM sakuraops.plan_targets t
       WHERE t.plan_id = r.plan_id
-        AND (EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = t.host_id AND m.group_id = ANY($5::uuid[]))
-             OR NOT ($6::bool
-                     OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = t.host_id AND m.group_id = ANY($7::uuid[])))))
+        AND (EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = t.host_id AND m.group_id = ANY($6::uuid[]))
+             OR NOT ($7::bool
+                     OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m WHERE m.host_id = t.host_id AND m.group_id = ANY($8::uuid[])))))
 ORDER BY r.created_at DESC, r.id DESC
-LIMIT $8::int
+LIMIT $9::int
 `
 
 type ListRunsOfCreatorParams struct {
 	Creator       pgtype.UUID
+	StateFilter   string
 	HasAfter      bool
 	AfterAt       pgtype.Timestamptz
 	AfterID       pgtype.UUID
@@ -235,6 +237,7 @@ type ListRunsOfCreatorParams struct {
 func (q *Queries) ListRunsOfCreator(ctx context.Context, arg ListRunsOfCreatorParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listRunsOfCreator,
 		arg.Creator,
+		arg.StateFilter,
 		arg.HasAfter,
 		arg.AfterAt,
 		arg.AfterID,

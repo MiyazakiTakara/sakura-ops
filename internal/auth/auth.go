@@ -401,6 +401,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 // Authenticate resolves a cookie token to a live session. Every failure mode
 // returns ErrUnauthenticated.
 func (s *Service) Authenticate(ctx context.Context, token string) (Session, error) {
+	return s.authenticate(ctx, token, true)
+}
+
+// Peek validates a session exactly like Authenticate (revoked, idle, absolute, disabled, revision) but never extends the
+// idle expiry: a long-lived stream that rechecks its session must not keep an otherwise idle session alive (NEXT-018b2).
+func (s *Service) Peek(ctx context.Context, token string) (Session, error) {
+	return s.authenticate(ctx, token, false)
+}
+
+func (s *Service) authenticate(ctx context.Context, token string, touch bool) (Session, error) {
 	if !validTokenShape(token) {
 		return Session{}, ErrUnauthenticated
 	}
@@ -422,7 +432,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 		return Session{}, ErrUnauthenticated
 	}
 	idle := rec.IdleExpiresAt
-	if now.Sub(rec.LastSeenAt) >= s.cfg.TouchInterval {
+	if touch && now.Sub(rec.LastSeenAt) >= s.cfg.TouchInterval {
 		idle = minTime(now.Add(s.cfg.IdleTTL), rec.AbsoluteExpiresAt)
 		if err := s.store.TouchSession(ctx, rec.ID, now, idle); err != nil {
 			// Not security relevant: the session is valid; it just expires earlier than extended.

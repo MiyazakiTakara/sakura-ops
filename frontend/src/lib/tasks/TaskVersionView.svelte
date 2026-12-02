@@ -17,6 +17,8 @@
 	import StaleBanner from '../shell/StaleBanner.svelte';
 	import CopyDialog from './CopyDialog.svelte';
 	import DefinitionView from './DefinitionView.svelte';
+	import PlanForm from '../runs/PlanForm.svelte';
+	import { canPlanAnywhere } from '../runs/model';
 	import { shortDigest, SOURCE_LABEL, versionPath } from './model';
 	import RetireDialog from './RetireDialog.svelte';
 	import AvailabilityBadge from './AvailabilityBadge.svelte';
@@ -220,6 +222,18 @@
 					wersja jest niezmienna.
 				</p>
 			</section>
+
+			{#if d.availability.runnable && !t.retired}
+				{#if canPlanAnywhere(auth.permissions)}
+					{#key `${slug}@${d.version}`}
+						<PlanForm {auth} def={d} />
+					{/key}
+				{:else}
+					<p class="acc-notice" data-testid="plan-no-permission">
+						Planowanie wymaga uprawnienia run.plan, którego Twoje konto nie ma w żadnym zakresie.
+					</p>
+				{/if}
+			{/if}
 
 			<DefinitionView def={d} idPrefix="tv" />
 		{/if}

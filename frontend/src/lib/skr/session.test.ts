@@ -225,6 +225,7 @@ describe('completion', () => {
 		expect((await m.s.complete('go ', sig))?.candidates).toEqual([
 			'pulpit',
 			'serwery',
+			'uruchomienia',
 			'ustawienia',
 			'zadania'
 		]);

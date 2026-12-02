@@ -150,7 +150,7 @@ test.describe('catalog', () => {
 		await signIn(page, authCreds(), '/tasks');
 		await expect(page.getByRole('heading', { level: 1, name: 'Zadania' })).toBeVisible();
 		await expect(page.getByTestId('not-runnable-banner')).toContainText(
-			'Zadań nie można jeszcze uruchamiać'
+			'Uruchamianie jest ograniczone'
 		);
 
 		await page.getByLabel('Źródło', { exact: true }).selectOption('builtin');
@@ -349,7 +349,7 @@ test.describe('task detail', () => {
 		const prev = page.getByTestId('form-preview');
 		await expect(prev).toBeVisible();
 		await expect(page.getByTestId('form-preview-note')).toContainText(
-			'Podgląd formularza — uruchamianie zadań będzie dostępne po wdrożeniu planów'
+			'Podgląd formularza — wartości z podglądu nie są wysyłane'
 		);
 		// Nothing to submit: no button and no submit control inside the preview.
 		await expect(prev.getByRole('button')).toHaveCount(0);

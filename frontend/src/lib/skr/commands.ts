@@ -1,7 +1,7 @@
 // The skr command set. Every command is a compiled-in definition that calls an existing API
 // endpoint (or does something purely local: help, clear, history, go, logout). There is no
-// command that runs a program, reads a file or reaches another origin. Mutations are limited to
-// logout: the other API mutations need re-authentication and are not offered here yet.
+// command that runs a program, reads a file or reaches another origin. Mutations: logout, and
+// plan/run (runCommands.ts; run asks for a confirmation). Mutations that need re-authentication are not offered.
 import {
 	failure,
 	getAuditPage,
@@ -43,11 +43,13 @@ import {
 	whenSummary
 } from '../tasks/model';
 import { sanitizeLine } from './text';
+import { RUN_SPECS } from './runCommands';
 
 export const PLACES = {
 	pulpit: '/',
 	serwery: '/servers',
 	zadania: '/tasks',
+	uruchomienia: '/runs',
 	ustawienia: '/settings'
 };
 
@@ -748,11 +750,11 @@ const specs: CommandSpec<SkrContext>[] = [
 	},
 	{
 		path: ['go'],
-		summary: 'Przechodzi do widoku aplikacji: pulpit, serwery, zadania, ustawienia.',
+		summary: 'Przechodzi do widoku aplikacji: pulpit, serwery, zadania, uruchomienia, ustawienia.',
 		args: [
 			{
 				name: 'miejsce',
-				help: 'pulpit | serwery | zadania | ustawienia',
+				help: 'pulpit | serwery | zadania | uruchomienia | ustawienia',
 				required: true,
 				kind: { oneOf: Object.keys(PLACES) }
 			}
@@ -801,7 +803,13 @@ const ALIASES: Record<string, string> = {
 	'show tokens': 'tokens list'
 };
 
-export const registry = new Registry<SkrContext>(specs, ALIASES);
+/** The plan and run commands sit after the task commands (the help list follows the order of the registry). */
+function withRunCommands(list: CommandSpec<SkrContext>[]): CommandSpec<SkrContext>[] {
+	const at = list.findIndex((s) => s.path.join(' ') === 'users list');
+	return [...list.slice(0, at), ...RUN_SPECS, ...list.slice(at)];
+}
+
+export const registry = new Registry<SkrContext>(withRunCommands(specs), ALIASES);
 
 /** Commands whose usage the user may see as available (permission hint only; the server decides). */
 export function helpFor(topic: readonly string[], ctx: SkrContext): CommandOutput {
@@ -854,6 +862,11 @@ export function describe(spec: CommandSpec<SkrContext>): CommandOutput {
 	];
 	for (const a of spec.args) {
 		lines.push({ text: `  <${a.name}>  ${a.help}${a.required ? '' : ' (opcjonalnie)'}` });
+	}
+	for (const o of spec.options ?? []) {
+		lines.push({
+			text: `  --${o.name} <${o.value}>  ${o.help}${o.required ? '' : ' (opcjonalnie)'}${o.repeatable ? ', można powtarzać' : ''}`
+		});
 	}
 	if (spec.permission)
 		lines.push({
