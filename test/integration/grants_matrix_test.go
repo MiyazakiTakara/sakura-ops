@@ -23,6 +23,14 @@ import (
 
 const grantsGolden = "testdata/role_grants.golden"
 
+// SQL fragments shared by the ACL queries: the grantee name (PUBLIC for 0), the privileges
+// of one grantee with the grant option marked, and the schemas that are not the system's.
+const (
+	grantee    = `CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END`
+	privs      = `string_agg(a.privilege_type || CASE WHEN a.is_grantable THEN '*' ELSE '' END, ' ' ORDER BY a.privilege_type)`
+	userSchema = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'`
+)
+
 func grantMatrix(t *testing.T, c *cluster, db string) string {
 	t.Helper()
 	conn := c.superConn(t, db)
@@ -132,13 +140,49 @@ ORDER BY 1`)
 		   FROM pg_roles r WHERE r.rolname LIKE 'sakuraops\_%'`,
 		`SELECT 'database ' || r.rolname || ': ' || coalesce((SELECT string_agg(p, ' ' ORDER BY p) FROM unnest(ARRAY['CONNECT','CREATE','TEMPORARY']) p WHERE has_database_privilege(r.oid, current_database(), p)), '')
 		   FROM pg_roles r WHERE r.rolname LIKE 'sakuraops\_%'`,
-		`SELECT 'PUBLIC relation ' || c.relname || ': ' || a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		   CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE n.nspname = 'sakuraops' AND a.grantee = 0`,
-		`SELECT 'PUBLIC column ' || c.relname || '.' || at.attname || ': ' || a.privilege_type FROM pg_attribute at JOIN pg_class c ON c.oid = at.attrelid
-		   JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(at.attacl) a WHERE n.nspname = 'sakuraops' AND a.grantee = 0`,
-		`SELECT 'default ACL: ' || defaclobjtype::text || ' ' || pg_get_userbyid(defaclrole) FROM pg_default_acl`,
-		`SELECT 'PUBLIC schema: ' || a.privilege_type FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname = 'sakuraops' AND a.grantee = 0`,
-		`SELECT 'PUBLIC database: ' || a.privilege_type FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a WHERE d.datname = current_database() AND a.grantee = 0`,
+		// Every grantee of every ACL, read from the catalogue (aclexplode) and not through
+		// has_*_privilege() for a chosen list of roles: a grant to pg_monitor, to PUBLIC or to a
+		// role added by a later migration is a line here. The owner's own entry is the implicit
+		// owner privilege (the "owner" lines above pin who owns what), so it is left out.
+		`SELECT 'acl relation ' || n.nspname || '.' || c.relname || ' [' || c.relkind::text || '] ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a
+		  WHERE ` + userSchema + ` AND a.grantee <> c.relowner AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+		  GROUP BY n.nspname, c.relname, c.relkind, a.grantee`,
+		`SELECT 'acl column ' || n.nspname || '.' || c.relname || '.' || at.attname || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_attribute at JOIN pg_class c ON c.oid = at.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		   CROSS JOIN LATERAL aclexplode(at.attacl) a
+		  WHERE ` + userSchema + ` AND a.grantee <> c.relowner AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+		    AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) NOT LIKE 'sakuraops\_%') -- the sakuraops_% roles are pinned column by column above
+		  GROUP BY n.nspname, c.relname, at.attname, a.grantee`,
+		`SELECT 'acl function ' || p.oid::regprocedure::text || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace CROSS JOIN LATERAL aclexplode(p.proacl) a
+		  WHERE ` + userSchema + ` AND a.grantee <> p.proowner AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+		  GROUP BY p.oid, a.grantee`,
+		`SELECT 'acl type ' || n.nspname || '.' || t.typname || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace CROSS JOIN LATERAL aclexplode(t.typacl) a
+		  WHERE ` + userSchema + ` AND a.grantee <> t.typowner AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')
+		  GROUP BY n.nspname, t.typname, a.grantee`,
+		`SELECT 'acl schema ' || n.nspname || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+		  WHERE ` + userSchema + ` AND a.grantee <> n.nspowner GROUP BY n.nspname, a.grantee`,
+		`SELECT 'acl language ' || l.lanname || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_language l CROSS JOIN LATERAL aclexplode(l.lanacl) a WHERE a.grantee <> l.lanowner AND l.lanname NOT IN ('internal','c','sql')
+		  GROUP BY l.lanname, a.grantee`,
+		`SELECT 'acl database (the migrated one) ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a WHERE d.datname = current_database() AND a.grantee <> d.datdba
+		  GROUP BY a.grantee`,
+		`SELECT 'default ACL: ' || pg_get_userbyid(d.defaclrole) || ' in ' || coalesce(n.nspname, '*') || ' ' || d.defaclobjtype::text || ' ' || ` + grantee + ` || ': ' || ` + privs + `
+		   FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+		  GROUP BY d.defaclrole, n.nspname, d.defaclobjtype, a.grantee`,
+		// Roles and memberships of the cluster. A migration cannot create a role (the migrator has
+		// no CREATEROLE; the roles come from db/bootstrap/roles.sql), but a migration run by a
+		// superuser could, and GRANT pg_monitor TO sakuraops_app is a membership and no ACL. The
+		// memberships among the pg_% predefined roles are the server's own. The it_% roles are made and dropped by other tests of this package on the same cluster.
+		`SELECT 'role ' || r.rolname || ': super=' || r.rolsuper || ' login=' || r.rolcanlogin || ' createdb=' || r.rolcreatedb || ' createrole=' || r.rolcreaterole
+		   || ' replication=' || r.rolreplication || ' bypassrls=' || r.rolbypassrls || ' inherit=' || r.rolinherit || ' connlimit=' || r.rolconnlimit
+		   FROM pg_roles r WHERE r.rolname NOT LIKE 'pg\_%' AND r.rolname NOT LIKE 'it\_%'`,
+		`SELECT 'membership ' || pg_get_userbyid(m.member) || ' in ' || pg_get_userbyid(m.roleid) || ': admin=' || m.admin_option || ' inherit=' || m.inherit_option || ' set=' || m.set_option
+		   FROM pg_auth_members m WHERE pg_get_userbyid(m.member) NOT LIKE 'pg\_%' AND pg_get_userbyid(m.member) NOT LIKE 'it\_%' AND pg_get_userbyid(m.roleid) NOT LIKE 'it\_%'`,
 		`SELECT 'row security: ' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'sakuraops' AND c.relrowsecurity`,
 	} {
 		rs, err := conn.Query(ctx, q)

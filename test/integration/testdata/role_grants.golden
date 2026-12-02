@@ -1,3 +1,65 @@
+acl database (the migrated one) sakuraops_app: CONNECT
+acl database (the migrated one) sakuraops_gateway: CONNECT
+acl database (the migrated one) sakuraops_issuer: CONNECT
+acl database (the migrated one) sakuraops_migrator: CONNECT
+acl database (the migrated one) sakuraops_signer: CONNECT
+acl database (the migrated one) sakuraops_worker: CONNECT
+acl function sakuraops.run_aggregate(uuid) sakuraops_worker: EXECUTE
+acl function sakuraops.schema_version() sakuraops_app: EXECUTE
+acl relation sakuraops.agent_certificates [r] sakuraops_app: SELECT
+acl relation sakuraops.agent_certificates [r] sakuraops_issuer: INSERT SELECT
+acl relation sakuraops.agent_connections [r] sakuraops_app: SELECT
+acl relation sakuraops.agent_connections [r] sakuraops_gateway: INSERT SELECT
+acl relation sakuraops.agent_identities [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.agent_identities [r] sakuraops_issuer: SELECT
+acl relation sakuraops.api_tokens [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.audit_denied_buckets [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.audit_events [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.command_events [r] sakuraops_gateway: INSERT SELECT
+acl relation sakuraops.commands [r] sakuraops_worker: INSERT SELECT
+acl relation sakuraops.host_group_members [r] sakuraops_app: DELETE INSERT SELECT
+acl relation sakuraops.host_groups [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.host_runs [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.host_runs [r] sakuraops_worker: SELECT
+acl relation sakuraops.host_tags [r] sakuraops_app: DELETE INSERT SELECT
+acl relation sakuraops.hosts [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.instance_settings [r] sakuraops_app: SELECT UPDATE
+acl relation sakuraops.issuer_journal [r] sakuraops_app: SELECT
+acl relation sakuraops.issuer_journal [r] sakuraops_issuer: INSERT SELECT
+acl relation sakuraops.login_throttle [r] sakuraops_app: DELETE INSERT SELECT UPDATE
+acl relation sakuraops.outbox [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.outbox [r] sakuraops_worker: SELECT
+acl relation sakuraops.plan_targets [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.plan_targets [r] sakuraops_signer: SELECT
+acl relation sakuraops.plan_targets [r] sakuraops_worker: SELECT
+acl relation sakuraops.plans [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.plans [r] sakuraops_signer: SELECT
+acl relation sakuraops.plans [r] sakuraops_worker: SELECT
+acl relation sakuraops.profile_versions [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.profiles [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.roles [r] sakuraops_app: SELECT
+acl relation sakuraops.run_cancels [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.run_cancels [r] sakuraops_worker: SELECT
+acl relation sakuraops.runs [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.runs [r] sakuraops_worker: SELECT
+acl relation sakuraops.sessions [r] sakuraops_app: DELETE INSERT SELECT UPDATE
+acl relation sakuraops.signer_cancels [r] sakuraops_app: SELECT
+acl relation sakuraops.signer_cancels [r] sakuraops_signer: INSERT SELECT
+acl relation sakuraops.signer_journal [r] sakuraops_app: SELECT
+acl relation sakuraops.signer_journal [r] sakuraops_signer: INSERT SELECT
+acl relation sakuraops.step_runs [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.step_runs [r] sakuraops_worker: SELECT
+acl relation sakuraops.task_drafts [r] sakuraops_app: DELETE INSERT SELECT
+acl relation sakuraops.task_versions [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.tasks [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.user_role_grants [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.users [r] sakuraops_app: INSERT SELECT
+acl schema public PUBLIC: USAGE
+acl schema sakuraops sakuraops_app: USAGE
+acl schema sakuraops sakuraops_gateway: USAGE
+acl schema sakuraops sakuraops_issuer: USAGE
+acl schema sakuraops sakuraops_signer: USAGE
+acl schema sakuraops sakuraops_worker: USAGE
 database sakuraops_app: CONNECT
 database sakuraops_gateway: CONNECT
 database sakuraops_issuer: CONNECT
@@ -169,6 +231,13 @@ relation users [r] sakuraops_app: SELECT INSERT UPDATE(disabled,must_change_pass
 relation users [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation users [r] sakuraops_signer: SELECT(disabled,id,revision)
 relation users [r] sakuraops_worker: SELECT(disabled,id,revision)
+role postgres: super=true login=true createdb=true createrole=true replication=true bypassrls=true inherit=true connlimit=-1
+role sakuraops_app: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_gateway: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_issuer: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_migrator: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_signer: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_worker: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 schema public sakuraops_app: USAGE
 schema public sakuraops_gateway: USAGE
 schema public sakuraops_issuer: USAGE
