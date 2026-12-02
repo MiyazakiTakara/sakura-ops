@@ -4,7 +4,6 @@ package release
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"os"
 	"os/exec"
@@ -23,19 +22,37 @@ func requireBuildTests(t *testing.T) {
 	}
 }
 
-func buildOnce(t *testing.T, out string, arches []string, tmpdir string) (*Manifest, []byte) {
+const buildScript = "../../scripts/release-build.sh"
+
+func pubKeyFile(t *testing.T) string {
 	t.Helper()
-	pub := vectorKey().Public().(ed25519.PublicKey)
-	if err := os.MkdirAll(tmpdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tmpdir)
-	m, err := Build(context.Background(), BuildOptions{RepoDir: "../..", OutDir: out, Version: "0.2.0-alpha.1", Commit: "0123456789ab", SourceDateEpoch: 1700000000,
-		Arches: arches, PublicKey: pub, MinProtocol: Protocol{Major: 1, Minor: 1}})
+	b, err := MarshalPublicKeyPEM(vectorKey().Public().(ed25519.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
+	p := filepath.Join(t.TempDir(), "release.pub")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// scriptBuild runs scripts/release-build.sh the way CI does, with a private TMPDIR, and returns the manifest it wrote.
+func scriptBuild(t *testing.T, out string, arches string, sde string, tmpdir string) (*Manifest, []byte) {
+	t.Helper()
+	if err := os.MkdirAll(tmpdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", buildScript, "-o", out, "-v", "0.2.0-alpha.1", "-c", "0123456789ab", "-k", pubKeyFile(t), "-e", sde, "-a", arches)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmpdir)
+	if o, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("release-build.sh: %v\n%s", err, o)
+	}
 	b, err := os.ReadFile(filepath.Join(out, ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseManifest(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +63,8 @@ func buildOnce(t *testing.T, out string, arches []string, tmpdir string) (*Manif
 func TestBuildIsReproducible(t *testing.T) {
 	requireBuildTests(t)
 	base := t.TempDir()
-	m1, b1 := buildOnce(t, filepath.Join(base, "a"), []string{ArchAMD64, ArchARM64}, filepath.Join(base, "tmp-a"))
-	m2, b2 := buildOnce(t, filepath.Join(base, "b"), []string{ArchAMD64, ArchARM64}, filepath.Join(base, "tmp-b"))
+	m1, b1 := scriptBuild(t, filepath.Join(base, "a"), "amd64,arm64", "1700000000", filepath.Join(base, "tmp-a"))
+	m2, b2 := scriptBuild(t, filepath.Join(base, "b"), "amd64,arm64", "1700000000", filepath.Join(base, "tmp-b"))
 	if !bytes.Equal(b1, b2) {
 		t.Fatalf("manifests differ:\n%s\n%s", b1, b2)
 	}
@@ -69,14 +86,7 @@ func TestBuildIsReproducible(t *testing.T) {
 		}
 	}
 	// A different source date epoch must change the output (so the test is not comparing constants).
-	pub := vectorKey().Public().(ed25519.PublicKey)
-	t.Setenv("TMPDIR", filepath.Join(base, "tmp-c"))
-	os.MkdirAll(filepath.Join(base, "tmp-c"), 0o755)
-	m3, err := Build(context.Background(), BuildOptions{RepoDir: "../..", OutDir: filepath.Join(base, "c"), Version: "0.2.0-alpha.1", Commit: "0123456789ab", SourceDateEpoch: 1700000001,
-		Arches: []string{ArchAMD64}, PublicKey: pub, MinProtocol: Protocol{Major: 1, Minor: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m3, _ := scriptBuild(t, filepath.Join(base, "c"), "amd64", "1700000001", filepath.Join(base, "tmp-c"))
 	for _, a := range m3.Artefacts {
 		for _, b := range m1.Artefacts {
 			if a.File == b.File && a.SHA256 == b.SHA256 {
@@ -97,7 +107,7 @@ func TestBuiltDebContent(t *testing.T) {
 	}
 	base := t.TempDir()
 	out := filepath.Join(base, "dist")
-	m, _ := buildOnce(t, out, []string{ArchAMD64}, base)
+	m, _ := scriptBuild(t, out, "amd64", "1700000000", filepath.Join(base, "tmp"))
 	if _, err := SignDir(out, vectorKey()); err != nil {
 		t.Fatal(err)
 	}
@@ -196,30 +206,94 @@ func TestBuiltDebContent(t *testing.T) {
 	}
 }
 
-func TestBuildRefusals(t *testing.T) {
-	pub := vectorKey().Public().(ed25519.PublicKey)
-	ok := BuildOptions{RepoDir: "../..", OutDir: filepath.Join(t.TempDir(), "o"), Version: "1.0.0", Commit: "0123456789ab", SourceDateEpoch: 1700000000, Arches: []string{ArchAMD64}, PublicKey: pub}
-	mut := map[string]func(o *BuildOptions){
-		"version":     func(o *BuildOptions) { o.Version = "1.0" },
-		"ldflags":     func(o *BuildOptions) { o.Version = "1.0.0 -X main.x=y" },
-		"commit":      func(o *BuildOptions) { o.Commit = "abc; rm -rf" },
-		"epoch":       func(o *BuildOptions) { o.SourceDateEpoch = 0 },
-		"no key":      func(o *BuildOptions) { o.PublicKey = nil },
-		"arch":        func(o *BuildOptions) { o.Arches = []string{"riscv64"} },
-		"no arch":     func(o *BuildOptions) { o.Arches = nil },
-		"repeat arch": func(o *BuildOptions) { o.Arches = []string{"amd64", "amd64"} },
-		"not a repo":  func(o *BuildOptions) { o.RepoDir = t.TempDir() },
-		"non-empty": func(o *BuildOptions) {
-			os.MkdirAll(o.OutDir, 0o755)
-			os.WriteFile(filepath.Join(o.OutDir, "x"), nil, 0o644)
-		},
+// The script validates before it builds: nothing that reaches -ldflags or a file name is accepted unchecked.
+func TestBuildScriptRefusals(t *testing.T) {
+	pub := pubKeyFile(t)
+	good := []string{"-v", "1.0.0", "-c", "0123456789ab", "-k", pub, "-e", "1700000000", "-a", "amd64"}
+	repl := func(flag, val string) []string {
+		a := append([]string(nil), good...)
+		for i := range a {
+			if a[i] == flag {
+				a[i+1] = val
+			}
+		}
+		return a
 	}
-	for name, fn := range mut {
-		o := ok
-		o.OutDir = filepath.Join(t.TempDir(), "o")
-		fn(&o)
-		if _, err := Build(context.Background(), o); err == nil {
+	cases := map[string][]string{
+		"version":      repl("-v", "1.0"),
+		"ldflags":      repl("-v", "1.0.0 -X main.x=y"),
+		"quote":        repl("-v", `1.0.0"`),
+		"build meta":   repl("-v", "1.0.0+x"),
+		"commit":       repl("-c", "abc; rm -rf"),
+		"commit upper": repl("-c", "ABCDEF0"),
+		"epoch":        repl("-e", "1700000000; true"),
+		"arch":         repl("-a", "riscv64"),
+		"arch list":    repl("-a", "amd64,amd64;x"),
+		"no key file":  repl("-k", filepath.Join(t.TempDir(), "missing")),
+	}
+	for name, args := range cases {
+		out := filepath.Join(t.TempDir(), "out")
+		cmd := exec.Command("bash", append([]string{buildScript, "-o", out}, args...)...)
+		o, err := cmd.CombinedOutput()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 {
+			t.Errorf("%s: err = %v\n%s", name, err, o)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%s: the output directory was created for a refused build", name)
+		}
+	}
+	// A non-empty output directory is refused too.
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "x"), nil, 0o644)
+	if o, err := exec.Command("bash", append([]string{buildScript, "-o", dir}, good...)...).CombinedOutput(); err == nil {
+		t.Errorf("non-empty output accepted\n%s", o)
+	}
+}
+
+func TestWriteManifestRefusals(t *testing.T) {
+	bin, err := os.Executable() // any Go binary carries build info
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := vectorKey().Public().(ed25519.PublicKey)
+	opts := func(dir string) ManifestOptions {
+		return ManifestOptions{Dir: dir, Version: "1.0.0", Commit: "0123456789ab", SourceDateEpoch: 1700000000, PublicKey: pub, MinProtocol: Protocol{Major: 1}, AgentBinary: bin}
+	}
+	put := func(dir, name string) { os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644) }
+
+	dir := t.TempDir()
+	put(dir, "sakuraops-agent_1.0.0_amd64.deb")
+	put(dir, "sakuraops-agent-1.0.0.x86_64.rpm")
+	m, err := WriteManifest(opts(dir))
+	if err != nil || len(m.Artefacts) != 2 {
+		t.Fatalf("good directory: %v", err)
+	}
+	if _, err := WriteManifest(opts(dir)); err == nil {
+		t.Error("an existing manifest was overwritten")
+	}
+	for name, mk := range map[string]func(dir string){
+		"other version in a name": func(d string) { put(d, "sakuraops-agent_1.0.1_amd64.deb") },
+		"stray file":              func(d string) { put(d, "notes.txt") },
+		"unknown arch":            func(d string) { put(d, "sakuraops-agent_1.0.0_riscv64.deb") },
+		"symlink":                 func(d string) { os.Symlink("/etc/passwd", filepath.Join(d, "sakuraops-agent_1.0.0_arm64.deb")) },
+		"subdirectory":            func(d string) { os.Mkdir(filepath.Join(d, "sub"), 0o755) },
+		"empty directory":         func(d string) {},
+	} {
+		d := t.TempDir()
+		mk(d)
+		if _, err := WriteManifest(opts(d)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	bad := opts(t.TempDir())
+	bad.Commit = "xyz"
+	if _, err := WriteManifest(bad); err == nil {
+		t.Error("bad commit accepted")
+	}
+	bad = opts(t.TempDir())
+	bad.AgentBinary = filepath.Join(t.TempDir(), "missing")
+	if _, err := WriteManifest(bad); err == nil {
+		t.Error("missing binary accepted")
 	}
 }
