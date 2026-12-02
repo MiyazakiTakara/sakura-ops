@@ -51,6 +51,7 @@ func (s *server) registerAPI(mux *http.ServeMux) {
 	s.registerRuns(mux)
 	s.registerRunEvents(mux)
 	s.registerAgents(mux)
+	s.registerEnrollments(mux)
 
 	s.route(mux, "/api/v1/settings",
 		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().NeedsSettingsService(), s.getSettings),

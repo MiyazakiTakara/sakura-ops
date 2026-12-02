@@ -17,6 +17,8 @@ acl relation sakuraops.audit_denied_buckets [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.audit_events [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.command_events [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.commands [r] sakuraops_worker: INSERT SELECT
+acl relation sakuraops.enrollment_attempts [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.enrollment_invites [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.host_group_members [r] sakuraops_app: DELETE INSERT SELECT
 acl relation sakuraops.host_groups [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_app: INSERT SELECT
@@ -73,6 +75,11 @@ function sakuraops.append_only_guard() owner=sakuraops_migrator security_definer
 function sakuraops.audit_denied_buckets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.audit_events_retention_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.commands_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_attempts_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_invites_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_on_connection() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_on_host_change() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_on_identity_revoked() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
@@ -101,6 +108,8 @@ owner audit_denied_buckets: sakuraops_migrator
 owner audit_events: sakuraops_migrator
 owner command_events: sakuraops_migrator
 owner commands: sakuraops_migrator
+owner enrollment_attempts: sakuraops_migrator
+owner enrollment_invites: sakuraops_migrator
 owner goose_db_version: sakuraops_migrator
 owner host_group_members: sakuraops_migrator
 owner host_groups: sakuraops_migrator
@@ -151,6 +160,10 @@ relation commands [r] sakuraops_app: SELECT(acked_at,agent_id,command_id,created
 relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelope,cancel_expires_at,cancel_key_id,cancel_signature,command_id,created_at,deadline_at,envelope,expires_at,host_id,key_id,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,signature,started_at,status) UPDATE(acked_at,deadline_at,finished_at,next_offer_at,offer_attempts,offer_epoch,offered_at,reason,started_at,status)
 relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
+relation enrollment_attempts [r] sakuraops_app: SELECT INSERT UPDATE(cert_issued_at,cert_issuer_key_id,cert_serial,nonce_expires_at,nonce_hash)
+relation enrollment_attempts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation enrollment_invites [r] sakuraops_app: SELECT INSERT UPDATE(agent_id,approved_at,approved_by,claimed_at,closed_at,closed_by,closed_reason,mismatches,pending_at,state,updated_at)
+relation enrollment_invites [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_group_members [r] sakuraops_app: SELECT INSERT DELETE
 relation host_group_members [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER

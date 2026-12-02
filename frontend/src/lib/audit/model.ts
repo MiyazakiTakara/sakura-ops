@@ -44,7 +44,14 @@ export const ACTION_LABEL: Record<string, string> = {
 	'agent.freeze_clear': 'Zdjęcie blokady agenta',
 	'run.create': 'Uruchomienie zadania',
 	'run.cancel': 'Anulowanie uruchomienia',
-	'audit.prune': 'Usunięcie starej historii audytu'
+	'audit.prune': 'Usunięcie starej historii audytu',
+	'enrollment.create': 'Wystawienie zaproszenia do rejestracji agenta',
+	'enrollment.claim': 'Zgłoszenie klucza przez agenta (użycie zaproszenia)',
+	'enrollment.approve': 'Zatwierdzenie klucza agenta po porównaniu odcisku',
+	'enrollment.revoke': 'Unieważnienie zaproszenia do rejestracji',
+	'enrollment.reject': 'Odrzucenie rejestracji po błędnych odciskach',
+	'enrollment.expire': 'Wygaśnięcie zaproszenia do rejestracji',
+	'enrollment.activate': 'Aktywacja agenta po pierwszym połączeniu'
 };
 
 export const ACTIONS: readonly string[] = Object.keys(ACTION_LABEL);
@@ -59,6 +66,7 @@ export const ACTION_PREFIX_LABEL: Record<string, string> = {
 	'plan.': 'Plany',
 	'run.': 'Uruchomienia',
 	'agent.': 'Agenci',
+	'enrollment.': 'Rejestracja agentów',
 	'token.': 'Tokeny API',
 	'audit.': 'Audyt'
 };
