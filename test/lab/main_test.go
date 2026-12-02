@@ -59,11 +59,12 @@ func runMain(m *testing.M) int {
 		labDir = filepath.Join(repo, "bin", "lab", "t"+strconv.Itoa(os.Getpid()%100000))
 		hub, err1 := freePort()
 		gw, err2 := freePort()
-		if err1 != nil || err2 != nil {
+		enr, err3 := freePort()
+		if err1 != nil || err2 != nil || err3 != nil {
 			fmt.Fprintln(os.Stderr, "no free loopback port", err1, err2)
 			return 1
 		}
-		args := []string{"up", "-dir", labDir, "-agents", "3", "-hub-port", strconv.Itoa(hub), "-gateway-port", strconv.Itoa(gw)}
+		args := []string{"up", "-dir", labDir, "-agents", "3", "-hub-port", strconv.Itoa(hub), "-gateway-port", strconv.Itoa(gw), "-enroll-port", strconv.Itoa(enr)}
 		if bin := firstEnv("SAKURAOPS_LAB_PG_BIN", "SAKURAOPS_IT_LOCAL_PG_BIN"); bin != "" {
 			args = append(args, "-pg-bin", bin)
 		}

@@ -110,6 +110,8 @@ func Run(ctx context.Context, o Options) error {
 		}
 		claim, err := o.Client.Claim(ctx, o.InviteID, tok, string(csr))
 		if err != nil {
+			// Nothing was certified and no credential was received: the key is useless (a lost answer needs a new invite anyway).
+			_ = os.Remove(cfg.KeyPath())
 			return err
 		}
 		st = attemptState{AttemptID: claim.AttemptID, Credential: claim.AttemptCredential, ExpiresAt: claim.ExpiresAt, Fingerprint: info.Fingerprint}
