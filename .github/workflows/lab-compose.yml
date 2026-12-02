@@ -50,24 +50,34 @@ jobs:
           mkdir "${LAB_WORK}"
           sudo scripts/lab-secrets.sh "${SAKURAOPS_LAB_SECRETS_DIR}"
       - name: Start the stack from scratch
+        id: up
         run: docker compose -f deployment/compose/compose.lab.yaml up -d --wait --wait-timeout 300
       - name: Health and readiness
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh health
       - name: Ports are loopback only
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh ports
       - name: Container hardening
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh hardening
       - name: Each service sees only its own secrets
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh secrets
       - name: Network isolation
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh networks
       - name: Gateway certificate and TLS
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh gateway-tls
       - name: Simulator is off, images carry no lab seam
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh simulator
       - name: Restart keeps data
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh persistence
       - name: Negative cases (missing secret, wrong DB password, role limits)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh negative
       - name: Container logs on failure
         if: failure()

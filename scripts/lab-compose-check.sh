@@ -181,7 +181,7 @@ step_secrets() {
       owner="$(stat -c %u "${secdir}/${n}")"
       if [[ "${owner}" == "${user%%:*}" ]]; then want+="${n} "; fi
     done
-    want="$(tr ' ' '\n' <<<"${want}" | sort | tr '\n' ' ')"
+    want="$(tr ' ' '\n' <<<"${want}" | grep -v '^$' | sort | tr '\n' ' ')"
     if [[ -n "${got}" ]]; then expect "uid ${user%%:*} (${s}) can read only the files it owns" "${got}" "${want}"; else bad "uid ${user%%:*} (${s}) read nothing at all"; fi
   done
   # Every file: mode 0400 and owned by the uid of the service that reads it.
@@ -322,7 +322,7 @@ neg_secrets() { # name -> a fresh secrets directory under ${work}
 }
 
 step_negative() {
-  local neg="sakuraops-labneg" out rc=0 sc="" state=""
+  local neg="sakuraops-labneg" out rc=0 sc="" state="" up_pid
   local -a negc=(docker compose -f "${compose_file}")
   local dsn_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U "$1" -d sakuraops -c "select 1"'
   local sql_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U sakuraops_app -d sakuraops -c "$1"'
@@ -331,7 +331,7 @@ step_negative() {
   # 1. A missing secret file stops the start: 'up' fails, names the file, and the hub never runs.
   neg_secrets neg1
   rm -f "${work}/neg1/app_database_url"
-  out="$(SAKURAOPS_LAB_SECRETS_DIR="${work}/neg1" "${negc[@]}" -p "${neg}" up -d 2>&1)" || rc=$?
+  out="$(SAKURAOPS_LAB_SECRETS_DIR="${work}/neg1" timeout 400 "${negc[@]}" -p "${neg}" up -d 2>&1)" || rc=$?
   if [[ "${rc}" != 0 ]]; then ok "a missing secret file makes 'up' fail (exit ${rc})"; else bad "'up' succeeded with a missing secret file"; fi
   check "the failure names the missing file" grep -q app_database_url <<<"${out}"
   check_not "the hub of the failed 'up' is not running" test -n "$(SAKURAOPS_LAB_SECRETS_DIR="${work}/neg1" "${negc[@]}" -p "${neg}" ps -q hub)"
@@ -346,7 +346,9 @@ step_negative() {
   # worker, which waits for a healthy signer, never starts.
   neg_secrets neg2
   sudo truncate -s 0 "${work}/neg2/signer_key"
-  SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" up -d >/dev/null 2>&1 || true
+  # 'up -d' may wait for the signer to become healthy, which never happens: run it in the background and stop it afterwards.
+  SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" timeout 400 "${negc[@]}" -p "${neg}2" up -d >/dev/null 2>&1 &
+  up_pid=$!
   for _ in $(seq 1 90); do
     sc="$(SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" ps -a -q signer)"
     if [[ -n "${sc}" ]]; then
@@ -359,6 +361,8 @@ step_negative() {
   check "the signer logged a configuration error" bash -c 'docker logs "$1" 2>&1 | grep -q "^serve:"' _ "${sc}"
   check_not "the signer never reported healthy" bash -c 'docker inspect --format "{{.State.Health.Status}}" "$1" | grep -qx healthy' _ "${sc}"
   check_not "the worker never started without a healthy signer" test -n "$(SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" ps -q worker)"
+  kill "${up_pid}" 2>/dev/null || true
+  wait "${up_pid}" 2>/dev/null || true
   SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" down -v --remove-orphans >/dev/null 2>&1 || true
   export SAKURAOPS_LAB_HUB_PORT="${hub_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
 
@@ -368,6 +372,7 @@ step_negative() {
   check_not "the app password does not open sakuraops_migrator" bash -c "sudo cat '${secdir}/app_password' | docker run --rm -i --network ${proj}_db_setup --entrypoint bash ${pg_image} -c '${dsn_probe}' _ sakuraops_migrator"
   check "control: the right password opens sakuraops_app" bash -c "sudo cat '${secdir}/app_password' | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${dsn_probe}' _ sakuraops_app"
   # 5. The roles hold no more than their grants (the existing role design): the hub's role has no DDL and no access to the signer journal.
+  check "control: sakuraops_app can read the users table" bash -c "sudo cat '${secdir}/app_password' | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${sql_probe}' _ 'select count(*) from sakuraops.users'"
   check_not "sakuraops_app cannot create objects" bash -c "sudo cat '${secdir}/app_password' | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${sql_probe}' _ 'create table sakuraops.lab_probe(x int)'"
   check_not "sakuraops_app cannot read the signer journal" bash -c "sudo cat '${secdir}/app_password' | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${sql_probe}' _ 'select count(*) from sakuraops.signer_journal'"
 }
