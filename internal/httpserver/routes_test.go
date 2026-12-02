@@ -81,6 +81,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"GET /api/v1/hosts host.read any-scope token",
 		"POST /api/v1/hosts enrollment.manage",
 		"GET /api/v1/hosts/{host_id} host.read any-scope hidden token",
+		"GET /api/v1/hosts/{host_id}/facts host.read any-scope hidden token",
 		"PATCH /api/v1/hosts/{host_id} enrollment.manage",
 		"PUT /api/v1/hosts/{host_id}/env enrollment.manage reauth",
 		"PUT /api/v1/hosts/{host_id}/profile policy.manage reauth",
