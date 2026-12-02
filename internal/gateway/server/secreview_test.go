@@ -26,7 +26,6 @@ import (
 // ServerHello, and the registry must never see a stream for the identity it names.
 
 type certSpec struct {
-	name     string
 	selfSign bool
 	agentID  string
 	hostID   string

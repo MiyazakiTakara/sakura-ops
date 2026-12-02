@@ -3,7 +3,9 @@ package labkit
 import (
 	"bufio"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -55,6 +57,11 @@ func (l *Lab) PIDFile(name string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(strings.TrimSpace(string(b)))
+}
+
+// vanished reports whether err means the process no longer exists (its /proc entry disappeared).
+func vanished(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
 // UIDs returns the real and effective uid of a process (/proc/<pid>/status).
@@ -270,6 +277,9 @@ func socketsOfTree(pid int) ([]Sock, error) {
 	var all []Sock
 	for _, p := range Descendants(pid) {
 		s, err := Sockets(p)
+		if p != pid && vanished(err) {
+			continue // a child that exited after it was listed holds no socket
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -299,6 +309,11 @@ func (l *Lab) CheckProcesses(extra map[string]int) (*Report, error) {
 		}
 		for _, pid := range tree {
 			r, e, err := UIDs(pid)
+			if pid != p.PID && vanished(err) {
+				// A PostgreSQL backend can exit between the /proc walk and this read (a client just closed its
+				// connection). A process that no longer exists runs as nobody; the root process itself must exist.
+				continue
+			}
 			if err != nil {
 				return rep, err
 			}

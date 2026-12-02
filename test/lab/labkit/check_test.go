@@ -1,6 +1,9 @@
 package labkit
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -124,5 +127,29 @@ func TestCheckFilesFlagsALooseKey(t *testing.T) {
 	}
 	if rep := l.CheckFiles(); len(rep.Problems) != 2 {
 		t.Fatalf("want the loose key and the loose directory flagged, got %v", rep.Problems)
+	}
+}
+
+// A process that exited between the /proc walk and the read of its entries (a PostgreSQL backend whose client just
+// disconnected) must be recognised as gone, not reported as an error that aborts the boundary check.
+func TestReadsOfAnExitedProcessAreRecognisedAsVanished(t *testing.T) {
+	pid := 0
+	for p := 4194303; p > 1; p-- {
+		if _, err := os.Stat(fmt.Sprintf("/proc/%d", p)); errors.Is(err, fs.ErrNotExist) {
+			pid = p
+			break
+		}
+	}
+	if pid == 0 {
+		t.Fatal("no free pid found")
+	}
+	if _, _, err := UIDs(pid); !vanished(err) {
+		t.Fatalf("UIDs of a missing pid: %v, want a vanished error", err)
+	}
+	if _, err := Sockets(pid); !vanished(err) {
+		t.Fatalf("Sockets of a missing pid: %v, want a vanished error", err)
+	}
+	if vanished(errors.New("permission denied")) || vanished(nil) {
+		t.Fatal("only a missing process counts as vanished")
 	}
 }
