@@ -5,7 +5,10 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,7 +23,13 @@ import (
 )
 
 // Store implements worker.Store on a store.Store opened with the worker role's DSN.
-type Store struct{ st *store.Store }
+type Store struct {
+	st *store.Store
+
+	compOnce sync.Once
+	comp     *task.Compiler
+	compErr  error
+}
 
 var _ worker.Store = (*Store)(nil)
 
@@ -163,6 +172,14 @@ func (s *Store) Prepare(ctx context.Context, c worker.Claim, now time.Time, avai
 			out.Kind, out.Reasons = worker.PrepareStale, byPriority(rs)
 			return nil
 		}
+		// Capabilities, before every command (issue #106): what the host's ACTIVE agent identity has reported NOW, in the snapshot of
+		// the transaction that also reserves the command id. The same rule as plan creation, run start and delivery.
+		if refused, err := s.checkStepCapability(ctx, t, p, c.HostID, step.StepID); err != nil {
+			return err
+		} else if refused != nil {
+			out.Kind, out.Reasons = worker.PrepareUnsupported, []string{refused.Code}
+			return nil
+		}
 		out.Kind = worker.PrepareSign
 		if step.State == "signing" && step.CommandID.Valid {
 			out.CommandID = step.CommandID.String()
@@ -182,6 +199,59 @@ func (s *Store) Prepare(ctx context.Context, c worker.Claim, now time.Time, avai
 		return worker.Prepared{}, err
 	}
 	return out, nil
+}
+
+// compiler builds the task compiler once (the compiled-in registry, like the signer's).
+func (s *Store) compiler() (*task.Compiler, error) {
+	s.compOnce.Do(func() { s.comp, s.compErr = task.NewCompiler(task.BuiltinRegistry()) })
+	return s.comp, s.compErr
+}
+
+// checkStepCapability applies plans.CheckCapabilities to the action@version of ONE step (the one about to be signed) on one host. The
+// host's environment is the live one, so the simulator exemption (capability_unknown only, lab hosts only) is decided on current
+// state, not on the plan's snapshot.
+func (s *Store) checkStepCapability(ctx context.Context, t *store.Tx, p plans.Plan, hostID, stepID string) (*plans.RefusedError, error) {
+	q := t.Queries()
+	tv, err := q.GetTaskLive(ctx, uid(p.TaskVersionID))
+	if err != nil {
+		return nil, err
+	}
+	comp, err := s.compiler()
+	if err != nil {
+		return nil, err
+	}
+	def, err := comp.Compile(tv.Canonical, task.FormatJSON)
+	if err != nil || def.Digest != p.TaskDigest {
+		return nil, plans.ErrIntegrity
+	}
+	ref := ""
+	for _, st := range def.Task.Steps {
+		if st.ID == stepID {
+			ref = st.Action + "@" + strconv.Itoa(st.Version)
+		}
+	}
+	if ref == "" {
+		return nil, fmt.Errorf("step %q is not in the task of plan %s", stepID, p.ID)
+	}
+	hid := []pgtype.UUID{uid(hostID)}
+	hosts, err := q.ListHostsLive(ctx, hid)
+	if err != nil {
+		return nil, err
+	}
+	if len(hosts) != 1 {
+		return nil, fmt.Errorf("host %s not found", hostID)
+	}
+	caps, err := q.ListHostActionCapabilities(ctx, hid)
+	if err != nil {
+		return nil, err
+	}
+	facts := plans.HostFacts{ID: hostID, Env: hosts[0].Env}
+	for _, r := range caps {
+		if r.ActionCapabilities != nil && r.CapabilitiesReportedAt.Valid {
+			facts.CapabilitiesReported, facts.Capabilities = true, r.ActionCapabilities
+		}
+	}
+	return plans.CheckCapabilities([]string{ref}, facts), nil
 }
 
 func byPriority(rs []string) []string {

@@ -85,9 +85,14 @@ func toAPIStepResult(r *runs.StepResult) *apitypes.RunStepResult {
 
 func (s *server) writeRunError(w http.ResponseWriter, err error) {
 	var ref *runs.RefusedError
+	var capRef *plans.RefusedError
 	var stale *runs.StaleError
 	rid := w.Header().Get("X-Request-ID")
 	switch {
+	case errors.As(err, &capRef) && (capRef.Code == plans.CodeCapabilityMissing || capRef.Code == plans.CodeCapabilityUnknown):
+		// Run start (issue #106): the same typed 424 as plan creation; nothing was stored.
+		writeJSON(w, http.StatusFailedDependency, apitypes.PlanCapabilityRefusedError{Code: apitypes.PlanCapabilityRefusedErrorCode(capRef.Code), Message: capRef.Message,
+			RequestId: rid, HostId: capRef.HostID, Action: capRef.Action})
 	case errors.As(err, &ref):
 		out := apitypes.RunRefusedError{Code: apitypes.RunRefusedErrorCode(ref.Code), Message: ref.Message, RequestId: rid}
 		if ref.StepID != "" {

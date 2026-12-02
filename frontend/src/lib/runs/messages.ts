@@ -94,7 +94,12 @@ const OTHER_REASON_LABEL: Record<string, string> = {
 		'krok używa warunku lub wyniku innego kroku, czego uruchomienia jeszcze nie obsługują',
 	risk_not_allowed: 'klasa ryzyka zadania nie jest dozwolona',
 	action_unsupported: 'akcja nie jest obsługiwana przez podpisującego',
-	adapter_unsupported: 'adapter nie jest obsługiwany przez podpisującego'
+	adapter_unsupported: 'adapter nie jest obsługiwany przez podpisującego',
+	// Capabilities rechecked at execution time (issue #106): the worker before signing, the gateway before offering.
+	capability_missing:
+		'aktywny agent serwera zgłosił listę akcji bez tej akcji; polecenie nie zostało wysłane i nic nie zostało wykonane',
+	capability_unknown:
+		'aktywny agent serwera nie zgłosił listy akcji, więc nie wiadomo, czy obsłuży akcję; polecenie nie zostało wysłane i nic nie zostało wykonane'
 };
 
 /** Codes of the signer wire protocol that surface as `signer_<code>` (failed host run). */
@@ -254,12 +259,17 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 		case 'capability_missing':
 			return (
 				`Agent na wybranym serwerze nie obsługuje akcji ${f.action ?? 'tego zadania'}. ` +
-				'Agent zgłosił listę obsługiwanych akcji i tej na niej nie ma (lokalna lista dozwolonych akcji agenta). Nic nie zostało utworzone.'
+				'Agent zgłosił listę obsługiwanych akcji i tej na niej nie ma (lokalna lista dozwolonych akcji agenta). ' +
+				(ctx === 'run_create'
+					? 'Uruchomienie nie zostało utworzone; plan pozostaje, ale ten serwer go nie wykona, dopóki agent nie zgłosi akcji.'
+					: 'Nic nie zostało utworzone.')
 			);
 		case 'capability_unknown':
 			return (
 				`Agent na wybranym serwerze nie zgłosił jeszcze obsługiwanych akcji, więc nie wiadomo, czy obsłuży ${f.action ?? 'akcję tego zadania'}. ` +
-				'Plan nie powstaje, dopóki agent się nie połączy i nie zgłosi akcji. Nic nie zostało utworzone.'
+				(ctx === 'run_create'
+					? 'Uruchomienie nie zostało utworzone: agent musi się najpierw połączyć i zgłosić obsługiwane akcje.'
+					: 'Plan nie powstaje, dopóki agent się nie połączy i nie zgłosi akcji. Nic nie zostało utworzone.')
 			);
 		case 'action_unavailable':
 			return 'Akcja zadania nie jest dostępna w tej wersji huba.';

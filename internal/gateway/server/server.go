@@ -88,27 +88,29 @@ type Server struct {
 
 // Stats are monotonic counters and gauges for tests and logs.
 type Stats struct {
-	Accepted        atomic.Int64 // Hellos accepted
-	Rejected        atomic.Int64 // Hellos refused
-	Closed          atomic.Int64
-	HandshakesDeny  atomic.Int64
-	OverCapacity    atomic.Int64
-	ConnsRefused    atomic.Int64
-	HeartbeatsSeen  atomic.Int64
-	OffersSent      atomic.Int64 // CommandOffers written (including re-offers of the same bytes)
-	OffersFenced    atomic.Int64 // offers refused by the fence (stale epoch, closed, frozen, no validity left)
-	CancelsSent     atomic.Int64
-	AcksApplied     atomic.Int64
-	EventsStored    atomic.Int64
-	ResultAcks      atomic.Int64
-	ReportsIgnored  atomic.Int64 // reports for a command that is not this agent's
-	IngestErrors    atomic.Int64
-	ProbesDead      atomic.Int64 // liveness probes that got no answer: the old stream was closed and fenced
-	ProbesAnswered  atomic.Int64 // liveness probes the old stream answered: a real duplicate
-	ProbesUnproven  atomic.Int64 // streams that could not be probed (fail closed)
-	peakStreams     atomic.Int64
-	currentConns    atomic.Int64
-	peakConnections atomic.Int64
+	Accepted       atomic.Int64 // Hellos accepted
+	Rejected       atomic.Int64 // Hellos refused
+	Closed         atomic.Int64
+	HandshakesDeny atomic.Int64
+	OverCapacity   atomic.Int64
+	ConnsRefused   atomic.Int64
+	HeartbeatsSeen atomic.Int64
+	OffersSent     atomic.Int64 // CommandOffers written (including re-offers of the same bytes)
+	OffersFenced   atomic.Int64 // offers refused by the fence (stale epoch, closed, frozen, no validity left)
+	// OffersCapabilityRefused counts offers refused because the agent's reported actions do not contain the command's action (issue #106).
+	OffersCapabilityRefused atomic.Int64
+	CancelsSent             atomic.Int64
+	AcksApplied             atomic.Int64
+	EventsStored            atomic.Int64
+	ResultAcks              atomic.Int64
+	ReportsIgnored          atomic.Int64 // reports for a command that is not this agent's
+	IngestErrors            atomic.Int64
+	ProbesDead              atomic.Int64 // liveness probes that got no answer: the old stream was closed and fenced
+	ProbesAnswered          atomic.Int64 // liveness probes the old stream answered: a real duplicate
+	ProbesUnproven          atomic.Int64 // streams that could not be probed (fail closed)
+	peakStreams             atomic.Int64
+	currentConns            atomic.Int64
+	peakConnections         atomic.Int64
 }
 
 // New validates the configuration and builds a Server. It does not listen.

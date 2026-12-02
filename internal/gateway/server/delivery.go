@@ -10,6 +10,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"sync"
 	"time"
@@ -118,6 +119,9 @@ type Commands interface {
 	Open(ctx context.Context, agentID string, limit int) ([]Command, error)
 	// MarkOffered moves ready|offered -> offered with this epoch, only while the stream still owns the agent (epoch, instance,
 	// open, not frozen) and the command has validity left; false means nothing was marked and nothing may be sent.
+	// Capabilities (issue #106): in the same transaction, under the locks of the command row and the agent's connection row, it checks
+	// that the agent's ACTIVE identity has reported the command's action@version (plans.CheckCapabilities). If not it returns false
+	// and an *OfferRefusedError: a command that was still ready is ended as rejected with the capability code, never sent.
 	MarkOffered(ctx context.Context, agentID, instanceID string, epoch uint64, commandID string, margin time.Duration) (bool, error)
 	// Get returns one command of this agent (never another agent's).
 	Get(ctx context.Context, agentID, commandID string) (Command, bool, error)
@@ -127,12 +131,24 @@ type Commands interface {
 	ApplyEvent(ctx context.Context, agentID string, e EventReport) (EventOutcome, error)
 }
 
+// OfferRefusedError is returned by Commands.MarkOffered (with ok false) when the command's action is not in the set the agent's
+// active identity reported: nothing was marked offered and nothing may be sent. Rejected tells whether the command was ended as
+// rejected with Code (it was still `ready`); a command that had already been offered is left alone, because the agent may hold it
+// (a lost acknowledgement) and is not offered again.
+type OfferRefusedError struct {
+	Code, Action string
+	Rejected     bool
+}
+
+func (e *OfferRefusedError) Error() string { return "offer refused: " + e.Code }
+
 // deliveryState is the per-stream delivery bookkeeping.
 type deliveryState struct {
 	once       sync.Once
 	wake       chan struct{}
 	mu         sync.Mutex
 	lastOffer  map[string]time.Time
+	capLogged  map[string]bool // commands whose capability refusal was already logged and counted (once per command)
 	lastCancel map[string]time.Time
 }
 
@@ -140,6 +156,7 @@ func (d *deliveryState) init() {
 	d.once.Do(func() {
 		d.wake = make(chan struct{}, 1)
 		d.lastOffer = map[string]time.Time{}
+		d.capLogged = map[string]bool{}
 		d.lastCancel = map[string]time.Time{}
 	})
 }
@@ -257,6 +274,18 @@ func (ss *session) deliverOnce() {
 		return
 	}
 	ok, err := s.cfg.Commands.MarkOffered(ctx, ss.id.AgentID, s.cfg.InstanceID, ss.epoch, c.ID, offerMargin)
+	var refused *OfferRefusedError
+	if errors.As(err, &refused) {
+		ss.dl.mu.Lock()
+		first := !ss.dl.capLogged[c.ID]
+		ss.dl.capLogged[c.ID] = true
+		ss.dl.mu.Unlock()
+		if first { // an already offered command stays refused on every poll: log and count it once
+			s.stats.OffersCapabilityRefused.Add(1)
+			s.log.Info("command not offered: the agent does not report its action", "agent_id", ss.id.AgentID, "command_id", c.ID, "code", refused.Code, "action", refused.Action, "rejected", refused.Rejected)
+		}
+		return
+	}
 	if err != nil {
 		if ss.ctx.Err() == nil {
 			s.log.Warn("marking a command offered failed", "agent_id", ss.id.AgentID, "command_id", c.ID, "err", err)

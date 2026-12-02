@@ -37,7 +37,11 @@ A plan is a frozen intent. **Nothing here runs anything**: no commands, no runs,
    that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`); then the host's agent must support every
    `action@version` of the task as it reported in its latest Hello (424 `capability_missing` when it reported a set without the
    action, 424 `capability_unknown` when it never reported one; both carry `host_id` and `action` as `<id>@<version>`). Simulator
-   actions are excused from `capability_unknown` only. docs/dev/capabilities.md.
+   actions are excused from `capability_unknown` only, and only on a `lab` host. docs/dev/capabilities.md. The same rule
+   (`plans.CheckCapabilities`) is applied again at run start (424, same body), by the worker before each command is signed
+   and by the gateway before each command is offered (issue #106, "Execution time" in that document). It is **not** a
+   `PlanReason`: the plan recheck (`GET /plans/{id}/check`, 409 `plan_stale`) and its enum are unchanged; a capability that
+   went away after planning shows up as the typed 424 at run start and as the `reason` of a blocked or failed step.
 
 **Only `active` hosts can be planned against.** No host is active yet in the product (enrollment is a later gate, NEXT-016+), so the
 tests simulate enrollment by setting `hosts.state = 'active'` as the owner role (`activeHost` in `test/integration/plans_test.go`).

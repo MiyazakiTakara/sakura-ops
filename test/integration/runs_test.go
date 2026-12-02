@@ -845,7 +845,10 @@ func TestWorkerAndHubRoleGrantsOnTheRunTables(t *testing.T) {
 	for _, sql := range []string{
 		`SELECT count(*) FROM sakuraops.signer_journal`, `SELECT count(*) FROM sakuraops.signer_cancels`,
 		`SELECT password_hash FROM sakuraops.users`, `SELECT alias FROM sakuraops.hosts`, `SELECT count(*) FROM sakuraops.audit_events`,
-		`SELECT count(*) FROM sakuraops.agent_identities`, `SELECT count(*) FROM sakuraops.command_events`,
+		// Migration 00025 grants only id, host_id and state of the identity and four columns of the connection row (the reported set).
+		`SELECT revoked_reason FROM sakuraops.agent_identities`, `SELECT epoch FROM sakuraops.agent_connections`, `SELECT nonce_digest FROM sakuraops.agent_connections`,
+		`UPDATE sakuraops.agent_connections SET action_capabilities = '{}'`, `UPDATE sakuraops.agent_identities SET state = 'revoked'`,
+		`SELECT count(*) FROM sakuraops.command_events`,
 		`INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'run.create', 'success', 'ok')`,
 		`UPDATE sakuraops.plans SET status = 'cancelled'`, `UPDATE sakuraops.hosts SET state = 'active'`, `UPDATE sakuraops.plan_targets SET host_env = 'prod'`,
 		`INSERT INTO sakuraops.runs (id) VALUES (gen_random_uuid())`, `INSERT INTO sakuraops.host_runs (id) VALUES (gen_random_uuid())`,
@@ -860,7 +863,8 @@ func TestWorkerAndHubRoleGrantsOnTheRunTables(t *testing.T) {
 		denied("worker", wk, sql)
 	}
 	for _, sql := range []string{`SELECT count(*) FROM sakuraops.host_runs`, `SELECT count(*) FROM sakuraops.commands`, `SELECT envelope FROM sakuraops.commands`,
-		`SELECT count(*) FROM sakuraops.plans`, `SELECT state FROM sakuraops.hosts`, `SELECT sakuraops.run_aggregate(gen_random_uuid())`} {
+		`SELECT count(*) FROM sakuraops.plans`, `SELECT state FROM sakuraops.hosts`, `SELECT sakuraops.run_aggregate(gen_random_uuid())`,
+		`SELECT id, host_id, state FROM sakuraops.agent_identities`, `SELECT agent_id, host_id, action_capabilities, capabilities_reported_at FROM sakuraops.agent_connections`} {
 		allowed("worker", wk, sql)
 	}
 	// The hub reads commands without the signed bytes and never writes the queue state.

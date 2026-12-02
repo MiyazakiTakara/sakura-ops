@@ -54,6 +54,9 @@ const (
 	PrepareSign
 	// PrepareStale: the plan recheck found Reasons for this host: block it, never sign.
 	PrepareStale
+	// PrepareUnsupported: the host's ACTIVE agent identity has not reported the step's action@version (Reasons[0] is
+	// capability_missing or capability_unknown, issue #106): block the host run with that reason, never sign.
+	PrepareUnsupported
 )
 
 // Prepared is the result of the per-step transaction (recheck, command id reserved).
@@ -83,7 +86,8 @@ type Store interface {
 	StartRuns(ctx context.Context, now time.Time) (int, error)
 	// Claim takes the next host run that needs work (fence + 1, lease until now+lease); ok is false when there is none.
 	Claim(ctx context.Context, owner string, lease time.Duration, now time.Time) (Claim, bool, error)
-	// Prepare, in one repeatable-read transaction: verifies the claim, rechecks the plan for the host, reserves the command id.
+	// Prepare, in one repeatable-read transaction: verifies the claim, rechecks the plan for the host, checks that the host's active
+	// agent identity reported the step's action@version (plans.CheckCapabilities, issue #106), reserves the command id.
 	Prepare(ctx context.Context, c Claim, now time.Time, avail plans.AvailabilityFunc) (Prepared, error)
 	// Complete stores the command (status ready), marks the step ready and releases the claim, in one transaction.
 	Complete(ctx context.Context, c Claim, p Prepared, cmd StoredCommand, now time.Time) error
@@ -149,6 +153,7 @@ type Config struct {
 // Stats are monotonically increasing counters (the process exposes them in its log; there is no metrics endpoint yet).
 type Stats struct {
 	RunsStarted, Claimed, Signed, Stale, Refused, Retried, FenceLost, Errors uint64
+	CapabilityBlocked                                                        uint64
 	Reconciled, CancelsSigned                                                uint64
 }
 
@@ -162,6 +167,7 @@ type Worker struct {
 	wake  chan struct{}
 
 	runsStarted, claimed, signed, stale, refused, retried, fenceLost, errs atomic.Uint64
+	unsupported                                                            atomic.Uint64
 	reconciled, cancelsSigned                                              atomic.Uint64
 
 	cdMu     sync.Mutex
@@ -231,7 +237,7 @@ func (w *Worker) Wake() {
 func (w *Worker) Stats() Stats {
 	return Stats{RunsStarted: w.runsStarted.Load(), Claimed: w.claimed.Load(), Signed: w.signed.Load(), Stale: w.stale.Load(),
 		Refused: w.refused.Load(), Retried: w.retried.Load(), FenceLost: w.fenceLost.Load(), Errors: w.errs.Load(),
-		Reconciled: w.reconciled.Load(), CancelsSigned: w.cancelsSigned.Load()}
+		Reconciled: w.reconciled.Load(), CancelsSigned: w.cancelsSigned.Load(), CapabilityBlocked: w.unsupported.Load()}
 }
 
 // Run starts Concurrency loops and returns when ctx ends and every loop has finished its current host run (graceful: a host run
@@ -334,6 +340,14 @@ func (w *Worker) handle(ctx context.Context, c Claim) {
 		}
 		w.stale.Add(1)
 		w.log.Info("host run blocked: plan recheck failed", "host_run", c.HostRunID, "reasons", strings.Join(p.Reasons, ","))
+		w.settle(c, w.refuse(ctx, c, p, "blocked", reason), "block")
+	case PrepareUnsupported:
+		reason := plans.CodeCapabilityUnknown // fail closed even if a store forgot the reason
+		if len(p.Reasons) > 0 {
+			reason = p.Reasons[0]
+		}
+		w.unsupported.Add(1)
+		w.log.Info("host run blocked: the agent does not report the action of the step", "host_run", c.HostRunID, "step", p.StepID, "reason", reason)
 		w.settle(c, w.refuse(ctx, c, p, "blocked", reason), "block")
 	case PrepareSign:
 		w.sign(ctx, c, p)

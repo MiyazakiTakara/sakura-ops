@@ -119,9 +119,16 @@ type NewRun struct {
 	Avail         plans.AvailabilityFunc
 }
 
-// StepPolicy inspects the verified plan and the stored task bytes inside the creation transaction and returns the step ids
-// (in order), or a *RefusedError.
-type StepPolicy func(p plans.Plan, taskCanonical []byte) ([]string, error)
+// StepPlan is what the step policy found in the stored task: the step ids in order and the distinct "<action>@<version>" pairs the
+// steps use (plans.ActionRefsOf), which the run-start capability check needs.
+type StepPlan struct {
+	StepIDs    []string
+	ActionRefs []string
+}
+
+// StepPolicy inspects the verified plan and the stored task bytes inside the creation transaction and returns the steps, or a
+// *RefusedError.
+type StepPolicy func(p plans.Plan, taskCanonical []byte) (StepPlan, error)
 
 // Store is the persistence of runs; internal/store implements it.
 type Store interface {
@@ -197,12 +204,15 @@ func (s *Service) event(a admin.Actor, action string, details map[string]string)
 func failureCode(err error) string {
 	var den *admin.DeniedError
 	var ref *RefusedError
+	var capRef *plans.RefusedError
 	var stale *StaleError
 	switch {
 	case errors.As(err, &den):
 		return den.Decision.Code
 	case errors.As(err, &ref):
 		return ref.Code
+	case errors.As(err, &capRef):
+		return capRef.Code // capability_missing / capability_unknown at run start (issue #106)
 	case errors.As(err, &stale):
 		return "plan_stale"
 	case errors.Is(err, ErrIdempotencyConflict):
@@ -237,10 +247,10 @@ func (s *Service) Create(ctx context.Context, a admin.Actor, planID, key string)
 
 // stepPolicy lists the steps and refuses a plan that needs run-time values: every step of every host would have to be
 // signed before any result exists, and the signer refuses `when` and `{output: ...}` parameters (runtime_params_unsupported).
-func (s *Service) stepPolicy(p plans.Plan, canonical []byte) ([]string, error) {
+func (s *Service) stepPolicy(p plans.Plan, canonical []byte) (StepPlan, error) {
 	def, err := s.comp.Compile(canonical, task.FormatJSON)
 	if err != nil || def.Digest != p.TaskDigest {
-		return nil, plans.ErrIntegrity
+		return StepPlan{}, plans.ErrIntegrity
 	}
 	ids := make([]string, 0, len(def.Task.Steps))
 	for _, st := range def.Task.Steps {
@@ -251,15 +261,15 @@ func (s *Service) stepPolicy(p plans.Plan, canonical []byte) ([]string, error) {
 			}
 		}
 		if refused {
-			return nil, &RefusedError{Code: CodeRuntimeParams, StepID: st.ID,
+			return StepPlan{}, &RefusedError{Code: CodeRuntimeParams, StepID: st.ID,
 				Message: "A step uses a condition or the output of another step; runs cannot sign those yet."}
 		}
 		ids = append(ids, st.ID)
 	}
 	if len(ids) == 0 {
-		return nil, plans.ErrIntegrity
+		return StepPlan{}, plans.ErrIntegrity
 	}
-	return ids, nil
+	return StepPlan{StepIDs: ids, ActionRefs: plans.ActionRefsOf(def.Task.Steps)}, nil
 }
 
 // Get returns a run the subject may see (same visibility as its plan), else ErrNotFound.
