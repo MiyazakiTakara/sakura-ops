@@ -29,7 +29,9 @@ Klasy D0 = diagnostyka nie-root; D1 = dodatkowy odczyt uprzywilejowany lub jawna
 
 ## Semantyka i adaptery
 
-**Agent ping:** nie ICMP ani test SSH. Wysyłamy podpisany challenge do właściwej tożsamości, weryfikujemy odpowiedź. Brak odpowiedzi to agent unreachable, nie dowód wyłączenia VM. Rozróżnić offline, revoked, incompatible, timeout.
+**Status (NEXT-022).** Zaimplementowane i uruchamialne end to end (agent, gateway, worker, hub, UI, skr): `agent.ping`, `agent.version`, `linux.facts` (D0) oraz ich zadania wbudowane `agent-ping`, `agent-version`, `linux-facts`; pozostałe 15 pozycji nadal bez adaptera i nieuruchamialne (`adapter_not_accepted`). Agent musi je wymienić w lokalnej liście `allow`. Testy: jednostkowe z fixtures (Ubuntu 24.04 i Oracle Linux 8 w wersji fikcyjnej), integracyjne z prawdziwym procesem agenta, lab (agenty na tej samej maszynie co test), Playwright. **Rzeczywiste dystrybucje na VM (Ubuntu 22.04/24.04/26.04, Oracle Linux 8/9, Debian) i arm64: NOT RUN.** Szczegóły: docs/dev/facts.md.
+
+**Agent ping:** nie ICMP ani test SSH. Wysyłamy podpisany challenge do właściwej tożsamości, weryfikujemy odpowiedź. Brak odpowiedzi to agent unreachable, nie dowód wyłączenia VM. Rozróżnić offline, revoked, incompatible, timeout. Wdrożenie (NEXT-022): challenge to podpisane polecenie, a agent **nie zgłasza** `latency_ms` ani `last_seen` (nie zna ich); hub pokazuje własny, oznaczony pomiar od zaproponowania do potwierdzenia polecenia (docs/dev/facts.md).
 
 **Fakty i zasoby:** odczyt z bezpiecznych API OS/proc/sysfs z allowlistą, nie env, hasła, pliki użytkowników. Rozróżnić available/free RAM, inode, mountpoint, rozmiar i jednostki. Konfigurowalne progi dysku, przykładowo 80% warning i 90% critical; to proponowane progi produktu, nie pomiar. Nie usuwać danych automatycznie. Testy na braku mounta, dużych liczbach, locale i błędach dostępu.
 
@@ -45,7 +47,7 @@ Klasy D0 = diagnostyka nie-root; D1 = dodatkowy odczyt uprzywilejowany lub jawna
 
 ## Schemat i przykłady
 
-TaskVersion przechowuje znormalizowaną definicję Sakura Task v1, wersję, digest oraz wyliczone ryzyko, efekty, wymagane capabilities i politykę. Akcje i ich parametry/output mają osobny zaufany rejestr kontraktów dostarczany z release agenta. Schemat i semantyka: [14-workflow-engine.md](14-workflow-engine.md). Wersja zamrożona w planie i harmonogramie; zmiana wymaga ponownej akceptacji. Wszystkie 18 powyższych pozycji ma deklarację w builtin/tasks w tym samym formacie co zadania własne. examples/task-catalog.yaml jest wyłącznie przykładowym indeksem, nie drugim formatem wykonawczym. Definicje nie są jeszcze wykonywalne; aktywacja wymaga implementacji i odbioru akcji.
+TaskVersion przechowuje znormalizowaną definicję Sakura Task v1, wersję, digest oraz wyliczone ryzyko, efekty, wymagane capabilities i politykę. Akcje i ich parametry/output mają osobny zaufany rejestr kontraktów dostarczany z release agenta. Schemat i semantyka: [14-workflow-engine.md](14-workflow-engine.md). Wersja zamrożona w planie i harmonogramie; zmiana wymaga ponownej akceptacji. Wszystkie 18 powyższych pozycji ma deklarację w builtin/tasks w tym samym formacie co zadania własne. examples/task-catalog.yaml jest wyłącznie przykładowym indeksem, nie drugim formatem wykonawczym. Definicje są wykonywalne dopiero po implementacji i odbiorze akcji: dziś trzy (patrz „Status (NEXT-022)”), reszta nie.
 
 1. Poranny audyt: grupa lab-linux, zadanie Sprawdź dostępne aktualizacje, 07:00, powiadomienie przy failed lub stale. Bez instalacji.
 2. Nowy host lab-web-01: onboarding, ping, fakty, dysk, dodanie do grupy web-test; tylko D0.
