@@ -16,10 +16,10 @@ the test failed), **accepted** (residual risk with the reason and where the deci
 
 | # | Severity | Finding | Status |
 | --- | --- | --- | --- |
-| F1 | Low-Medium | The `event_seq` of a `CommandEvent`/`CommandResult` was chosen by the agent without an upper bound. It was converted to a 32-bit column value (wrap-around: `2^32+1` aliased seq 1, `2^31` violated the column check) and a `ResultAck` computes the highest contiguous sequence by scanning `1..max(seq)`, so one large value made the database do work proportional to it. Needs a valid agent certificate (a compromised host), affects only that agent's own commands. | **Fixed in this PR** (`maxEventSeq = 4096` in the gateway, defence in depth in the store; test `TestEventSequenceNumbersAreBounded`) |
+| F1 | Low-Medium | The `event_seq` of a `CommandEvent`/`CommandResult` was chosen by the agent without an upper bound. It was converted to a 32-bit column value (wrap-around: `2^32+1` aliased seq 1, `2^31` violated the column check) and a `ResultAck` computes the highest contiguous sequence by scanning `1..max(seq)`, so one large value made the database do work proportional to it. Needs a valid agent certificate (a compromised host), affects only that agent's own commands. | **Fixed in this PR** (one constant, `server.MaxEventSeq = 4096`, refused by the gateway for 0 and above it, and refused again by the store before any lookup, so the 32-bit conversion and the `generate_series` scan never see a larger value; tests `TestEventSequenceNumbersAreBounded`, `TestEventSeqIsBoundedByTheStore`) |
 | F2 | Low (hardening) | The hub role has a table-wide `SELECT` on `signer_journal` and `signer_cancels` (envelope and signature bytes) although no hub query reads them; docs/dev/runs.md says the hub cannot read envelopes. A hub that could be made to run arbitrary SQL could read still-valid envelopes (they cannot be delivered anywhere without the agent's own connection, so no capability is gained). | Issue #91 (needs a migration number; the grant matrix pins the current state until then) |
 | F3 | Info | Hub has no connection cap or general request-rate limit for authenticated routes. | Accepted for the lab, owner decision needed before a non-lab deployment: issue #93 |
-| F4 | Info | `readJSON` answers a too-large body with 400 `bad_request` (the task and plan routes answer 413). Both stop reading at the limit; cosmetic. | Left as is (tests accept either) |
+| F4 | Info | `readJSON` answers a too-large body with 400 `bad_request` (the task and plan routes answer 413). Both stop reading at the limit; cosmetic. | **Accepted**: no security effect (both answers stop reading at the limit and reveal nothing); unifying the status code would change the documented error contract of existing routes for no gain. The route tests accept either 400 or 413. |
 | F5 | Info | `WriteTimeout` of the hub is 30 s. Fine for every current route; SSE will need a per-response deadline. | Follow-up #92 |
 
 No finding allows an unauthenticated caller to do anything, an authenticated user to exceed its permissions, a command to run without a valid
@@ -117,7 +117,7 @@ of certificate, identity, host every <= 5 s), (5) agent (signature, validity, bi
 | F4 | Audit growth by refused requests | exact buckets, hard caps | `TestDeniedSpamIsBoundedAndExact`, `TestAnonymousDenialsAreBounded`, `TestForensicCapOverflowIsCountedExactly` | covered |
 | F5 | Gateway: frames, streams, handshakes, inbound rate, probes | limits | `TestOversizedFrameRefused`, `TestMaxStreamsBounded`, `TestMaxConnectionsBounded`, `TestInboundRateLimit`, `TestHelloDeadline`, `TestProbeIsShared...`, `TestOptionsAreBounded` | covered |
 | F6 | Signer and issuer sockets: connection exhaustion, silent client, oversized or hostile frames | `MaxConns`, request deadline, 64 KiB frames, peer uid | `TestSignerSocketBoundsConnectionsAndSilentClients`, `TestServerBoundsConnectionsAndSilentClients` (issuer), `TestServerProtocolIsStrict`, `TestSignerProtocolRefusesAnythingElse` | closed |
-| F7 | Event rows per command | seq <= 4096, payload <= 8 KiB (DB check) | `TestEventSequenceNumbersAreBounded` | closed (F1) |
+| F7 | Event rows per command | `event_seq` 1..4096 enforced in the gateway and again in the store (application checks; the database only has `seq >= 0`, the 32-bit column and the primary key, no upper bound); payload <= 8 KiB (database check on the stored JSON) | `TestEventSequenceNumbersAreBounded`, `TestEventSeqIsBoundedByTheStore` | closed (F1) |
 | F8 | Plans, drafts, tokens without a cap | 50 ready plans, 50 drafts, token limit | `TestPlanReadyCapAndExpiryFreesIt`, `TestPlanCapHoldsUnderConcurrency`, `TestDraftLifecycle`, `TestTokenCreationValidation` | covered |
 | F9 | Pagination and query abuse | `limit` 1-200, cursors validated | `TestHostileInputNeverReachesAServerErrorOrALeak`, `TestUsersListPaging` | closed |
 | F10 | Worker starvation by one user | FIFO by `next_attempt_at`, SKIP LOCKED, per-host lock, plan cap | `TestWorkersDrainManyHostsExactlyOnce`, `TestWorkerPerHostLockQueuesTheSecondRun` | accepted: no per-user fairness; one user can queue at most 50 runs |
@@ -156,7 +156,7 @@ of certificate, identity, host every <= 5 s), (5) agent (signature, validity, bi
 | I1 | Unauthenticated access to any non-public route (no cookie, unknown cookie, empty cookie) | `serve` authenticates before anything else; the only public route is login | `TestWebRouteMatrix` (route table) | closed |
 | I2 | CSRF: missing, wrong, other session's token; foreign, `null` or missing Origin | CSRF header bound to the session, Origin and fetch-metadata check | `TestWebRouteMatrix` for every unsafe route, `TestCSRF`, `TestOriginAndFetchMetadata` | closed |
 | I3 | A bearer token on a route that did not declare it (any method); cookie plus token | `token_not_allowed`, `ambiguous_credentials` | `TestWebRouteMatrix`, `TestTokensOnAllMutatingRoutes`, `TestTokenAuthenticationRules` | closed |
-| I4 | IDOR and existence oracle on every `{id}` route | hidden objects answer like missing ones | `TestNoRouteIsAnExistenceOracle` (viewer, operator scoped to a group, token holder; host, plan, run, agent, draft, token ids), `TestGroupVisibilityAndIDOR`, `TestHostVisibilityIsScopedInTheQuery`, `TestTokenIDOR` | closed |
+| I4 | IDOR and existence oracle on every `{id}` route | hidden objects answer like missing ones | `TestNoRouteIsAnExistenceOracle`: for every route with an id, an existing object the caller may not see answers exactly like a missing one, with the missing id answering 404 (a comparison where the missing id answered 403 or a validation error is not counted; each route needs at least one counted comparison, except global-only permissions which a scoped caller can never hold). Callers: viewer and operator scoped to a group, a token holder (host.read), and for owner-private drafts and tokens a second global administrator. Host, plan, run, agent, draft and token ids, `TestGroupVisibilityAndIDOR`, `TestHostVisibilityIsScopedInTheQuery`, `TestTokenIDOR` | closed |
 | I5 | Cookie flags and session lifecycle | `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` prefix, rotation, idle and absolute TTL | `TestLoginSessionAndCookie`, `TestLoginRotatesPreAuthSession`, `TestSessionIdleAndAbsoluteExpiry`, `TestLogoutRevokesAndStolenCookieFails` | covered |
 | I6 | Security headers and caching on API and SPA | CSP without `unsafe-inline` for scripts, `nosniff`, `DENY`, `no-referrer`, `no-store` on JSON | `TestWebRouteMatrix` (every route), `TestSecurityHeaders`, `TestCSPNoUnsafeInlineForScripts` | closed |
 | I7 | Hostile ids, queries and headers | strict parsing | `TestHostileInputNeverReachesAServerErrorOrALeak` (about 1900 probes, no 5xx, no leaked internals) | closed |
@@ -178,6 +178,13 @@ Each control was broken on purpose, the named tests were run, and the change was
 | M6 | a `password` attribute added to a log call | `TestNoSecretShapedValueIsLogged` |
 | M7 | the signer ignores the host's recheck reasons | `TestToctouEveryChangeStopsEveryBoundary` (7 of 8 changes) |
 | M8 | the worker ignores the host's recheck reasons | `TestToctouEveryChangeStopsEveryBoundary` (7 of 8 changes) |
+| M9 | the gateway no longer refuses `event_seq` 0 | `TestEventSequenceNumbersAreBounded` (the zero cases) |
+| M10 | the store bound reverted to `math.MaxInt32` (the state before this round) | `TestEventSeqIsBoundedByTheStore` (4097 stored, as an event and as a result); the gateway test did not notice |
+| M11 | a scratch migration `GRANT SELECT ON sakuraops.users TO pg_monitor` (and `GRANT USAGE ON SCHEMA sakuraops TO PUBLIC`) | `TestRoleGrantMatrix` now fails; the earlier version of the test, which looked only at `sakuraops_%` grantees, passed |
+| M12 | as the superuser: `CREATE ROLE sakuraops_extra` and `GRANT pg_monitor TO sakuraops_app` before the dump | `TestRoleGrantMatrix` (role and membership lines) |
+| M13 | the log scanner restricted to Debug/Info/Warn/Error again | `TestLogScannerFlagsEveryLoggingForm` (10 of the 16 fixture forms: Log, LogAttrs, With in a chain or assignment, slog.Attr values) |
+| M14 | `GetTaskDraft` no longer filters on the owner | `TestNoRouteIsAnExistenceOracle` (another administrator reads the draft); the earlier version, with scoped callers only, passed |
+| M15 | lab leak check as before (`Bearer sk` marker, signer and CA keys only) | `TestNoSecretLeakFlagsTokensAndEveryPrivateKeyBody`: a `sot_` token and the bodies of the gateway TLS key and of the agent keys were not flagged |
 
 ## Where the new tests are
 
@@ -186,11 +193,12 @@ Each control was broken on purpose, the named tests were run, and the change was
 | Envelope | `internal/signing/secreview_test.go` |
 | Gateway: forged certificates, event sequence numbers | `internal/gateway/server/secreview_test.go` |
 | Issuer socket | `internal/issuer/secreview_test.go` |
-| Source scans (no spawn, no secret in logs, no SQL from strings) | `internal/boundary/secreview_test.go` |
+| Source scans (no spawn, no secret in logs, no SQL from strings); scanner self-test on a fixture | `internal/boundary/secreview_test.go` |
 | Route table: auth, CSRF, origin, tokens, headers, body ceilings, existence oracle, hostile input | `test/integration/secreview_web_test.go` |
 | TOCTOU | `test/integration/secreview_toctou_test.go` |
 | Signer socket | `test/integration/secreview_overload_test.go` |
-| Privilege matrix | `test/integration/grants_matrix_test.go` and `testdata/role_grants.golden` |
+| Privilege matrix: every grantee of every ACL (relations, columns, functions, types, schemas, languages, database, default ACLs), roles, memberships | `test/integration/grants_matrix_test.go` and `testdata/role_grants.golden` |
+| Store bound of `event_seq` | `test/integration/delivery_cancel_test.go` (`TestEventSeqIsBoundedByTheStore`) |
 | Lab: leak check, issuer and signer outage | `test/lab/labkit/check.go`, `test/lab/scenario_test.go` |
 
 ## Rules this review adds
@@ -200,7 +208,8 @@ Each control was broken on purpose, the named tests were run, and the change was
 - **A new route needs no new test to be covered by the matrix**, but it must pass: authentication, CSRF/Origin for unsafe methods, the token
   rule, headers, a body ceiling (named in `bodyCeiling` if it is larger than 8 KiB), the existence-oracle rule if it names an object, and the
   hostile-input probes.
-- **A new log attribute that looks like a credential** fails `TestNoSecretShapedValueIsLogged` until it is added to `allowedLogAttrs` with the reason.
+- **A new log attribute that looks like a credential** (in Debug/Info/Warn/Error and their Context variants, `Log`, `LogAttrs`, or `With`, also inside `slog.String(...)`-style attributes) fails `TestNoSecretShapedValueIsLogged` until it is added to `allowedLogAttrs` with the reason. Matching is by receiver name containing `log`; a logger held in a variable of another name is not seen, and `TestLogScannerFlagsEveryLoggingForm` documents the forms that are.
+- **The privilege matrix pins roles and memberships too.** A role or a `GRANT role TO role` shows up as a `role` or `membership` line; the `it_%` roles other tests create on the shared cluster and the server's own `pg_%` memberships are not pinned. Objects owned by extensions are skipped, and the owner's own implicit entry is not listed (the `owner` lines pin the owner).
 - **A new binary or dependency that links `os/exec`, plugins or debug handlers** fails `TestNoBinaryCanSpawnAProcessOrExposeADebugSurface`.
 
 ## Follow-ups
@@ -208,4 +217,4 @@ Each control was broken on purpose, the named tests were run, and the change was
 - #92 NEXT-021b: SSE, the runs UI and `skr` run commands, reviewed when #88 lands (stream limits, authorisation during a stream, `WriteTimeout`, XSS).
 - #91 hardening: narrow the hub role's read access on `signer_journal` and `signer_cancels`.
 - #93 hardening: hub connection cap and request-rate limit, or a deployment requirement for the proxy (owner decision).
-- Before D1/Z/SSH and production: a separate review (docs/20, docs/17).
+- #95 Before D1/Z/SSH and production: a separate review (docs/20, docs/17).
