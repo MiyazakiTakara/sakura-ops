@@ -2,6 +2,7 @@ package enrollhttp
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -178,19 +179,112 @@ func TestRateLimits(t *testing.T) {
 	}
 }
 
-func TestLimiterIsBounded(t *testing.T) {
+func TestLimiterIsBoundedAndEvictsInsteadOfRefusing(t *testing.T) {
 	l := enrollment.NewLimiter(1, time.Minute, 3)
 	now := time.Now()
-	for _, k := range []string{"a", "b", "c"} {
-		if ok, _ := l.Allow(k, now); !ok {
+	for i, k := range []string{"a", "b", "c"} {
+		if ok, _ := l.Allow(k, now.Add(time.Duration(i)*time.Second)); !ok {
 			t.Fatal(k)
 		}
 	}
-	if ok, _ := l.Allow("d", now); ok {
-		t.Fatal("the table grew past its cap")
+	// A full table makes room (the oldest window goes) instead of refusing every new key: spraying ids must not lock real invites out.
+	if ok, _ := l.Allow("d", now.Add(5*time.Second)); !ok {
+		t.Fatal("a new key was refused because the table was full")
 	}
-	if ok, _ := l.Allow("d", now.Add(2*time.Minute)); !ok {
-		t.Fatal("expired windows must be reclaimed")
+	if l.Len() > 3 {
+		t.Fatalf("the table grew to %d", l.Len())
+	}
+	if ok, _ := l.Allow("a", now.Add(6*time.Second)); !ok { // "a" was the oldest and was evicted: its counter restarted
+		t.Fatal("the evicted key was not reset")
+	}
+	if ok, _ := l.Allow("d", now.Add(7*time.Second)); ok { // "d" is still tracked and over its limit
+		t.Fatal("a tracked key escaped its limit")
+	}
+}
+
+func TestSourceKeyGroupsIPv6ByTheSlash64(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.10": "192.0.2.10", "192.0.2.11": "192.0.2.11", "::ffff:192.0.2.10": "192.0.2.10",
+		"2001:db8:1:2::1": "2001:db8:1:2::/64", "2001:db8:1:2:ffff:ffff:ffff:ffff": "2001:db8:1:2::/64", "2001:db8:1:3::1": "2001:db8:1:3::/64",
+		"fe80::1%eth0": "fe80::/64", "not an address": "not an address",
+	} {
+		if got := enrollment.SourceKey(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func postAs(h http.Handler, remote, path, secret, body string) int {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.RemoteAddr = remote
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// F2: every limiter is asserted on its own: the per-source one on the claim route too, the per-attempt one, and the /64 grouping.
+func TestEachLimiterIsEnforcedOnItsOwn(t *testing.T) {
+	claim := func(i int) string {
+		return "/enroll/v1/enrollments/00000000-0000-4000-8000-" + strings.Repeat("0", 11) + string(rune('a'+i)) + "/claim"
+	}
+	h := newH(t, enrollment.RateConfig{PerSource: 3, PerInvite: 100000, PerAttempt: 100000})
+	var codes []int
+	for i := 0; i < 5; i++ { // five DIFFERENT invites from one source: only the source budget can stop it
+		codes = append(codes, postAs(h, "192.0.2.10:1", claim(i), tok0, `{"csr_pem":"x"}`))
+	}
+	if codes[2] == 429 || codes[3] != 429 || codes[4] != 429 {
+		t.Fatalf("per-source limit on claim: %v", codes)
+	}
+	h = newH(t, enrollment.RateConfig{PerSource: 100000, PerInvite: 100000, PerAttempt: 3})
+	codes = nil
+	for i := 0; i < 5; i++ { // one attempt id from many sources: only the attempt budget can stop it
+		codes = append(codes, postAs(h, "192.0.2."+string(rune('1'+i))+":1", "/enroll/v1/attempts/"+id0+"/status", cred, `{}`))
+	}
+	if codes[2] == 429 || codes[3] != 429 {
+		t.Fatalf("per-attempt limit: %v", codes)
+	}
+	h = newH(t, enrollment.RateConfig{PerSource: 100000, PerInvite: 3, PerAttempt: 100000})
+	codes = nil
+	for i := 0; i < 5; i++ { // one invite from many sources
+		codes = append(codes, postAs(h, "192.0.2."+string(rune('1'+i))+":1", claim(0), tok0, `{"csr_pem":"x"}`))
+	}
+	if codes[2] == 429 || codes[3] != 429 {
+		t.Fatalf("per-invite limit: %v", codes)
+	}
+	// IPv6: addresses of one /64 share a budget, another /64 and an IPv4 source have their own.
+	h = newH(t, enrollment.RateConfig{PerSource: 2})
+	st := "/enroll/v1/attempts/" + id0 + "/status"
+	a := []int{postAs(h, "[2001:db8:1:2::1]:1", st, cred, `{}`), postAs(h, "[2001:db8:1:2::2]:1", st, cred, `{}`), postAs(h, "[2001:db8:1:2:ffff::9]:1", st, cred, `{}`)}
+	if a[0] == 429 || a[1] == 429 || a[2] != 429 {
+		t.Fatalf("one /64 must share a budget: %v", a)
+	}
+	if c := postAs(h, "[2001:db8:1:3::1]:1", st, cred, `{}`); c == 429 {
+		t.Fatal("another /64 shares the budget")
+	}
+	if c := postAs(h, "192.0.2.77:1", st, cred, `{}`); c == 429 {
+		t.Fatal("an IPv4 source shares the IPv6 budget")
+	}
+}
+
+// F2: spraying random ids from one source is bounded by the source budget and cannot lock a real invite out of another source.
+func TestSprayingIdsCannotStarveARealInvite(t *testing.T) {
+	h := newH(t, enrollment.RateConfig{PerSource: 50, PerInvite: 20, PerAttempt: 30, MaxTrackedKey: 10})
+	sprayed := 0
+	for i := 0; i < 500; i++ {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", i)
+		if postAs(h, "198.51.100.1:1", "/enroll/v1/enrollments/"+id+"/claim", tok0, `{"csr_pem":"x"}`) != 429 {
+			sprayed++
+		}
+	}
+	if sprayed > 50 {
+		t.Fatalf("the source got %d requests through its budget of 50", sprayed)
+	}
+	for i := 0; i < 3; i++ {
+		if c := postAs(h, "203.0.113.5:1", "/enroll/v1/enrollments/"+id0+"/claim", tok0, `{"csr_pem":"x"}`); c == 429 {
+			t.Fatalf("a real invite was locked out by the spray (request %d)", i)
+		}
 	}
 }
 

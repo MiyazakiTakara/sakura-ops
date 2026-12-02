@@ -9,7 +9,7 @@ import (
 
 // Limiter is a fixed-window request counter per key, bounded in memory. It is per process (a hub replica counts its own
 // requests): the documented limit of a replica, not a cluster-wide quota. At the key cap it first drops expired windows and, if
-// the table is still full, refuses new keys (fail closed) instead of growing without bound.
+// the table is still full, evicts the oldest window, so memory stays bounded and spraying random ids cannot make the table refuse real ones.
 type Limiter struct {
 	mu      sync.Mutex
 	window  time.Duration
@@ -29,6 +29,13 @@ func NewLimiter(limit int, w time.Duration, maxKeys int) *Limiter {
 }
 
 // Allow counts one event for key and reports whether it is within the limit; otherwise the time until the window ends.
+// Len is the number of tracked keys.
+func (l *Limiter) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.m)
+}
+
 func (l *Limiter) Allow(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -44,8 +51,14 @@ func (l *Limiter) Allow(key string, now time.Time) (bool, time.Duration) {
 					delete(l.m, k)
 				}
 			}
-			if len(l.m) >= l.maxKeys {
-				return false, l.window
+			if len(l.m) >= l.maxKeys { // still full: the oldest window goes (spraying is bounded by the per-source budget, not by refusing)
+				oldest, at := "", now
+				for k, v := range l.m {
+					if oldest == "" || v.start.Before(at) {
+						oldest, at = k, v.start
+					}
+				}
+				delete(l.m, oldest)
 			}
 		}
 		w = &window{start: now}
