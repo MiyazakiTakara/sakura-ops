@@ -210,7 +210,12 @@ func stripReq(b []byte) string {
 // TestNoRouteIsAnExistenceOracle: for every route that names an object by id, a caller who
 // may not see an object that EXISTS gets exactly the answer a caller gets for an id that
 // does not exist: same status, same body. Callers: a viewer scoped to one group, an
-// operator scoped to one group, and a bearer token holder with host.read only.
+// operator scoped to one group, a bearer token holder with host.read only, and, for the objects that are private to their owner
+// (drafts, tokens), a second global administrator who may do everything except see another user's private object.
+//
+// Only a comparison in which the MISSING id answered 404 counts: a 403 is decided before any lookup and proves nothing about
+// existence. Every route that names an object must contribute at least one such comparison, except those whose permission is
+// global-only (a scoped caller can never hold it, so the 403 is the whole decision and a global administrator may see everything).
 func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 	rw := newRunWorld(t)
 	e := rw.e
@@ -240,6 +245,12 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 	e.give("dave", "operator", "allow", g1)
 	e.exec2(`UPDATE sakuraops.user_role_grants SET revoked_at = now() WHERE group_id IS NULL AND user_id = $1`, e.userID("carol"))
 	e.exec2(`UPDATE sakuraops.users SET revision = revision + 1 WHERE username_norm IN ('carol', 'dave')`)
+	e.addUser("erin", "erin correct horse battery", false)
+	e.give("erin", "admin", "allow", "")
+	adminNotOwner := e.mustLogin("erin", "erin correct horse battery")
+	if r := e.reauth(adminNotOwner, "erin correct horse battery"); r.code != 200 { // publish needs a fresh password confirmation before any lookup
+		t.Fatalf("reauth: %d %s", r.code, r.body)
+	}
 	callers := map[string]session{
 		"viewer scoped to G1":   e.mustLogin("carol", carolPW),
 		"operator scoped to G1": e.mustLogin("dave", "dave correct horse battery"),
@@ -250,6 +261,8 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 	real := map[string]string{"host_id": h2.Id, "plan_id": plan.Id, "run_id": run.Id, "agent_id": agentID, "draft_id": draftID, "token_id": otherTokID}
 	tested := 0
 	seen := map[string]int{}
+	perRoute := map[string]int{}
+	var mustCount []string
 	for _, rt := range httpserver.Routes(e.h) {
 		var uses []string
 		for k := range real {
@@ -267,9 +280,20 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 		}
 		realPath, fakePath = fillPath(realPath), fillPath(fakePath)
 		key := rt.Method + " " + rt.Pattern
+		ownerPrivate := strings.Contains(rt.Pattern, "{draft_id}") || strings.Contains(rt.Pattern, "{token_id}")
+		if !rt.Requirement.Permission.GlobalOnly() || ownerPrivate {
+			mustCount = append(mustCount, key)
+		}
 		body := any(nil)
 		if rt.Mutating() {
 			body = map[string]any{}
+		}
+		etag := `"m1-p1"`
+		if strings.Contains(rt.Pattern, "{draft_id}") {
+			etag = `"d1"` // the draft revision tag; a malformed one would be refused before the lookup
+			if rt.Method == "PUT" {
+				body = srcBody(planTaskDoc("hidden-draft")) // a valid document: the lookup, not the validation, must be what answers
+			}
 		}
 		send := func(path string, who string, s session) resp {
 			if who == "token" {
@@ -280,13 +304,16 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 			}
 			var opts []reqOpt
 			if rt.Mutating() {
-				opts = append(opts, withHeader("Idempotency-Key", "secreview-idor-1"), ifMatch(`"m1-p1"`))
+				opts = append(opts, withHeader("Idempotency-Key", "secreview-idor-1"), ifMatch(etag))
 			}
 			return e.as(s, rt.Method, path, body, opts...)
 		}
 		who := map[string]session{"token": {}}
 		for n, s := range callers {
 			who[n] = s
+		}
+		if ownerPrivate {
+			who["global admin, not the owner"] = adminNotOwner
 		}
 		for n, s := range who {
 			a, b := send(realPath, n, s), send(fakePath, n, s)
@@ -296,13 +323,23 @@ func TestNoRouteIsAnExistenceOracle(t *testing.T) {
 			if a.code != b.code || stripReq(a.body) != stripReq(b.body) {
 				t.Errorf("%s as %s: an existing hidden object answers %d %s, a missing one %d %s", key, n, a.code, a.body, b.code, b.body)
 			}
+			if b.code != 404 {
+				continue // decided before the lookup (403, validation): says nothing about existence
+			}
 			tested++
+			perRoute[key]++
 			seen[fmt.Sprintf("%d", a.code)]++
 		}
 	}
-	t.Logf("%d comparisons, answers by status: %v", tested, seen)
-	if tested < 40 {
-		t.Fatalf("only %d comparisons", tested)
+	t.Logf("%d comparisons in which the missing id answered 404, real-object answers by status: %v", tested, seen)
+	for _, key := range mustCount {
+		if perRoute[key] == 0 {
+			t.Errorf("%s: no caller reached the lookup (the missing id never answered 404); the route is not covered", key)
+		}
+	}
+	// A floor derived from the route table: at least one comparison per route that must be covered, and 404 for the real object too.
+	if tested < len(mustCount) || seen["404"] != tested {
+		t.Fatalf("%d comparisons for %d routes; real-object answers %v", tested, len(mustCount), seen)
 	}
 }
 
