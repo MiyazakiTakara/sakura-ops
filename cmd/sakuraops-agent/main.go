@@ -5,6 +5,7 @@
 //	sakuraops-agent run         -config PATH
 //	sakuraops-agent offer-file  -config PATH -envelope FILE -signature FILE   (lab test hook)
 //	sakuraops-agent keygen-csr  -config PATH                                  (new key in the state dir, CSR on stdout)
+//	sakuraops-agent enroll      -config PATH -controller URL -controller-ca FILE -invite-id ID [-token-file PATH]
 //
 // It refuses to run as root (uid or euid 0); there is no override. It sets umask 077, requires the state directory to be
 // owned by the agent user, mode 0700 and not a symlink, and takes a lock on it. `run` starts the core and, when the
@@ -60,7 +61,7 @@ func main() {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: sakuraops-agent version | check -config PATH | run -config PATH | offer-file -config PATH -envelope FILE -signature FILE | keygen-csr -config PATH")
+	fmt.Fprintln(w, "usage: sakuraops-agent version | check -config PATH | run -config PATH | offer-file -config PATH -envelope FILE -signature FILE | keygen-csr -config PATH | enroll -config PATH -controller URL -controller-ca FILE -invite-id ID [-token-file PATH]")
 }
 
 func run(args []string, e env) int {
@@ -73,7 +74,7 @@ func run(args []string, e env) int {
 		i := buildinfo.Get()
 		fmt.Fprintf(e.stdout, "sakuraops-agent %s commit=%s %s\n", i.Version, i.Commit, i.GoVersion)
 		return exitOK
-	case "check", "run", "offer-file", "keygen-csr":
+	case "check", "run", "offer-file", "keygen-csr", "enroll":
 	default:
 		usage(e.stderr)
 		return exitUsage
@@ -83,6 +84,10 @@ func run(args []string, e env) int {
 	cfgPath := fs.String("config", "", "path of the agent configuration (JSON)")
 	envPath := fs.String("envelope", "", "offer-file: canonical envelope bytes")
 	sigPath := fs.String("signature", "", "offer-file: raw 64-byte signature")
+	var ef enrollFlags
+	if args[0] == "enroll" {
+		ef.register(fs)
+	}
 	if err := fs.Parse(args[1:]); err != nil || *cfgPath == "" || fs.NArg() != 0 {
 		usage(e.stderr)
 		return exitUsage
@@ -100,6 +105,9 @@ func run(args []string, e env) int {
 	if err := config.CheckStateDir(cfg.StateDir, e.euid()); err != nil {
 		fmt.Fprintln(e.stderr, "sakuraops-agent:", err)
 		return exitConfig
+	}
+	if args[0] == "enroll" {
+		return enrollCmd(cfg, *cfgPath, ef, e)
 	}
 	if args[0] == "keygen-csr" {
 		return keygenCSR(cfg, e)

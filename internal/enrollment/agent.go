@@ -13,7 +13,6 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
-	"github.com/MiyazakiTakara/sakura-ops/internal/issuerwire"
 )
 
 // Agent-facing errors. The HTTP layer maps them to stable codes; none of them tells an unauthenticated caller whether an invite or an
@@ -93,11 +92,28 @@ type AgentStore interface {
 	RecordCertificate(ctx context.Context, now time.Time, attemptID string, c CertRecord, source, requestID string) error
 }
 
-// Issuer is the issuer process's socket client (internal/issuerwire.Client). The hub links the client only.
+// Issuer asks the issuer process for a certificate (the hub's adapter over internal/issuerwire.Client lives in cmd/sakuraops-server, so
+// this package, which the gateway links through internal/store, links no issuer client). A refusal of the issuer is an *IssuerRefusal.
 type Issuer interface {
-	Issue(ctx context.Context, agentID, csrPEM string) (issuerwire.Issued, error)
+	Issue(ctx context.Context, agentID, csrPEM string) (IssuedCert, error)
 	Info(ctx context.Context) (caPEM, issuerKeyID string, err error)
 }
+
+// IssuedCert is what the issuer returned.
+type IssuedCert struct{ CertPEM, ChainPEM, Serial, IssuerKeyID string }
+
+// Issuer refusal codes the service reacts to (the same strings as the issuer's wire protocol).
+const (
+	RefusalIdentityRevoked = "identity_revoked"
+	RefusalAgentNotFound   = "agent_not_found"
+	RefusalHostNotEligible = "host_not_eligible"
+	RefusalKeyReused       = "key_reused"
+)
+
+// IssuerRefusal is a refusal by the issuer.
+type IssuerRefusal struct{ Code string }
+
+func (r *IssuerRefusal) Error() string { return "issuer refused: " + r.Code }
 
 // RateConfig sets the request limits per fixed window. Zero values take the defaults.
 type RateConfig struct {
@@ -335,12 +351,12 @@ func (s *AgentService) Certificate(ctx context.Context, source, attemptID, crede
 	}
 	iss, err := s.cfg.Issuer.Issue(ctx, rec.AgentID, rec.CSRPEM)
 	if err != nil {
-		var ref *issuerwire.Refusal
+		var ref *IssuerRefusal
 		if errors.As(err, &ref) {
 			switch ref.Code {
-			case issuerwire.CodeIdentityRevoked, issuerwire.CodeAgentNotFound, issuerwire.CodeHostNotEligible:
+			case RefusalIdentityRevoked, RefusalAgentNotFound, RefusalHostNotEligible:
 				return CertificateResult{}, &StateError{State: StateRevoked}
-			case issuerwire.CodeKeyReused:
+			case RefusalKeyReused:
 				// A concurrent fetch of the same attempt won the race: its certificate is the answer.
 				if c, ok, ferr := s.st.FindCertificate(ctx, rec.AgentID, rec.Fingerprint); ferr == nil && ok {
 					return s.result(ctx, rec, c, attemptID, source, requestID)
@@ -361,7 +377,7 @@ func (s *AgentService) Certificate(ctx context.Context, source, attemptID, crede
 }
 
 func refusalCode(err error) string {
-	var ref *issuerwire.Refusal
+	var ref *IssuerRefusal
 	if errors.As(err, &ref) {
 		return ref.Code
 	}

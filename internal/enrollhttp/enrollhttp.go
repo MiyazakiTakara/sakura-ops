@@ -291,7 +291,7 @@ func (h *handler) claim(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 	cred, ok := bearer(r)
-	var req apitypes.EmptyObject
+	var req struct{}
 	if !readJSON(w, r, &req) {
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/audit"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
 	"github.com/MiyazakiTakara/sakura-ops/internal/passwd"
@@ -75,6 +76,10 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 	if err != nil {
 		return nil, err
 	}
+	enrollSvc, err := enrollment.New(st, enrollment.Config{ReauthWindow: *reauthWindow}, log)
+	if err != nil {
+		return nil, err
+	}
 	planComp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("task compiler: %w", err)
@@ -88,6 +93,7 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: *reauthWindow}, log)),
 		httpserver.WithHosts(hostsSvc),
 		httpserver.WithAgents(agentsSvc),
+		httpserver.WithEnrollments(enrollSvc),
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
 		httpserver.WithAudit(audit.New(st)),
