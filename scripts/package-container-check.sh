@@ -40,7 +40,7 @@ info "openssl is checked in a separate container step (scripts/package-openssl-c
 
 # 2. Preconditions.
 getent passwd "$user" >/dev/null 2>&1 && die "account exists before install"
-[ ! -e /usr/lib/sakuraops ] && [ ! -e /etc/sakuraops ] && [ ! -e "$state" ] || die "layout exists before install"
+if [ -e /usr/lib/sakuraops ] || [ -e /etc/sakuraops ] || [ -e "$state" ]; then die "layout exists before install"; fi
 
 install_pkg() { # install_pkg FILE
 	case "$fmt" in
@@ -53,19 +53,19 @@ as_agent() { runuser -s /bin/sh -c "$1" "$user"; }
 # 2b. A hostile pre-existing account must make the install fail without changes (the account is not adopted).
 refuse_install() { # refuse_install DESCRIPTION
 	if install_pkg "$pkg_a" >/tmp/hostile.log 2>&1; then die "install adopted a hostile account: $1"; fi
-	[ ! -e "$agent" ] && [ ! -e /etc/sakuraops ] || die "files were installed despite the refusal: $1"
+	if [ -e "$agent" ] || [ -e /etc/sakuraops ]; then die "files were installed despite the refusal: $1"; fi
 	grep -q 'refusing to install' /tmp/hostile.log || { cat /tmp/hostile.log; die "refused for another reason: $1"; }
 	pass "hostile account refused, nothing installed: $1"
 }
 useradd --system --shell /bin/bash "$user"
 refuse_install "login shell"
 userdel "$user"
-getent group "$user" >/dev/null 2>&1 && groupdel "$user" 2>/dev/null || true
+if getent group "$user" >/dev/null 2>&1; then groupdel "$user" 2>/dev/null || true; fi
 groupadd --system docker
 useradd --system --shell /usr/sbin/nologin --groups docker "$user"
 refuse_install "supplementary group docker"
 userdel "$user"
-getent group "$user" >/dev/null 2>&1 && groupdel "$user" 2>/dev/null || true
+if getent group "$user" >/dev/null 2>&1; then groupdel "$user" 2>/dev/null || true; fi
 groupdel docker
 useradd --system --shell /usr/sbin/nologin --gid 0 "$user"
 refuse_install "primary group 0"
@@ -80,7 +80,7 @@ entry=$(getent passwd "$user") || die "account was not created"
 uid=$(echo "$entry" | cut -d: -f3)
 shell=$(echo "$entry" | cut -d: -f7)
 home=$(echo "$entry" | cut -d: -f6)
-[ "$uid" != 0 ] && [ "$uid" -lt 1000 ] || die "uid $uid is not a system account"
+if [ "$uid" = 0 ] || [ "$uid" -ge 1000 ]; then die "uid $uid is not a system account"; fi
 [ "$shell" = /usr/sbin/nologin ] || die "shell is $shell"
 [ "$home" = "$state" ] || die "home is $home"
 getent group "$user" >/dev/null || die "no group"
@@ -108,7 +108,7 @@ rpm) files=$(rpm -ql sakuraops-agent) ;;
 esac
 bad=""
 for f in $files; do
-	[ -e "$f" ] && [ ! -L "$f" ] || continue
+	if [ ! -e "$f" ] || [ -L "$f" ]; then continue; fi
 	m=$(stat -c '%a' "$f")
 	case "$m" in
 	[0-7][0-7][0-7][0-7] | *[2367]) bad="$bad $f($m)" ;; # four digits: a setuid, setgid or sticky bit; last digit: world-writable
@@ -162,7 +162,7 @@ case "$fmt" in
 deb) dpkg -r sakuraops-agent >/tmp/remove.log 2>&1 || { cat /tmp/remove.log; die "remove failed"; } ;;
 rpm) rpm -e sakuraops-agent >/tmp/remove.log 2>&1 || { cat /tmp/remove.log; die "remove failed"; } ;;
 esac
-[ ! -e "$agent" ] && [ ! -e /usr/lib/systemd/system/sakuraops-agent.service ] && [ ! -e /usr/lib/sysusers.d/sakuraops-agent.conf ] || die "package files remain after removal"
+if [ -e "$agent" ] || [ -e /usr/lib/systemd/system/sakuraops-agent.service ] || [ -e /usr/lib/sysusers.d/sakuraops-agent.conf ]; then die "package files remain after removal"; fi
 [ ! -e /usr/lib/sakuraops ] || die "/usr/lib/sakuraops remains after removal"
 [ "$(cat "$state/marker")" = identity-stand-in ] || die "removal deleted the state directory content"
 getent passwd "$user" >/dev/null || die "removal deleted the account"
