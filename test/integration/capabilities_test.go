@@ -262,7 +262,7 @@ func TestPlanRefusesAnActionTheAgentDoesNotSupport(t *testing.T) {
 	// 1. The agent reported a set without linux.facts@1: refused, with the stable code, the host and the action.
 	e.reportCaps(w.host.Id, "agent.version@1")
 	r := e.postPlan(w.bob, factsBody(w.host.Id))
-	if r.code != 422 || r.errCode() != "capability_missing" {
+	if r.code != 424 || r.errCode() != "capability_missing" {
 		t.Fatalf("%d %s", r.code, r.body)
 	}
 	if b := r.refusal(t); b.HostID != w.host.Id || b.Action != "linux.facts@1" || !strings.Contains(b.Message, "linux.facts@1") {
@@ -278,7 +278,7 @@ func TestPlanRefusesAnActionTheAgentDoesNotSupport(t *testing.T) {
 
 	// 2. Another version of the same action does not count.
 	e.reportCaps(w.host.Id, "linux.facts@2")
-	if r := e.postPlan(w.bob, factsBody(w.host.Id)); r.code != 422 || r.errCode() != "capability_missing" {
+	if r := e.postPlan(w.bob, factsBody(w.host.Id)); r.code != 424 || r.errCode() != "capability_missing" {
 		t.Fatalf("other version: %d %s", r.code, r.body)
 	}
 
@@ -291,7 +291,7 @@ func TestPlanRefusesAnActionTheAgentDoesNotSupport(t *testing.T) {
 
 	// 4. A still later Hello that drops it (the operator removed it from the allow-list): refused again; the earlier plan stays.
 	e.reportCaps(w.host.Id)
-	if r := e.postPlan(w.bob, factsBody(w.host.Id)); r.code != 422 || r.errCode() != "capability_missing" {
+	if r := e.postPlan(w.bob, factsBody(w.host.Id)); r.code != 424 || r.errCode() != "capability_missing" {
 		t.Fatalf("empty set: %d %s", r.code, r.body)
 	}
 	if plansBefore() != 1 {
@@ -309,7 +309,7 @@ func TestPlanRefusesAnUnknownCapabilitySet(t *testing.T) {
 	refused := func(name, host string) {
 		t.Helper()
 		r := e.postPlan(w.bob, factsBody(host))
-		if r.code != 422 || r.errCode() != "capability_unknown" {
+		if r.code != 424 || r.errCode() != "capability_unknown" {
 			t.Fatalf("%s: %d %s", name, r.code, r.body)
 		}
 		if b := r.refusal(t); b.HostID != host || b.Action != "linux.facts@1" {
@@ -352,7 +352,7 @@ func TestPlanSimulatorCapabilityRules(t *testing.T) {
 	e := w.e
 	e.mustPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id)) // never reported: allowed
 	e.reportCaps(w.host.Id, "linux.facts@1")
-	if r := e.postPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id)); r.code != 422 || r.errCode() != "capability_missing" || r.refusal(t).Action != "sakura.simulator.echo@1" {
+	if r := e.postPlan(w.bob, planBody("echo-plan", inputs(nil), w.host.Id)); r.code != 424 || r.errCode() != "capability_missing" || r.refusal(t).Action != "sakura.simulator.echo@1" {
 		t.Fatalf("reported set without the simulator: %d %s", r.code, r.body)
 	}
 	e.reportCaps(w.host.Id, "linux.facts@1", "sakura.simulator.echo@1")
@@ -368,7 +368,7 @@ func TestPlanRefusesTheWholeRequestForOneUnsupportedTarget(t *testing.T) {
 	e.reportCaps(other.Id, "agent.version@1")
 	for _, hosts := range [][]string{{w.host.Id, other.Id}, {other.Id, w.host.Id}} {
 		r := e.postPlan(w.bob, factsBody(hosts...))
-		if r.code != 422 || r.errCode() != "capability_missing" || r.refusal(t).HostID != other.Id {
+		if r.code != 424 || r.errCode() != "capability_missing" || r.refusal(t).HostID != other.Id {
 			t.Fatalf("%d %s", r.code, r.body)
 		}
 	}
@@ -398,7 +398,7 @@ func TestCapabilityRefusalIsNotAnOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.reportCaps(bare.Id)
-	if r := e.postPlan(w.bob, factsBody(bare.Id)); r.code != 422 || r.errCode() != "host_without_profile" {
+	if r := e.postPlan(w.bob, factsBody(bare.Id)); r.code != 424 || r.errCode() != "host_without_profile" {
 		t.Fatalf("profile rule first: %d %s", r.code, r.body)
 	}
 }

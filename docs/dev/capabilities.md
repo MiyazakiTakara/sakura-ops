@@ -55,8 +55,16 @@ someone who may see it) and after the profile rules:
 
 | Situation | Answer |
 | --- | --- |
-| the agent of the host reported a set and an `action@version` of the task is not in it | 422 `capability_missing`, with `host_id` and `action` (`<id>@<version>`) |
-| the host has no reported set (no active identity, an identity that never connected, a connection row from before this feature, a replacement identity that has not said Hello yet) | 422 `capability_unknown`, same fields (**fail closed**) |
+| the agent of the host reported a set and an `action@version` of the task is not in it | 424 `capability_missing`, with `host_id` and `action` (`<id>@<version>`) |
+| the host has no reported set (no active identity, an identity that never connected, a connection row from before this feature, a replacement identity that has not said Hello yet) | 424 `capability_unknown`, same fields (**fail closed**) |
+
+**Why 424 and not 422.** The other per-host refusals are 422 with a closed `code` enum. `oasdiff` (the contract gate,
+`make openapi-breaking`, fails on WARN) reports adding values to that response enum as breaking (`response-property-enum-value-added`),
+and turning it into an extensible enum or a `oneOf` is flagged as well; so the contract change would not have been additive. A new
+status with its own schema (`PlanCapabilityRefusedError`, `codes` `capability_missing` and `capability_unknown`, `host_id` and `action`
+required) is additive and passes. 424 (Failed Dependency) fits: the request is well formed and allowed, and cannot proceed because of the
+state of something it depends on, the agent. If the owner accepts a breaking-by-tool enum widening the codes can move into the 422 list in
+one small change (the code, the tests and the client switch on `code`, not on the status).
 
 The set a task needs is the set of distinct `(action, version)` pairs of its steps (`plans.ActionRefsOf`), not just the action ids.
 As with the other per-host rules the whole request is refused and nothing is stored: there is never a partial plan, so a plan has no

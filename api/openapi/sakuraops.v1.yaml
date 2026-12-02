@@ -2658,9 +2658,10 @@ paths:
         permissions; the ready-plan cap (409 `plan_limit`); then per host: active (422 `host_not_active`), a
         simulator task only on a `lab` host (422 `simulator_lab_only`), a task with a real action needs a host profile
         that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`), and the host's agent must
-        support every `action@version` the task uses, as it reported in its latest Hello (422 `capability_missing` when
-        it reported a set without it, 422 `capability_unknown` when it never reported one; both carry `host_id` and
-        `action` as `<id>@<version>`; a simulator action on a lab host is exempt from `capability_unknown` only). The plan stores the
+        support every `action@version` the task uses, as it reported in its latest Hello (424 `capability_missing` when
+        it reported a set without it, 424 `capability_unknown` when it never reported one; both carry `host_id` and
+        `action` as `<id>@<version>`; a simulator action on a lab host is exempt from `capability_unknown` only). The 424
+        answer is a separate status, with its own body, so that the vocabulary of the 422 refusals stays as it was. The plan stores the
         bound inputs (defaults applied once, here), a snapshot of every host, and a digest over all of it; it never
         changes afterwards (only a cancellation is recorded) and expires at `expires_at`. Audited `plan.create`.
       security:
@@ -2696,6 +2697,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/PlanRefused"
+        "424":
+          $ref: "#/components/responses/PlanCapabilityRefused"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/plans/{plan_id}:
@@ -3330,13 +3333,21 @@ components:
       description: |
         The plan is refused by policy or the request does not validate (`risk_not_allowed`, `action_unavailable`,
         `invalid_inputs` with `issues`, `host_not_active`, `simulator_lab_only`, `host_without_profile`,
-        `task_not_in_profile`, `capability_missing`, `capability_unknown`, `too_many_targets`, `no_targets`,
-        `duplicate_target`, `invalid_target`, `invalid_ttl`).
+        `task_not_in_profile`, `too_many_targets`, `no_targets`, `duplicate_target`, `invalid_target`, `invalid_ttl`).
         A host is named only after the caller was authorized on every target.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/PlanRefusedError"
+    PlanCapabilityRefused:
+      description: |
+        The agent of a target host does not support an action of the task (`capability_missing`: it reported its actions and
+        this one is not among them; `capability_unknown`: it has not reported any, fail closed). Names the host and the
+        action as `<id>@<version>`, only after the caller was authorized on every target. Nothing was stored.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PlanCapabilityRefusedError"
     RunConflict:
       description: |
         `idempotency_conflict` (the key was used for another plan), `plan_already_run` (a plan starts at most one run) or
@@ -5202,8 +5213,7 @@ components:
         code:
           type: string
           enum: [risk_not_allowed, action_unavailable, invalid_inputs, host_not_active, simulator_lab_only, host_without_profile,
-                 task_not_in_profile, capability_missing, capability_unknown, too_many_targets, no_targets, duplicate_target,
-                 invalid_target, invalid_ttl]
+                 task_not_in_profile, too_many_targets, no_targets, duplicate_target, invalid_target, invalid_ttl]
         message:
           type: string
         request_id:
@@ -5212,12 +5222,31 @@ components:
           $ref: "#/components/schemas/UUID"
         action:
           type: string
-          description: With `capability_missing` and `capability_unknown`, the action as `<id>@<version>`.
         issues:
           type: array
           description: With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
           items:
             $ref: "#/components/schemas/TaskIssue"
+    PlanCapabilityRefusedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id, host_id, action]
+      description: |
+        The host's agent does not support an action of the task (issue #97). `capability_missing`: the agent reported its
+        actions and this one is not among them. `capability_unknown`: it has not reported any (fail closed).
+      properties:
+        code:
+          type: string
+          enum: [capability_missing, capability_unknown]
+        message:
+          type: string
+        request_id:
+          type: string
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        action:
+          type: string
+          description: The action as `<id>@<version>`.
     RunState:
       type: string
       enum: [queued, running, succeeded, failed, partial, cancelled]

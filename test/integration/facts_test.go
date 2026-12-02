@@ -175,7 +175,7 @@ func TestFactsRefusedByTheAgentsLocalPolicy(t *testing.T) {
 	d.waitConn(t, 30*time.Second, "online", status("online"))
 	d.startWorker(t, "w-facts-neg", nil)
 	// Since issue #97 the hub knows what the agent said in Hello (agent.ping only) and refuses to plan linux.facts for this host at all.
-	if r := d.e.postPlan(d.bob, map[string]any{"task_slug": "linux-facts", "task_version": 1, "targets": map[string]any{"host_ids": []string{d.host.Id}}}); r.code != 422 || r.errCode() != "capability_missing" {
+	if r := d.e.postPlan(d.bob, map[string]any{"task_slug": "linux-facts", "task_version": 1, "targets": map[string]any{"host_ids": []string{d.host.Id}}}); r.code != 424 || r.errCode() != "capability_missing" {
 		t.Fatalf("the hub must refuse the plan from the agent's own Hello: %d %s", r.code, r.body)
 	}
 	// The agent is still the authority at execution time. To reach its refusal, simulate a stale hub set (the operator narrowed the

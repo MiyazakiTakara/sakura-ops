@@ -26,12 +26,12 @@ const body = { slug: 'linux-facts', version: 1, hostIds: [HOST], inputs: {} };
 describe('plan refusals about one host and action (issue #97)', () => {
 	it('keeps the host id and the action of a capability refusal and shows a real reason', async () => {
 		const res = await createPlan(
-			answer(422, refusal({ host_id: HOST, action: 'linux.facts@1' })),
+			answer(424, refusal({ host_id: HOST, action: 'linux.facts@1' })),
 			body
 		);
 		if (res.ok) throw new Error('refusal expected');
 		expect(res).toMatchObject({
-			status: 422,
+			status: 424,
 			code: 'capability_missing',
 			hostId: HOST,
 			action: 'linux.facts@1'
@@ -44,7 +44,7 @@ describe('plan refusals about one host and action (issue #97)', () => {
 
 	it('capability_unknown says the agent has not reported, not that it refuses', async () => {
 		const res = await createPlan(
-			answer(422, refusal({ code: 'capability_unknown', host_id: HOST, action: 'linux.facts@1' })),
+			answer(424, refusal({ code: 'capability_unknown', host_id: HOST, action: 'linux.facts@1' })),
 			body
 		);
 		if (res.ok) throw new Error('refusal expected');
@@ -81,7 +81,7 @@ describe('plan refusals about one host and action (issue #97)', () => {
 
 	it('without a host or action the message still reads', () => {
 		const text = runFailureMessage(
-			{ ok: false, status: 422, code: 'capability_missing', fieldErrors: [] },
+			{ ok: false, status: 424, code: 'capability_missing', fieldErrors: [] },
 			'plan_create'
 		);
 		expect(text).toContain('nie obsługuje');

@@ -88,7 +88,7 @@ var (
 	ErrBadCursor = errors.New("invalid cursor")
 )
 
-// Refusal codes (HTTP 422 unless noted). They are part of the API contract.
+// Refusal codes (HTTP 422 unless noted; the two capability codes are 424). They are part of the API contract.
 const (
 	CodeRiskNotAllowed    = "risk_not_allowed"
 	CodeActionUnavailable = "action_unavailable"

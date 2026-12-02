@@ -1422,9 +1422,10 @@ export interface paths {
          *     permissions; the ready-plan cap (409 `plan_limit`); then per host: active (422 `host_not_active`), a
          *     simulator task only on a `lab` host (422 `simulator_lab_only`), a task with a real action needs a host profile
          *     that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`), and the host's agent must
-         *     support every `action@version` the task uses, as it reported in its latest Hello (422 `capability_missing` when
-         *     it reported a set without it, 422 `capability_unknown` when it never reported one; both carry `host_id` and
-         *     `action` as `<id>@<version>`; a simulator action on a lab host is exempt from `capability_unknown` only). The plan stores the
+         *     support every `action@version` the task uses, as it reported in its latest Hello (424 `capability_missing` when
+         *     it reported a set without it, 424 `capability_unknown` when it never reported one; both carry `host_id` and
+         *     `action` as `<id>@<version>`; a simulator action on a lab host is exempt from `capability_unknown` only). The 424
+         *     answer is a separate status, with its own body, so that the vocabulary of the 422 refusals stays as it was. The plan stores the
          *     bound inputs (defaults applied once, here), a snapshot of every host, and a digest over all of it; it never
          *     changes afterwards (only a cancellation is recorded) and expires at `expires_at`. Audited `plan.create`.
          */
@@ -2654,14 +2655,26 @@ export interface components {
         };
         PlanRefusedError: {
             /** @enum {string} */
-            code: "risk_not_allowed" | "action_unavailable" | "invalid_inputs" | "host_not_active" | "simulator_lab_only" | "host_without_profile" | "task_not_in_profile" | "capability_missing" | "capability_unknown" | "too_many_targets" | "no_targets" | "duplicate_target" | "invalid_target" | "invalid_ttl";
+            code: "risk_not_allowed" | "action_unavailable" | "invalid_inputs" | "host_not_active" | "simulator_lab_only" | "host_without_profile" | "task_not_in_profile" | "too_many_targets" | "no_targets" | "duplicate_target" | "invalid_target" | "invalid_ttl";
             message: string;
             request_id: string;
             host_id?: components["schemas"]["UUID"];
-            /** @description With `capability_missing` and `capability_unknown`, the action as `<id>@<version>`. */
             action?: string;
             /** @description With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`). */
             issues?: components["schemas"]["TaskIssue"][];
+        };
+        /**
+         * @description The host's agent does not support an action of the task (issue #97). `capability_missing`: the agent reported its
+         *     actions and this one is not among them. `capability_unknown`: it has not reported any (fail closed).
+         */
+        PlanCapabilityRefusedError: {
+            /** @enum {string} */
+            code: "capability_missing" | "capability_unknown";
+            message: string;
+            request_id: string;
+            host_id: components["schemas"]["UUID"];
+            /** @description The action as `<id>@<version>`. */
+            action: string;
         };
         /**
          * @description `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
@@ -3049,8 +3062,7 @@ export interface components {
         /**
          * @description The plan is refused by policy or the request does not validate (`risk_not_allowed`, `action_unavailable`,
          *     `invalid_inputs` with `issues`, `host_not_active`, `simulator_lab_only`, `host_without_profile`,
-         *     `task_not_in_profile`, `capability_missing`, `capability_unknown`, `too_many_targets`, `no_targets`,
-         *     `duplicate_target`, `invalid_target`, `invalid_ttl`).
+         *     `task_not_in_profile`, `too_many_targets`, `no_targets`, `duplicate_target`, `invalid_target`, `invalid_ttl`).
          *     A host is named only after the caller was authorized on every target.
          */
         PlanRefused: {
@@ -3059,6 +3071,19 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["PlanRefusedError"];
+            };
+        };
+        /**
+         * @description The agent of a target host does not support an action of the task (`capability_missing`: it reported its actions and
+         *     this one is not among them; `capability_unknown`: it has not reported any, fail closed). Names the host and the
+         *     action as `<id>@<version>`, only after the caller was authorized on every target. Nothing was stored.
+         */
+        PlanCapabilityRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PlanCapabilityRefusedError"];
             };
         };
         /**
@@ -5375,6 +5400,7 @@ export interface operations {
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["PlanRefused"];
+            424: components["responses"]["PlanCapabilityRefused"];
             503: components["responses"]["Unavailable"];
         };
     };
