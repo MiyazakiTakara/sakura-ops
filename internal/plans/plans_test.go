@@ -144,9 +144,9 @@ func TestMembershipDigest(t *testing.T) {
 
 func TestCheckTarget(t *testing.T) {
 	t.Parallel()
-	sim := TaskRule{Slug: "echo-lab", Version: 1, Digest: "sha256:x", Actions: []string{"sakura.simulator.echo"}}
-	real := TaskRule{Slug: "linux-facts", Version: 1, Digest: "sha256:r", Actions: []string{"linux.facts"}}
-	mixed := TaskRule{Slug: "mix", Version: 1, Digest: "sha256:m", Actions: []string{"linux.facts", "sakura.simulator.echo"}}
+	sim := TaskRule{Slug: "echo-lab", Version: 1, Digest: "sha256:x", Actions: []string{"sakura.simulator.echo"}, ActionRefs: []string{"sakura.simulator.echo@1"}}
+	real := TaskRule{Slug: "linux-facts", Version: 1, Digest: "sha256:r", Actions: []string{"linux.facts"}, ActionRefs: []string{"linux.facts@1"}}
+	mixed := TaskRule{Slug: "mix", Version: 1, Digest: "sha256:m", Actions: []string{"linux.facts", "sakura.simulator.echo"}, ActionRefs: []string{"linux.facts@1", "sakura.simulator.echo@1"}}
 	pin := []PinnedTask{{Slug: "linux-facts", Version: 1, Digest: "sha256:r"}}
 	cases := []struct {
 		name string
@@ -159,7 +159,17 @@ func TestCheckTarget(t *testing.T) {
 		{"pending host", sim, HostFacts{ID: "h", Env: "lab", State: "pending"}, CodeHostNotActive},
 		{"suspended host", sim, HostFacts{ID: "h", Env: "lab", State: "suspended"}, CodeHostNotActive},
 		{"retired host", sim, HostFacts{ID: "h", Env: "lab", State: "retired"}, CodeHostNotActive},
-		{"real action with pinned task", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin}, ""},
+		{"real action with pinned task", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin, CapabilitiesReported: true, Capabilities: []string{"linux.facts@1"}}, ""},
+		// Issue #97: what the agent reported.
+		{"real action, capabilities never reported", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin}, CodeCapabilityUnknown},
+		{"real action, reported set lacks the action", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin, CapabilitiesReported: true, Capabilities: []string{"agent.version@1"}}, CodeCapabilityMissing},
+		{"real action, reported set is empty", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin, CapabilitiesReported: true, Capabilities: []string{}}, CodeCapabilityMissing},
+		{"real action, other version reported", real, HostFacts{ID: "h", Env: "prod", State: "active", HasProfile: true, Pinned: pin, CapabilitiesReported: true, Capabilities: []string{"linux.facts@2"}}, CodeCapabilityMissing},
+		{"simulator, never reported, lab host (test double)", sim, HostFacts{ID: "h", Env: "lab", State: "active"}, ""},
+		{"simulator, reported set lacks it", sim, HostFacts{ID: "h", Env: "lab", State: "active", CapabilitiesReported: true, Capabilities: []string{"linux.facts@1"}}, CodeCapabilityMissing},
+		{"simulator, reported set has it", sim, HostFacts{ID: "h", Env: "lab", State: "active", CapabilitiesReported: true, Capabilities: []string{"sakura.simulator.echo@1"}}, ""},
+		{"mixed task: the simulator part does not excuse the real action", mixed, HostFacts{ID: "h", Env: "lab", State: "active", HasProfile: true, Pinned: []PinnedTask{{Slug: "mix", Version: 1, Digest: "sha256:m"}}}, CodeCapabilityUnknown},
+		{"mixed task, one of two reported", mixed, HostFacts{ID: "h", Env: "lab", State: "active", HasProfile: true, Pinned: []PinnedTask{{Slug: "mix", Version: 1, Digest: "sha256:m"}}, CapabilitiesReported: true, Capabilities: []string{"linux.facts@1"}}, CodeCapabilityMissing},
 		{"real action, no profile", real, HostFacts{ID: "h", Env: "lab", State: "active"}, CodeHostWithoutProf},
 		{"real action, not pinned", real, HostFacts{ID: "h", Env: "lab", State: "active", HasProfile: true, Pinned: []PinnedTask{{Slug: "agent-ping", Version: 1, Digest: "sha256:p"}}}, CodeTaskNotInProfile},
 		{"real action, other version pinned", real, HostFacts{ID: "h", Env: "lab", State: "active", HasProfile: true, Pinned: []PinnedTask{{Slug: "linux-facts", Version: 2, Digest: "sha256:r"}}}, CodeTaskNotInProfile},

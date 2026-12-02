@@ -619,6 +619,8 @@ func (e PlanReason) Valid() bool {
 // Defines values for PlanRefusedErrorCode.
 const (
 	PlanRefusedErrorCodeActionUnavailable  PlanRefusedErrorCode = "action_unavailable"
+	PlanRefusedErrorCodeCapabilityMissing  PlanRefusedErrorCode = "capability_missing"
+	PlanRefusedErrorCodeCapabilityUnknown  PlanRefusedErrorCode = "capability_unknown"
 	PlanRefusedErrorCodeDuplicateTarget    PlanRefusedErrorCode = "duplicate_target"
 	PlanRefusedErrorCodeHostNotActive      PlanRefusedErrorCode = "host_not_active"
 	PlanRefusedErrorCodeHostWithoutProfile PlanRefusedErrorCode = "host_without_profile"
@@ -636,6 +638,10 @@ const (
 func (e PlanRefusedErrorCode) Valid() bool {
 	switch e {
 	case PlanRefusedErrorCodeActionUnavailable:
+		return true
+	case PlanRefusedErrorCodeCapabilityMissing:
+		return true
+	case PlanRefusedErrorCodeCapabilityUnknown:
 		return true
 	case PlanRefusedErrorCodeDuplicateTarget:
 		return true
@@ -2038,6 +2044,7 @@ type PlanReason string
 
 // PlanRefusedError defines model for PlanRefusedError.
 type PlanRefusedError struct {
+	// Action With `capability_missing` and `capability_unknown`, the action as `<id>@<version>`.
 	Action *string              `json:"action,omitempty"`
 	Code   PlanRefusedErrorCode `json:"code"`
 

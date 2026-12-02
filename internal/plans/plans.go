@@ -23,6 +23,7 @@ import (
 	"errors"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,6 +95,10 @@ const (
 	CodeHostNotActive     = "host_not_active"
 	CodeSimulatorLabOnly  = "simulator_lab_only"
 	CodeHostWithoutProf   = "host_without_profile"
+	// CodeCapabilityMissing: the host's agent reported its actions and the task needs one it did not report (issue #97).
+	CodeCapabilityMissing = "capability_missing"
+	// CodeCapabilityUnknown: the host's agent has never reported its actions, so support cannot be established (fail closed).
+	CodeCapabilityUnknown = "capability_unknown"
 	CodeTaskNotInProfile  = "task_not_in_profile"
 	CodeTooManyTargets    = "too_many_targets"
 	CodeNoTargets         = "no_targets"
@@ -375,6 +380,23 @@ type TaskRule struct {
 	Version int
 	Digest  string
 	Actions []string
+	// ActionRefs are the distinct "<action id>@<version>" pairs the steps use, sorted: what an agent must support (issue #97).
+	ActionRefs []string
+}
+
+// ActionRefsOf returns the sorted distinct "<action id>@<version>" pairs of the steps of a task.
+func ActionRefsOf(steps []task.Step) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(steps))
+	for _, st := range steps {
+		k := st.Action + "@" + strconv.Itoa(st.Version)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // IsSimulatorAction reports whether the action belongs to the test simulator.
@@ -412,6 +434,10 @@ type HostFacts struct {
 	ID, Env, State string
 	HasProfile     bool
 	Pinned         []PinnedTask
+	// CapabilitiesReported: the host's agent reported its action set in a Hello (it may be empty). False: never reported, or the
+	// host has no active agent identity. Capabilities is the set ("<id>@<version>") when reported.
+	CapabilitiesReported bool
+	Capabilities         []string
 }
 
 // CheckTarget applies the per-host rules of plan creation, after the actor was authorized on every target:
@@ -441,6 +467,36 @@ func CheckTarget(r TaskRule, h HostFacts) *RefusedError {
 		}
 		if !pinned {
 			return &RefusedError{Code: CodeTaskNotInProfile, Message: "The host's profile does not pin this task version.", HostID: h.ID}
+		}
+	}
+	return checkCapabilities(r, h)
+}
+
+// checkCapabilities refuses a host whose agent does not support an action@version of the task (issue #97). The agent keeps its own
+// allow-list refusal (action_not_allowed); this is the early one, visible when the plan is made.
+//   - reported set without the pair: capability_missing;
+//   - never reported: capability_unknown (fail closed), EXCEPT for a simulator action: the simulator is a lab-only test double with
+//     no effect on a host (simulator_lab_only is checked before), and the lab and test hosts that run it have no agent identity.
+//     A reported set is enforced for simulator actions too.
+func checkCapabilities(r TaskRule, h HostFacts) *RefusedError {
+	have := make(map[string]bool, len(h.Capabilities))
+	for _, c := range h.Capabilities {
+		have[c] = true
+	}
+	for _, ref := range r.ActionRefs {
+		if have[ref] {
+			continue
+		}
+		id, _, _ := strings.Cut(ref, "@")
+		switch {
+		case h.CapabilitiesReported:
+			return &RefusedError{Code: CodeCapabilityMissing, HostID: h.ID, Action: ref,
+				Message: "The agent on this host does not support " + ref + "."}
+		case IsSimulatorAction(id):
+			continue
+		default:
+			return &RefusedError{Code: CodeCapabilityUnknown, HostID: h.ID, Action: ref,
+				Message: "The agent on this host has not reported its supported actions, so support for " + ref + " cannot be confirmed."}
 		}
 	}
 	return nil

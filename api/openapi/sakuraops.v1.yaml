@@ -2657,7 +2657,10 @@ paths:
         `action_unavailable`, with `action`); the inputs bind (422 `invalid_inputs`, with `issues`); the caller's
         permissions; the ready-plan cap (409 `plan_limit`); then per host: active (422 `host_not_active`), a
         simulator task only on a `lab` host (422 `simulator_lab_only`), a task with a real action needs a host profile
-        that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`). The plan stores the
+        that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`), and the host's agent must
+        support every `action@version` the task uses, as it reported in its latest Hello (422 `capability_missing` when
+        it reported a set without it, 422 `capability_unknown` when it never reported one; both carry `host_id` and
+        `action` as `<id>@<version>`; a simulator action on a lab host is exempt from `capability_unknown` only). The plan stores the
         bound inputs (defaults applied once, here), a snapshot of every host, and a digest over all of it; it never
         changes afterwards (only a cancellation is recorded) and expires at `expires_at`. Audited `plan.create`.
       security:
@@ -3327,7 +3330,8 @@ components:
       description: |
         The plan is refused by policy or the request does not validate (`risk_not_allowed`, `action_unavailable`,
         `invalid_inputs` with `issues`, `host_not_active`, `simulator_lab_only`, `host_without_profile`,
-        `task_not_in_profile`, `too_many_targets`, `no_targets`, `duplicate_target`, `invalid_target`, `invalid_ttl`).
+        `task_not_in_profile`, `capability_missing`, `capability_unknown`, `too_many_targets`, `no_targets`,
+        `duplicate_target`, `invalid_target`, `invalid_ttl`).
         A host is named only after the caller was authorized on every target.
       content:
         application/json:
@@ -5198,7 +5202,8 @@ components:
         code:
           type: string
           enum: [risk_not_allowed, action_unavailable, invalid_inputs, host_not_active, simulator_lab_only, host_without_profile,
-                 task_not_in_profile, too_many_targets, no_targets, duplicate_target, invalid_target, invalid_ttl]
+                 task_not_in_profile, capability_missing, capability_unknown, too_many_targets, no_targets, duplicate_target,
+                 invalid_target, invalid_ttl]
         message:
           type: string
         request_id:
@@ -5207,6 +5212,7 @@ components:
           $ref: "#/components/schemas/UUID"
         action:
           type: string
+          description: With `capability_missing` and `capability_unknown`, the action as `<id>@<version>`.
         issues:
           type: array
           description: With `invalid_inputs`, one entry per input that does not bind (`path` is `/inputs/<name>`).
