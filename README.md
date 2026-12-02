@@ -67,3 +67,7 @@ Gałąź zawiera wyłącznie dokumentację i przykładowe dane, bez starego kodu
 Wszystkie zadania, zarówno wbudowane, jak i własne, używają tego samego formatu Sakura Task v1 i silnika. YAML i JSON są równoważne; zadania są przenośne między wspieranymi dystrybucjami Linux dzięki adapterom Go. Wbudowane definicje w builtin/tasks są na razie kontraktami projektowymi, nie aktywnymi zadaniami.
 
 Plan obejmuje projekt UI, model danych, role, protokół, profile, aktualizacje, testy i wydania. Nie jest dowodem wykonania. Przed pierwszym kodem: review P01, spike i akceptacja kontraktów. Wszystkie niezweryfikowane szczegóły są projektowymi domyślnymi wartościami. Legacy main pozostaje niezależny.
+
+## Licencja
+
+Oryginalny kod SakuraOps jest udostępniony na licencji MIT (plik [LICENSE](LICENSE)). Zależności stron trzecich zachowują własne licencje (SBOM i polityka w [docs/dev/supply-chain.md](docs/dev/supply-chain.md)); nic nie jest relicencjonowane.
