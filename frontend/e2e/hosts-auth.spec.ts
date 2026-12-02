@@ -424,7 +424,11 @@ test.describe('group-scoped viewer', () => {
 			await v.page.getByRole('link', { name: visible.alias }).click();
 			await expect(v.page.getByRole('heading', { level: 1, name: visible.alias })).toBeVisible();
 			await expect(v.page.getByRole('group', { name: 'Akcje serwera' })).toHaveCount(0);
-			await expect(v.page.getByRole('main').getByRole('button')).toHaveCount(0);
+			// No action buttons. The only button is the read-only "Odśwież" of the facts card (NEXT-022), which writes nothing.
+			await expect(v.page.getByRole('main').getByRole('button')).toHaveCount(1);
+			await expect(
+				v.page.getByTestId('host-facts').getByRole('button', { name: 'Odśwież' })
+			).toBeVisible();
 
 			// Hidden is indistinguishable from missing.
 			await v.page.goto(`/servers/${hidden.id}`);

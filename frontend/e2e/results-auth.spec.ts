@@ -183,8 +183,8 @@ test.describe('typed results of a run', () => {
 		await expect(page.getByTestId('run-state')).toHaveText('zakończone powodzeniem');
 		await openShellTerminal(page);
 		await termRun(page, `run-status ${runId}`);
+		await expect.poll(() => outputText(page)).toContain('Wynik kroku 1. main');
 		const text = await outputText(page);
-		expect(text).toContain('Wynik kroku 1. main');
 		expect(text).toMatch(/System:\s+ubuntu/);
 		expect(text).toMatch(/Jądro:\s+6\.8\.0-45-generic/);
 		expect(text).toMatch(/Czas działania:\s+1 d 2 h 3 min/);
