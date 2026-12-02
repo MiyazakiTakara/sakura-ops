@@ -44,6 +44,7 @@ import {
 } from '../tasks/model';
 import { sanitizeLine } from './text';
 import { RUN_SPECS } from './runCommands';
+import { ENROLL_SPECS } from './enrollCommands';
 
 export const PLACES = {
 	pulpit: '/',
@@ -806,7 +807,7 @@ const ALIASES: Record<string, string> = {
 /** The plan and run commands sit after the task commands (the help list follows the order of the registry). */
 function withRunCommands(list: CommandSpec<SkrContext>[]): CommandSpec<SkrContext>[] {
 	const at = list.findIndex((s) => s.path.join(' ') === 'users list');
-	return [...list.slice(0, at), ...RUN_SPECS, ...list.slice(at)];
+	return [...list.slice(0, at), ...RUN_SPECS, ...ENROLL_SPECS, ...list.slice(at)];
 }
 
 export const registry = new Registry<SkrContext>(withRunCommands(specs), ALIASES);
