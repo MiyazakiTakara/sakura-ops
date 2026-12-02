@@ -43,6 +43,22 @@ scanned (they are the same projects as the installed variants, e.g. lightningcss
 The CI job uploads `bin/sbom/*.cdx.json` as the artifact `sbom-cyclonedx`, retention 7 days. The
 SBOMs list package names, versions and licences only.
 
+## Project licence
+
+The original SakuraOps code is licensed under the MIT licence (`LICENSE` at the repository root,
+owner decision 2026-12-02, recorded on #30). The same identifier is in `frontend/package.json` and
+in the agent package metadata (NEXT-024).
+
+The MIT licence covers only code written for this repository. Third-party dependencies keep their
+own licences, which are listed per component in the SBOMs above and are bound by the policy below.
+Nothing is relicensed. The repository contains no vendored or copied third-party source; a pull
+request that adds one must keep the upstream licence and notice files next to the copy.
+
+Binary distributions (container images, the agent package) embed third-party Go and npm code
+whose licences (MIT, BSD, Apache-2.0 and others) require their notices to travel with the binary.
+Shipping a generated third-party notices file in every distributed artifact is tracked in #107
+and must be done before any release outside the lab.
+
 ## Licence policy
 
 File: `supply-chain/license-policy.json` (JSON so the checker needs only the standard library).
