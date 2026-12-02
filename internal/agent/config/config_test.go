@@ -126,3 +126,12 @@ func TestRefuseRoot(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The all-zero UUID is the placeholder of the packaged skeleton (NEXT-024); it names no host, so a configuration that still has it
+// is not provisioned and must be refused, with trust keys present or not.
+func TestParseRefusesTheNilHostID(t *testing.T) {
+	d := strings.Replace(doc(""), "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "00000000-0000-0000-0000-000000000000", 1)
+	if _, err := Parse([]byte(d)); err == nil || !strings.Contains(err.Error(), "host_id") {
+		t.Fatalf("err = %v", err)
+	}
+}

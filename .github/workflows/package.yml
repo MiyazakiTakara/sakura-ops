@@ -1,0 +1,50 @@
+name: Package
+
+# NEXT-024: builds the agent deb/rpm in the runner with an EPHEMERAL signing key (generated here, deleted at the end), verifies them
+# with the Go verifier and with openssl, inspects their contents and installs them in disposable containers on the runner.
+# Pull requests only: no push, schedule or manual trigger, no secrets, no deploy, no publishing, no artefact upload.
+on:
+  pull_request:
+    branches:
+      - v2/native-agent-blueprint
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Agent package
+    # Pinned to 24.04 on purpose: its systemd (255) is the one whose `systemd-analyze security` score and `--offline` support are recorded.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      # strace traces the real agent against the unit's SystemCallFilter (internal/release). rpm provides rpmbuild: the rpm package is
+      # built by the native tool from a generated spec (ADR-0004), not by a Go packager. Neither ships on the runner image.
+      - name: strace and rpm for the system call test and the rpm build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends strace rpm
+      - run: make package-shellcheck
+      - run: make package-scripts-test
+      - name: Release tests (manifest, signature, anti-downgrade, reproducible build, unit hardening against the real binary)
+        run: make release-test
+        env:
+          SAKURAOPS_REQUIRE_UNIT_CHECKS: "1"
+      - run: make release-vuln
+      - name: Build, sign (ephemeral key), verify (Go and openssl), inspect, install in ubuntu:24.04 and oraclelinux:8 containers
+        run: make package-ci
+        env:
+          SAKURAOPS_REQUIRE_UNIT_CHECKS: "1"

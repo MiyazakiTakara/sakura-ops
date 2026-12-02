@@ -197,7 +197,7 @@ done, NOT RUN means nothing done. "Owner" is where the remainder belongs.
 | 4b. arm64 build and measurements; target hardware | not built, not measured | NOT RUN | NEXT-050 / NEXT-071 |
 | 5a. CI on pull requests only: go test, race, govulncheck, lint, proto drift, svelte-check, Vitest, build | `.github/workflows/ci.yml`; GitHub run [46009364154](https://github.com/MiyazakiTakara/sakura-ops/actions/runs/46009364154), event `pull_request`, head `4a309e4`: jobs Go, Web and embedded build, Secret scan all `success` | PASS | |
 | 5b. Fuzzing in CI, sqlc/OpenAPI drift, Playwright, PostgreSQL integration, SBOM, dependency license scan | not part of P01 CI | NOT RUN | NEXT-005 (#24) |
-| 5c. Release artefact signing (per docs/19-release-plan.md) | not part of P01 | NOT RUN | NEXT-024 (#30), NEXT-046 (#36) |
+| 5c. Release artefact signing (per docs/19-release-plan.md) | NEXT-024: deb/rpm built reproducibly, canonical manifest, Ed25519 detached signature, verifier (Go and `openssl pkeyutl -verify -rawin`), anti-downgrade, negative tests and mutation checks, CI job `Package` with an ephemeral key (docs/dev/release.md, ADR-0004). No release key exists, nothing is published; ADR-0004 and two licence exceptions await the owner; install on a VM and SBOM/provenance are open | PARTIAL | NEXT-046 (#36), owner decisions in ADR-0004 |
 | 6. ADR review and acceptance | ADR-0001 and ADR-0002 accepted by the owner on 2026-11-27 (PR #45); acceptance covers the direction only, deferred rows above stay open | PASS | |
 
 ## Limitations assigned to NEXT-017 (#28)

@@ -7,6 +7,8 @@ Architecture Decision Records dla SakuraOps Next. Rejestr zawiera decyzje, nie p
 | [0001](0001-agent-hub-linux-browser-only.md) | Własny agent i hub, Linux-only, browser-only | Accepted (2026-11-27) |
 | [0002](0002-stack-go-svelte-postgres.md) | Stack Go + Svelte + PostgreSQL | Accepted (2026-11-27) |
 | [0003](0003-production-ca-and-agent-identity-recovery.md) | Produkcyjne CA agentów, odzyskiwanie po zamrożeniu, interwał rekontroli revoke | Proposed (2026-11-30; polityka na przyszłość, produkcja niewłączona) |
+| [0004](0004-agent-distribution.md) | Dystrybucja agenta, podpis wydań i układ plików na hoście | Accepted (właściciel 2026-12-02, #30; żaden klucz wydania nie istnieje) |
+| [0005](0005-release-key-ceremony.md) | Ceremonia klucza wydania (produkcja, offline) | Accepted (polityka, 2026-12-02); ceremonia niewykonana |
 
 ## Proces
 

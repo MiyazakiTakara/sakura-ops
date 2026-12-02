@@ -1,0 +1,13 @@
+{
+  "state_dir": "/var/lib/sakuraops-agent",
+  "host_id": "00000000-0000-0000-0000-000000000000",
+  "agent_id": "",
+  "trust_keys": [],
+  "allow": [
+    { "action_id": "agent.ping", "version": 1 },
+    { "action_id": "agent.version", "version": 1 },
+    { "action_id": "linux.facts", "version": 1 }
+  ],
+  "max_concurrent": 1,
+  "max_skew_seconds": 30
+}

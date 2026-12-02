@@ -32,6 +32,7 @@ archive (the same pattern as `scripts/install-gitleaks.sh`).
 | `npm-prod.cdx.json` | npm production tree | `npm ci --omit=dev --ignore-scripts` in a scratch copy of `package.json` and the lockfile, then `javascript-package-cataloger` |
 | `npm-dev.cdx.json` | npm production plus dev tree | same, without `--omit=dev` |
 | `server-binary.cdx.json` | the built `bin/sakuraops-server` | `go-module-binary-cataloger` (module and toolchain info embedded in the binary) |
+| `release-binary.cdx.json` | the release tool `bin/sakuraops-release` (NEXT-024), built static by `scripts/sbom.sh` | `go-module-binary-cataloger`; the linked set (see docs/dev/release.md) |
 
 Why not scan `package-lock.json` directly: the lockfile carries no licence field, so syft would
 report every npm package as licence-less. Installing from the lockfile (scripts disabled, scratch
@@ -320,3 +321,11 @@ Not covered:
   prove that identifier is correct.
 - PostgreSQL client libraries: checked automatically once they enter `go.mod`; nothing is added
   to the policy for them in advance.
+
+## GHSA-8r27-mm5g-38ww: removed, no exception (NEXT-024)
+
+`github.com/blakesmith/ar` (via the release packager nfpm) had GHSA-8r27-mm5g-38ww (high; denial of service through a negative member size
+while reading an archive; no patched version). The owner ruled (2026-12-02, #30) that there is **no security exception and no weakening of
+`Dependency review`**, so the dependency was removed: `tools/nfpm` is deleted and the deb is written by an in-repo writer, the rpm by the
+native `rpmbuild` (docs/dev/release.md). The `dependency-review` step is unchanged (`fail-on-severity: high`, no `allow-ghsas`). The two licence
+exceptions that existed only for nfpm are removed too (docs/dev/licence-exceptions.md).

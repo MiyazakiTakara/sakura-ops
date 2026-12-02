@@ -103,3 +103,18 @@ Effective licence: BSD-3-Clause. Module graph only (goose's own tests).
 
 Effective licence: BSD-3-Clause AND MIT plus public-domain SQLite, all acceptable under the
 allowlist. Module graph only (goose's own tests).
+
+## Withdrawn proposals (NEXT-024)
+
+The NEXT-024 pull request first proposed two exceptions for the release packager nfpm: `dario.cat/mergo@v1.0.2` (a JSON test
+fixture, `testdata/license.json`, sha256 `0819ea84597f2051f7381c26a67d4119be0770c6ec977ff63c59e26251db2ac0`) and
+`github.com/goreleaser/nfpm/v2@v2.49.0` (a test licence placeholder, `testdata/acceptance/testapp/LICENSE.txt`, sha256
+`6d28993e22a1c83183fad9871ed997fe42250bb67f7015137cc4ec6c7606141c`). The owner approved both as narrow, exact-version,
+hash-evidenced exceptions for as long as nfpm was the packager (decision recorded on #30, 2026-12-02), and ruled that an exception made
+obsolete by a tooling change is removed.
+
+nfpm has since left the dependency graph: its dependency `github.com/blakesmith/ar` carries GHSA-8r27-mm5g-38ww (no patched version),
+for which no exception is allowed, so the packages are built by a small in-repo deb writer and by the native `rpmbuild` (ADR-0004,
+docs/dev/release.md). `mergo` was linked into nfpm only. Both entries are therefore **removed** from
+`supply-chain/license-policy.json` (the licence check fails on an exception that matches nothing). If nfpm or another third-party
+packager is ever reintroduced, these two entries and their hashes above can be proposed again for a fresh review; nothing is pre-approved.

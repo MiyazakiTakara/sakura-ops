@@ -1,0 +1,69 @@
+# SakuraOps agent unit, installed by the deb/rpm package (NEXT-024, ADR-0004) as /usr/lib/systemd/system/sakuraops-agent.service.
+# The package neither enables nor starts it: enrollment (NEXT-025) completes /etc/sakuraops/agent.json and does that.
+#
+# Verified decisions (docs/dev/release.md, "Unit hardening"):
+#  * The agent reads the kernel clock state with adjtimex(2) (cmd/sakuraops-agent/clock_linux.go; an unreadable clock refuses every
+#    command). adjtimex is not in @system-service and ProtectClock=true would block it altogether, so ProtectClock is NOT set and
+#    adjtimex is allowed by name. Setting the clock still needs CAP_SYS_TIME, which the empty bounding set removes.
+#  * linux.facts reads /proc/uptime and /proc/sys/kernel/random/boot_id, so ProcSubset=pid is NOT set (it hides both).
+#  * No directive here opens a listener: the agent dials the gateway outbound only (no .socket unit, none in the binary).
+[Unit]
+Description=SakuraOps agent
+Documentation=https://github.com/MiyazakiTakara/sakura-ops/blob/v2/native-agent-blueprint/docs/dev/agent.md
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+ConditionPathExists=/etc/sakuraops/agent.json
+
+[Service]
+Type=simple
+User=sakuraops-agent
+Group=sakuraops-agent
+ExecStart=/usr/lib/sakuraops/agent/sakuraops-agent run -config /etc/sakuraops/agent.json
+Restart=on-failure
+RestartSec=5
+# Exit 2 (usage) and 3 (configuration, permission, lock, root refusal) do not fix themselves; do not restart in a loop.
+RestartPreventExitStatus=2 3
+UMask=0077
+LimitCORE=0
+
+# State: systemd creates and owns /var/lib/sakuraops-agent with mode 0700 (the agent refuses any other mode); it is the only writable path.
+StateDirectory=sakuraops-agent
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/sakuraops-agent
+
+# Filesystem
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectProc=invisible
+
+# Privileges: none.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RemoveIPC=true
+KeyringMode=private
+
+# System calls: the service set minus a denylist of privileged and resource-control calls, then adjtimex by name (see above).
+# systemd applies these lines in order: @privileged contains @clock, so adjtimex has to come AFTER the denylist or it is removed again.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=adjtimex
+
+# Network: outbound TLS to the gateway only. No listening socket exists in the binary or the package.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

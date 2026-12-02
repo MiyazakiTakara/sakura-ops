@@ -4,6 +4,7 @@
 #   npm-prod.cdx.json       npm production tree, installed from the lockfile with --omit=dev
 #   npm-dev.cdx.json        npm production plus dev tree, installed from the lockfile
 #   server-binary.cdx.json  the built bin/sakuraops-server (run `make build` first)
+#   release-binary.cdx.json the release tool bin/sakuraops-release (NEXT-024), built here; the linked set only
 # npm installs run in a scratch copy of package.json and package-lock.json (scripts
 # disabled) so the real frontend/node_modules is untouched. SBOMs hold no secrets.
 set -euo pipefail
@@ -48,5 +49,12 @@ done
 "${syft}" scan "file:${root}/bin/sakuraops-server" -q \
   --override-default-catalogers go-module-binary-cataloger \
   -o "cyclonedx-json=${out}/server-binary.cdx.json"
+
+# The release tool (NEXT-024) is first-party code of the main module, built static like the shipped binaries. Scan the binary: it lists
+# exactly what is linked.
+CGO_ENABLED=0 go build -trimpath -o "${root}/bin/sakuraops-release" ./cmd/sakuraops-release
+"${syft}" scan "file:${root}/bin/sakuraops-release" -q \
+  --override-default-catalogers go-module-binary-cataloger \
+  -o "cyclonedx-json=${out}/release-binary.cdx.json"
 
 ls -l "${out}"

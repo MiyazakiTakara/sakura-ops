@@ -7,7 +7,7 @@ Design: docs/13-agent-protocol.md, docs/dev/signing.md, docs/05-enrollment.md ("
 **What exists:** the logic that decides whether a signed command may run, runs the one simulator action, and remembers everything durably.
 Since NEXT-022 three real D0 adapters exist (`agent.ping`, `agent.version`, `linux.facts`: see "Actions" and docs/dev/facts.md).
 **What does not:** no listener, ever (since NEXT-017b the agent dials the gateway outbound only, docs/dev/gateway.md), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no other real adapters (P10),
-no installer or update (P08), no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
+no installer (NEXT-025) or update; since NEXT-024 the agent ships as a signed deb/rpm with a hardened unit and a skeleton configuration (docs/dev/release.md, ADR-0004); no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
 
 ## Binary
 
@@ -26,8 +26,7 @@ the lab can drive the core with commands from a real signer before the transport
 
 ## Configuration: `agent.json`
 
-JSON, not TOML: the standard library parses it and no dependency enters a binary on every host (docs/05 names `agent.toml` as a proposal; the format and path are
-fixed by the distribution ADR). Strict: unknown members, trailing data and files over 64 KiB are refused. The file must be a regular file (not a symlink), not
+JSON, not TOML: the standard library parses it and no dependency enters a binary on every host (docs/05 names `agent.toml` as a proposal; ADR-0004 fixes the format as JSON and the path as `/etc/sakuraops/agent.json`). Strict: unknown members, trailing data and files over 64 KiB are refused. The file must be a regular file (not a symlink), not
 writable by group or others, owned by root or the agent user. It holds no secret.
 
 | Member | Meaning |
