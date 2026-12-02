@@ -174,6 +174,23 @@ func TestFactsRefusedByTheAgentsLocalPolicy(t *testing.T) {
 	d.startAgent(t, cfg)
 	d.waitConn(t, 30*time.Second, "online", status("online"))
 	d.startWorker(t, "w-facts-neg", nil)
+	// Since issue #97 the hub knows what the agent said in Hello (agent.ping only) and refuses to plan linux.facts for this host at all.
+	if r := d.e.postPlan(d.bob, map[string]any{"task_slug": "linux-facts", "task_version": 1, "targets": map[string]any{"host_ids": []string{d.host.Id}}}); r.code != 422 || r.errCode() != "capability_missing" {
+		t.Fatalf("the hub must refuse the plan from the agent's own Hello: %d %s", r.code, r.body)
+	}
+	// The agent is still the authority at execution time. To reach its refusal, simulate a stale hub set (the operator narrowed the
+	// agent's allow-list and the agent has not said Hello again): the set can only change with an epoch increase, which would fence
+	// the live stream, so the owner role switches the guard off for this one statement.
+	su := d.e.c.superConn(t, d.e.db)
+	for _, q := range []string{
+		`ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard`,
+		`UPDATE sakuraops.agent_connections SET action_capabilities = array_append(action_capabilities, 'linux.facts@1') WHERE host_id = '` + d.host.Id + `'`,
+		`ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard`,
+	} {
+		if _, err := su.Exec(context.Background(), q); err != nil {
+			t.Fatal(describe(err))
+		}
+	}
 	run := d.run(d.mustPlanBuiltin("linux-facts").Id)
 	done := d.waitRun(t, run.Id, 60*time.Second, "failed")
 	st := (*done.HostRuns)[0].Steps[0]
@@ -300,7 +317,8 @@ func TestTheShownResultIsTheOneThatDecidedTheCommand(t *testing.T) {
 	ctx := context.Background()
 	gws := gwsql.NewCommands(d.gst)
 
-	// A run whose command is signed and offered, with no agent.
+	// A run whose command is signed and offered, with no agent. (Planning needs the host's agent to have reported linux.facts@1.)
+	d.e.reportCaps(d.host.Id, "linux.facts@1")
 	runCmd := func() (runID, cmdID, agentID string) {
 		run := d.run(d.mustPlanBuiltin("linux-facts").Id)
 		d.eventually(t, 30*time.Second, "the command is signed", func() bool {
