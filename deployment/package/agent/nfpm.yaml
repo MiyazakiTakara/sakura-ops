@@ -1,0 +1,65 @@
+# nfpm definition of the SakuraOps agent package (NEXT-024, ADR-0004). Not run by hand: `sakuraops-release build` sets the
+# variables below, a fixed mtime (SOURCE_DATE_EPOCH) and the output path. The package contains no secret, no setuid file,
+# no sudoers entry and no listener; its scripts neither start nor enable the service (enrollment, NEXT-025, does).
+name: sakuraops-agent
+arch: ${SAKURA_ARCH}
+platform: linux
+version: ${SAKURA_VERSION}
+version_schema: semver
+release: "1"
+section: admin
+priority: optional
+maintainer: SakuraOps maintainers <sakuraops@invalid.example>
+description: |-
+  SakuraOps host agent.
+  Unprivileged outbound-only agent for the SakuraOps controller (read-only D0 actions).
+  Not enabled or started by the package; enrollment completes the configuration.
+homepage: https://github.com/MiyazakiTakara/sakura-ops
+# The source repository carries no licence file yet (open question in ADR-0004); do not claim one here.
+license: UNLICENSED
+disable_globbing: true
+
+deb:
+  compression: gzip
+rpm:
+  compression: gzip
+
+overrides:
+  deb:
+    depends:
+      - passwd
+  rpm:
+    depends:
+      - shadow-utils
+
+scripts:
+  preinstall: scripts/preinstall.sh
+  postinstall: scripts/postinstall.sh
+  preremove: scripts/preremove.sh
+
+contents:
+  - dst: /usr/lib/sakuraops
+    type: dir
+    file_info: {mode: 0755, owner: root, group: root}
+  - dst: /usr/lib/sakuraops/agent
+    type: dir
+    file_info: {mode: 0755, owner: root, group: root}
+  - src: sakuraops-agent.bin
+    dst: /usr/lib/sakuraops/agent/sakuraops-agent
+    file_info: {mode: 0755, owner: root, group: root}
+  - src: sakuraops-agent.service
+    dst: /usr/lib/systemd/system/sakuraops-agent.service
+    file_info: {mode: 0644, owner: root, group: root}
+  - src: sakuraops-agent.sysusers.conf
+    dst: /usr/lib/sysusers.d/sakuraops-agent.conf
+    file_info: {mode: 0644, owner: root, group: root}
+  - dst: /etc/sakuraops
+    type: dir
+    file_info: {mode: 0750, owner: root, group: sakuraops-agent}
+  - src: agent.json
+    dst: /etc/sakuraops/agent.json
+    type: config|noreplace
+    file_info: {mode: 0640, owner: root, group: sakuraops-agent}
+  - dst: /var/lib/sakuraops-agent
+    type: dir
+    file_info: {mode: 0700, owner: sakuraops-agent, group: sakuraops-agent}
