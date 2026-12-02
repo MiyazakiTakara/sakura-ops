@@ -346,7 +346,7 @@ type InsertEnrollmentInviteParams struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
-// Enrollment invites and attempts (NEXT-023). Grants and guard triggers: db/migrations/00020_enrollment.sql. Only the hub uses them.
+// Enrollment invites and attempts (NEXT-023). Grants and guard triggers: db/migrations/00021_enrollment.sql. Only the hub uses them.
 func (q *Queries) InsertEnrollmentInvite(ctx context.Context, arg InsertEnrollmentInviteParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, insertEnrollmentInvite,
 		arg.HostID,

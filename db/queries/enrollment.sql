@@ -1,4 +1,4 @@
--- Enrollment invites and attempts (NEXT-023). Grants and guard triggers: db/migrations/00020_enrollment.sql. Only the hub uses them.
+-- Enrollment invites and attempts (NEXT-023). Grants and guard triggers: db/migrations/00021_enrollment.sql. Only the hub uses them.
 
 -- name: InsertEnrollmentInvite :one
 INSERT INTO sakuraops.enrollment_invites (host_id, token_hash, created_at, created_by, expires_at, updated_at)
