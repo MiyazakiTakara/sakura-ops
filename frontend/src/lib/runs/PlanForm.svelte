@@ -97,10 +97,17 @@
 				return;
 			}
 			serverErrors = issueErrors(res);
-			await fail(runFailureMessage(res, 'plan_create'));
+			await fail(withHost(runFailureMessage(res, 'plan_create'), res));
 		} finally {
 			busy = false;
 		}
+	}
+
+	/** Names the host a refusal is about (from the loaded list; the id is never shown raw). */
+	function withHost(msg: string, f: ApiFailure): string {
+		if (!f.hostId || (hosts.kind !== 'ok' && hosts.kind !== 'stale')) return msg;
+		const h = hosts.data.find((x) => x.id === f.hostId);
+		return h ? `${msg} Serwer: ${h.alias}.` : msg;
 	}
 
 	function issueErrors(f: ApiFailure): Record<string, string> {

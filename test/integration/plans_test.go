@@ -915,6 +915,9 @@ func TestPlanRealActionNeedsProfileMembership(t *testing.T) {
 	facts := func(hosts ...string) map[string]any {
 		return map[string]any{"task_slug": "linux-facts", "task_version": 1, "targets": map[string]any{"host_ids": hosts}}
 	}
+	// Planning also needs the agents to have reported the action (issue #97, capabilities_test.go).
+	e.reportCaps(w.host.Id, "linux.facts@1")
+	e.reportCaps(prod.Id, "linux.facts@1")
 	// Pinned by linux-basic: lab and prod (a D0 read may run on prod), the snapshot records the profile.
 	p := e.mustPlan(w.bob, facts(w.host.Id, prod.Id))
 	if len(p.Targets) != 2 || p.Targets[0].Profile == nil || p.Targets[1].Profile == nil {

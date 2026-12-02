@@ -431,7 +431,8 @@ func (ss *session) hello(v *pb.ProtocolVersion, h *pb.Hello) *closeErr {
 
 	p := OpenParams{AgentID: ss.id.AgentID, HostID: ss.id.HostID, InstanceID: s.cfg.InstanceID, IssuerKeyID: ss.id.IssuerKeyID, Serial: ss.id.Serial,
 		KeyFingerprint: ss.id.KeyFingerprint, BootID: h.BootId, AgentVersion: h.AgentVersion, BuildDigest: h.BuildDigest, ProtoMajor: v.GetMajor(), ProtoMinor: v.GetMinor(),
-		NonceDigest: sha256.Sum256(h.ConnectionNonce), OfflineAfter: s.cfg.OfflineAfter}
+		NonceDigest: sha256.Sum256(h.ConnectionNonce), OfflineAfter: s.cfg.OfflineAfter,
+		ActionCapabilities: ActionCapabilities(h.Capabilities)}
 	var r OpenResult
 	for attempt := 0; ; attempt++ {
 		ctx, cancel = s.opCtx()

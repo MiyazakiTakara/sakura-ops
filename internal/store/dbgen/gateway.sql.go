@@ -200,25 +200,29 @@ UPDATE sakuraops.agent_connections SET
     protocol_major = $9,
     protocol_minor = $10,
     nonce_digest = $11,
+    -- The set of the latest accepted Hello replaces the previous one (issue #97); an empty array means "supports nothing".
+    action_capabilities = $12::text[],
+    capabilities_reported_at = now(),
     connected_at = now(),
     last_heartbeat_at = now()
-WHERE agent_id = $12
+WHERE agent_id = $13
 RETURNING epoch, state
 `
 
 type GatewayOpenStreamParams struct {
-	InstanceID     pgtype.Text
-	IssuerKeyID    pgtype.Text
-	Serial         pgtype.Text
-	KeyFingerprint pgtype.Text
-	ProbeOutcome   string
-	BootID         pgtype.Text
-	AgentVersion   pgtype.Text
-	BuildDigest    pgtype.Text
-	ProtocolMajor  pgtype.Int4
-	ProtocolMinor  pgtype.Int4
-	NonceDigest    []byte
-	AgentID        pgtype.UUID
+	InstanceID         pgtype.Text
+	IssuerKeyID        pgtype.Text
+	Serial             pgtype.Text
+	KeyFingerprint     pgtype.Text
+	ProbeOutcome       string
+	BootID             pgtype.Text
+	AgentVersion       pgtype.Text
+	BuildDigest        pgtype.Text
+	ProtocolMajor      pgtype.Int4
+	ProtocolMinor      pgtype.Int4
+	NonceDigest        []byte
+	ActionCapabilities []string
+	AgentID            pgtype.UUID
 }
 
 type GatewayOpenStreamRow struct {
@@ -240,6 +244,7 @@ func (q *Queries) GatewayOpenStream(ctx context.Context, arg GatewayOpenStreamPa
 		arg.ProtocolMajor,
 		arg.ProtocolMinor,
 		arg.NonceDigest,
+		arg.ActionCapabilities,
 		arg.AgentID,
 	)
 	var i GatewayOpenStreamRow

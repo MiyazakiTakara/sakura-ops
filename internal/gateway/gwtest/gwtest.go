@@ -30,6 +30,8 @@ type Row struct {
 	FrozenWhy   string // duplicate_stream | key_conflict
 	Key         string // key fingerprint of the current stream
 	Probe       string // last probe outcome
+	// ActionCapabilities is the set stored by the latest accepted Hello (nil until one); a later Hello replaces it (issue #97).
+	ActionCapabilities []string
 
 	nonce   [32]byte
 	contact time.Time
@@ -98,6 +100,7 @@ func (f *FakeState) Open(_ context.Context, p server.OpenParams) (server.OpenRes
 	res := server.OpenResult{BootChanged: r.Boot != "" && r.Boot != p.BootID, TookOver: live}
 	r.Epoch++
 	r.Opens++
+	r.ActionCapabilities = append([]string{}, p.ActionCapabilities...)
 	r.Open, r.Instance, r.Boot, r.Key, r.nonce, r.contact = true, p.InstanceID, p.BootID, p.KeyFingerprint, p.NonceDigest, time.Now()
 	res.Epoch, res.Frozen = r.Epoch, r.Frozen
 	return res, nil

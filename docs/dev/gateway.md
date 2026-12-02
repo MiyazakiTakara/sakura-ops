@@ -118,7 +118,8 @@ the registry: identity comes from the certificate alone. A mismatch closes the s
 `ServerHello(INCOMPATIBLE_VERSION, reason)` plus `ProtocolError(INCOMPATIBLE_VERSION)`, close, `version_incompatible` recorded, and
 **no epoch is assigned**. The negotiated minor is the smaller of the two (this gateway speaks 1.0). Fields are validated (lengths,
 character set, counts: capabilities <= 128, resume <= 64, nonce 16-64 bytes); the connection nonce must differ from the previous
-accepted one. A changed `boot_id` is recorded (`boot_changed_at`). An unknown message type (oneof unset) is a protocol error and
+accepted one. The well-formed `action/<id>@<version>` entries of an accepted Hello are stored per agent identity, replacing the previous
+set, in the same transaction (docs/dev/capabilities.md); other entries are ignored. A changed `boot_id` is recorded (`boot_changed_at`). An unknown message type (oneof unset) is a protocol error and
 closes the stream: fail closed. The first frame must be Hello; an envelope with another major is refused.
 
 ## Epoch, fencing and duplicate streams

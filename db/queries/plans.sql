@@ -88,3 +88,11 @@ SELECT t.retired_at, v.digest, v.canonical, v.actions
 FROM sakuraops.task_versions v
 JOIN sakuraops.tasks t ON t.id = v.task_id
 WHERE v.id = @id::uuid;
+
+-- name: ListHostActionCapabilities :many
+-- The action set the agent of each host reported in its latest accepted Hello (issue #97). A host has at most one active identity
+-- (agent_identities_one_active_per_host). No row, or a NULL set, means "never reported": planning refuses that fail-closed.
+SELECT i.host_id, c.action_capabilities, c.capabilities_reported_at
+FROM sakuraops.agent_identities i
+JOIN sakuraops.agent_connections c ON c.agent_id = i.id AND c.host_id = i.host_id
+WHERE i.host_id = ANY(@ids::uuid[]) AND i.state = 'active';

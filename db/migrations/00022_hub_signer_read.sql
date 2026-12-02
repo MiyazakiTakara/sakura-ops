@@ -1,0 +1,13 @@
+-- +goose Up
+-- Hub read access on the signer journal (issue #91, NEXT-021 review F2). Forward-only; rollback is restore from backup
+-- (docs/dev/database.md).
+--
+-- 00011 gave sakuraops_app a table-wide SELECT on signer_journal and signer_cancels, which carry the signed envelope, the
+-- signature and the nonce. No hub query reads either table: the signer is the only reader and writer (sqlc queries
+-- GetSignerJournal, GetSignerJournalByStep, GetLatestSignerCancel, InsertSigner*), and the hub learns about a signed command
+-- only through the `commands` copy (which the hub cannot read either, docs/dev/runs.md). No view, trigger or SECURITY DEFINER
+-- function reads them as the hub (the guard trigger only looks at NEW; foreign keys are checked as the table owner).
+-- So the grant is removed entirely rather than narrowed to metadata columns: a column list nobody uses is still privilege.
+--
+-- Nothing else changes: the signer keeps SELECT, INSERT; the append-only triggers are untouched.
+REVOKE SELECT ON sakuraops.signer_journal, sakuraops.signer_cancels FROM sakuraops_app;

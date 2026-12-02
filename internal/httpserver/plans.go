@@ -69,6 +69,10 @@ func (s *server) writePlanError(w http.ResponseWriter, err error) {
 	var ref *plans.RefusedError
 	var inv *plans.InvalidInputsError
 	switch {
+	case errors.As(err, &ref) && (ref.Code == plans.CodeCapabilityMissing || ref.Code == plans.CodeCapabilityUnknown):
+		// A separate status and body (424): widening the 422 vocabulary is a breaking change for the contract checks (issue #97).
+		writeJSON(w, http.StatusFailedDependency, apitypes.PlanCapabilityRefusedError{Code: apitypes.PlanCapabilityRefusedErrorCode(ref.Code), Message: ref.Message,
+			RequestId: w.Header().Get("X-Request-ID"), HostId: ref.HostID, Action: ref.Action})
 	case errors.As(err, &ref):
 		out := apitypes.PlanRefusedError{Code: apitypes.PlanRefusedErrorCode(ref.Code), Message: ref.Message, RequestId: w.Header().Get("X-Request-ID")}
 		if ref.HostID != "" {

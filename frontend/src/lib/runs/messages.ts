@@ -251,6 +251,16 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 		case 'host_without_profile':
 		case 'task_not_in_profile':
 			return 'Profil serwera nie obejmuje tej wersji zadania.';
+		case 'capability_missing':
+			return (
+				`Agent na wybranym serwerze nie obsługuje akcji ${f.action ?? 'tego zadania'}. ` +
+				'Agent zgłosił listę obsługiwanych akcji i tej na niej nie ma (lokalna lista dozwolonych akcji agenta). Nic nie zostało utworzone.'
+			);
+		case 'capability_unknown':
+			return (
+				`Agent na wybranym serwerze nie zgłosił jeszcze obsługiwanych akcji, więc nie wiadomo, czy obsłuży ${f.action ?? 'akcję tego zadania'}. ` +
+				'Plan nie powstaje, dopóki agent się nie połączy i nie zgłosi akcji. Nic nie zostało utworzone.'
+			);
 		case 'action_unavailable':
 			return 'Akcja zadania nie jest dostępna w tej wersji huba.';
 		case 'risk_not_allowed':

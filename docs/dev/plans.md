@@ -34,7 +34,10 @@ A plan is a frozen intent. **Nothing here runs anything**: no commands, no runs,
    `run.plan` on every readable target (else 403); fewer than 50 ready plans (409 `plan_limit`).
 6. Per host, after authorization (so a host is named only to someone who may see it): state `active` (422 `host_not_active`);
    a task with a simulator action only on a `lab` host (422 `simulator_lab_only`); a task with a real action needs a profile
-   that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`).
+   that pins exactly this task version (422 `host_without_profile`, `task_not_in_profile`); then the host's agent must support every
+   `action@version` of the task as it reported in its latest Hello (424 `capability_missing` when it reported a set without the
+   action, 424 `capability_unknown` when it never reported one; both carry `host_id` and `action` as `<id>@<version>`). Simulator
+   actions are excused from `capability_unknown` only. docs/dev/capabilities.md.
 
 **Only `active` hosts can be planned against.** No host is active yet in the product (enrollment is a later gate, NEXT-016+), so the
 tests simulate enrollment by setting `hosts.state = 'active'` as the owner role (`activeHost` in `test/integration/plans_test.go`).

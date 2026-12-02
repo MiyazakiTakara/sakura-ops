@@ -209,7 +209,7 @@ func (s *Service) Create(ctx context.Context, a admin.Actor, req CreateRequest) 
 		return fail(&InvalidInputsError{Issues: issues})
 	}
 
-	np := NewPlan{Rule: TaskRule{Slug: req.TaskSlug, Version: req.TaskVersion, Digest: row.Digest, Actions: row.Actions},
+	np := NewPlan{Rule: TaskRule{Slug: req.TaskSlug, Version: req.TaskVersion, Digest: row.Digest, Actions: row.Actions, ActionRefs: ActionRefsOf(def.Task.Steps)},
 		TaskVersionID: row.ID, Risk: row.Risk, Inputs: bound.Canonical, InputsDigest: bound.Digest, HostIDs: hostIDs, TTL: ttl}
 	if np.ID, err = NewID(); err != nil {
 		return Plan{}, err

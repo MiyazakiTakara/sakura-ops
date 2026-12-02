@@ -106,6 +106,28 @@ export async function agentIdentity(api: Admin, hostId: string): Promise<void> {
 	if (r.status() !== 201) throw new Error(`create identity failed: ${r.status()}`);
 }
 
+/**
+ * The state an accepted Hello leaves behind (issue #97): the connection row of the host's active agent identity with the
+ * action set the agent reported (`id@version` strings) and a new epoch. No agent runs in e2e, so the owner of the throwaway
+ * database writes what the gateway would; every guard of the schema stays enabled (the set changes only with an epoch increase).
+ * Planning refuses a real action for a host whose agent reported nothing (`capability_unknown`).
+ */
+export function reportCapabilities(hostId: string, actions: string[]): void {
+	if (
+		!/^[0-9a-f-]{36}$/.test(hostId) ||
+		!actions.every((a) => /^[a-z][a-z0-9_.]*@[1-9][0-9]*$/.test(a))
+	) {
+		throw new Error('reportCapabilities: unexpected argument');
+	}
+	const set = `ARRAY[${actions.map((a) => `'${a}'`).join(',')}]::text[]`;
+	ownerSql(`
+INSERT INTO sakuraops.agent_connections (agent_id, host_id)
+  SELECT id, host_id FROM sakuraops.agent_identities WHERE host_id='${hostId}' AND state='active' ON CONFLICT (agent_id) DO NOTHING;
+UPDATE sakuraops.agent_connections SET epoch = epoch + 1, action_capabilities = ${set}, capabilities_reported_at = now()
+  WHERE agent_id = (SELECT id FROM sakuraops.agent_identities WHERE host_id='${hostId}' AND state='active');
+`);
+}
+
 export interface ResultSeam {
 	/** The action the command names (documentation only: the hub does not read it back). */
 	action: string;

@@ -27,7 +27,7 @@ tools:
 	@echo "actionlint $$(cd tools/actionlint && $(GO) tool actionlint -version | head -1)"
 
 fmt-check:
-	@out="$$(gofmt -l cmd internal)"; \
+	@out="$$(git ls-files -z '*.go' | xargs -0 gofmt -l)"; \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 vet:
