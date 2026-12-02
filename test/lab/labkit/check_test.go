@@ -93,7 +93,7 @@ func TestLoadParsesLabEnvAndRejectsAnIncompleteOne(t *testing.T) {
 	if _, err := Load(dir); err == nil {
 		t.Fatal("an incomplete lab.env must not load")
 	}
-	env := "LAB_DIR=" + dir + "\nHUB_PORT=18480\nGW_PORT=18443\nPG_SOCK=/s\nDB_NAME=sakuraops\nUID=" + strconv.Itoa(os.Getuid()) + "\nAGENTS=3\nPG_STAT=1\nADMIN_USER=a\nGW_NAME=g\nPG_BIN=/b\n"
+	env := "LAB_DIR=" + dir + "\nHUB_PORT=18480\nGW_PORT=18443\nENROLL_PORT=18444\nPG_SOCK=/s\nDB_NAME=sakuraops\nUID=" + strconv.Itoa(os.Getuid()) + "\nAGENTS=3\nPG_STAT=1\nADMIN_USER=a\nGW_NAME=g\nPG_BIN=/b\n"
 	if err := os.WriteFile(filepath.Join(dir, "lab.env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
