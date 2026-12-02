@@ -103,3 +103,37 @@ Effective licence: BSD-3-Clause. Module graph only (goose's own tests).
 
 Effective licence: BSD-3-Clause AND MIT plus public-domain SQLite, all acceptable under the
 allowlist. Module graph only (goose's own tests).
+
+## Proposed entries (NEXT-024, awaiting owner approval)
+
+The two entries below are NOT yet approved. They were added by the NEXT-024 pull request so that the licence check covers the
+release packager (`tools/nfpm`, see docs/dev/release.md); the `reviewer` field of both says `PENDING owner approval`. The pull
+request must not be merged until the owner has approved them (or has chosen another packager). Method as above: modules from
+the module cache (`go mod verify` clean), `sha256sum` of the files, files read. Both files are test fixtures of the dependency,
+not licences, and neither module is part of any SakuraOps binary (the tool is built and run on the release builder only).
+
+### dario.cat/mergo v1.0.2
+
+- purl: `pkg:golang/dario.cat/mergo@v1.0.2`
+
+| File | SHA-256 | Content |
+| --- | --- | --- |
+| `LICENSE` | `cb7684632b729955293cab8a0bbf4134d53d9532a30761c33c8a4878302a7bd3` | BSD-3-Clause |
+| `testdata/license.json` | `0819ea84597f2051f7381c26a67d4119be0770c6ec977ff63c59e26251db2ac0` | JSON test fixture (`import`, `fields`), not a licence text |
+
+Effective licence: BSD-3-Clause. Linked into nfpm only.
+
+### github.com/goreleaser/nfpm/v2 v2.49.0
+
+- purl: `pkg:golang/github.com/goreleaser/nfpm/v2@v2.49.0`
+
+| File | SHA-256 | Content |
+| --- | --- | --- |
+| `LICENSE.md` | `27dcc764e1349b48340f9554e09cb5df85f8f07b63b4ed736cb56c2203395baa` | MIT License |
+| `testdata/acceptance/testapp/LICENSE.txt` | `6d28993e22a1c83183fad9871ed997fe42250bb67f7015137cc4ec6c7606141c` | "Test License": placeholder of the acceptance-test app, not the project licence |
+
+Effective licence: MIT. The packager itself.
+
+Also checked while adding the tool (no exception needed): `go.yaml.in/yaml/v4` is pinned to `v4.0.0` in `tools/nfpm/go.mod`
+(nfpm asks for `v4.0.0-rc.6`), which is the already-approved version and file hash above. `github.com/xi2/xz` (public domain) is in
+nfpm's module graph for its rpm tests only and is not linked into the nfpm binary, which is what the licence check scans.

@@ -4,6 +4,7 @@
 #   npm-prod.cdx.json       npm production tree, installed from the lockfile with --omit=dev
 #   npm-dev.cdx.json        npm production plus dev tree, installed from the lockfile
 #   server-binary.cdx.json  the built bin/sakuraops-server (run `make build` first)
+#   nfpm-binary.cdx.json    the pinned release packager tools/nfpm (NEXT-024), built here; the linked set only
 # npm installs run in a scratch copy of package.json and package-lock.json (scripts
 # disabled) so the real frontend/node_modules is untouched. SBOMs hold no secrets.
 set -euo pipefail
@@ -48,5 +49,12 @@ done
 "${syft}" scan "file:${root}/bin/sakuraops-server" -q \
   --override-default-catalogers go-module-binary-cataloger \
   -o "cyclonedx-json=${out}/server-binary.cdx.json"
+
+# The release packager lives in its own module (tools/nfpm). Scan the binary, not the module file: the file lists modules that
+# only nfpm's own tests use (for example xi2/xz), the binary lists exactly what runs.
+(cd tools/nfpm && go build -trimpath -o "${root}/bin/tools/nfpm" github.com/goreleaser/nfpm/v2/cmd/nfpm)
+"${syft}" scan "file:${root}/bin/tools/nfpm" -q \
+  --override-default-catalogers go-module-binary-cataloger \
+  -o "cyclonedx-json=${out}/nfpm-binary.cdx.json"
 
 ls -l "${out}"

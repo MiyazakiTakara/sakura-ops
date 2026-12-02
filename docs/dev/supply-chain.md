@@ -32,6 +32,7 @@ archive (the same pattern as `scripts/install-gitleaks.sh`).
 | `npm-prod.cdx.json` | npm production tree | `npm ci --omit=dev --ignore-scripts` in a scratch copy of `package.json` and the lockfile, then `javascript-package-cataloger` |
 | `npm-dev.cdx.json` | npm production plus dev tree | same, without `--omit=dev` |
 | `server-binary.cdx.json` | the built `bin/sakuraops-server` | `go-module-binary-cataloger` (module and toolchain info embedded in the binary) |
+| `nfpm-binary.cdx.json` | the release packager `bin/tools/nfpm`, built from `tools/nfpm` (NEXT-024) | `go-module-binary-cataloger`; the linked set, not the module file (see docs/dev/release.md) |
 
 Why not scan `package-lock.json` directly: the lockfile carries no licence field, so syft would
 report every npm package as licence-less. Installing from the lockfile (scripts disabled, scratch

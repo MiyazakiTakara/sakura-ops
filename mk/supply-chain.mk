@@ -1,7 +1,7 @@
 # Supply-chain targets (NEXT-005). Included from the root Makefile.
 SYFT      := bin/tools/syft
 SBOM_DIR  := bin/sbom
-SBOMS     := $(SBOM_DIR)/go.cdx.json $(SBOM_DIR)/npm-prod.cdx.json $(SBOM_DIR)/npm-dev.cdx.json $(SBOM_DIR)/server-binary.cdx.json
+SBOMS     := $(SBOM_DIR)/go.cdx.json $(SBOM_DIR)/npm-prod.cdx.json $(SBOM_DIR)/npm-dev.cdx.json $(SBOM_DIR)/server-binary.cdx.json $(SBOM_DIR)/nfpm-binary.cdx.json
 
 .PHONY: sbom license-check deps-audit supply-chain image-scan
 

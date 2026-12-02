@@ -52,6 +52,18 @@
       "license": "BSD-3-Clause AND MIT AND sha256:8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0 AND sha256:f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37",
       "reason": "LICENSE is BSD-3-Clause, plus MIT. The hashed entries are LICENSE-SQLITE (SQLite public-domain dedication) and LICENSE-3RD-PARTY.md (third-party notices: MIT, BSD-3-Clause, Apache-2.0, public domain). Module-graph only: reached via github.com/pressly/goose/v3's own test packages; `go list -deps -test ./...` lists no modernc.org package, so nothing from it is compiled into or tested with SakuraOps. The hashes pin the reviewed files; a change or version bump needs a new review.",
       "reviewer": "owner approved 2026-11-27; coordinator review and file hash evidence in docs/dev/licence-exceptions.md"
+    },
+    {
+      "purl": "pkg:golang/dario.cat/mergo@v1.0.2",
+      "license": "BSD-3-Clause AND sha256:0819ea84597f2051f7381c26a67d4119be0770c6ec977ff63c59e26251db2ac0",
+      "reason": "Detection artefact. LICENSE is BSD-3-Clause. The hashed entry is testdata/license.json, a JSON test fixture of the module (an `import`/`fields` document), which syft misreads as a licence text. Linked only into the pinned nfpm packager (tools/nfpm, NEXT-024) that builds the release packages; not part of any SakuraOps binary. The hash pins that file; a changed file needs a new review.",
+      "reviewer": "PENDING owner approval (proposed in the NEXT-024 pull request; evidence in docs/dev/licence-exceptions.md). Do not merge without it."
+    },
+    {
+      "purl": "pkg:golang/github.com/goreleaser/nfpm/v2@v2.49.0",
+      "license": "MIT AND sha256:6d28993e22a1c83183fad9871ed997fe42250bb67f7015137cc4ec6c7606141c",
+      "reason": "Detection artefact. LICENSE.md is MIT. The hashed entry is testdata/acceptance/testapp/LICENSE.txt, a licence placeholder of nfpm's own acceptance-test app (\"Test License\"), which syft reads as a licence text. nfpm is the pinned packager of tools/nfpm (NEXT-024) that builds the release packages; it is not part of any SakuraOps binary. The hash pins that file; a changed file needs a new review.",
+      "reviewer": "PENDING owner approval (proposed in the NEXT-024 pull request; evidence in docs/dev/licence-exceptions.md). Do not merge without it."
     }
   ]
 }
