@@ -28,14 +28,20 @@ type world struct {
 	slug  string
 }
 
-// runOne plans slug for the hosts as the operator, starts a run and waits for its end.
+// runOne plans the lab task for the hosts as the operator, starts a run and waits for its end.
 func (w *world) runOne(t *testing.T, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
+	t.Helper()
+	return w.runSlug(t, w.slug, bound, hosts...)
+}
+
+// runSlug is runOne for any task slug (a builtin such as linux-facts, or the lab's own).
+func (w *world) runSlug(t *testing.T, slug string, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
 	t.Helper()
 	ids := make([]string, len(hosts))
 	for i, h := range hosts {
 		ids[i] = h.HostID
 	}
-	plan, r, err := w.op.CreatePlan(w.ctx, w.slug, ids)
+	plan, r, err := w.op.CreatePlan(w.ctx, slug, ids)
 	if err != nil || plan == "" {
 		t.Fatalf("plan: %v %s", err, r)
 	}
@@ -198,6 +204,95 @@ func TestLab(t *testing.T) {
 			if err := r.JSON(&page); err != nil || len(page.Items) == 0 || page.Items[0].Action != a || page.Items[0].Result != "success" {
 				t.Fatalf("audit %s: %v %+v", a, err, page.Items)
 			}
+		}
+	})
+
+	t.Run("builtin_d0_adapters_linux_facts_and_agent_version_through_the_full_path", func(t *testing.T) {
+		// hub -> worker -> signer -> gateway -> REAL agent process -> result -> hub API. The agents run on this machine, so the expected values
+		// are read from the machine here, with code that shares nothing with the agent's parser.
+		want := runnerFacts(t)
+		vf := w.runSlug(t, "linux-facts", 90*time.Second, w.nodes...)
+		if vf.State != "succeeded" || len(vf.HostRuns) != 3 {
+			t.Fatalf("linux-facts run: %+v", vf)
+		}
+		for _, h := range vf.HostRuns {
+			if len(h.Steps) != 1 || h.Steps[0].Result == nil {
+				t.Fatalf("host %s: no typed result: %+v", h.HostID, h.Steps)
+			}
+			r := h.Steps[0].Result
+			o := r.Outputs
+			if r.Outcome != "succeeded" || r.Effect != "none" || r.Rejected != "" || o["status"] != "ok" || o["error_code"] != "" || o["adapter_id"] != "linux-common" {
+				t.Fatalf("host %s result: %+v", h.HostID, r)
+			}
+			for k, v := range map[string]string{"os_id": want.osID, "os_version": want.osVersion, "kernel": want.kernel, "arch": want.arch, "boot_id": want.bootID} {
+				if o[k] != v {
+					t.Errorf("host %s: %s = %#v, the runner says %q", h.HostID, k, o[k], v)
+				}
+			}
+			// Uptime: read by the agent between the run's start and now, so it lies between the runner's uptime then and now.
+			up, _ := o["uptime_seconds"].(float64)
+			if now := runnerUptime(t); up+1 < want.uptime || up > now+1 {
+				t.Errorf("host %s: uptime_seconds = %v, the runner measured %v before and %v after", h.HostID, up, want.uptime, now)
+			}
+			// The host fact appears, equal to the result, fresh, with both clocks.
+			r2, err := w.op.Do(w.ctx, "GET", "/api/v1/hosts/"+h.HostID+"/facts", nil)
+			if err != nil || r2.Code != 200 {
+				t.Fatalf("facts of %s: %v %s", h.HostID, err, r2)
+			}
+			var f struct {
+				Collected bool   `json:"collected"`
+				OSID      string `json:"os_id"`
+				OSVersion string `json:"os_version"`
+				Kernel    string `json:"kernel"`
+				Arch      string `json:"arch"`
+				BootID    string `json:"boot_id"`
+				Stale     bool   `json:"stale"`
+				Observed  string `json:"observed_at"`
+				Received  string `json:"received_at"`
+			}
+			if err := r2.JSON(&f); err != nil || !f.Collected || f.Stale || f.OSID != want.osID || f.OSVersion != want.osVersion || f.Kernel != want.kernel || f.Arch != want.arch ||
+				f.BootID != want.bootID || f.Observed == "" || f.Received == "" {
+				t.Fatalf("host fact of %s: %v %+v", h.HostID, err, f)
+			}
+		}
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.host_facts`); n != 3 {
+			t.Fatalf("host_facts rows: %d, want 3 (one per host)", n)
+		}
+
+		// agent.version and agent.ping on the first agent: the build and the version are the binary's own; the protocol check is the real session's.
+		out, err := exec.Command(lab.Path("bin", "sakuraops-agent"), "version").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := strings.Fields(string(out)) // sakuraops-agent <version> commit=<rev> <go>
+		if len(f) < 3 || !strings.HasPrefix(f[2], "commit=") {
+			t.Fatalf("version output %q", out)
+		}
+		wantVersion, wantCommit := f[1], strings.TrimPrefix(f[2], "commit=")
+		vv := w.runSlug(t, "agent-version", 90*time.Second, n1)
+		vr := vv.HostRuns[0].Steps[0].Result
+		if vv.State != "succeeded" || vr == nil || vr.Outputs["agent_version"] != wantVersion || vr.Outputs["protocol_compatible"] != true {
+			t.Fatalf("agent-version: %+v %+v", vv, vr)
+		}
+		if b, _ := vr.Outputs["build"].(string); wantCommit == "" && b != "" || wantCommit != "" && !strings.HasPrefix(b, wantCommit) {
+			t.Errorf("build %q, the binary says commit %q", b, wantCommit)
+		}
+		vp := w.runSlug(t, "agent-ping", 90*time.Second, n1)
+		pr := vp.HostRuns[0].Steps[0].Result
+		if vp.State != "succeeded" || pr == nil || pr.Outputs["agent_version"] != wantVersion {
+			t.Fatalf("agent-ping: %+v %+v", vp, pr)
+		}
+		for _, k := range []string{"latency_ms", "last_seen"} {
+			if _, ok := pr.Outputs[k]; ok {
+				t.Errorf("the agent reported %s", k)
+			}
+		}
+		if pr.HubMeasured == nil || pr.HubMeasured.OfferToAckMs == nil || *pr.HubMeasured.OfferToAckMs < 0 || *pr.HubMeasured.OfferToAckMs > 5000 {
+			t.Errorf("hub measurement: %+v", pr.HubMeasured)
+		}
+		// The 15 builtins without an adapter stay refused at planning (the hub), not at the agent.
+		if _, r3, _ := w.op.CreatePlan(w.ctx, "linux-resources", []string{n1.HostID}); r3.Code != 422 || !strings.Contains(r3.String(), "action_unavailable") {
+			t.Errorf("a builtin without an adapter must be refused at planning: %s", r3)
 		}
 	})
 
