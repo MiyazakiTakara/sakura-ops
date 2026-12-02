@@ -845,11 +845,9 @@ func TestSignerRoleGrants(t *testing.T) {
 			t.Errorf("signer must be denied (42501): %s: %v", q, describeOrNil(err))
 		}
 	}
-	// The app role (the hub) reads what was signed and writes nothing of it.
-	if _, err := ap.Exec(ctx, `SELECT envelope, signature FROM sakuraops.signer_journal`); err != nil {
-		t.Errorf("app must read the journal: %s", describe(err))
-	}
+	// The app role (the hub) neither reads nor writes the journal (since 00022, issue #91; TestHubCannotReadTheSignerJournal).
 	for _, q := range []string{
+		`SELECT envelope, signature FROM sakuraops.signer_journal`, `SELECT envelope, signature FROM sakuraops.signer_cancels`,
 		`INSERT INTO sakuraops.signer_journal (command_id) VALUES (gen_random_uuid())`, `INSERT INTO sakuraops.signer_cancels (nonce) VALUES ('x')`,
 		`UPDATE sakuraops.signer_journal SET key_id = key_id`, `DELETE FROM sakuraops.signer_journal`, `TRUNCATE sakuraops.signer_journal`,
 	} {

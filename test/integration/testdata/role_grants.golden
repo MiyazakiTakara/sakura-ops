@@ -48,9 +48,7 @@ acl relation sakuraops.run_cancels [r] sakuraops_worker: SELECT
 acl relation sakuraops.runs [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.runs [r] sakuraops_worker: SELECT
 acl relation sakuraops.sessions [r] sakuraops_app: DELETE INSERT SELECT UPDATE
-acl relation sakuraops.signer_cancels [r] sakuraops_app: SELECT
 acl relation sakuraops.signer_cancels [r] sakuraops_signer: INSERT SELECT
-acl relation sakuraops.signer_journal [r] sakuraops_app: SELECT
 acl relation sakuraops.signer_journal [r] sakuraops_signer: INSERT SELECT
 acl relation sakuraops.step_runs [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.step_runs [r] sakuraops_worker: SELECT
@@ -228,10 +226,8 @@ relation runs [r] sakuraops_signer: SELECT(id,plan_id,state)
 relation runs [r] sakuraops_worker: SELECT UPDATE(finished_at,started_at,state)
 relation sessions [r] sakuraops_app: SELECT INSERT UPDATE DELETE
 relation sessions [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
-relation signer_cancels [r] sakuraops_app: SELECT
 relation signer_cancels [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation signer_cancels [r] sakuraops_signer: SELECT INSERT
-relation signer_journal [r] sakuraops_app: SELECT
 relation signer_journal [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation signer_journal [r] sakuraops_signer: SELECT INSERT
 relation step_runs [r] sakuraops_app: SELECT INSERT

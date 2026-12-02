@@ -154,7 +154,8 @@ check "signer role cannot DELETE from its journal" denied sakuraops_signer "${si
 check "signer role cannot CREATE in schema sakuraops" denied sakuraops_signer "${sig_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
 check "signer role cannot CREATE ROLE" denied sakuraops_signer "${sig_pw}" "CREATE ROLE smoke_x"
 check "signer role cannot SET ROLE to migrator" denied sakuraops_signer "${sig_pw}" "SET ROLE sakuraops_migrator"
-check "app role reads the signer journal" allowed sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.signer_journal"
+check "app role cannot read the signer journal (#91)" denied sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.signer_journal"
+check "app role cannot read the signer cancels (#91)" denied sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.signer_cancels"
 check "app role cannot INSERT into the signer journal" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.signer_journal (command_id) VALUES (gen_random_uuid())"
 check "app role cannot INSERT into the signer cancels" denied sakuraops_app "${app_pw}" "INSERT INTO sakuraops.signer_cancels (nonce) VALUES ('x')"
 
