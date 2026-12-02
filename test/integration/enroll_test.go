@@ -578,3 +578,27 @@ func TestEnrollmentRateLimits(t *testing.T) {
 		t.Fatalf("per-source: %v", codes)
 	}
 }
+
+// F3: every delivery of a certificate is audited: the first one and each repeat after a lost response, with the source and the attempt.
+func TestEnrollmentEveryCertificateDeliveryIsAudited(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	_, inv, ag, att, _ := w.fullEnroll("lab-enr-audit")
+	w.mustFetch(att.AttemptId, att.AttemptCredential, ag) // a repeat
+	w.mustFetch(att.AttemptId, att.AttemptCredential, ag) // and another
+	rows := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'enrollment.cert_fetch' AND result = 'success'
+		AND details->>'attempt_id' = $1 AND details->>'enrollment_id' = $2 AND client_addr = '127.0.0.1'`, att.AttemptId, inv.Id)
+	if rows != 3 {
+		t.Fatalf("%d cert_fetch rows for 3 deliveries", rows)
+	}
+	if first := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'enrollment.cert_fetch' AND details->>'delivery' = 'first'`); first != 1 {
+		t.Fatalf("%d first deliveries", first)
+	}
+	if rep := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'enrollment.cert_fetch' AND details->>'delivery' = 'repeat'`); rep != 2 {
+		t.Fatalf("%d repeats", rep)
+	}
+	// The certificate issue itself stays one row.
+	if n := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'agent.cert_issue'`); n != 1 {
+		t.Fatalf("%d agent.cert_issue rows", n)
+	}
+	w.assertNoSecretAnywhere(att.AttemptCredential)
+}

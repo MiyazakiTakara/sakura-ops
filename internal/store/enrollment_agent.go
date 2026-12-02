@@ -187,10 +187,19 @@ func (s *Store) RecordCertificate(ctx context.Context, now time.Time, attemptID 
 		}
 		n, err := q.RecordEnrollmentCertificate(ctx, dbgen.RecordEnrollmentCertificateParams{ID: r.AttemptID, IssuerKeyID: pgtype.Text{String: c.IssuerKeyID, Valid: true},
 			Serial: pgtype.Text{String: c.Serial, Valid: true}, At: ts(now)})
-		if err != nil || n == 0 {
-			return err // already recorded: the audit row exists
+		if err != nil {
+			return err
 		}
-		return audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "agent.cert_issue", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID,
-			Details: map[string]string{"enrollment_id": r.InviteID.String(), "host_id": r.HostID.String(), "agent_id": r.AgentID.String(), "serial": c.Serial, "issuer_key_id": c.IssuerKeyID}})
+		d := map[string]string{"enrollment_id": r.InviteID.String(), "host_id": r.HostID.String(), "agent_id": r.AgentID.String(), "serial": c.Serial, "issuer_key_id": c.IssuerKeyID}
+		delivery := "repeat"
+		if n > 0 { // the first delivery: the certificate is noted on the attempt and issuance is audited once
+			delivery = "first"
+			if err := audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "agent.cert_issue", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID, Details: d}); err != nil {
+				return err
+			}
+		}
+		// Every delivery is on record, with who asked (the address) and for which attempt: a repeat is exactly what a cloned host would produce.
+		return audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "enrollment.cert_fetch", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID,
+			Details: map[string]string{"enrollment_id": r.InviteID.String(), "attempt_id": r.AttemptID.String(), "host_id": r.HostID.String(), "agent_id": r.AgentID.String(), "serial": c.Serial, "delivery": delivery}})
 	})
 }

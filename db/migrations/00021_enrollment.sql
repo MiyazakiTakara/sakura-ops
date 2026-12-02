@@ -315,7 +315,7 @@ CREATE TRIGGER enrollment_on_connection AFTER UPDATE ON sakuraops.agent_connecti
 REVOKE ALL ON FUNCTION sakuraops.enrollment_invites_guard(), sakuraops.enrollment_attempts_guard(), sakuraops.enrollment_on_host_change(),
     sakuraops.enrollment_on_identity_revoked(), sakuraops.enrollment_on_connection() FROM PUBLIC;
 
--- Audit vocabulary. enrollment.claim and enrollment.cert_fetch are written by the hub's agent-facing listener (no actor: the
+-- Audit vocabulary. enrollment.claim and enrollment.cert_fetch (EVERY delivery of the certificate, the first and each repeat) are written by the hub's agent-facing listener (no actor: the
 -- caller is a host holding a token or an attempt credential, never a user); activation and the cascades by the triggers above.
 ALTER TABLE sakuraops.audit_events DROP CONSTRAINT audit_events_action_check;
 ALTER TABLE sakuraops.audit_events ADD CONSTRAINT audit_events_action_check CHECK (action IN
@@ -330,7 +330,7 @@ ALTER TABLE sakuraops.audit_events ADD CONSTRAINT audit_events_action_check CHEC
      'run.create', 'run.cancel',
      'audit.prune',
      'enrollment.create', 'enrollment.claim', 'enrollment.approve', 'enrollment.revoke', 'enrollment.reject',
-     'enrollment.expire', 'enrollment.activate'));
+     'enrollment.expire', 'enrollment.activate', 'enrollment.cert_fetch'));
 
 -- Grants. Only the hub. The hub cannot set 'active' (no grant on activated_at) and cannot touch a certificate.
 GRANT SELECT, INSERT ON sakuraops.enrollment_invites TO sakuraops_app;

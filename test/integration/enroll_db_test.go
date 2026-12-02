@@ -136,7 +136,7 @@ func TestMigration00021Upgrade(t *testing.T) {
 		t.Fatalf("identity lost: %d %v", n, err)
 	}
 	app := mustConnect(t, c.appDSN(db))
-	for _, a := range []string{"enrollment.create", "enrollment.claim", "enrollment.approve", "enrollment.revoke", "enrollment.reject", "enrollment.expire", "enrollment.activate", "run.create", "audit.prune", "agent.freeze_clear"} {
+	for _, a := range []string{"enrollment.create", "enrollment.claim", "enrollment.approve", "enrollment.revoke", "enrollment.reject", "enrollment.expire", "enrollment.activate", "enrollment.cert_fetch", "run.create", "audit.prune", "agent.freeze_clear"} {
 		if _, err := app.Exec(ctx, `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), $1, 'success', 'ok')`, a); err != nil {
 			t.Errorf("audit action %s: %s", a, describe(err))
 		}

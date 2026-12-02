@@ -51,7 +51,8 @@ export const ACTION_LABEL: Record<string, string> = {
 	'enrollment.revoke': 'Unieważnienie zaproszenia do rejestracji',
 	'enrollment.reject': 'Odrzucenie rejestracji po błędnych odciskach',
 	'enrollment.expire': 'Wygaśnięcie zaproszenia do rejestracji',
-	'enrollment.activate': 'Aktywacja agenta po pierwszym połączeniu'
+	'enrollment.activate': 'Aktywacja agenta po pierwszym połączeniu',
+	'enrollment.cert_fetch': 'Wydanie certyfikatu agentowi (każde pobranie)'
 };
 
 export const ACTIONS: readonly string[] = Object.keys(ACTION_LABEL);
