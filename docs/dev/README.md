@@ -18,7 +18,7 @@ No Docker, PostgreSQL or Redis is required at this stage.
 Go dev tools are pinned in the separate module `tools/go.mod` (`tool` directives) and
 run as `go tool -modfile=tools/go.mod <tool>`: buf, protoc-gen-go, protoc-gen-go-grpc,
 goose, sqlc, staticcheck, govulncheck, oasdiff. actionlint lives in its own module
-`tools/actionlint/go.mod` (see `docs/dev/ci.md`). `make tools` prints their versions. goose and sqlc
+`tools/actionlint/go.mod` (see `docs/dev/ci.md`). The release packager nfpm is pinned in `tools/nfpm/go.mod` (see `docs/dev/release.md`). `make tools` prints their versions. goose and sqlc
 are pinned and version-checked only; there are no migrations or queries yet.
 
 gitleaks is installed by `scripts/install-gitleaks.sh` into `bin/tools/` from a pinned
