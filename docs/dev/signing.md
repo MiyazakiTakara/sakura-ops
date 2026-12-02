@@ -3,7 +3,7 @@
 Code: `internal/signing` (envelopes, **verification only**: what the hub and the agent may link), `internal/signing/signkey` (the Ed25519
 signer and private key files: signer process only), `internal/signer` (policy and socket server), `internal/signer/sqlstore` (the signer's
 PostgreSQL adapter, on the narrow `store.Tx` API of `internal/store/readtx.go`), `internal/signerwire` (the wire protocol and refusal codes only) and `internal/signerclient` (client, used by the worker since NEXT-018a; it imports only `signerwire`, so it links no signer logic),
-`cmd/sakuraops-signer` (the process), migrations `00011_signer_journal.sql` and `00014_signer_agent_identity.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
+`cmd/sakuraops-signer` (the process), migrations `00011_signer_journal.sql`, `00014_signer_agent_identity.sql` and `00022_hub_signer_read.sql`. Design: docs/13-agent-protocol.md ("Podpisane zlecenie"), ADR 0001/0002,
 docs/20-threat-model.md. Golden fixtures: `api/fixtures/signing/`.
 
 **Nothing here executes anything.** There is no agent yet (P06), no run (P07) and no enrollment (P08). What exists is the format, the
@@ -150,7 +150,7 @@ longest acceptance window (330 s) and docs/13's recovery period; pruning needs i
 | Role | `signer_journal`, `signer_cancels` | Reads | Writes |
 | --- | --- | --- | --- |
 | `sakuraops_signer` | `SELECT, INSERT` | `plans`, `plan_targets`; columns only: `task_versions(id, task_id, version, digest, canonical, risk, actions)`, `tasks(id, slug, retired_at)`, `hosts(id, env, state, policy_rev, profile_version_id)`, `host_group_members(host_id, group_id)`, `host_groups(id, revision)`, `users(id, revision, disabled)`, `user_role_grants(id, user_id, role, effect, group_id, created_at, revoked_at)` | nothing else; no `FOR UPDATE/SHARE` (needs `UPDATE`), no audit, no DDL, no temp tables, no `CREATE ROLE` |
-| `sakuraops_app` (hub) | `SELECT` only (the worker reads what to deliver; P07) | unchanged | no `INSERT`, `UPDATE`, `DELETE` |
+| `sakuraops_app` (hub) | none: since 00022 (issue #91) no privilege of any kind, not even on metadata columns (no hub query reads these tables; `TestHubCannotReadTheSignerJournal`, `TestMigration00022Upgrade`). 00011 had granted a table-wide `SELECT` | unchanged | none |
 
 The role is created by `db/bootstrap/roles.sql` (a migration cannot `CREATE ROLE`): `signer_password` / `SAKURAOPS_SIGNER_PASSWORD_FILE`, same
 rules as the two existing roles. **Re-run the bootstrap (it is idempotent) before applying 00011**; the migration fails with a clear
