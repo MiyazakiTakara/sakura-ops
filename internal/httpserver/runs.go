@@ -52,11 +52,33 @@ func toAPIRun(r runs.Run) apitypes.Run {
 						y.Command.Reason = &cr
 					}
 				}
+				if st.Result != nil {
+					y.Result = toAPIStepResult(st.Result)
+				}
 				x.Steps = append(x.Steps, y)
 			}
 			hs = append(hs, x)
 		}
 		out.HostRuns = &hs
+	}
+	return out
+}
+
+func toAPIStepResult(r *runs.StepResult) *apitypes.RunStepResult {
+	out := &apitypes.RunStepResult{Outcome: r.Outcome, Effect: r.Effect, ReceivedAt: r.ReceivedAt, ObservedAt: r.ObservedAt, Outputs: map[string]interface{}{}}
+	for k, v := range r.Outputs {
+		out.Outputs[k] = v
+	}
+	if r.Code != "" {
+		c := r.Code
+		out.Code = &c
+	}
+	if r.Rejected != "" {
+		c := r.Rejected
+		out.Rejected = &c
+	}
+	if r.AckLatencyMs != nil {
+		out.HubMeasured = &apitypes.RunStepHubMeasured{OfferToAckMs: r.AckLatencyMs}
 	}
 	return out
 }

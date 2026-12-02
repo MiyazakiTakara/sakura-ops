@@ -87,7 +87,8 @@ function taskDoc(id: string, o: DocOptions = {}): string {
 				kind: 'Task',
 				metadata: { id, version: o.version ?? 1, name: o.name ?? 'E2E task' },
 				...(o.inputs ? { inputs: o.inputs } : {}),
-				steps: [{ id: 'main', action: 'linux.facts', version: 1, ...(o.step ?? {}) }]
+				// linux.resources has no adapter yet (NEXT-022 gave one to linux.facts), so these custom tasks stay "unavailable".
+				steps: [{ id: 'main', action: 'linux.resources', version: 1, ...(o.step ?? {}) }]
 			},
 			null,
 			2
@@ -144,7 +145,7 @@ const invalid = (page: Page) => page.getByTestId('validation-bad');
 // ---------------------------------------------------------------------------------------------
 
 test.describe('catalog', () => {
-	test('18 builtins, every one marked unavailable, no way to run anything, filters in the URL', async ({
+	test('18 builtins: the 3 with an adapter are available, the other 15 say they are not, filters in the URL', async ({
 		page
 	}) => {
 		await signIn(page, authCreds(), '/tasks');
@@ -158,10 +159,19 @@ test.describe('catalog', () => {
 		const rows = page.getByTestId('task-row');
 		await expect(rows).toHaveCount(18);
 		await expect(page.getByTestId('tasks-count')).toContainText('Wyświetlono: 18');
-		// Every row says it is unavailable in words, and nothing says it is runnable.
-		await expect(page.locator('[data-runnable="no"]')).toHaveCount(18);
-		await expect(page.locator('[data-runnable="yes"]')).toHaveCount(0);
-		await expect(rows.first()).toContainText('niedostępne: adapter nieodebrany');
+		// NEXT-022: exactly agent-ping, agent-version and linux-facts have an adapter; every other row says it is unavailable in words.
+		await expect(page.locator('[data-runnable="no"]')).toHaveCount(15);
+		await expect(page.locator('[data-runnable="yes"]')).toHaveCount(3);
+		for (const name of ['Sprawdź połączenie', 'Sprawdź wersję agenta', 'Informacje o systemie']) {
+			await expect(rows.filter({ hasText: name }).locator('[data-runnable]')).toHaveAttribute(
+				'data-runnable',
+				'yes'
+			);
+			await expect(rows.filter({ hasText: name })).toContainText('dostępne do uruchomienia');
+		}
+		const resources = rows.filter({ hasText: 'Sprawdź zasoby' });
+		await expect(resources.locator('[data-runnable]')).toHaveAttribute('data-runnable', 'no');
+		await expect(resources).toContainText('niedostępne: adapter nieodebrany');
 		await expect(rows.first()).toContainText('wbudowane');
 		await expect(page.getByRole('button', { name: /uruchom|run|start/i })).toHaveCount(0);
 		// Risk is text with an explanation, not colour only.
@@ -280,7 +290,7 @@ test.describe('catalog', () => {
 });
 
 test.describe('task detail', () => {
-	test('linux-facts: canonical definition, digest, steps and availability, nothing to run', async ({
+	test('linux-facts: canonical definition, digest, steps and availability (runnable since NEXT-022)', async ({
 		page
 	}) => {
 		await signIn(page, authCreds(), '/tasks');
@@ -290,7 +300,7 @@ test.describe('task detail', () => {
 			page.getByRole('heading', { level: 1, name: 'Informacje o systemie' })
 		).toBeVisible();
 		await expect(page.getByTestId('detail-availability-banner')).toContainText(
-			'niedostępne: adapter nieodebrany'
+			'dostępne do uruchomienia'
 		);
 		await expect(page.getByTestId('builtin-note')).toContainText('niezmienne');
 		await expect(page.getByTestId('definition-digest')).toContainText(/^sha256:[0-9a-f]{64}$/);
@@ -583,7 +593,7 @@ metadata:
   name: "Nowe E2E"
 steps:
   - id: "main"
-    action: "linux.facts"
+    action: "linux.resources"
     version: 1
 `;
 		await setEditor(page, yaml);
@@ -918,6 +928,9 @@ test.describe('skr', () => {
 		await openShellTerminal(page, '/');
 		await run(page, 'tasks linux-f');
 		await expect.poll(() => outputText(page)).toContain('linux-facts');
+		expect(await outputText(page)).toContain('dostępne do uruchomienia');
+		await run(page, 'tasks linux-res');
+		await expect.poll(() => outputText(page)).toContain('linux-resources');
 		expect(await outputText(page)).toContain('niedostępne');
 		await run(page, 'task linux-updates-audit');
 		await expect.poll(() => outputText(page)).toContain('Kroki:');

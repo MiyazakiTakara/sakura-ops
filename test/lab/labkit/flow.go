@@ -75,6 +75,20 @@ type RunView struct {
 	StartedAt string        `json:"started_at"`
 }
 
+// StepResultView is the typed result of a step (NEXT-022). Outputs are strings, float64 (JSON numbers) or bools.
+type StepResultView struct {
+	Outcome     string         `json:"outcome"`
+	Effect      string         `json:"effect"`
+	Code        string         `json:"code"`
+	Rejected    string         `json:"rejected"`
+	ObservedAt  string         `json:"observed_at"`
+	ReceivedAt  string         `json:"received_at"`
+	Outputs     map[string]any `json:"outputs"`
+	HubMeasured *struct {
+		OfferToAckMs *int64 `json:"offer_to_ack_ms"`
+	} `json:"hub_measured"`
+}
+
 // HostRunView is one host run.
 type HostRunView struct {
 	HostID string `json:"host_id"`
@@ -89,6 +103,7 @@ type HostRunView struct {
 			Status string `json:"status"`
 			Reason string `json:"reason"`
 		} `json:"command"`
+		Result *StepResultView `json:"result"`
 	} `json:"steps"`
 }
 

@@ -23,7 +23,7 @@ The worker holds no key, links no signer logic (`internal/signerwire` has only f
 (`TestWorkerBoundaries`, `TestSignerClientLinksNoSignerLogic`, `TestHubLinksNoSigningCode`). It has no audit grant: the run tables are the
 history of what it did.
 
-## Data (migration 00015; 00018 in the next chapter)
+## Data (migration 00015; 00018 in the next chapter; 00019 adds `host_facts` and the hub's read of result events: docs/dev/facts.md)
 
 | Table | Content |
 | --- | --- |
@@ -31,7 +31,7 @@ history of what it did.
 | `host_runs` | one per (run, target host): `state`, `reason`, `current_step`, `step_count`, `lease_owner`, `lease_until`, `fence`, `attempts`, `next_attempt_at`, times; UNIQUE (run, host); **partial UNIQUE (host_id) WHERE state = 'running'** = the per-host lock |
 | `step_runs` | one per (host run, step): `state`, `reason`, `command_id` (reserved **before** the signer is called, UNIQUE); UNIQUE (host run, index) and (host run, step id) |
 | `commands` | the signed envelope as returned by the signer: `command_id` PK, `step_run_id` UNIQUE, `host_run_id`, `plan_id`, `host_id`, `agent_id`, `fence`, `envelope`, `signature`, `key_id`, `envelope_digest`, `expires_at`, `status`, times |
-| `command_events` | PK (command, seq), payload <= 8 KiB; written by the gateway since 00018 |
+| `command_events` | PK (command, seq), payload <= 8 KiB; written by the gateway since 00018; since 00019 the hub reads `command_id, seq, kind, payload, received_at` to return typed step results |
 | `outbox` | `run.start` rows (and `command.deliver` for 018b): `state` pending/done/dead, `attempts`, `next_attempt_at`; UNIQUE (kind, ref); never deleted |
 
 `docs/22` named a `host_locks` table; the MVP lock is the partial unique index instead (one fewer table to keep consistent, and the database
@@ -87,7 +87,7 @@ Concurrent requests with the same key or for the same plan are serialised by the
 or the 409 (race-tested).
 
 `GET /runs` (own runs whose every target the caller can still read), `GET /runs/{id}` (host runs, step runs, command id, status, key id and
-expiry of the command). **The envelope and the signature are never returned** (the hub role has no `SELECT` on those columns).
+expiry of the command, and since NEXT-022 the typed `result` of a step: outputs, outcome, times, the hub's own offer-to-ack measurement). **The envelope and the signature are never returned** (the hub role has no `SELECT` on those columns).
 
 ## The worker
 
@@ -223,7 +223,7 @@ run, host runs, commands. Per-host lock unchanged (a host run keeps the host unt
 - Per-host lock only (no group or fleet locks). A host run holds its host from claim until it is finished.
 - The worker role has no audit grant: state changes by the worker are visible in the tables, not in `audit_events`.
 - One command in flight per agent; the gateway considers only the oldest open command.
-- Typed result schemas: NEXT-022; the provisional `{"code","outputs"}` is checked against the contract's outputs.
+- Typed results: since NEXT-022 `GET /runs/{id}` returns the stored result of each step (`result`, docs/dev/facts.md); the wire payload is still the provisional `{"code","outputs"}` of `sakuraops.agent.core-result/draft1`, checked against the contract's outputs by the gateway.
 - No metrics endpoint: counters are in the log at shutdown and in `Stats`.
 - A cancel of a command the agent never received is not acknowledged by anyone; the command expires (`command_expired_undelivered`, step `failed`, run reports it) unless an agent result arrives first.
 
@@ -242,7 +242,7 @@ migration and cannot disagree with the API:
    resync, so there is no retention window and no "gap" to detect.
 2. Then the server reads the run about once a second (`Poll`; PostgreSQL `NOTIFY` is deliberately not used as even a
    wake-up, a notification would add a second code path for a 1 s saving) and sends only the difference: `run.status`,
-   `host.status`, `step.status` (state, reason, command status and its reason; `run.status` also carries `cancel_requested_at`; never the envelope, the signature or agent output). The
+   `host.status`, `step.status` (state, reason, command status and its reason; `run.status` also carries `cancel_requested_at`; never the envelope, the signature or agent output; the `snapshot` is the whole run as `GET /runs/{id}` returns it and therefore includes the typed `result` of steps that have one, NEXT-022). The
    data of every event is a schema in the OpenAPI file; a test decodes each frame with unknown fields disallowed.
 3. **Event ids** are a revision computed from the state: `1 +` the sum of progress ranks of the run, its host runs,
    steps and commands (queued/pending 0 ... terminal 2/2/4/5) plus every host's current step, plus 1 once a cancel was requested (a request moves no state but is a visible change). Because the state machines
@@ -252,8 +252,7 @@ migration and cannot disagree with the API:
    deciding its rank. A client ignores events whose id is lower than the newest it applied and re-reads the API after a
    terminal state (the UI does both).
 4. **No exactly-once.** Delivery is at-least-once in order within one connection; across connections the snapshot is the
-   truth. `step.result` is **not sent yet**: no result exists before part 1, and the contract says only typed fields of the
-   action outputs may be streamed. It is added there, with its own schema.
+   truth. `step.result` is **not sent**: outputs travel only in the snapshot and in `GET /runs/{id}` (NEXT-022); the UI reads the run again when a step ends.
 
 **Security.** Session cookie only (EventSource/fetch send it; a bearer token is 403 `token_not_allowed`, tested). Gate:
 `host.read` in some scope, then the visibility of the run (404 before the first byte otherwise, the same answer as for a

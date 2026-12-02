@@ -11,11 +11,13 @@ const (
 
 // acceptedAction is the one place that says which actions have an accepted adapter. It is
 // deliberately a function over a literal, not a variable: nothing can add to it at runtime.
-// Today only the simulator is accepted; every real adapter is added here by the change that
-// ships and tests it, never earlier.
+// Today the simulator and the three D0 adapters of NEXT-022 (agent.ping, agent.version,
+// linux.facts) are accepted; every other real adapter is added here by the change that ships and
+// tests it, never earlier. The agent's own registry (internal/agent/action) must register exactly
+// the actions accepted here; TestAcceptedActionsMatchTheAgentRegistry keeps the two together.
 func acceptedAction(id string) bool {
 	switch id {
-	case SimulatorEchoID:
+	case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts":
 		return true
 	}
 	return false

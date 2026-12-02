@@ -1053,6 +1053,38 @@ paths:
           $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/facts:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [hosts]
+      operationId: getHostFacts
+      summary: Last known facts of one host
+      description: |
+        The operating system, kernel, architecture, uptime and boot id of the host as reported by its latest succeeded, complete
+        `linux.facts` command (NEXT-022). Same visibility as `getHost`: a host the caller may not read, or that does not exist, or
+        a malformed id, answers 404 `not_found`. A readable host that has no facts yet answers 200 with `collected: false` and
+        nothing else (no fake values). `stale` is true when the hub stored the result more than `stale_after_seconds` ago (the hub's
+        clock, not the agent's); `observed_at` is the agent's clock when it read the facts. `uptime_seconds` is the uptime at
+        `observed_at`, not at the time of reading this response.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The facts, or a body with `collected` false.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostFacts"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/hosts/{host_id}/env:
     parameters:
       - $ref: "#/components/parameters/HostId"
@@ -2953,7 +2985,8 @@ paths:
         connection; clients ignore events whose id is lower than the newest they applied and re-read `getRun` after a
         terminal state. When the run has been terminal and unchanged for a few seconds the server sends `end` and closes.
         A comment line `: hb` is sent every 15 s. Nothing but the fields below is sent: no envelope, no signature, no agent
-        output (typed results arrive with the result contract of NEXT-018b part 1).
+        output beyond what `snapshot` carries: the snapshot is the whole run as `getRun` returns it, so it includes the `result` of steps that
+        already have one; `step.status` and the other events carry no outputs, a client re-reads `getRun` when a step reaches a terminal state.
       security:
         - sessionCookie: []
       responses:
@@ -4205,6 +4238,49 @@ components:
         retired_at:
           type: string
           format: date-time
+    HostFacts:
+      type: object
+      additionalProperties: false
+      required: [host_id, collected]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        collected:
+          type: boolean
+          description: False when no linux.facts command of this host has succeeded completely yet; then no other member is present.
+        os_id:
+          type: string
+          description: The `ID` of os-release, lower case (for example `ubuntu`, `ol`).
+        os_version:
+          type: string
+          description: The `VERSION_ID` of os-release (for example `24.04`, `8.10`).
+        kernel:
+          type: string
+          description: The kernel release of uname (for example `6.8.0-45-generic`).
+        arch:
+          type: string
+          enum: [amd64, arm64, "386", arm, ppc64le, s390x, riscv64]
+        uptime_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        boot_id:
+          type: string
+          description: The kernel's boot id (a UUID that changes at every boot).
+        observed_at:
+          type: string
+          format: date-time
+          description: The agent's clock when it read the facts.
+        received_at:
+          type: string
+          format: date-time
+          description: The hub's clock when it stored the result.
+        stale:
+          type: boolean
+          description: True when `received_at` is older than `stale_after_seconds`.
+        stale_after_seconds:
+          type: integer
+          description: The age after which facts are stale (86400).
     HostPage:
       type: object
       additionalProperties: false
@@ -5173,6 +5249,55 @@ components:
         reason:
           type: string
           description: Stable code of how the command ended (an agent's rejection or failure code, `command_expired_undelivered`, `result_timeout`...).
+    RunStepHubMeasured:
+      type: object
+      additionalProperties: false
+      description: |
+        What the hub measured with its own clock, as opposed to what the agent reported. The agent has no common clock with the hub
+        and cannot know its own network latency; the contract outputs `latency_ms` and `last_seen` of `agent.ping` are therefore never
+        reported by the agent (docs/dev/facts.md).
+      properties:
+        offer_to_ack_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Milliseconds between offering the command to the agent and receiving its acknowledgement (one round trip plus the agent's journal write). Absent when either time is unknown.
+    RunStepResult:
+      type: object
+      additionalProperties: false
+      required: [outcome, effect, received_at, outputs]
+      description: |
+        The agent's result of the step's command. `outputs` holds only members the action contract declares, with the declared
+        type (string, integer or boolean); the gateway refused the result otherwise (then `rejected` says why, `outputs` is empty
+        and the command is `failed` with reason `result_invalid`). An output the agent could not read is absent, never guessed:
+        `status` `partial` and `error_code` name what is missing.
+      properties:
+        outcome:
+          type: string
+          description: What the agent reported (`succeeded`, `failed`, `expired`, `cancelled`, `timed_out`, `unknown`).
+        effect:
+          type: string
+          description: "`none` for every D0 action; anything else on a success is refused by the gateway."
+        code:
+          type: string
+          description: The agent's stable code, when it gave one.
+        rejected:
+          type: string
+          description: Why the gateway did not believe the result (a stable code).
+        observed_at:
+          type: string
+          format: date-time
+          description: The agent's clock when it finished.
+        received_at:
+          type: string
+          format: date-time
+          description: The hub's clock when it stored the result.
+        outputs:
+          type: object
+          description: Typed outputs by name; values are strings, integers or booleans.
+          additionalProperties: true
+        hub_measured:
+          $ref: "#/components/schemas/RunStepHubMeasured"
     RunStep:
       type: object
       additionalProperties: false
@@ -5189,6 +5314,8 @@ components:
           type: string
         command:
           $ref: "#/components/schemas/RunCommand"
+        result:
+          $ref: "#/components/schemas/RunStepResult"
     RunHost:
       type: object
       additionalProperties: false

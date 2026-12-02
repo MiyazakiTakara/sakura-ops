@@ -1,7 +1,7 @@
 // Package action is the agent's compiled-in action registry. An action is a typed Go implementation bound to the
 // shared task.ActionContract (the same contract table the hub compiles tasks against). Nothing here runs a shell,
-// starts a process or writes a file: the only implementation shipped in P06 is the simulator. Real adapters
-// (NEXT-018, P10) are added here by the change that ships and tests them.
+// starts a process or writes a file. Besides the simulator the registry holds the D0 adapters shipped so far (agent.ping, agent.version,
+// linux.facts: NEXT-022); each further adapter is added here by the change that ships and tests it.
 package action
 
 import (
@@ -81,14 +81,27 @@ func (r Registry) Lookup(id string, version int64) (Entry, bool) {
 	return e, ok
 }
 
-// Default is the registry of this release: the simulator only. Its contract is looked up in the hub's builtin
-// table (task.BuiltinRegistry), so the agent and the hub cannot disagree about the simulator's parameters.
-func Default() Registry {
-	c, ok := task.BuiltinRegistry().Lookup(task.SimulatorEchoID, 1)
-	if !ok {
-		panic("action: simulator contract missing from the builtin registry")
+// Default is the registry of this release with production inputs: the simulator and the three D0 adapters agent.ping@1, agent.version@1
+// (agent-native) and linux.facts@1 (linux-common). The protocol check is unknown in this registry; the agent binary uses DefaultWith to
+// connect it to the transport. Contracts come from the hub's builtin table (task.BuiltinRegistry), so the agent and the hub cannot disagree.
+func Default() Registry { return DefaultWith(Options{}) }
+
+// DefaultWith builds the registry of Default with injected inputs (fixtures in tests, the transport's protocol state in the agent).
+func DefaultWith(o Options) Registry {
+	br := task.BuiltinRegistry()
+	get := func(id string) task.ActionContract {
+		c, ok := br.Lookup(id, 1)
+		if !ok {
+			panic("action: contract " + id + " missing from the builtin registry")
+		}
+		return c
 	}
-	r, err := New(Entry{Contract: c, AdapterID: "simulator", AdapterVersion: "1", Impl: ImplFunc(simulatorEcho)})
+	r, err := New(
+		Entry{Contract: get(task.SimulatorEchoID), AdapterID: "simulator", AdapterVersion: "1", Impl: ImplFunc(simulatorEcho)},
+		Entry{Contract: get("agent.ping"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.ping)},
+		Entry{Contract: get("agent.version"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.version)},
+		Entry{Contract: get("linux.facts"), AdapterID: linuxFactsAdapter, AdapterVersion: linuxFactsAdapterVer, Impl: ImplFunc(o.sources().Facts)},
+	)
 	if err != nil {
 		panic(err)
 	}

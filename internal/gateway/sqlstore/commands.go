@@ -253,11 +253,21 @@ func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.Even
 						return err
 					}
 				}
-				n, err = q.GatewayFinishCommand(ctx, dbgen.GatewayFinishCommandParams{CommandID: cid, Status: e.Final.Status, Reason: pgtype.Text{String: e.Final.Reason, Valid: e.Final.Reason != ""}})
+				n, err = q.GatewayFinishCommand(ctx, dbgen.GatewayFinishCommandParams{CommandID: cid, Status: e.Final.Status, Reason: pgtype.Text{String: e.Final.Reason, Valid: e.Final.Reason != ""}, ResultSeq: int32(e.Seq)})
 				if err != nil {
 					return err
 				}
 				changed = changed || n > 0
+				// The facts of a host: only when THIS result moved the command to succeeded (a late result of a command that is already
+				// terminal changes nothing), in the same transaction, so a fact exists only for a command that really succeeded.
+				if n > 0 && e.Facts != nil && e.Final.Status == server.StatusSucceeded {
+					f := e.Facts
+					if _, err = q.GatewayUpsertHostFacts(ctx, dbgen.GatewayUpsertHostFactsParams{HostID: cmd.HostID, CommandID: cid, OsID: f.OSID,
+						OsVersion: f.OSVersion, Kernel: f.Kernel, Arch: f.Arch, UptimeSeconds: f.UptimeSeconds, BootID: f.BootID,
+						ObservedAt: pgtype.Timestamptz{Time: f.ObservedAt, Valid: true}}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		h, err := q.GatewayHighestContiguousSeq(ctx, cid)

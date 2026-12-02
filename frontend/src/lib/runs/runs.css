@@ -68,3 +68,15 @@
 	font-size: 0.875rem;
 	overflow-wrap: anywhere;
 }
+/* The result of a step: a full-width row under the step, never a tooltip. */
+.rn-result-row td {
+	border-top: none;
+	padding-top: 0;
+}
+.rn-result-h {
+	font-size: 1rem;
+	margin: 0 0 var(--space-2);
+}
+.rn-outputs {
+	margin: 0 0 var(--space-2);
+}

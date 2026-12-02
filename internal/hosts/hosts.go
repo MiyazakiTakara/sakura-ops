@@ -96,6 +96,27 @@ type Host struct {
 	RetiredAt   *time.Time
 }
 
+// FactsStaleAfter is the age of the last facts after which they are shown as stale. It is measured from the hub's clock at the time the
+// result was stored (received_at), not from the agent's. Facts change rarely (a kernel update, a reboot), so a day is a deliberate
+// choice, independent of the profile's observation_ttl_minutes (docs/dev/facts.md).
+const FactsStaleAfter = 24 * time.Hour
+
+// Facts are the last known facts of a host: those of its latest succeeded, complete linux.facts command.
+// Collected is false (and every other field zero) when no such command has finished yet.
+type Facts struct {
+	HostID        string
+	Collected     bool
+	OSID          string
+	OSVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    time.Time // the agent's clock
+	ReceivedAt    time.Time // the hub's clock
+	Stale         bool
+}
+
 // Rev is the pair of revisions a conditional request is checked against.
 type Rev struct{ Metadata, Policy int64 }
 
@@ -159,6 +180,8 @@ const (
 type Store interface {
 	ListHosts(ctx context.Context, vis authz.Visibility, f Filter, after admin.Cursor, limit int) ([]Host, error)
 	GetHost(ctx context.Context, vis authz.Visibility, id string) (Host, error) // admin.ErrNotFound when absent or invisible
+	// GetHostFacts returns the facts of a visible host (Collected false when there are none); admin.ErrNotFound when the host is absent or invisible.
+	GetHostFacts(ctx context.Context, vis authz.Visibility, id string) (Facts, error)
 	CreateHost(ctx context.Context, c admin.Check, n NewHost, ev auth.AuditEvent) (Host, error)
 	UpdateHost(ctx context.Context, c admin.Check, id string, rev Rev, p Patch, ev auth.AuditEvent) (Host, error)
 	SetEnv(ctx context.Context, c admin.Check, id string, rev Rev, env string, ev auth.AuditEvent) (Host, error)
@@ -374,6 +397,19 @@ func (s *Service) List(ctx context.Context, vis authz.Visibility, f Filter, afte
 // Get returns a visible host; a host outside vis is indistinguishable from a missing one.
 func (s *Service) Get(ctx context.Context, vis authz.Visibility, id string) (Host, error) {
 	return s.st.GetHost(ctx, vis, id)
+}
+
+// Facts returns the last known facts of a visible host, with their freshness judged at the service's clock. A host outside vis is
+// indistinguishable from a missing one.
+func (s *Service) Facts(ctx context.Context, vis authz.Visibility, id string) (Facts, error) {
+	f, err := s.st.GetHostFacts(ctx, vis, id)
+	if err != nil {
+		return Facts{}, err
+	}
+	if f.Collected {
+		f.Stale = s.cfg.Now().Sub(f.ReceivedAt) > FactsStaleAfter
+	}
+	return f, nil
 }
 
 // Create registers a host in the 'pending' state, in no group. Needs enrollment.manage globally.

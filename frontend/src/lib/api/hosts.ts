@@ -211,3 +211,70 @@ export function removeHostFromGroup(
 ): Promise<ApiResult<Host>> {
 	return call(r, 'DELETE', `/api/v1/hosts/${enc(id)}/groups/${enc(groupId)}`, { parse: toHost });
 }
+
+export const FACTS_ARCHS = ['amd64', 'arm64', '386', 'arm', 'ppc64le', 's390x', 'riscv64'] as const;
+
+/**
+ * The last known facts of a host (GET /api/v1/hosts/{id}/facts). `collected: false` means no linux.facts command has
+ * succeeded completely yet: there is nothing else to show and nothing is invented.
+ */
+export type HostFacts =
+	| { collected: false; hostId: string }
+	| {
+			collected: true;
+			hostId: string;
+			osId: string;
+			osVersion: string;
+			kernel: string;
+			arch: string;
+			/** Uptime at `observedAt`, not now. */
+			uptimeSeconds: number;
+			bootId: string;
+			/** The agent's clock. */
+			observedAt: string;
+			/** The hub's clock; freshness is judged by it. */
+			receivedAt: string;
+			stale: boolean;
+			staleAfterSeconds: number;
+	  };
+
+export function toHostFacts(v: unknown): HostFacts | null {
+	if (!isRecord(v) || typeof v.host_id !== 'string' || v.host_id === '') return null;
+	if (v.collected === false) return { collected: false, hostId: v.host_id };
+	if (v.collected !== true) return null;
+	const s = (x: unknown): x is string => typeof x === 'string' && x !== '';
+	const { os_id, os_version, kernel, arch, boot_id, observed_at, received_at } = v;
+	if (
+		!s(os_id) ||
+		!s(os_version) ||
+		!s(kernel) ||
+		!s(boot_id) ||
+		!s(observed_at) ||
+		!s(received_at)
+	)
+		return null;
+	if (!oneOf(FACTS_ARCHS, arch)) return null;
+	const up = v.uptime_seconds;
+	const after = v.stale_after_seconds;
+	if (typeof up !== 'number' || !Number.isInteger(up) || up < 0) return null;
+	if (typeof after !== 'number' || !Number.isInteger(after) || after <= 0) return null;
+	if (typeof v.stale !== 'boolean') return null;
+	return {
+		collected: true,
+		hostId: v.host_id,
+		osId: os_id,
+		osVersion: os_version,
+		kernel,
+		arch,
+		uptimeSeconds: up,
+		bootId: boot_id,
+		observedAt: observed_at,
+		receivedAt: received_at,
+		stale: v.stale,
+		staleAfterSeconds: after
+	};
+}
+
+export function getHostFacts(r: Requester, id: string): Promise<ApiResult<HostFacts>> {
+	return call(r, 'GET', `/api/v1/hosts/${enc(id)}/facts`, { parse: toHostFacts });
+}

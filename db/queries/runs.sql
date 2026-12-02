@@ -33,12 +33,16 @@ SELECT id, run_id, host_id, state, reason, current_step, step_count, created_at,
 FROM sakuraops.host_runs WHERE run_id = @run_id::uuid ORDER BY host_id;
 
 -- name: ListStepRunsOfRun :many
--- Step runs with the status of their command, WITHOUT the envelope or the signature (the hub never reads them).
+-- Step runs with the status of their command and its first result event, WITHOUT the envelope or the signature (the hub never reads them).
+-- The result payload was checked against the action's contract by the gateway before it was stored; offered_at and acked_at are the hub's own clock.
 SELECT s.id, s.host_run_id, s.step_index, s.step_id, s.state, s.reason, s.command_id,
-       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id, c.reason AS command_reason
+       c.status AS command_status, c.expires_at AS command_expires_at, c.key_id AS command_key_id, c.reason AS command_reason,
+       c.offered_at AS command_offered_at, c.acked_at AS command_acked_at,
+       r.payload AS result_payload, r.received_at AS result_received_at
 FROM sakuraops.step_runs s
 JOIN sakuraops.host_runs h ON h.id = s.host_run_id
 LEFT JOIN sakuraops.commands c ON c.step_run_id = s.id
+LEFT JOIN sakuraops.command_results r ON r.command_id = c.command_id
 WHERE h.run_id = @run_id::uuid
 ORDER BY s.host_run_id, s.step_index;
 

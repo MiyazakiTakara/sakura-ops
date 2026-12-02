@@ -3,6 +3,7 @@ import {
 	addHostToGroup,
 	createHost,
 	getHost,
+	getHostFacts,
 	listHosts,
 	patchHost,
 	removeHostFromGroup,
@@ -11,6 +12,7 @@ import {
 	setHostEnv,
 	suspendHost,
 	toHost,
+	toHostFacts,
 	toHostPage
 } from './hosts';
 import type { Requester } from './client';
@@ -166,5 +168,54 @@ describe('calls', () => {
 	it('a 200 that does not match the contract is bad_response', async () => {
 		const { r } = fake(200, { id: HID });
 		expect(await getHost(r, HID)).toMatchObject({ ok: false, code: 'bad_response' });
+	});
+});
+
+describe('host facts', () => {
+	const facts = {
+		host_id: HID,
+		collected: true,
+		os_id: 'ubuntu',
+		os_version: '24.04',
+		kernel: '6.8.0-45-generic',
+		arch: 'amd64',
+		uptime_seconds: 86400,
+		boot_id: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+		observed_at: '2026-03-04T05:06:07Z',
+		received_at: '2026-03-04T05:06:08Z',
+		stale: false,
+		stale_after_seconds: 86400
+	};
+	it('reads collected facts and "nothing collected yet"', () => {
+		expect(toHostFacts(facts)).toMatchObject({
+			collected: true,
+			osId: 'ubuntu',
+			stale: false,
+			uptimeSeconds: 86400
+		});
+		expect(toHostFacts({ host_id: HID, collected: false })).toEqual({
+			collected: false,
+			hostId: HID
+		});
+	});
+	it.each([
+		['no host_id', { ...facts, host_id: undefined }],
+		['collected missing', { ...facts, collected: undefined }],
+		['collected true without a kernel', { ...facts, kernel: undefined }],
+		['unknown architecture', { ...facts, arch: 'vax' }],
+		['negative uptime', { ...facts, uptime_seconds: -1 }],
+		['fractional uptime', { ...facts, uptime_seconds: 1.5 }],
+		['stale not a boolean', { ...facts, stale: 'no' }],
+		['no stale_after_seconds', { ...facts, stale_after_seconds: undefined }]
+	])('refuses %s', (_n, v) => expect(toHostFacts(v)).toBeNull());
+	it('calls the facts endpoint with a path-encoded id, and a body that is not the contract is bad_response', async () => {
+		const { r, seen } = fake(200, facts);
+		expect(await getHostFacts(r, HID)).toMatchObject({ ok: true });
+		expect(seen[0]?.path).toBe(`/api/v1/hosts/${HID}/facts`);
+		const bad = fake(200, { collected: true });
+		expect(await getHostFacts(bad.r, HID)).toMatchObject({ ok: false, code: 'bad_response' });
+		const nf = fake(404, err('not_found'));
+		expect(await getHostFacts(nf.r, '../x')).toMatchObject({ ok: false, status: 404 });
+		expect(nf.seen[0]?.path).toBe('/api/v1/hosts/..%2Fx/facts');
 	});
 });

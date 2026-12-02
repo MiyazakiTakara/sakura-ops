@@ -268,7 +268,7 @@ func TestPlanRefusals(t *testing.T) {
 	e := w.e
 	a := w.a
 	e.mustPublish(a, customActionDoc("custom-reboot-status", "linux.reboot.status")) // D1
-	e.mustPublish(a, customActionDoc("custom-facts", "linux.facts"))                 // D0, no adapter yet
+	e.mustPublish(a, customActionDoc("custom-facts", "linux.resources"))             // D0, no adapter yet
 	retired := strings.Replace(planTaskDoc("echo-plan"), `"id":"echo-plan"`, `"id":"echo-gone"`, 1)
 	e.mustPublish(a, retired)
 	e.reauth(a, alicePW)
@@ -311,7 +311,7 @@ func TestPlanRefusals(t *testing.T) {
 		{"contract bound on the bound value", with(map[string]any{"message": long}), 422, "invalid_inputs"},
 		{"non-D0 task", planBody("custom-reboot-status", nil, h), 422, "risk_not_allowed"},
 		{"action without an adapter", planBody("custom-facts", nil, h), 422, "action_unavailable"},
-		{"builtin real task", planBody("linux-facts", nil, h), 422, "action_unavailable"},
+		{"builtin real task without an adapter", planBody("linux-resources", nil, h), 422, "action_unavailable"},
 		{"simulator on a prod host", planBody("echo-plan", inputs(nil), prod.Id), 422, "simulator_lab_only"},
 		{"pending host", planBody("echo-plan", inputs(nil), pending.Id), 422, "host_not_active"},
 		{"suspended host", planBody("echo-plan", inputs(nil), susp.Id), 422, "host_not_active"},
@@ -342,7 +342,7 @@ func TestPlanRefusals(t *testing.T) {
 	if ref := decode[apitypes.PlanRefusedError](t, r); ref.HostId == nil || *ref.HostId != prod.Id {
 		t.Fatalf("simulator refusal must name the host: %s", r.body)
 	}
-	if ref := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, planBody("custom-facts", nil, h))); ref.Action == nil || *ref.Action != "linux.facts" {
+	if ref := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, planBody("custom-facts", nil, h))); ref.Action == nil || *ref.Action != "linux.resources" {
 		t.Fatal("action_unavailable must name the action")
 	}
 	inv := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, with(map[string]any{"bogus": 1, "count": "x"})))
@@ -900,18 +900,10 @@ func TestPlanRecheckActionUnavailable(t *testing.T) {
 	}
 }
 
-// Real (non-simulator) actions: allowed only on a host whose profile pins exactly this task version. No real
-// adapter is accepted yet, so the seam makes linux.facts runnable for this test only.
+// Real (non-simulator) actions: allowed only on a host whose profile pins exactly this task version. Since NEXT-022 linux.facts has an
+// accepted adapter, so this runs against the real availability table (no seam).
 func TestPlanRealActionNeedsProfileMembership(t *testing.T) {
-	acceptFacts := func(actions []string) (bool, string) {
-		for _, a := range actions {
-			if a != "linux.facts" && a != "sakura.simulator.echo" {
-				return false, "adapter_not_accepted"
-			}
-		}
-		return true, ""
-	}
-	w := newPlanWorld(t, authOpts{planAvail: acceptFacts})
+	w := newPlanWorld(t, authOpts{})
 	e := w.e
 	a := w.a
 	e.mustPublish(a, customActionDoc("custom-facts", "linux.facts"))

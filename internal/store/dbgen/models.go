@@ -136,12 +136,20 @@ type SakuraopsCommand struct {
 	CancelSignature   []byte
 	CancelKeyID       pgtype.Text
 	CancelExpiresAt   pgtype.Timestamptz
+	ResultSeq         pgtype.Int4
 }
 
 type SakuraopsCommandEvent struct {
 	CommandID  pgtype.UUID
 	Seq        int32
 	Kind       string
+	Payload    []byte
+	ReceivedAt pgtype.Timestamptz
+}
+
+type SakuraopsCommandResult struct {
+	CommandID  pgtype.UUID
+	Seq        int32
 	Payload    []byte
 	ReceivedAt pgtype.Timestamptz
 }
@@ -208,6 +216,19 @@ type SakuraopsHost struct {
 	RetiredAt        pgtype.Timestamptz
 	RetiredBy        pgtype.UUID
 	ProfileVersionID pgtype.UUID
+}
+
+type SakuraopsHostFact struct {
+	HostID        pgtype.UUID
+	CommandID     pgtype.UUID
+	OsID          string
+	OsVersion     string
+	Kernel        string
+	Arch          string
+	UptimeSeconds int64
+	BootID        string
+	ObservedAt    pgtype.Timestamptz
+	ReceivedAt    pgtype.Timestamptz
 }
 
 type SakuraopsHostGroup struct {

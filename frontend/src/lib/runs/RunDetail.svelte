@@ -22,6 +22,7 @@
 		STEP_STATE_LABEL
 	} from './messages';
 	import { planPath } from './model';
+	import { adapterText, observedText, outputRows, rejectedLabel } from './results';
 	import { HostNames } from './names.svelte';
 
 	let { auth, id }: { auth: AuthStore; id: string } = $props();
@@ -227,6 +228,59 @@
 												</span>{/if}
 										</td>
 									</tr>
+									{#if s.result}
+										{@const res = s.result}
+										<tr class="rn-result-row" data-testid="run-result">
+											<td colspan="4">
+												<h3 class="rn-result-h">
+													Wynik kroku {s.index + 1}
+													<span class="rn-code">{s.stepId}</span>
+												</h3>
+												{#if res.rejected}
+													<p class="acc-notice err" data-testid="result-rejected">
+														Hub nie uznał wyniku agenta: {rejectedLabel(res.rejected)}
+														<span class="rn-code">({res.rejected})</span>. Wartości nie są
+														pokazywane.
+													</p>
+												{:else}
+													{@const rows = outputRows(res)}
+													{#if res.outputs['status'] === 'partial'}
+														<p class="acc-notice warn" data-testid="result-partial">
+															Odczyt częściowy: brakujących wartości nie ma poniżej i żadna nie
+															została zgadnięta.
+														</p>
+													{/if}
+													{#if rows.length > 0}
+														<dl class="hs-dl rn-outputs" data-testid="result-outputs">
+															{#each rows as row (row.key)}
+																<dt>{row.label}</dt>
+																<dd data-output={row.key}>
+																	{#if row.code}<code class="rn-code">
+																			{row.value}
+																		</code>{:else}{row.value}{/if}
+																</dd>
+															{/each}
+														</dl>
+													{:else}
+														<p class="hs-none">Agent nie zgłosił żadnych wartości.</p>
+													{/if}
+												{/if}
+												<p class="acc-hint" data-testid="result-meta">
+													Wynik zapisany: {formatDate(res.receivedAt)}. Zegar agenta: {observedText(
+														res
+													)}.
+													{#if adapterText(res)}Adapter: <code class="rn-code">
+															{adapterText(res)}
+														</code>.{/if}
+													{#if res.offerToAckMs !== undefined}
+														Pomiar huba: potwierdzenie przyjęcia polecenia po
+														<span data-testid="result-ack-ms">{res.offerToAckMs} ms</span>
+														(od zaproponowania do potwierdzenia przez agenta; to nie jest czas wykonania).
+													{/if}
+												</p>
+											</td>
+										</tr>
+									{/if}
 								{/each}
 							</tbody>
 						</table>

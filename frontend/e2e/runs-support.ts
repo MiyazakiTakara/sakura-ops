@@ -98,3 +98,91 @@ UPDATE sakuraops.step_runs SET state='cancelled', reason='host_run_cancelled', u
 UPDATE sakuraops.host_runs SET state='cancelled', finished_at=now() WHERE run_id='${runId}';
 UPDATE sakuraops.runs SET state='cancelled', finished_at=now() WHERE id='${runId}';`);
 }
+
+/** Creates the agent identity of a host (the id a signed command names); the issuer is not involved. */
+export async function agentIdentity(api: Admin, hostId: string): Promise<void> {
+	await api.reauth();
+	const r = await api.send('POST', `/api/v1/hosts/${hostId}/agent-identity`);
+	if (r.status() !== 201) throw new Error(`create identity failed: ${r.status()}`);
+}
+
+export interface ResultSeam {
+	/** The action the command names (documentation only: the hub does not read it back). */
+	action: string;
+	/** The `outputs` of the agent's result, as JSON. */
+	outputs: Record<string, string | number | boolean>;
+	/** Milliseconds between offering the command and its acknowledgement (what the hub measures). */
+	ackMs?: number;
+	/** Extra members of the stored result payload, e.g. a refusal by the gateway. */
+	payload?: Record<string, unknown>;
+	/** Final command status; `failed` with `reason` for a result the gateway did not believe. */
+	status?: 'succeeded' | 'failed';
+	reason?: string;
+	/** Also record the host fact (what the gateway does for a complete linux.facts result). */
+	fact?: {
+		osId: string;
+		osVersion: string;
+		kernel: string;
+		arch: string;
+		uptime: number;
+		bootId: string;
+		receivedAgo?: string;
+	};
+}
+
+/**
+ * What the worker, the gateway and the agent would do for a one-step run whose first step is already `signing` (driveSigning):
+ * the signed command is stored (the database's triggers check the envelope against the step, the host run, the fence and the plan,
+ * exactly as for the real signer's), it is offered, acknowledged, started, the agent's result event is stored and the command, step,
+ * host run and run finish. Only the owner of the throwaway database can write like this; every guard of the schema stays enabled.
+ */
+export function driveResult(runId: string, s: ResultSeam): void {
+	const status = s.status ?? 'succeeded';
+	const reason = s.reason ? `'${s.reason}'` : 'NULL';
+	const payload = JSON.stringify({
+		outcome: 'succeeded',
+		effect: 'none',
+		schema: 'sakuraops.agent.core-result/draft1',
+		observed_at: '2026-03-04T05:06:07Z',
+		code: '',
+		outputs: s.outputs,
+		...(s.payload ?? {})
+	}).replace(/'/g, "''");
+	const ack = s.ackMs ?? 25;
+	const fact = s.fact
+		? `INSERT INTO sakuraops.host_facts (host_id, command_id, os_id, os_version, kernel, arch, uptime_seconds, boot_id, observed_at, received_at)
+   VALUES (hr.host_id, sr.command_id, '${s.fact.osId}', '${s.fact.osVersion}', '${s.fact.kernel}', '${s.fact.arch}', ${s.fact.uptime}, '${s.fact.bootId}',
+           now() - interval '${s.fact.receivedAgo ?? '0 seconds'}', now() - interval '${s.fact.receivedAgo ?? '0 seconds'}');`
+		: '';
+	ownerSql(`
+DO $do$
+DECLARE
+  hr record; sr record; aid uuid; pd text; env jsonb; exp timestamptz := date_trunc('second', now() + interval '5 minutes'); envb bytea;
+BEGIN
+  SELECT h.id AS id, h.host_id AS host_id, h.fence AS fence, r.plan_id AS plan_id INTO hr
+    FROM sakuraops.host_runs h JOIN sakuraops.runs r ON r.id = h.run_id WHERE h.run_id = '${runId}';
+  SELECT s.id AS id, s.step_id AS step_id, s.command_id AS command_id INTO sr
+    FROM sakuraops.step_runs s WHERE s.host_run_id = hr.id AND s.state = 'signing' ORDER BY s.step_index LIMIT 1;
+  SELECT id INTO aid FROM sakuraops.agent_identities WHERE host_id = hr.host_id LIMIT 1;
+  SELECT digest INTO pd FROM sakuraops.plans WHERE id = hr.plan_id;
+  env := jsonb_build_object('command_id', sr.command_id, 'plan_id', hr.plan_id, 'host_id', hr.host_id, 'agent_id', aid, 'step_id', sr.step_id,
+    'key_id', 'ed25519:' || repeat('0', 32), 'plan_digest', pd, 'expires_at', to_char(exp AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'action_id', '${s.action}', 'action_version', 1, 'timeout_seconds', 10);
+  envb := convert_to(env::text, 'UTF8');
+  INSERT INTO sakuraops.commands (command_id, step_run_id, host_run_id, plan_id, host_id, agent_id, fence, envelope, signature, key_id, envelope_digest, expires_at, created_at)
+  VALUES (sr.command_id, sr.id, hr.id, hr.plan_id, hr.host_id, aid, hr.fence, envb, decode(repeat('00', 64), 'hex'), 'ed25519:' || repeat('0', 32),
+          'sha256:' || encode(sha256(envb), 'hex'), exp, now());
+  UPDATE sakuraops.step_runs SET state = 'ready', updated_at = now() WHERE id = sr.id;
+  UPDATE sakuraops.commands SET status = 'offered', offer_epoch = 1, offer_attempts = 1, offered_at = now() - interval '${ack} milliseconds' WHERE command_id = sr.command_id;
+  UPDATE sakuraops.commands SET status = 'acked', acked_at = now() WHERE command_id = sr.command_id;
+  UPDATE sakuraops.commands SET status = 'running', started_at = now(), deadline_at = now() + interval '1 minute' WHERE command_id = sr.command_id;
+  UPDATE sakuraops.step_runs SET state = 'running', updated_at = now() WHERE id = sr.id;
+  INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 1, 'started', '{}'::jsonb, now());
+  INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 2, 'result', '${payload}'::jsonb, now());
+  UPDATE sakuraops.commands SET status = '${status}', reason = ${reason}, finished_at = now(), result_seq = 2 WHERE command_id = sr.command_id;
+  ${fact}
+  UPDATE sakuraops.step_runs SET state = '${status}', reason = ${reason}, updated_at = now() WHERE id = sr.id;
+  UPDATE sakuraops.host_runs SET state = '${status}', reason = ${reason}, finished_at = now(), lease_owner = NULL, lease_until = NULL WHERE id = hr.id;
+  UPDATE sakuraops.runs SET state = '${status}', finished_at = now() WHERE id = '${runId}';
+END $do$;`);
+}

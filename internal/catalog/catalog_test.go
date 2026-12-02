@@ -44,10 +44,23 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 	if len(defs) != 18 {
 		t.Fatalf("got %d builtin definitions, want 18", len(defs))
 	}
+	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true} // NEXT-022
+	n := 0
 	for _, d := range defs {
-		if ok, reason := task.Availability(d.Task.Actions()); ok || reason != task.ReasonAdapterNotAccepted {
-			t.Errorf("%s must not be runnable yet (%v %q)", d.Task.Metadata.ID, ok, reason)
+		ok, reason := task.Availability(d.Task.Actions())
+		id := d.Task.Metadata.ID
+		switch {
+		case runnable[id] && (!ok || reason != ""):
+			t.Errorf("%s must be runnable (%v %q)", id, ok, reason)
+		case !runnable[id] && (ok || reason != task.ReasonAdapterNotAccepted):
+			t.Errorf("%s must not be runnable yet (%v %q)", id, ok, reason)
 		}
+		if ok {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d runnable builtins, want exactly 3", n)
 	}
 }
 

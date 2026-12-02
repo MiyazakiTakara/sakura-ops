@@ -160,11 +160,28 @@ running() {
   [ -n "${exe}" ] && [ "${exe}" = "${want}" ]
 }
 
+# wait_dying NAME: a process that was killed is not gone at once. Its main thread can have released the address space (so `running` says
+# no: /proc/PID/exe is unreadable) while another thread still holds files, the agent's journal lock among them; starting the next one
+# then fails with "state directory is locked". Wait (bounded) until /proc/PID is gone.
+wait_dying() {
+  local pf pid i
+  pf=$(pidfile "$1")
+  [ -f "${pf}" ] || return 0
+  pid=$(cat "${pf}")
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 0
+  [ -d "/proc/${pid}" ] || return 0
+  # Only a process that is on its way out (no readable exe); a live process with another executable is a recycled pid and is left alone.
+  [ -z "$(readlink "/proc/${pid}/exe" 2>/dev/null || true)" ] || return 0
+  for i in $(seq 1 200); do [ -d "/proc/${pid}" ] || return 0; sleep 0.1; done
+  die "${1}: the previous process (pid ${pid}) is still exiting after 20 s"
+}
+
 # start NAME ARGS...: detached, minimal environment, output to the component log.
 start() {
   local name=$1 bin
   shift
   if running "${name}"; then info "${name} already running (pid $(cat "$(pidfile "${name}")"))"; return 0; fi
+  wait_dying "${name}"
   bin=$(bin_of "${name}")
   setsid env -i PATH=/usr/bin:/bin HOME="${LAB}" "${bin}" "$@" >>"$(logfile "${name}")" 2>&1 </dev/null 9>&- &
   echo $! >"$(pidfile "${name}")"

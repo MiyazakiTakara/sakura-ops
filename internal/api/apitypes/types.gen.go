@@ -403,6 +403,39 @@ func (e HostEnv) Valid() bool {
 	}
 }
 
+// Defines values for HostFactsArch.
+const (
+	Amd64   HostFactsArch = "amd64"
+	Arm     HostFactsArch = "arm"
+	Arm64   HostFactsArch = "arm64"
+	N386    HostFactsArch = "386"
+	Ppc64le HostFactsArch = "ppc64le"
+	Riscv64 HostFactsArch = "riscv64"
+	S390x   HostFactsArch = "s390x"
+)
+
+// Valid indicates whether the value is a known member of the HostFactsArch enum.
+func (e HostFactsArch) Valid() bool {
+	switch e {
+	case Amd64:
+		return true
+	case Arm:
+		return true
+	case Arm64:
+		return true
+	case N386:
+		return true
+	case Ppc64le:
+		return true
+	case Riscv64:
+		return true
+	case S390x:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HostReason.
 const (
 	HostReasonDecommissioned    HostReason = "decommissioned"
@@ -1791,6 +1824,45 @@ type HostAgent struct {
 // HostEnv Security property of the host (docs/21); not derived from a profile.
 type HostEnv string
 
+// HostFacts defines model for HostFacts.
+type HostFacts struct {
+	Arch *HostFactsArch `json:"arch,omitempty"`
+
+	// BootId The kernel's boot id (a UUID that changes at every boot).
+	BootId *string `json:"boot_id,omitempty"`
+
+	// Collected False when no linux.facts command of this host has succeeded completely yet; then no other member is present.
+	Collected bool `json:"collected"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// Kernel The kernel release of uname (for example `6.8.0-45-generic`).
+	Kernel *string `json:"kernel,omitempty"`
+
+	// ObservedAt The agent's clock when it read the facts.
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+
+	// OsId The `ID` of os-release, lower case (for example `ubuntu`, `ol`).
+	OsId *string `json:"os_id,omitempty"`
+
+	// OsVersion The `VERSION_ID` of os-release (for example `24.04`, `8.10`).
+	OsVersion *string `json:"os_version,omitempty"`
+
+	// ReceivedAt The hub's clock when it stored the result.
+	ReceivedAt *time.Time `json:"received_at,omitempty"`
+
+	// Stale True when `received_at` is older than `stale_after_seconds`.
+	Stale *bool `json:"stale,omitempty"`
+
+	// StaleAfterSeconds The age after which facts are stale (86400).
+	StaleAfterSeconds *int   `json:"stale_after_seconds,omitempty"`
+	UptimeSeconds     *int64 `json:"uptime_seconds,omitempty"`
+}
+
+// HostFactsArch defines model for HostFacts.Arch.
+type HostFactsArch string
+
 // HostGroup defines model for HostGroup.
 type HostGroup struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -2320,11 +2392,57 @@ type RunState string
 
 // RunStep defines model for RunStep.
 type RunStep struct {
-	Command *RunCommand  `json:"command,omitempty"`
-	Index   int          `json:"index"`
-	Reason  *string      `json:"reason,omitempty"`
-	State   StepRunState `json:"state"`
-	StepId  string       `json:"step_id"`
+	Command *RunCommand `json:"command,omitempty"`
+	Index   int         `json:"index"`
+	Reason  *string     `json:"reason,omitempty"`
+
+	// Result The agent's result of the step's command. `outputs` holds only members the action contract declares, with the declared
+	// type (string, integer or boolean); the gateway refused the result otherwise (then `rejected` says why, `outputs` is empty
+	// and the command is `failed` with reason `result_invalid`). An output the agent could not read is absent, never guessed:
+	// `status` `partial` and `error_code` name what is missing.
+	Result *RunStepResult `json:"result,omitempty"`
+	State  StepRunState   `json:"state"`
+	StepId string         `json:"step_id"`
+}
+
+// RunStepHubMeasured What the hub measured with its own clock, as opposed to what the agent reported. The agent has no common clock with the hub
+// and cannot know its own network latency; the contract outputs `latency_ms` and `last_seen` of `agent.ping` are therefore never
+// reported by the agent (docs/dev/facts.md).
+type RunStepHubMeasured struct {
+	// OfferToAckMs Milliseconds between offering the command to the agent and receiving its acknowledgement (one round trip plus the agent's journal write). Absent when either time is unknown.
+	OfferToAckMs *int64 `json:"offer_to_ack_ms,omitempty"`
+}
+
+// RunStepResult The agent's result of the step's command. `outputs` holds only members the action contract declares, with the declared
+// type (string, integer or boolean); the gateway refused the result otherwise (then `rejected` says why, `outputs` is empty
+// and the command is `failed` with reason `result_invalid`). An output the agent could not read is absent, never guessed:
+// `status` `partial` and `error_code` name what is missing.
+type RunStepResult struct {
+	// Code The agent's stable code, when it gave one.
+	Code *string `json:"code,omitempty"`
+
+	// Effect `none` for every D0 action; anything else on a success is refused by the gateway.
+	Effect string `json:"effect"`
+
+	// HubMeasured What the hub measured with its own clock, as opposed to what the agent reported. The agent has no common clock with the hub
+	// and cannot know its own network latency; the contract outputs `latency_ms` and `last_seen` of `agent.ping` are therefore never
+	// reported by the agent (docs/dev/facts.md).
+	HubMeasured *RunStepHubMeasured `json:"hub_measured,omitempty"`
+
+	// ObservedAt The agent's clock when it finished.
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+
+	// Outcome What the agent reported (`succeeded`, `failed`, `expired`, `cancelled`, `timed_out`, `unknown`).
+	Outcome string `json:"outcome"`
+
+	// Outputs Typed outputs by name; values are strings, integers or booleans.
+	Outputs map[string]any `json:"outputs"`
+
+	// ReceivedAt The hub's clock when it stored the result.
+	ReceivedAt time.Time `json:"received_at"`
+
+	// Rejected Why the gateway did not believe the result (a stable code).
+	Rejected *string `json:"rejected,omitempty"`
 }
 
 // Scope `group_id` is required for `group` and forbidden for `global`.

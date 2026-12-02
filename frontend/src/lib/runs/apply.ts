@@ -91,6 +91,10 @@ export function applyEvent(run: Run | null, rev: number, e: LiveEvent): Applied 
 	setOpt(step, 'reason', e.reason);
 	if (e.command) (step as { command?: unknown }).command = e.command;
 	const si = host.steps.findIndex((s) => s.index === e.index);
+	// Events never carry outputs. A result the view already has stays (it belongs to the same command); a new one arrives with
+	// the next read of the run, which the screen requests when a step ends (live.svelte.ts).
+	const had = si >= 0 ? host.steps[si]?.result : undefined;
+	if (had && sameCommand(host.steps[si], step)) (step as { result?: unknown }).result = had;
 	const steps =
 		si >= 0
 			? host.steps.map((s, i) => (i === si ? step : s))
@@ -125,4 +129,17 @@ export function announcement(
 		}
 	}
 	return said.length > 0 ? said.join(' ') : null;
+}
+
+function sameCommand(a: RunStep | undefined, b: RunStep): boolean {
+	return a?.command?.commandId !== undefined && a.command.commandId === b.command?.commandId;
+}
+
+/** True for a step event after which the step's result exists on the server and the view does not have it yet. */
+export function needsResult(run: Run | null, e: LiveEvent): boolean {
+	if (e.type !== 'step.status' || (e.state !== 'succeeded' && e.state !== 'failed')) return false;
+	const step = run?.hostRuns
+		?.find((h) => h.hostId === e.hostId)
+		?.steps.find((s) => s.index === e.index);
+	return step !== undefined && step.result === undefined;
 }

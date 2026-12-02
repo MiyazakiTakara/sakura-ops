@@ -129,6 +129,40 @@ func (s *Store) GetHost(ctx context.Context, v authz.Visibility, id string) (hos
 	return hs[0], nil
 }
 
+// GetHostFacts implements hosts.Store: the facts of a host the caller may read.
+func (s *Store) GetHostFacts(ctx context.Context, v authz.Visibility, id string) (hosts.Facts, error) {
+	hid, err := parseUUID(id)
+	if err != nil || !hid.Valid {
+		return hosts.Facts{}, admin.ErrNotFound
+	}
+	allowed, except, err := visArgs(v)
+	if err != nil {
+		return hosts.Facts{}, err
+	}
+	// One snapshot: the visibility decision and the facts must describe the same moment.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return hosts.Facts{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if _, err := q.GetVisibleHost(ctx, dbgen.GetVisibleHostParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return hosts.Facts{}, admin.ErrNotFound
+		}
+		return hosts.Facts{}, err
+	}
+	r, err := q.GetVisibleHostFacts(ctx, dbgen.GetVisibleHostFactsParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return hosts.Facts{HostID: hid.String()}, nil
+	}
+	if err != nil {
+		return hosts.Facts{}, err
+	}
+	return hosts.Facts{HostID: r.HostID.String(), Collected: true, OSID: r.OsID, OSVersion: r.OsVersion, Kernel: r.Kernel, Arch: r.Arch,
+		UptimeSeconds: r.UptimeSeconds, BootID: r.BootID, ObservedAt: tsOut(r.ObservedAt), ReceivedAt: tsOut(r.ReceivedAt)}, nil
+}
+
 // lockHost locks the host row and applies the actor's own read decision: a host the actor may not
 // read (a deny of any of its groups, or no grant reaching it) is as absent as a missing one.
 func lockHost(ctx context.Context, q *dbgen.Queries, sub authz.Subject, hid pgtype.UUID) (dbgen.GetHostForUpdateRow, error) {
