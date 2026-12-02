@@ -37,6 +37,8 @@ func TestEnrollmentStateMachineHoldsForEveryRole(t *testing.T) {
 		SELECT host_id, sha256('y'::bytea), now(), created_by, now() + interval '5 minutes', now() FROM sakuraops.enrollment_invites WHERE id=$1`, inv.Id)
 	ag := newFakeAgent(t)
 	att := w.mustClaim(inv.Id, tok, ag)
+	fails("back to issued (the token cannot be un-consumed)", `UPDATE sakuraops.enrollment_invites SET state='issued' WHERE id=$1`, inv.Id)
+	fails("pending back to claimed", `UPDATE sakuraops.enrollment_invites SET state='claimed' WHERE id=$1`, inv.Id)
 	fails("a second attempt", `INSERT INTO sakuraops.enrollment_attempts (invite_id, host_id, credential_hash, created_at, credential_expires_at, csr_pem, key_fingerprint)
 		VALUES ($1, $2, sha256('c2'::bytea), now(), now() + interval '1 minute', repeat('x', 200), 'sha256:' || repeat('b', 64))`, inv.Id, host.Id)
 	fails("rebind the key", `UPDATE sakuraops.enrollment_attempts SET key_fingerprint='sha256:' || repeat('c', 64) WHERE id=$1`, att.AttemptId)
