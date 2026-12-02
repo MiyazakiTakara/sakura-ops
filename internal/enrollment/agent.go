@@ -286,6 +286,9 @@ func (s *AgentService) Status(ctx context.Context, source, attemptID, credential
 	if err != nil {
 		return StatusResult{}, err
 	}
+	if rec.State == StateExpired {
+		return StatusResult{}, &StateError{State: StateExpired}
+	}
 	if rec.State != StateApproved {
 		return StatusResult{State: rec.State}, nil
 	}
