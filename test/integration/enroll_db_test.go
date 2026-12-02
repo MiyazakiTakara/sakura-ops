@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 )
@@ -25,7 +26,6 @@ func TestEnrollmentStateMachineHoldsForEveryRole(t *testing.T) {
 	fails("issued -> approved", `UPDATE sakuraops.enrollment_invites SET state='approved' WHERE id=$1`, inv.Id)
 	fails("issued -> active", `UPDATE sakuraops.enrollment_invites SET state='active', activated_at=now() WHERE id=$1`, inv.Id)
 	fails("issued -> pending", `UPDATE sakuraops.enrollment_invites SET state='pending_verification', pending_at=now() WHERE id=$1`, inv.Id)
-	fails("claim after the deadline", `UPDATE sakuraops.enrollment_invites SET state='claimed', claimed_at=expires_at + interval '1 second' WHERE id=$1`, inv.Id)
 	fails("expire before the deadline", `UPDATE sakuraops.enrollment_invites SET state='expired', closed_at=created_at, closed_reason='expired' WHERE id=$1`, inv.Id)
 	fails("rewrite the token hash", `UPDATE sakuraops.enrollment_invites SET token_hash=sha256('x'::bytea) WHERE id=$1`, inv.Id)
 	fails("move the host", `UPDATE sakuraops.enrollment_invites SET host_id=gen_random_uuid() WHERE id=$1`, inv.Id)
@@ -143,5 +143,49 @@ func TestMigration00021Upgrade(t *testing.T) {
 	}
 	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 21)).Up(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("second up: %v %v", applied, err)
+	}
+}
+
+// F4: the deadlines are decided by the database's clock, not by the timestamps the writer supplies. Under the hub's own role, a
+// back-dated claimed_at, approved_at or closed_at must not revive an expired invite or expire a live one.
+func TestEnrollmentDeadlinesAreTheDatabasesClockNotTheCallers(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	e := w.e
+	app := mustConnect(t, e.c.appDSN(e.db))
+	defer app.Close(context.Background())
+	exec := func(q string, args ...any) error { _, err := app.Exec(context.Background(), q, args...); return err }
+
+	// A claim of an invite whose deadline passed 2 h ago, with claimed_at back-dated into the window.
+	h1 := w.pendingHost("lab-enr-bd1")
+	inv1, _ := w.mustInvite(h1.Id)
+	w.shiftDB(2 * time.Hour)
+	if err := exec(`UPDATE sakuraops.enrollment_invites SET state='claimed', claimed_at = created_at + interval '1 second', updated_at = now() WHERE id = $1`, inv1.Id); err == nil {
+		t.Error("an expired invite was claimed by back-dating claimed_at")
+	}
+	if s := w.state(inv1.Id); s != "issued" {
+		t.Errorf("state %s", s)
+	}
+
+	// An approval after the attempt's deadline with approved_at back-dated.
+	h2 := w.pendingHost("lab-enr-bd2")
+	inv2, tok2 := w.mustInvite(h2.Id)
+	w.mustClaim(inv2.Id, tok2, newFakeAgent(t))
+	w.shiftDB(2 * time.Hour)
+	var agent string
+	if err := app.QueryRow(context.Background(), `INSERT INTO sakuraops.agent_identities (host_id) VALUES ($1) RETURNING id::text`, h2.Id).Scan(&agent); err != nil {
+		t.Fatal(describe(err))
+	}
+	if err := exec(`UPDATE sakuraops.enrollment_invites SET state='approved', approved_at = pending_at, approved_by = created_by, agent_id = $2, updated_at = now() WHERE id = $1`, inv2.Id, agent); err == nil {
+		t.Error("an expired attempt was approved by back-dating approved_at")
+	}
+
+	// A live invite expired early by forward-dating closed_at.
+	h3 := w.pendingHost("lab-enr-bd3")
+	inv3, _ := w.mustInvite(h3.Id)
+	if err := exec(`UPDATE sakuraops.enrollment_invites SET state='expired', closed_at = expires_at + interval '1 hour', closed_reason='expired', updated_at = now() WHERE id = $1`, inv3.Id); err == nil {
+		t.Error("a live invite was expired by forward-dating closed_at")
+	}
+	if s := w.state(inv3.Id); s != "issued" {
+		t.Errorf("state %s", s)
 	}
 }

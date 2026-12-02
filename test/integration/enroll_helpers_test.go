@@ -292,3 +292,37 @@ func sanRequest(t testing.TB) string {
 	}
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 }
+
+// shiftDB moves every enrollment timestamp back by d in the database (a test-only seam: the superuser turns the triggers off for
+// this one statement batch). The database's own clock cannot be moved, and the triggers decide deadlines by it, so a test that
+// needs "time has passed" ages the rows, not the clock.
+func (w *enrollWorld) shiftDB(d time.Duration) {
+	w.e.t.Helper()
+	conn := w.e.c.superConn(w.e.t, w.e.db)
+	ctx := context.Background()
+	secs := d.Seconds()
+	for _, q := range []string{
+		`SET session_replication_role = replica`,
+		`UPDATE sakuraops.enrollment_invites SET created_at = created_at - make_interval(secs => $1), expires_at = expires_at - make_interval(secs => $1),
+			claimed_at = claimed_at - make_interval(secs => $1), pending_at = pending_at - make_interval(secs => $1), approved_at = approved_at - make_interval(secs => $1),
+			closed_at = closed_at - make_interval(secs => $1), updated_at = updated_at - make_interval(secs => $1)`,
+		`UPDATE sakuraops.enrollment_attempts SET created_at = created_at - make_interval(secs => $1), credential_expires_at = credential_expires_at - make_interval(secs => $1),
+			nonce_expires_at = nonce_expires_at - make_interval(secs => $1), cert_issued_at = cert_issued_at - make_interval(secs => $1)`,
+		`SET session_replication_role = DEFAULT`,
+	} {
+		if strings.Contains(q, "$1") {
+			if _, err := conn.Exec(ctx, q, secs); err != nil {
+				w.e.t.Fatal(describe(err))
+			}
+		} else if _, err := conn.Exec(ctx, q); err != nil {
+			w.e.t.Fatal(describe(err))
+		}
+	}
+}
+
+// travel is "d has passed". Only the stored timestamps move (back); the application's test clock stays where it is, so every
+// timestamp the application writes afterwards is on the same scale as the database's clock, which the triggers use for deadlines.
+func (w *enrollWorld) travel(d time.Duration) {
+	w.e.t.Helper()
+	w.shiftDB(d)
+}

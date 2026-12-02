@@ -22,6 +22,10 @@
 -- Cascades (SECURITY DEFINER, fixed search_path): retiring a host closes its open invites; revoking an identity closes the
 -- approved invite it belongs to. Lock order everywhere: host, identity, invite.
 --
+-- Deadlines are decided by the DATABASE's clock (clock_timestamp()), never by a timestamp the writer supplies: the recorded
+-- claimed_at, approved_at and closed_at are the writer's account of when, and the trigger checks them only for order. A writer that
+-- back-dates a column cannot revive an expired invite or expire a live one.
+--
 -- Roles: only sakuraops_app (the hub; both its listeners) gets grants. No other role reads or writes these tables. The hub
 -- cannot set an invite active (column grant) and nothing here lets it write a certificate.
 
@@ -156,7 +160,7 @@ BEGIN
     SELECT * INTO a FROM sakuraops.enrollment_attempts WHERE invite_id = NEW.id;
     IF NEW.state = 'claimed' THEN
         -- The token is consumed by this one transition, and only before the claim deadline.
-        IF NEW.claimed_at IS NULL OR NEW.claimed_at < NEW.created_at OR NEW.claimed_at >= NEW.expires_at THEN
+        IF NEW.claimed_at IS NULL OR NEW.claimed_at < NEW.created_at OR clock_timestamp() >= NEW.expires_at THEN
             RAISE EXCEPTION 'the invite is expired or the claim time is missing' USING ERRCODE = '23514', CONSTRAINT = 'enrollment_invites_claim_deadline';
         END IF;
     ELSIF NEW.state = 'pending_verification' THEN
@@ -165,7 +169,7 @@ BEGIN
         END IF;
     ELSIF NEW.state = 'approved' THEN
         -- Approval: before the attempt credential expires, with an identity that is active, of this host, created for it.
-        IF NOT FOUND OR NEW.approved_at >= a.credential_expires_at OR NEW.approved_at < NEW.pending_at THEN
+        IF NOT FOUND OR clock_timestamp() >= a.credential_expires_at OR NEW.approved_at < NEW.pending_at THEN
             RAISE EXCEPTION 'the attempt has expired' USING ERRCODE = '23514', CONSTRAINT = 'enrollment_invites_approve_deadline';
         END IF;
         SELECT state, host_id INTO ist, ihost FROM sakuraops.agent_identities WHERE id = NEW.agent_id;
@@ -183,7 +187,7 @@ BEGIN
         IF OLD.state = 'approved' AND a.cert_serial IS NOT NULL THEN
             RAISE EXCEPTION 'an enrollment whose certificate was issued waits for the connection or a revoke' USING ERRCODE = '23514', CONSTRAINT = 'enrollment_invites_expire_issued';
         END IF;
-        IF NEW.closed_at IS NULL OR NEW.closed_at < deadline THEN
+        IF NEW.closed_at IS NULL OR clock_timestamp() < deadline THEN
             RAISE EXCEPTION 'an enrollment expires only after its deadline' USING ERRCODE = '23514', CONSTRAINT = 'enrollment_invites_expire_early';
         END IF;
     ELSIF NEW.state = 'rejected' AND NEW.mismatches < 3 THEN

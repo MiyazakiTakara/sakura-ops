@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -135,7 +137,7 @@ func TestEnrollmentExpiredInviteCannotBeClaimedAndAFreshOneCan(t *testing.T) {
 	if r.code != 201 {
 		t.Fatal(r.code)
 	}
-	w.e.advance(61 * time.Second)
+	w.travel(61 * time.Second)
 	if g := w.get(inv.Id); g.State != "expired" {
 		t.Fatalf("derived state %s", g.State)
 	}
@@ -178,11 +180,21 @@ func TestEnrollmentTokenReplayAndConcurrentClaims(t *testing.T) {
 	const n = 10
 	codes := make([]int, n)
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
+	for i := 0; i < n; i++ { // straight at the service: the transaction, not the HTTP slot cap, is what is under test
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			codes[i] = w.claim(inv.Id, tok, newFakeAgent(t)).code
+			ag := newFakeAgent(t)
+			_, err := w.agent.Claim(context.Background(), enrollment.ClaimRequest{InviteID: inv.Id, Token: tok, CSRPEM: ag.csr, Source: "192.0.2.1"})
+			var se *enrollment.StateError
+			switch {
+			case err == nil:
+				codes[i] = 201
+			case errors.As(err, &se):
+				codes[i] = 409
+			default:
+				codes[i] = 500
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -332,7 +344,7 @@ func TestEnrollmentApprovalAfterTheAttemptExpired(t *testing.T) {
 	inv, tok := w.mustInvite(host.Id)
 	ag := newFakeAgent(t)
 	att := w.mustClaim(inv.Id, tok, ag)
-	w.e.advance(enrollment.AttemptTTL + time.Second)
+	w.travel(enrollment.AttemptTTL + time.Second)
 	w.reauth()
 	if r := w.approve(inv.Id, ag.fp); r.code != 409 || r.errCode() != "enrollment_expired" {
 		t.Fatalf("%d %s", r.code, r.body)
@@ -357,10 +369,10 @@ func TestEnrollmentApprovalAfterTheAttemptExpired(t *testing.T) {
 	if r := w.approve(inv2.Id, ag2.fp); r.code != 200 {
 		t.Fatal(r.code)
 	}
-	w.e.advance(enrollment.AttemptTTL + time.Second)
+	w.travel(enrollment.AttemptTTL + time.Second)
 	w.reauth()
 	if _, _, r := w.invite(h2.Id, 0); r.code != 201 {
-		t.Fatalf("a due approved invite must not block a new one: %d %s", r.code, r.body)
+		t.Fatalf("a due approved invite must not block a new one: %d %s\n%s", r.code, r.body, w.e.logs.String())
 	}
 	if st := w.state(inv2.Id); st != "expired" {
 		t.Fatal(st)
@@ -515,7 +527,7 @@ func TestEnrollmentProofOfPossessionAndAttemptCredentialChecks(t *testing.T) {
 	}
 	// An expired challenge.
 	exp := w.challenge(attB.AttemptId, attB.AttemptCredential)
-	w.e.advance(enrollment.NonceTTL + time.Second)
+	w.travel(enrollment.NonceTTL + time.Second)
 	if r := w.fetch(attB.AttemptId, attB.AttemptCredential, exp, agB.sign(attB.AttemptId, exp, agB.key)); r.code != 401 {
 		t.Fatalf("expired challenge: %d", r.code)
 	}
