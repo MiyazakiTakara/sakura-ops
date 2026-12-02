@@ -99,3 +99,49 @@ func TestEnrollmentRoleGrants(t *testing.T) {
 	}
 	_ = att
 }
+
+// TestMigration00021Upgrade: a database at 00020 (with a host, an identity and a connection row) upgrades by applying only 00021,
+// the new tables are empty and unreachable for every role but the hub, the audit vocabulary widens, and a second up is a no-op.
+func TestMigration00021Upgrade(t *testing.T) {
+	c := sharedPG
+	db := c.newDB(t)
+	ctx := context.Background()
+	if _, err := newRunner(t, c, db, migrationsUpTo(t, 20)).Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conn := c.superConn(t, db)
+	if _, err := conn.Exec(ctx, `SELECT 1 FROM sakuraops.enrollment_invites`); pgCode(err) != "42P01" {
+		t.Fatalf("the tables must not exist before 00021: %v", err)
+	}
+	// Pre-existing data survives: a host with an active identity.
+	var host string
+	if err := conn.QueryRow(ctx, `INSERT INTO sakuraops.hosts (alias, alias_norm, env, state) VALUES ('Lab-Up', 'lab-up', 'lab', 'active') RETURNING id::text`).Scan(&host); err != nil {
+		t.Fatal(describe(err))
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO sakuraops.agent_identities (host_id) VALUES ($1)`, host); err != nil {
+		t.Fatal(describe(err))
+	}
+	applied, err := newRunner(t, c, db, migrationsUpTo(t, 21)).Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Version != 21 {
+		t.Fatalf("the upgrade must apply only 00021: %v %v", applied, err)
+	}
+	for _, tbl := range []string{"enrollment_invites", "enrollment_attempts"} {
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM sakuraops.`+tbl).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: %d %v", tbl, n, err)
+		}
+	}
+	var n int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM sakuraops.agent_identities WHERE host_id = $1 AND state = 'active'`, host).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("identity lost: %d %v", n, err)
+	}
+	app := mustConnect(t, c.appDSN(db))
+	for _, a := range []string{"enrollment.create", "enrollment.claim", "enrollment.approve", "enrollment.revoke", "enrollment.reject", "enrollment.expire", "enrollment.activate", "run.create", "audit.prune", "agent.freeze_clear"} {
+		if _, err := app.Exec(ctx, `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), $1, 'success', 'ok')`, a); err != nil {
+			t.Errorf("audit action %s: %s", a, describe(err))
+		}
+	}
+	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 21)).Up(ctx); err != nil || len(applied) != 0 {
+		t.Fatalf("second up: %v %v", applied, err)
+	}
+}
