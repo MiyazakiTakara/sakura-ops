@@ -357,7 +357,7 @@ func TestRPMSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []string{
-		"Version: 0.2.0~alpha.1\n", "Release: 1\n", "License: MIT\n", "BuildArch: aarch64\n", "AutoReqProv: no\n", "Requires: shadow-utils\n",
+		"Version: 0.2.0~alpha.1\n", "Release: 1\n", "License: MIT\n", "AutoReqProv: no\n", "Requires: shadow-utils\n",
 		"%global use_source_date_epoch_as_buildtime 1\n", "%global clamp_mtime_to_source_date_epoch 1\n", "%global _binary_payload w9.gzdio\n",
 		"%dir %attr(0700,sakuraops-agent,sakuraops-agent) /var/lib/sakuraops-agent\n",
 		"%dir %attr(0750,root,sakuraops-agent) /etc/sakuraops\n",

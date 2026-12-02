@@ -29,7 +29,7 @@ func RPMSpec(o RPMSpecOptions) (string, error) {
 	if _, err := ParseVersion(o.Version); err != nil {
 		return "", err
 	}
-	_, rpmArch, err := archNames(o.Arch)
+	_, _, err := archNames(o.Arch) // only validates: the architecture comes from rpmbuild --target (a BuildArch tag is refused by rpmbuild on Debian-family runners)
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +59,6 @@ func RPMSpec(o RPMSpecOptions) (string, error) {
 	w("Summary: %s\n", strings.TrimSuffix(m.Summary, "."))
 	w("License: %s\n", m.License)
 	w("URL: %s\n", m.Homepage)
-	w("BuildArch: %s\n", rpmArch) // release-build.sh passes the same value as --target (without it rpmbuild refuses a foreign BuildArch)
 	w("AutoReqProv: no\n")
 	for _, d := range m.RPMDepends {
 		w("Requires: %s\n", d)
