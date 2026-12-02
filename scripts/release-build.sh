@@ -80,7 +80,7 @@ for arch in "${arch_list[@]}"; do
 			"${work}/sakuraops-release" rpmspec -stage "${stage}" -version "${version}" -arch "${arch}" -source-date-epoch "${sde}" >"${rpmtop}/SPECS/sakuraops-agent.spec"
 			# HOME points at an empty directory so no ~/.rpmmacros of the builder reaches the package; the macros that matter are in the spec.
 			env -i PATH="${PATH}" HOME="${rpmtop}/home" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="${sde}" \
-				rpmbuild -bb --quiet --define "_topdir ${rpmtop}" --define "stagedir ${stage}" --define "_rpmfilename sakuraops-agent.rpm" \
+				rpmbuild -bb --quiet --target "${rpm_arch}-linux" --define "_topdir ${rpmtop}" --define "stagedir ${stage}" --define "_rpmfilename sakuraops-agent.rpm" \
 				"${rpmtop}/SPECS/sakuraops-agent.spec" >/dev/null
 			cp "${rpmtop}/RPMS/sakuraops-agent.rpm" "${out}/sakuraops-agent-${version}.${rpm_arch}.rpm"
 		fi

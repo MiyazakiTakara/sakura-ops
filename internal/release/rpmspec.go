@@ -59,7 +59,7 @@ func RPMSpec(o RPMSpecOptions) (string, error) {
 	w("Summary: %s\n", strings.TrimSuffix(m.Summary, "."))
 	w("License: %s\n", m.License)
 	w("URL: %s\n", m.Homepage)
-	w("BuildArch: %s\n", rpmArch) // the script passes no --target: the tag alone selects the architecture of a cross-built, arch-specific rpm
+	w("BuildArch: %s\n", rpmArch) // release-build.sh passes the same value as --target (without it rpmbuild refuses a foreign BuildArch)
 	w("AutoReqProv: no\n")
 	for _, d := range m.RPMDepends {
 		w("Requires: %s\n", d)
