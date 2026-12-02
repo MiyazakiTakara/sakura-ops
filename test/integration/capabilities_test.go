@@ -199,9 +199,9 @@ func TestMigration00023Upgrade(t *testing.T) {
 		t.Fatal(describe(err))
 	}
 	for name, q := range map[string]string{
-		"an insert with a set":              `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{linux.facts@1}', now())`,
-		"an insert with an empty set":       `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{}', now())`,
-		"an insert with only a time":        `INSERT INTO sakuraops.agent_connections (agent_id, host_id, capabilities_reported_at) VALUES ($1, $2, now())`,
+		"an insert with a set":        `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{linux.facts@1}', now())`,
+		"an insert with an empty set": `INSERT INTO sakuraops.agent_connections (agent_id, host_id, action_capabilities, capabilities_reported_at) VALUES ($1, $2, '{}', now())`,
+		"an insert with only a time":  `INSERT INTO sakuraops.agent_connections (agent_id, host_id, capabilities_reported_at) VALUES ($1, $2, now())`,
 	} {
 		if _, err := gw.Exec(ctx, q, agent2, host2); pgCode(err) != "23514" {
 			t.Errorf("gateway %s: %v, want 23514", name, err)
