@@ -106,6 +106,11 @@ func TestInvalidHello(t *testing.T) {
 		"many caps":      func(h *pb.Hello) { h.Capabilities = make([]string, 129) },
 		"control chars":  func(h *pb.Hello) { h.AgentVersion = "a\x00b" },
 		"huge cap":       func(h *pb.Hello) { h.Capabilities = []string{strings.Repeat("x", 300)} },
+		"cap control":    func(h *pb.Hello) { h.Capabilities = []string{"action/a.b@1\n"} },
+		"cap NUL":        func(h *pb.Hello) { h.Capabilities = []string{"action/a.b@1\x00"} },
+		"cap space":      func(h *pb.Hello) { h.Capabilities = []string{"action/a.b @1"} },
+		"cap non ASCII":  func(h *pb.Hello) { h.Capabilities = []string{"action/a.b@1\u00e9"} },
+		"empty cap":      func(h *pb.Hello) { h.Capabilities = []string{""} },
 		"resume too big": func(h *pb.Hello) { h.Resume = make([]*pb.ResumeEntry, 65) },
 	}
 	for name, mod := range bad {
@@ -699,4 +704,56 @@ func TestShutdownBeforeServeDoesNotLeaveAServer(t *testing.T) {
 			t.Fatal("the listener is still open after Serve refused")
 		}
 	}
+}
+
+// TestHelloCapabilitiesAreStoredAndReplaced (issue #97): the validated action set of an accepted Hello is what Open stores; adapter
+// entries and malformed or unknown entries are dropped without closing the stream; a later Hello replaces the set, also with an
+// empty one; a refused Hello changes nothing.
+func TestHelloCapabilitiesAreStoredAndReplaced(t *testing.T) {
+	r := newRig(t)
+	a := r.agent(agentA, hostA)
+	send := func(boot string, nonce byte, caps ...string) *client {
+		c := r.dial(a)
+		m := helloMsg(agentA, hostA, boot, nonce)
+		m.GetHello().Capabilities = caps
+		if err := c.st.Send(m); err != nil {
+			t.Fatal(err)
+		}
+		ms, err := c.recv(5 * time.Second)
+		if err != nil || ms.GetServerHello().GetStatus() != pb.ServerHello_STATUS_OK {
+			t.Fatalf("hello not accepted: %v %v", ms, err)
+		}
+		return c
+	}
+	if got := r.st.Snapshot(agentA).ActionCapabilities; got != nil {
+		t.Fatalf("before any Hello: %v", got)
+	}
+	c1 := send("boot-1", 1, "adapter/linux-common@1", "action/linux.facts@1", "action/agent.ping@1", "action/linux.facts@1", "action/bad", "feature/x@9")
+	if got := strings.Join(r.st.Snapshot(agentA).ActionCapabilities, ","); got != "agent.ping@1,linux.facts@1" {
+		t.Fatalf("first set: %q", got)
+	}
+	// A reconnect replaces the set (the old stream of the same boot id is fenced).
+	c2 := send("boot-1", 2, "action/agent.version@1")
+	if got := strings.Join(r.st.Snapshot(agentA).ActionCapabilities, ","); got != "agent.version@1" {
+		t.Fatalf("replaced set: %q", got)
+	}
+	// A refused Hello (invalid) leaves the stored set alone.
+	bad := r.dial(a)
+	m := helloMsg(agentA, hostA, "boot-1", 3)
+	m.GetHello().Capabilities = make([]string, 129)
+	_ = bad.st.Send(m)
+	if _, err := bad.drain(5 * time.Second); err == nil {
+		t.Fatal("an invalid Hello must close the stream")
+	}
+	if got := strings.Join(r.st.Snapshot(agentA).ActionCapabilities, ","); got != "agent.version@1" {
+		t.Fatalf("a refused Hello changed the set: %q", got)
+	}
+	// An agent that supports nothing reports an empty set: stored as empty (not "never reported").
+	c3 := send("boot-1", 4)
+	if got := r.st.Snapshot(agentA).ActionCapabilities; got == nil || len(got) != 0 {
+		t.Fatalf("empty report: %#v", got)
+	}
+	c1.close()
+	c2.close()
+	c3.close()
 }

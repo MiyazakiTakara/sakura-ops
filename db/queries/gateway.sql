@@ -33,6 +33,9 @@ UPDATE sakuraops.agent_connections SET
     protocol_major = @protocol_major,
     protocol_minor = @protocol_minor,
     nonce_digest = @nonce_digest,
+    -- The set of the latest accepted Hello replaces the previous one (issue #97); an empty array means "supports nothing".
+    action_capabilities = @action_capabilities::text[],
+    capabilities_reported_at = now(),
     connected_at = now(),
     last_heartbeat_at = now()
 WHERE agent_id = @agent_id

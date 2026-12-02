@@ -88,12 +88,16 @@ func (s *Store) Open(ctx context.Context, p server.OpenParams) (server.OpenResul
 				return q.GatewayFreeze(ctx, dbgen.GatewayFreezeParams{AgentID: aid, Reason: string(server.RejectDuplicate), ProbeOutcome: string(p.Probe.Outcome)})
 			}
 		}
+		caps := p.ActionCapabilities
+		if caps == nil {
+			caps = []string{}
+		}
 		row, err := q.GatewayOpenStream(ctx, dbgen.GatewayOpenStreamParams{
 			AgentID: aid, InstanceID: pgtype.Text{String: p.InstanceID, Valid: true}, IssuerKeyID: pgtype.Text{String: p.IssuerKeyID, Valid: true},
 			Serial: pgtype.Text{String: p.Serial, Valid: true}, KeyFingerprint: pgtype.Text{String: p.KeyFingerprint, Valid: true}, ProbeOutcome: probe, BootID: pgtype.Text{String: p.BootID, Valid: true},
 			AgentVersion: pgtype.Text{String: p.AgentVersion, Valid: true}, BuildDigest: pgtype.Text{String: p.BuildDigest, Valid: true},
 			ProtocolMajor: pgtype.Int4{Int32: int32(p.ProtoMajor), Valid: true}, ProtocolMinor: pgtype.Int4{Int32: int32(p.ProtoMinor), Valid: true},
-			NonceDigest: digest,
+			NonceDigest: digest, ActionCapabilities: caps,
 		})
 		if err != nil {
 			return err
