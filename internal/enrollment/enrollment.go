@@ -305,3 +305,15 @@ func (s *Service) Approve(ctx context.Context, a admin.Actor, id, fingerprint st
 	}
 	return inv, nil
 }
+
+// RandomID returns 16 random bytes as hex: a correlation id, not a secret.
+func RandomID() string {
+	b := make([]byte, 16)
+	_, _ = io.ReadFull(rand.Reader, b)
+	const hexd = "0123456789abcdef"
+	out := make([]byte, 32)
+	for i, c := range b {
+		out[2*i], out[2*i+1] = hexd[c>>4], hexd[c&15]
+	}
+	return string(out)
+}
