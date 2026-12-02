@@ -1,0 +1,99 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"testing"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
+)
+
+// The state machine is the database's, for every role, a superuser included.
+func TestEnrollmentStateMachineHoldsForEveryRole(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	e := w.e
+	conn := e.c.superConn(t, e.db)
+	fails := func(name, q string, args ...any) {
+		t.Helper()
+		if _, err := conn.Exec(context.Background(), q, args...); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	host := w.pendingHost("lab-enr-db")
+	inv, tok := w.mustInvite(host.Id)
+	fails("issued -> approved", `UPDATE sakuraops.enrollment_invites SET state='approved' WHERE id=$1`, inv.Id)
+	fails("issued -> active", `UPDATE sakuraops.enrollment_invites SET state='active', activated_at=now() WHERE id=$1`, inv.Id)
+	fails("issued -> pending", `UPDATE sakuraops.enrollment_invites SET state='pending_verification', pending_at=now() WHERE id=$1`, inv.Id)
+	fails("claim after the deadline", `UPDATE sakuraops.enrollment_invites SET state='claimed', claimed_at=expires_at + interval '1 second' WHERE id=$1`, inv.Id)
+	fails("expire before the deadline", `UPDATE sakuraops.enrollment_invites SET state='expired', closed_at=created_at, closed_reason='expired' WHERE id=$1`, inv.Id)
+	fails("rewrite the token hash", `UPDATE sakuraops.enrollment_invites SET token_hash=sha256('x'::bytea) WHERE id=$1`, inv.Id)
+	fails("move the host", `UPDATE sakuraops.enrollment_invites SET host_id=gen_random_uuid() WHERE id=$1`, inv.Id)
+	fails("delete", `DELETE FROM sakuraops.enrollment_invites WHERE id=$1`, inv.Id)
+	fails("truncate", `TRUNCATE sakuraops.enrollment_invites CASCADE`)
+	fails("attempt for an unclaimed invite", `INSERT INTO sakuraops.enrollment_attempts (invite_id, host_id, credential_hash, created_at, credential_expires_at, csr_pem, key_fingerprint)
+		VALUES ($1, $2, sha256('c'::bytea), now(), now() + interval '1 minute', repeat('x', 200), 'sha256:' || repeat('a', 64))`, inv.Id, host.Id)
+	fails("a second open invite for the host", `INSERT INTO sakuraops.enrollment_invites (host_id, token_hash, created_at, created_by, expires_at, updated_at)
+		SELECT host_id, sha256('y'::bytea), now(), created_by, now() + interval '5 minutes', now() FROM sakuraops.enrollment_invites WHERE id=$1`, inv.Id)
+	ag := newFakeAgent(t)
+	att := w.mustClaim(inv.Id, tok, ag)
+	fails("a second attempt", `INSERT INTO sakuraops.enrollment_attempts (invite_id, host_id, credential_hash, created_at, credential_expires_at, csr_pem, key_fingerprint)
+		VALUES ($1, $2, sha256('c2'::bytea), now(), now() + interval '1 minute', repeat('x', 200), 'sha256:' || repeat('b', 64))`, inv.Id, host.Id)
+	fails("rebind the key", `UPDATE sakuraops.enrollment_attempts SET key_fingerprint='sha256:' || repeat('c', 64) WHERE id=$1`, att.AttemptId)
+	fails("extend the credential", `UPDATE sakuraops.enrollment_attempts SET credential_expires_at = credential_expires_at + interval '1 minute' WHERE id=$1`, att.AttemptId)
+	fails("delete an attempt", `DELETE FROM sakuraops.enrollment_attempts WHERE id=$1`, att.AttemptId)
+	fails("rewrite a recorded step", `UPDATE sakuraops.enrollment_invites SET claimed_at = claimed_at - interval '1 second' WHERE id=$1`, inv.Id)
+	fails("approve without an identity", `UPDATE sakuraops.enrollment_invites SET state='approved', approved_at=now(), approved_by=created_by, agent_id=gen_random_uuid() WHERE id=$1`, inv.Id)
+	fails("approve after the attempt's deadline", `UPDATE sakuraops.enrollment_invites i SET state='approved', approved_at=a.credential_expires_at, approved_by=i.created_by,
+		agent_id=(SELECT id FROM sakuraops.agent_identities LIMIT 1) FROM sakuraops.enrollment_attempts a WHERE a.invite_id=i.id AND i.id=$1`, inv.Id)
+	fails("reject without three mismatches", `UPDATE sakuraops.enrollment_invites SET state='rejected', closed_at=now(), closed_reason='fingerprint_mismatch', closed_by=created_by WHERE id=$1`, inv.Id)
+	// An approved enrollment cannot become active without an accepted connection, and cannot expire once its certificate exists.
+	h2, inv2, _, att2, cert := w.fullEnroll("lab-enr-db2")
+	_ = h2
+	fails("active without a connection", `UPDATE sakuraops.enrollment_invites SET state='active', activated_at=now() WHERE id=$1`, inv2.Id)
+	fails("expire after the certificate was issued", `UPDATE sakuraops.enrollment_invites SET state='expired', closed_at=now() + interval '5 hours', closed_reason='expired' WHERE id=$1`, inv2.Id)
+	fails("record another certificate", `UPDATE sakuraops.enrollment_attempts SET cert_serial=repeat('0', 32) WHERE id=$1`, att2.AttemptId)
+	w.connect(cert.AgentId, h2.Id)
+	if s := w.state(inv2.Id); s != "active" {
+		t.Fatal(s)
+	}
+	fails("leave active", `UPDATE sakuraops.enrollment_invites SET state='revoked', closed_at=now(), closed_reason='other', closed_by=created_by WHERE id=$1`, inv2.Id)
+}
+
+// Least privilege: only the hub has any grant on the tables, and not even it can activate or rewrite history.
+func TestEnrollmentRoleGrants(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	e := w.e
+	_, inv, _, att, _ := w.fullEnroll("lab-enr-grants")
+	for name, dsn := range map[string]string{"signer": e.c.signerDSN(e.db), "issuer": e.c.issuerDSN(e.db), "gateway": e.c.gatewayDSN(e.db), "worker": e.c.workerDSN(e.db)} {
+		conn := mustConnect(t, dsn)
+		for _, tbl := range []string{"enrollment_invites", "enrollment_attempts"} {
+			if _, err := conn.Exec(context.Background(), `SELECT 1 FROM sakuraops.`+tbl+` LIMIT 1`); err == nil {
+				t.Errorf("%s can read %s", name, tbl)
+			}
+			if _, err := conn.Exec(context.Background(), `UPDATE sakuraops.`+tbl+` SET host_id = host_id`); err == nil {
+				t.Errorf("%s can update %s", name, tbl)
+			}
+		}
+		conn.Close(context.Background())
+	}
+	app := mustConnect(t, e.c.appDSN(e.db))
+	defer app.Close(context.Background())
+	for name, q := range map[string]string{
+		"activate":           `UPDATE sakuraops.enrollment_invites SET state='active', activated_at=now() WHERE id='` + inv.Id + `'`,
+		"set activated_at":   `UPDATE sakuraops.enrollment_invites SET activated_at=now() WHERE id='` + inv.Id + `'`,
+		"rewrite token":      `UPDATE sakuraops.enrollment_invites SET token_hash=sha256('x'::bytea)`,
+		"rewrite expiry":     `UPDATE sakuraops.enrollment_invites SET expires_at=expires_at + interval '1 day'`,
+		"rewrite key":        `UPDATE sakuraops.enrollment_attempts SET key_fingerprint='sha256:' || repeat('d', 64)`,
+		"rewrite credential": `UPDATE sakuraops.enrollment_attempts SET credential_hash=sha256('x'::bytea)`,
+		"delete invite":      `DELETE FROM sakuraops.enrollment_invites`,
+		"delete attempt":     `DELETE FROM sakuraops.enrollment_attempts`,
+		"truncate":           `TRUNCATE sakuraops.enrollment_attempts`,
+		"mint a certificate": `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der) SELECT issuer_key_id, repeat('1', 32), agent_id, host_id, 'sha256:' || repeat('e', 64), not_before, not_after, cert_der FROM sakuraops.agent_certificates`,
+	} {
+		if _, err := app.Exec(context.Background(), q); err == nil {
+			t.Errorf("the hub role can: %s", name)
+		}
+	}
+	_ = att
+}
