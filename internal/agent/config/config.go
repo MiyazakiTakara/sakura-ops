@@ -32,6 +32,9 @@ const (
 	maxAllow        = 16
 )
 
+// nilUUID is the placeholder host_id of the packaged skeleton configuration (deployment/package/agent/agent.json).
+const nilUUID = "00000000-0000-0000-0000-000000000000"
+
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // TrustKey is one pinned public key.
@@ -131,6 +134,9 @@ func Parse(b []byte) (*Loaded, error) {
 	}
 	if !uuidRE.MatchString(fl.HostID) {
 		return nil, errors.New("config: host_id must be a lower-case UUID")
+	}
+	if fl.HostID == nilUUID {
+		return nil, errors.New("config: host_id is the all-zero placeholder UUID; the installer must write the host's real id")
 	}
 	if fl.AgentID != "" && !uuidRE.MatchString(fl.AgentID) {
 		return nil, errors.New("config: agent_id must be empty or a lower-case UUID")

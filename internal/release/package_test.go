@@ -253,18 +253,26 @@ func TestPackageLayout(t *testing.T) {
 	}
 }
 
-// The shipped configuration is a skeleton: the agent must refuse it until enrollment adds trust keys, and with a trust key added
-// it must allow exactly the three D0 actions of issue #97 and nothing else.
+// The shipped configuration is a skeleton: the agent must refuse it until the installer (NEXT-025) provisions the host id and
+// the pinned trust keys, and once it does it must allow exactly the three D0 actions of issue #97 and nothing else.
 func TestShippedConfig(t *testing.T) {
+	const real = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	raw := readPkg(t, "agent.json")
-	if _, err := config.Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), "trust_keys") {
-		t.Fatalf("the skeleton must be refused for lack of trust keys, got %v", err)
+	if _, err := config.Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), "host_id") {
+		t.Fatalf("the skeleton must be refused for its placeholder host_id, got %v", err)
 	}
 	pub := []byte(vectorKey().Public().(ed25519.PublicKey))
-	withKey := strings.Replace(raw, `"trust_keys": []`, `"trust_keys": [{"key_id": "`+signing.KeyID(pub)+`", "public_key": "`+hexOf(pub)+`"}]`, 1)
+	key := `"trust_keys": [{"key_id": "` + signing.KeyID(pub) + `", "public_key": "` + hexOf(pub) + `"}]`
+	if _, err := config.Parse([]byte(strings.Replace(raw, "00000000-0000-0000-0000-000000000000", real, 1))); err == nil || !strings.Contains(err.Error(), "trust_keys") {
+		t.Fatalf("a real host_id without trust keys must be refused, got %v", err)
+	}
+	if _, err := config.Parse([]byte(strings.Replace(raw, `"trust_keys": []`, key, 1))); err == nil {
+		t.Fatal("trust keys with the placeholder host_id must be refused")
+	}
+	withKey := strings.Replace(strings.Replace(raw, `"trust_keys": []`, key, 1), "00000000-0000-0000-0000-000000000000", real, 1)
 	l, err := config.Parse([]byte(withKey))
 	if err != nil {
-		t.Fatalf("skeleton plus one trust key: %v", err)
+		t.Fatalf("skeleton provisioned with a host id and one trust key: %v", err)
 	}
 	var got []string
 	for _, a := range l.Allow {

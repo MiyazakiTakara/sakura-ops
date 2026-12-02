@@ -81,6 +81,7 @@ func agentEnv(t *testing.T) (cfg string) {
 	}
 	raw := readPkg(t, "agent.json")
 	raw = strings.Replace(raw, `"trust_keys": []`, `"trust_keys": [{"key_id": "`+signing.KeyID(pub)+`", "public_key": "`+hex.EncodeToString(pub)+`"}]`, 1)
+	raw = strings.Replace(raw, "00000000-0000-0000-0000-000000000000", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 1)
 	raw = strings.Replace(raw, `"/var/lib/sakuraops-agent"`, `"`+state+`"`, 1)
 	cfg = filepath.Join(dir, "agent.json")
 	if err := os.WriteFile(cfg, []byte(raw), 0o600); err != nil {
