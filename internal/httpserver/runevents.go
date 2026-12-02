@@ -51,6 +51,19 @@ func (c RunStreamConfig) withDefaults() RunStreamConfig {
 	return c
 }
 
+// WithShutdownSignal sets a channel whose closing ends every open run stream with `closed: shutdown`. The server binary closes it
+// from http.Server.RegisterOnShutdown, so open streams do not delay Shutdown while ordinary requests still finish (their request
+// contexts are NOT cancelled).
+func WithShutdownSignal(stop <-chan struct{}) Option {
+	return func(s *server) { s.stop = stop }
+}
+
+// WithStreamSessionFault is a construction-time test seam: fn runs before every session recheck of a run stream and a non-nil
+// error is treated as a transient failure of the lookup. It can only fail a check, never make one pass.
+func WithStreamSessionFault(fn func(context.Context) error) Option {
+	return func(s *server) { s.peekFault = fn }
+}
+
 // WithRunStreams overrides the bounds of the run event streams (a construction-time test seam, not a setting).
 func WithRunStreams(c RunStreamConfig) Option {
 	return func(s *server) { s.streamCfg = c.withDefaults() }
@@ -211,10 +224,14 @@ func (s *server) runEvents(w http.ResponseWriter, r *http.Request, p *principal)
 	start := time.Now()
 	lastWrite, lastCheck := start, start
 	var quiet time.Time // when the run was last seen terminal and unchanged
-	failures := 0
+	failures, recheckFails := 0, 0
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.stop:
+			// The hub is shutting down: say so (the client reconnects with back-off) instead of letting Shutdown wait.
+			c.closed(rev, apitypes.RunEventClosedReasonShutdown)
 			return
 		case <-tick.C:
 		}
@@ -225,10 +242,18 @@ func (s *server) runEvents(w http.ResponseWriter, r *http.Request, p *principal)
 		}
 		if now.Sub(lastCheck) >= cfg.Recheck {
 			lastCheck = now
-			ns, reason := s.recheckStream(ctx, token)
+			ns, reason, transient := s.recheckStream(ctx, token, sub)
 			if reason != "" {
 				c.closed(rev, reason)
 				return
+			}
+			if transient {
+				if recheckFails++; recheckFails >= maxRecheckFailures {
+					c.closed(rev, apitypes.RunEventClosedReasonUnavailable)
+					return
+				}
+			} else {
+				recheckFails = 0
 			}
 			sub = ns
 		}
@@ -280,23 +305,37 @@ func (s *server) runEvents(w http.ResponseWriter, r *http.Request, p *principal)
 	}
 }
 
+// maxRecheckFailures is how many consecutive rechecks may fail transiently before the stream gives up with `unavailable`
+// (3 x Recheck = 45 s by default). Closing at once would turn one dropped connection into a reconnect storm; never closing
+// would keep a stream whose session can no longer be verified.
+const maxRecheckFailures = 3
+
 // recheckStream validates the session again WITHOUT extending its idle expiry and returns the subject with the grants as they
-// are now. A non-empty reason ends the stream.
-func (s *server) recheckStream(ctx context.Context, token string) (authz.Subject, apitypes.RunEventClosedReason) {
-	sess, err := s.auth.Peek(ctx, token)
+// are now. A non-empty reason ends the stream. On a transient failure of the lookup it returns cur unchanged and transient=true:
+// the previous subject stays valid until the next recheck decides.
+func (s *server) recheckStream(ctx context.Context, token string, cur authz.Subject) (sub authz.Subject, reason apitypes.RunEventClosedReason, transient bool) {
+	var (
+		sess auth.Session
+		err  error
+	)
+	if s.peekFault != nil {
+		err = s.peekFault(ctx)
+	}
+	if err == nil {
+		sess, err = s.peek(ctx, token)
+	}
 	switch {
 	case errors.Is(err, auth.ErrUnauthenticated):
-		return authz.Subject{}, apitypes.RunEventClosedReasonSessionEnded
+		return authz.Subject{}, apitypes.RunEventClosedReasonSessionEnded, false
 	case err != nil:
 		if ctx.Err() != nil {
-			return authz.Subject{}, apitypes.RunEventClosedReasonUnavailable
+			return cur, apitypes.RunEventClosedReasonUnavailable, false
 		}
-		// A transient failure of the lookup must not end a good stream: the next recheck decides.
 		s.log.Warn("run stream session recheck failed", "err", store.Describe(err))
-		return sess.Subject(), ""
+		return cur, "", true
 	}
 	if sess.MustChange {
-		return authz.Subject{}, apitypes.RunEventClosedReasonSessionEnded
+		return authz.Subject{}, apitypes.RunEventClosedReasonSessionEnded, false
 	}
-	return sess.Subject(), ""
+	return sess.Subject(), "", false
 }

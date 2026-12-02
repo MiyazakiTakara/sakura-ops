@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,20 +59,7 @@ func run(addr string, log *slog.Logger) error {
 	}
 	defer closeDB()
 
-	// Long-lived live streams (run events) must end when the server shuts down, or Shutdown would wait for them: every
-	// request context derives from baseCtx, which is cancelled first.
-	baseCtx, cancelBase := context.WithCancel(context.Background())
-	defer cancelBase()
-	srv := &http.Server{
-		BaseContext:       func(net.Listener) context.Context { return baseCtx },
-		Addr:              addr,
-		Handler:           httpserver.New(webui.FS(), dbOpts...),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
+	srv := newHTTPServer(addr, dbOpts)
 
 	go func() {
 		log.Info("listening", "addr", addr)
@@ -84,13 +72,35 @@ func run(addr string, log *slog.Logger) error {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	cancelBase()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// newHTTPServer builds the server. Long-lived live streams (run events) must not delay Shutdown, but request contexts must NOT be
+// cancelled for that (a POST or a login in the middle of its transaction has to finish): the streams get their own signal,
+// closed by RegisterOnShutdown, and end with closed:shutdown. See docs/dev/runs.md "Live events".
+func newHTTPServer(addr string, opts []httpserver.Option) *http.Server {
+	return newHTTPServerWith(addr, func(o ...httpserver.Option) http.Handler { return httpserver.New(webui.FS(), o...) }, opts)
+}
+
+func newHTTPServerWith(addr string, build func(...httpserver.Option) http.Handler, opts []httpserver.Option) *http.Server {
+	stop := make(chan struct{})
+	var once sync.Once
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           build(append(append([]httpserver.Option(nil), opts...), httpserver.WithShutdownSignal(stop))...),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	srv.RegisterOnShutdown(func() { once.Do(func() { close(stop) }) })
+	return srv
 }
 
 const healthcheckTimeout = 3 * time.Second

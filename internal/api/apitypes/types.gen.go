@@ -697,6 +697,7 @@ const (
 	RunEventClosedReasonLifetime     RunEventClosedReason = "lifetime"
 	RunEventClosedReasonNotVisible   RunEventClosedReason = "not_visible"
 	RunEventClosedReasonSessionEnded RunEventClosedReason = "session_ended"
+	RunEventClosedReasonShutdown     RunEventClosedReason = "shutdown"
 	RunEventClosedReasonUnavailable  RunEventClosedReason = "unavailable"
 )
 
@@ -710,6 +711,8 @@ func (e RunEventClosedReason) Valid() bool {
 	case RunEventClosedReasonNotVisible:
 		return true
 	case RunEventClosedReasonSessionEnded:
+		return true
+	case RunEventClosedReasonShutdown:
 		return true
 	case RunEventClosedReasonUnavailable:
 		return true
@@ -1968,7 +1971,7 @@ type RunConflictErrorCode string
 // RunEventClosed Data of the SSE event `closed`: the server ended the stream and the client must NOT reconnect blindly. `session_ended`
 // (logout, revoked, expired, user disabled or its grants changed), `not_visible` (the run is no longer visible),
 // `forbidden` (the permission is gone), `lifetime` (the connection reached its maximum age; reconnecting is fine),
-// `unavailable` (the hub could not read the run repeatedly; reconnect with back-off).
+// `unavailable` (the hub could not read the run or verify the session repeatedly; reconnect with back-off), `shutdown` (the hub is stopping; reconnect with back-off).
 type RunEventClosed struct {
 	Reason RunEventClosedReason `json:"reason"`
 }

@@ -4,6 +4,7 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -100,6 +101,9 @@ func New(webFS fs.FS, opts ...Option) http.Handler {
 	for _, o := range opts {
 		o(s)
 	}
+	if s.peek == nil && s.auth != nil {
+		s.peek = s.auth.Peek
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/readyz", s.readyz)
@@ -142,6 +146,9 @@ type server struct {
 
 	streamCfg RunStreamConfig
 	streams   streamSlots
+	stop      <-chan struct{} // closed when the hub shuts down; nil never fires
+	peekFault func(context.Context) error
+	peek      func(context.Context, string) (auth.Session, error) // s.auth.Peek unless a unit test replaces it
 }
 
 func (s *server) middleware(next http.Handler) http.Handler {

@@ -7,11 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,7 +86,10 @@ func (e *authEnv) openStreamAt(base string, s session, path string, opts ...reqO
 				}
 				f, have = sseFrame{}, false
 			case strings.HasPrefix(line, ":"):
-				st.hbs <- struct{}{}
+				select { // never block the reader: tests that ignore heartbeats must not stall the frames
+				case st.hbs <- struct{}{}:
+				default:
+				}
 			case strings.HasPrefix(line, "id: "):
 				f.id, _ = strconv.ParseInt(line[4:], 10, 64)
 				have = true
@@ -491,4 +497,161 @@ func TestRunEventsShowTheCancelRequest(t *testing.T) {
 	if cur := decode[apitypes.Run](t, rw.getRun(rw.bob, run.Id)); cur.CancelRequestedAt == nil {
 		t.Error("the API must agree")
 	}
+}
+
+// --- review findings of PR #88 ------------------------------------------------------------------------------
+
+// One failed session lookup must not end a healthy stream (it used to: the zero subject made the next read "not found", so
+// the stream closed as not_visible) and the stream must keep delivering events afterwards.
+func TestRunEventsSurviveATransientSessionRecheckFailure(t *testing.T) {
+	var calls atomic.Int32
+	fault := func(context.Context) error {
+		if calls.Add(1) <= 2 { // below maxRecheckFailures (3), so it never gives up
+			return errors.New("lookup failed")
+		}
+		return nil
+	}
+	rw := newRunWorldOpts(t, authOpts{streams: fastStreams, streamFault: fault})
+	e := rw.e
+	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
+	run := rw.mustRun(rw.bob, p.Id)
+	st := e.openStream(rw.bob, run.Id)
+	st.next(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	for calls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if calls.Load() < 3 {
+		t.Fatalf("the recheck ran only %d times", calls.Load())
+	}
+	if r := e.as(rw.bob, "POST", "/api/v1/runs/"+run.Id+"/cancel", nil); r.code != 202 && r.code != 200 {
+		t.Fatalf("cancel: %d %s", r.code, r.body)
+	}
+	frames := st.until(10*time.Second, func(f sseFrame) bool {
+		if f.event == "closed" {
+			t.Fatalf("a transient recheck failure closed the stream: %s", f.data)
+		}
+		var s apitypes.RunEventRunStatus
+		return f.event == "run.status" && json.Unmarshal([]byte(f.data), &s) == nil && s.CancelRequestedAt != nil
+	})
+	if len(frames) == 0 {
+		t.Fatal("no events after the failures")
+	}
+}
+
+func TestRunEventsEndUnavailableWhenTheSessionCannotBeVerified(t *testing.T) {
+	rw := newRunWorldOpts(t, authOpts{streams: fastStreams, streamFault: func(context.Context) error { return errors.New("lookup failed") }})
+	e := rw.e
+	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
+	run := rw.mustRun(rw.bob, p.Id)
+	st := e.openStream(rw.bob, run.Id)
+	st.next(5 * time.Second)
+	frames := st.until(10*time.Second, func(f sseFrame) bool { return f.event == "closed" })
+	if f := frames[len(frames)-1]; !strings.Contains(f.data, `"unavailable"`) {
+		t.Errorf("closed: %s", f.data)
+	}
+	if !st.ended(2 * time.Second) {
+		t.Error("stream must close")
+	}
+}
+
+func TestRunEventsClosedAtMaxLife(t *testing.T) {
+	cfg := fastStreams
+	cfg.MaxLife = 700 * time.Millisecond
+	rw := newRunWorldOpts(t, authOpts{streams: cfg})
+	e := rw.e
+	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
+	run := rw.mustRun(rw.bob, p.Id)
+	st := e.openStream(rw.bob, run.Id)
+	st.next(5 * time.Second)
+	frames := st.until(5*time.Second, func(f sseFrame) bool { return f.event == "closed" })
+	if f := frames[len(frames)-1]; !strings.Contains(f.data, `"lifetime"`) {
+		t.Errorf("closed: %s", f.data)
+	}
+	if !st.ended(2 * time.Second) {
+		t.Error("stream must close")
+	}
+}
+
+// http.Server.Shutdown waits for open streams and for requests in flight. The streams get closed:shutdown at once (through the
+// signal wired to RegisterOnShutdown, exactly as cmd/sakuraops-server does), while a request in flight keeps its context and
+// finishes: Shutdown returns only after it, and promptly after.
+func TestRunEventsShutdownEndsStreamsButNotRequestsInFlight(t *testing.T) {
+	stop := make(chan struct{})
+	rw := newRunWorldOpts(t, authOpts{streams: fastStreams, shutdown: stop})
+	e := rw.e
+	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
+	run := rw.mustRun(rw.bob, p.Id)
+
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	var slowCtxErr atomic.Value
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		close(inFlight)
+		<-release
+		if err := r.Context().Err(); err != nil {
+			slowCtxErr.Store(err.Error())
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("/", e.h)
+	srv := &http.Server{Handler: mux}
+	var once sync.Once
+	srv.RegisterOnShutdown(func() { once.Do(func() { close(stop) }) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	base := "http://" + ln.Addr().String()
+
+	st := e.openStreamAt(base, rw.bob, "/api/v1/runs/"+run.Id+"/events")
+	if st.code != 200 {
+		t.Fatalf("open: %d", st.code)
+	}
+	st.next(5 * time.Second)
+	slowDone := make(chan int, 1)
+	go func() {
+		res, err := http.Get(base + "/slow")
+		if err != nil {
+			slowDone <- -1
+			return
+		}
+		_ = res.Body.Close()
+		slowDone <- res.StatusCode
+	}()
+	<-inFlight
+
+	shutdownDone := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	go func() { shutdownDone <- srv.Shutdown(ctx) }()
+
+	frames := st.until(5*time.Second, func(f sseFrame) bool { return f.event == "closed" })
+	if f := frames[len(frames)-1]; !strings.Contains(f.data, `"shutdown"`) {
+		t.Errorf("closed: %s", f.data)
+	}
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("Shutdown returned (%v) while a request was still in flight", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown did not finish after the request completed")
+	}
+	if code := <-slowDone; code != http.StatusNoContent {
+		t.Errorf("the request in flight was aborted: %d", code)
+	}
+	if v := slowCtxErr.Load(); v != nil {
+		t.Errorf("the request context was cancelled by the shutdown: %v", v)
+	}
+	t.Logf("shutdown completed %s after it began", time.Since(t0).Round(time.Millisecond))
 }

@@ -2400,11 +2400,11 @@ export interface components {
          * @description Data of the SSE event `closed`: the server ended the stream and the client must NOT reconnect blindly. `session_ended`
          *     (logout, revoked, expired, user disabled or its grants changed), `not_visible` (the run is no longer visible),
          *     `forbidden` (the permission is gone), `lifetime` (the connection reached its maximum age; reconnecting is fine),
-         *     `unavailable` (the hub could not read the run repeatedly; reconnect with back-off).
+         *     `unavailable` (the hub could not read the run or verify the session repeatedly; reconnect with back-off), `shutdown` (the hub is stopping; reconnect with back-off).
          */
         RunEventClosed: {
             /** @enum {string} */
-            reason: "session_ended" | "not_visible" | "forbidden" | "lifetime" | "unavailable";
+            reason: "session_ended" | "not_visible" | "forbidden" | "lifetime" | "unavailable" | "shutdown";
         };
         RunConflictError: {
             /** @enum {string} */
