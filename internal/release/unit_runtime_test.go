@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -172,13 +173,18 @@ func TestAgentRunsWithMemoryDenyWriteExecuteAndNoNewPrivileges(t *testing.T) {
 // systemdGroups parses `systemd-analyze syscall-filter` (all groups) into group -> members.
 func systemdGroups(t *testing.T) map[string][]string {
 	t.Helper()
-	out, err := exec.Command("systemd-analyze", "syscall-filter").Output()
+	cmd := exec.Command("systemd-analyze", "syscall-filter")
+	cmd.Env = append(os.Environ(), "SYSTEMD_COLORS=0", "NO_COLOR=1")
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("systemd-analyze syscall-filter: %v", err)
 	}
+	// Some systemd versions (seen with 255 on ubuntu-24.04) underline the nested group references even without a terminal; an
+	// escape sequence left in "@aio" would turn a group into an unknown system call name and silently shrink the allowed set.
+	clean := ansiEscape.ReplaceAllString(string(out), "")
 	g := map[string][]string{}
 	cur := ""
-	for _, l := range strings.Split(string(out), "\n") {
+	for _, l := range strings.Split(clean, "\n") {
 		switch {
 		case strings.HasPrefix(l, "@"):
 			cur = strings.TrimSpace(l)
@@ -229,10 +235,18 @@ func allowedSyscalls(t *testing.T) map[string]bool {
 		}
 	}
 	if len(allow) < 100 || !allow["read"] || allow["setuid"] || allow["mount"] || allow["settimeofday"] || allow["clock_settime"] {
-		t.Fatalf("implausible allowed set (%d syscalls); has systemd-analyze changed its output?", len(allow))
+		sizes := make([]string, 0, len(g))
+		for k, v := range g {
+			sizes = append(sizes, fmt.Sprintf("%s=%d", k, len(v)))
+		}
+		sort.Strings(sizes)
+		t.Fatalf("implausible allowed set (%d syscalls); has systemd-analyze changed its output?\ngroups: %v\n@system-service: %q",
+			len(allow), sizes, g["@system-service"])
 	}
 	return allow
 }
+
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
 var syscallLine = regexp.MustCompile(`(?m)^\d+\s+([a-z_][a-z_0-9]*)\(`)
 
