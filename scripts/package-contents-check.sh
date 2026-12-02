@@ -109,7 +109,9 @@ rpm)
 	# verifying or weakly depending; every scriptlet runs under /bin/sh; the build host is the fixed reproducible one.
 	case "${arch}" in x86_64) cap=x86-64 ;; aarch64) cap=aarch-64 ;; *) die "unknown rpm arch ${arch}" ;; esac
 	[[ "$(rpm -qp --provides "${pkg}" | LC_ALL=C sort)" == "$(printf 'sakuraops-agent = %s-1\nsakuraops-agent(%s) = %s-1' "${pkgver}" "${cap}" "${pkgver}" | LC_ALL=C sort)" ]] || die "unexpected provides"
-	[[ "$(rpm -qp --requires "${pkg}" | grep -v '^rpmlib(')" == "shadow-utils" ]] || die "unexpected requires (want exactly shadow-utils besides rpmlib)"
+	# rpm itself adds rpmlib(...) capabilities and /bin/sh for the scriptlet interpreter; nothing else may be required.
+	reqs="$(rpm -qp --requires "${pkg}" | grep -v '^rpmlib(' | LC_ALL=C sort -u)"
+	[[ "${reqs}" == "$(printf '/bin/sh\nshadow-utils')" ]] || { printf '%s\n' "${reqs}" >&2; die "unexpected requires (want exactly shadow-utils and /bin/sh besides rpmlib)"; }
 	for what in --conflicts --obsoletes --recommends --suggests --supplements --enhances; do
 		[[ -z "$(rpm -qp "${what}" "${pkg}" | grep -v '^(none)$' || true)" ]] || die "unexpected ${what}"
 	done
@@ -128,7 +130,6 @@ rpm)
 	meta="$(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n' "${pkg}")"
 	exp_meta="sakuraops-agent ${pkgver} 1 ${arch} MIT"
 	[[ "${meta}" == "${exp_meta}" ]] || { printf '%s\n--- want\n%s\n' "${meta}" "${exp_meta}" >&2; die "rpm metadata differs"; }
-	rpm -qp --requires "${pkg}" | grep -Fxq 'shadow-utils' || die "rpm does not require shadow-utils"
 	;;
 *) die "format must be deb or rpm" ;;
 esac
