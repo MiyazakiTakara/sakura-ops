@@ -1,8 +1,9 @@
-# Agent capabilities: what an agent reports, what planning does with it (issue #97)
+# Agent capabilities: what an agent reports, what planning and execution do with it (issues #97, #106)
 
 Migration `00023_agent_capabilities.sql`; code in `internal/gateway/server/capabilities.go` (validation), `internal/gateway/sqlstore`
 (the write, inside `Open`), `internal/plans` (`CheckTarget`, `ActionRefsOf`), `internal/store/plans.go` (the read). Part of the NEXT-022
-follow-ups; `agent.ping@2` is a separate owner decision and is not touched here.
+follow-ups; `agent.ping@2` is a separate owner decision and is not touched here. Execution-time recheck (issue #106): migration
+`00025_capability_recheck.sql`, `plans.CheckCapabilities`, `internal/store/runs.go`, `internal/worker/sqlstore`, `internal/gateway/sqlstore/commands.go`.
 
 ## The problem
 
@@ -78,7 +79,7 @@ Real actions have no exception.
 
 The agent's own allow-list refusal stays: this is an additional, earlier refusal, not a replacement. A set can be out of date (the
 operator edits the agent's allow-list and restarts it, which makes the agent say Hello again; until then the hub's set is the old one),
-so the agent remains the authority at execution time.
+so the agent remains the final authority. The set is **rechecked at execution time** (next section).
 
 ### The agent reports at most 127 entries
 
@@ -88,12 +89,87 @@ which fails closed. The agent has far fewer actions today.
 
 ### What is deliberately not done here
 
-- **No recheck reason.** A plan made while the set contained the action is not marked stale if a later Hello drops it; the signer and the
-  agent refuse as before. Adding a recheck reason would change the `PlanReason` vocabulary and the signer's checks and is a separate
-  decision (listed as an open question on the PR).
 - **No expiry of the set.** A set stays valid until the next Hello. The agent's liveness is the existing connection state, not this
   feature. `capabilities_reported_at` is stored so a later freshness rule is possible without a migration.
 - Adapters are not stored (nothing consumes them yet; `plan_targets.adapter` stays NULL).
+
+## Execution time: the recheck, fail closed (issue #106)
+
+A plan made while the agent listed an action must not run after a later Hello dropped it, or after the identity was replaced. The same
+rule as at plan time, **`plans.CheckCapabilities(refs, HostFacts)`** (one function, the only implementation of the semantics), is applied
+at four points, always to what the host's **active** agent identity has reported **now**:
+
+| Where | Who | What is checked | If not supported |
+| --- | --- | --- | --- |
+| plan creation | hub | every `action@version` of the task | 424 (above), nothing stored |
+| **run start** (`POST /plans/{id}/runs`) | hub, in the creation transaction, after the plan recheck | every `action@version` of the task, every target | 424 `capability_missing` / `capability_unknown` (same typed body), nothing created, audited as a failed `run.create` with the code |
+| **before each command is signed** | worker, `Prepare`: the repeatable-read transaction that also reserves the command id | the action@version of the step about to be signed, on its host | host run `blocked`, step `blocked`, both with reason `capability_missing` / `capability_unknown`; the signer is never called; later steps `cancelled` / `host_run_blocked` |
+| **before each command is offered** | gateway, `MarkOffered`, in the transaction that marks it offered | the action@version in the signed envelope, against the connection row of the command's agent | a `ready` command ends `rejected` with that reason (never sent), the worker then fails the step and the host run with the same reason; an already `offered` command (the agent may hold it) is neither rejected nor offered again |
+
+Identity: only the set of the host's **active** identity counts (`agent_identities.state = 'active'`). A replacement identity has no
+connection row until it says Hello, so it is `capability_unknown`; nothing a revoked identity reported carries over (and a command that
+was signed for the old identity is not offered to anyone, as its stream is gone). Through the API a revocation also bumps the host's
+`policy_rev`, so the plan goes stale (`host_policy_changed`) before this check is reached; the capability rule is what decides when
+the identity changed without that bump.
+
+**Visible:** the reason is the `reason` of the step and of the host run in `GET /runs/{id}` (and the SSE `step.status` / `host.status`
+events), and of the command when the gateway ended it; the run page and `skr run-status` print it in Polish
+(`frontend/src/lib/runs/messages.ts`). A run start refusal is shown by the plan page with the action and "nothing was created".
+
+**Audit.** The refusal at run start is an audit event (`run.create`, failure, code). The worker and the gateway have no INSERT grant on
+`audit_events` (only the hub has it, see `role_grants.golden`) and this change does not add one: what they decide is recorded as the
+durable state itself (the step's and the command's `reason`, written in the same transaction as the decision, never changed afterwards by
+the guard triggers) and in a structured log line (`host run blocked: the agent does not report the action of the step`,
+`command not offered: ...`, with action id and code, no secret). Counters: `worker.Stats.CapabilityBlocked`,
+`server.Stats.OffersCapabilityRefused`. Whether these two roles should also write audit events is an open question for the owner.
+
+### Simulator exemption at execution time
+
+At plan time and at run start the simulator (`sakura.simulator.*`) is excused from `capability_unknown` **only**, and only when the host's
+environment is `lab` (`CheckCapabilities` repeats the condition of `simulator_lab_only` from `HostFacts.Env`; an empty or other
+environment gets no exemption). The worker passes the host's **live** environment. A reported set is enforced for the simulator too, and
+a real action is never excused. The gateway has no grant on `hosts.env` and passes none, so **at delivery there is no exemption at all**:
+this is narrower, never wider, and loses nothing in practice because a stream is open only after an accepted Hello, which always stores a
+set (NULL there is a connection row of before migration 00023 on a stream that has not reconnected; the command is refused, fail closed).
+
+### The guarantee, and the race with Hello
+
+Epoch, stream owner and the reported set are **columns of one row** (`agent_connections`), written by the one UPDATE of an accepted Hello
+(`GatewayOpenStream`, the epoch increase and the new set together; the trigger refuses a changed set without an epoch increase). The
+delivery reads them in **one statement that locks the command row `FOR UPDATE` and the connection row `FOR SHARE`**
+(`GatewayLockOfferContext`) and decides and marks in the same read-committed transaction. Therefore:
+
+1. The set the check reads is exactly the set that belongs to the epoch the offer is fenced on: no mixed view of one Hello's epoch and
+   another Hello's set.
+2. A Hello that is in flight (its UPDATE not yet committed) holds the row lock: the delivery waits for it, then sees the new epoch and is
+   **fenced** (a stream of the old epoch gets `false`, decides nothing, rejects nothing); the stream of the new epoch reads the new set.
+3. While the delivery transaction is open no Hello can commit: the offer is **ordered before** that Hello. There is no window in which a
+   command is marked offered on a set that a *committed* Hello had already replaced.
+4. What cannot be prevented, and is not claimed: an offer that was committed before a Hello is on the wire (or in the agent) when the
+   Hello arrives. Such a command is a decision of the old epoch; the agent's local allow-list (`action_not_allowed`) is the last gate, as
+   before. Between **signing** and **offering** the worker's check and the gateway's check are separate transactions; the gateway's is the
+   authoritative one (it is the last hub-side step before the agent), the worker's is the early, cheap one in the transaction that
+   reserves the command id.
+
+Tests: `TestGatewayCheckAndHelloAreOrderedByTheConnectionRowLock` (a Hello in flight makes the delivery wait, then fences it),
+`TestGatewayNeverOffersOnASetThatAHelloHasReplaced` (Hellos flip the set while offers run; every successful offer carries an epoch whose
+set contained the action; both outcomes happen thousands of times).
+
+### Migration 00025 and recovery
+
+Forward only (docs/dev/database.md). It (1) grants the **worker** `SELECT (id, host_id, state)` on `agent_identities` and
+`SELECT (agent_id, host_id, action_capabilities, capabilities_reported_at)` on `agent_connections`, nothing else (no write, no epoch,
+no nonce, no certificate data; `role_grants.golden` has exactly these two new lines); (2) re-issues `commands_guard()` (the 00018 text)
+with one more transition, `ready -> rejected`, allowed **only** with reason `capability_missing` or `capability_unknown`. No existing
+row changes. Recovery: restore from backup; the old binaries ignore the grants, and the old guard simply refuses the new transition
+(the new gateway must not run against an old schema: the readiness check compares the schema version).
+After the upgrade, hosts whose agent has not said Hello since migration 00023 are `capability_unknown` for real actions at every stage,
+exactly as at plan time (restart or reconnect the agent).
+
+Contract (additive only): `POST /plans/{id}/runs` gains the response `424` `RunCapabilityRefused`, whose body is the existing
+`PlanCapabilityRefusedError` (so no enum is widened: `oasdiff` flags a widened response enum as breaking, which is why #102 used a typed
+424 and this change reuses it). `reason` of a step, a host run and a command are free strings in the contract; the new values are
+described, not enumerated.
 
 ## UI
 
@@ -122,3 +198,10 @@ binaries (the old gateway's `GatewayOpenStream` does not write them, the trigger
   `TestPlanRefusesAnActionTheAgentDoesNotSupport`, `TestPlanRefusesAnUnknownCapabilitySet`, `TestPlanSimulatorCapabilityRules`,
   `TestPlanRefusesTheWholeRequestForOneUnsupportedTarget`, `TestCapabilityRefusalIsNotAnOracle`; `TestRoleGrantMatrix` (golden).
 - `frontend/src/lib/api/refusal.test.ts` (client parsing and the message).
+- Execution time (#106): `internal/plans` `TestCheckCapabilitiesExecutionRules`; `internal/worker` `TestPrepareUnsupportedBlocks...`;
+  `test/integration/capability_recheck_test.go` (`TestRunStart...`: dropped after planning, identity replaced, unknown, simulator;
+  `TestWorker...`: dropped after run start, dropped between steps, identity replaced, simulator exemption;
+  `TestGatewayOffers...`: supported, dropped, unknown, identity not active, stale epoch, already offered; the two Hello races),
+  `capability_recheck_migration_test.go` (`TestMigration00025Upgrade`, the guard's narrow transition), `TestRoleGrantMatrix` (golden),
+  `frontend/src/lib/runs/messages.test.ts`, `frontend/src/lib/skr/runCommands.test.ts` and the e2e test "a capability dropped after
+  planning refuses the run start".

@@ -112,9 +112,22 @@ func (s *Store) createRunOnce(ctx context.Context, c admin.Check, in runs.NewRun
 		if err != nil {
 			return err
 		}
-		steps, err := policy(p, tl.Canonical)
+		sp, err := policy(p, tl.Canonical)
 		if err != nil {
 			return err
+		}
+		steps := sp.StepIDs
+		// Capabilities at run start (issue #106): the same rule as plan creation (plans.CheckCapabilities), on what each target's
+		// ACTIVE agent identity has reported NOW. An identity replaced since the plan was made contributes its own set (none: unknown).
+		caps, err := hostCapabilities(ctx, q, ids)
+		if err != nil {
+			return err
+		}
+		for _, t := range p.Targets {
+			facts := plans.HostFacts{ID: t.HostID, Env: t.Env, State: t.State, Capabilities: caps[t.HostID], CapabilitiesReported: caps[t.HostID] != nil}
+			if ref := plans.CheckCapabilities(sp.ActionRefs, facts); ref != nil {
+				return ref
+			}
 		}
 		rid, err := parseUUID(in.ID)
 		if err != nil {

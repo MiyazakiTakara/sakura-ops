@@ -23,6 +23,28 @@ WHERE c.command_id = @command_id::uuid AND c.agent_id = @agent_id::uuid AND c.st
                 AND a.stream_open AND a.state <> 'frozen')
 RETURNING c.offer_attempts;
 
+-- name: GatewayLockOfferContext :one
+-- The state a delivery decision rests on, read under locks (issue #106): the command row FOR UPDATE and the agent's connection row
+-- FOR SHARE, in one statement. The connection row carries the epoch, the stream owner AND the reported action set, all written by the
+-- same UPDATE of an accepted Hello, so what is read here is one consistent version of them; and a Hello (which updates the row) cannot
+-- commit a different set between this read and the offer that follows in the same transaction: it waits for the lock. The identity
+-- is read without a lock (the gateway has no UPDATE on agent_identities); a revocation is fenced by the revocation watcher as before.
+SELECT c.command_id, c.host_id, c.status, c.envelope,
+       a.epoch, a.gateway_instance_id, a.stream_open, a.state AS connection_state, a.action_capabilities, a.capabilities_reported_at,
+       COALESCE(i.state = 'active', false)::boolean AS identity_active
+FROM sakuraops.commands c
+JOIN sakuraops.agent_connections a ON a.agent_id = c.agent_id
+LEFT JOIN sakuraops.agent_identities i ON i.id = c.agent_id
+WHERE c.command_id = @command_id::uuid AND c.agent_id = @agent_id::uuid
+FOR UPDATE OF c
+FOR SHARE OF a;
+
+-- name: GatewayRefuseReadyCommand :execrows
+-- A command that was never offered ends as rejected when the agent's reported actions do not contain its action (issue #106). The
+-- guard trigger allows ready -> rejected only with a capability_* reason.
+UPDATE sakuraops.commands SET status = 'rejected', reason = @reason::text, finished_at = now()
+WHERE command_id = @command_id::uuid AND status = 'ready';
+
 -- name: GatewayLockCommand :one
 SELECT command_id, agent_id, host_id, status, envelope, offer_epoch, offer_attempts, started_at
 FROM sakuraops.commands WHERE command_id = @command_id::uuid FOR UPDATE;

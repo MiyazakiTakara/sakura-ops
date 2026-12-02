@@ -148,11 +148,13 @@ relation agent_certificates [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE 
 relation agent_connections [r] sakuraops_app: SELECT UPDATE(frozen_at,frozen_reason,state)
 relation agent_connections [r] sakuraops_gateway: SELECT INSERT UPDATE(action_capabilities,agent_version,boot_changed_at,boot_id,build_digest,capabilities_reported_at,cert_issuer_key_id,cert_key_fingerprint,cert_serial,connected_at,epoch,frozen_at,frozen_reason,gateway_instance_id,last_close_at,last_close_reason,last_heartbeat_at,last_probe_at,last_probe_outcome,last_reject_at,last_reject_reason,nonce_digest,protocol_major,protocol_minor,state,stream_open)
 relation agent_connections [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation agent_connections [r] sakuraops_worker: SELECT(action_capabilities,agent_id,capabilities_reported_at,host_id)
 relation agent_identities [r] sakuraops_app: SELECT INSERT UPDATE(revoked_at,revoked_by,revoked_reason,state)
 relation agent_identities [r] sakuraops_gateway: SELECT(host_id,id,state)
 relation agent_identities [r] sakuraops_issuer: SELECT
 relation agent_identities [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation agent_identities [r] sakuraops_signer: SELECT(host_id,id,state)
+relation agent_identities [r] sakuraops_worker: SELECT(host_id,id,state)
 relation api_tokens [r] sakuraops_app: SELECT INSERT UPDATE(last_used_at,revoke_reason,revoked_at)
 relation api_tokens [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation audit_denied_buckets [r] sakuraops_app: SELECT INSERT UPDATE(client_net,count,last_at,last_request_id)
