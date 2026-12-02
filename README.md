@@ -31,7 +31,7 @@ Go (hub, agent, worker, gateway, signer, opcjonalny CLI), Svelte 5 + TypeScript 
 | [04. Katalog zadań](docs/04-task-catalog.md) | Gotowe zadania, parametry, przykładowe przepływy |
 | [05. Instalacja agenta i rejestracja](docs/05-enrollment.md) | Skrypt, certyfikaty, rejestracja, rotacja, usuwanie |
 | [06. Zdalny dostęp](docs/06-remote-access.md) | Sesje SSH w przeglądarce, broker, uprawnienia |
-| [07. Instalacja i eksploatacja](docs/07-operations.md) | Compose, konfiguracja, backup, aktualizacje, awarie |
+| [07. Instalacja i eksploatacja](docs/07-operations.md) | Compose, konfiguracja, backup, aktualizacje, awarie. **LAB ONLY, nie produkcja, P14 niezakończony, VM homelab NOT RUN:** [lab-deploy.md](docs/dev/lab-deploy.md), część A zakresu #105 (NEXT-046L) |
 | [08. Roadmapa i backlog](docs/08-roadmap.md) | Etapy, zadania, testy, bramki wydania |
 | [09. Terminal i zgodność z poprzednią iteracją](docs/09-terminal.md) | skr, tryby, polecenia, edytor, Git, migracja i testy |
 | [10. Stack i ADR](docs/10-stack.md) | Go, Svelte, kontrakty, wdrożenie i bramka technologiczna |

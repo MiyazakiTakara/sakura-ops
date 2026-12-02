@@ -1,0 +1,433 @@
+# SakuraOps LAB central deployment, part A of #105 (NEXT-046L). LAB ONLY: not production ready, P14 is not complete.
+# Design, identities, trust model and what is NOT done: docs/dev/lab-deploy.md. Read it before using this file.
+#
+#   sudo scripts/lab-secrets.sh /path/outside/the/repo/lab-secrets     (once; refuses to overwrite; prints no secret)
+#   export SAKURAOPS_LAB_SECRETS_DIR=/path/outside/the/repo/lab-secrets
+#   docker compose -f deployment/compose/compose.lab.yaml up -d --build --wait
+#
+# Rules this file keeps (deployment/compose/lab_policy_test.go enforces them on every change):
+#   - every published port is bound to 127.0.0.1; nothing listens on 0.0.0.0 of the host;
+#   - no privileged mode, no host network, no docker socket, no cap_add, cap_drop ALL, no-new-privileges, read-only root filesystem;
+#   - a numeric non-root uid per service; no service runs as root and no two services share a uid;
+#   - every secret is a file (never an environment value) and each service lists only its own secrets;
+#   - the database is reachable by a service only over that service's own internal network;
+#   - the test simulator and every lab seam are off (no flag, no build tag); the images are built from lab.Dockerfile / hub.Dockerfile
+#     without build tags.
+# Start order: postgres -> db-bootstrap (roles, one-shot) -> migrate (one-shot) -> hub, signer, issuer, gateway -> worker.
+name: sakuraops-lab
+
+services:
+  postgres:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/postgres.Dockerfile
+      args:
+        POSTGRES_UID: "10001"
+        POSTGRES_GID: "10001"
+    image: sakuraops-lab-postgres:local
+    user: "10001:10001"
+    restart: unless-stopped
+    read_only: true
+    environment:
+      POSTGRES_USER: sakuraops_admin
+      POSTGRES_DB: sakuraops
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      # PostgreSQL 18 keeps PGDATA below /var/lib/postgresql/18/docker. The only persistent data of the deployment (the signer
+      # journal and the issuer registry are tables in it; keys are secret files, never in a volume).
+      - pgdata:/var/lib/postgresql
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=8m,uid=10001,gid=10001,mode=0755
+    networks:
+      - db_setup
+      - db_hub
+      - db_worker
+      - db_signer
+      - db_issuer
+      - db_gateway
+    # Deliberately no "ports:": the database is reachable only on the internal db_* networks.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sakuraops_admin -d sakuraops -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+
+  # One-shot: creates the six login roles and the schema with the admin credential (db/bootstrap/roles.sql, idempotent, resets the
+  # role passwords). The admin password reaches psql through a PGPASSFILE secret, never through the environment or argv.
+  db-bootstrap:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/postgres.Dockerfile
+      args:
+        POSTGRES_UID: "10001"
+        POSTGRES_GID: "10001"
+    image: sakuraops-lab-postgres:local
+    user: "10001:10001"
+    restart: "no"
+    read_only: true
+    entrypoint: ["psql"]
+    command: ["-v", "ON_ERROR_STOP=1", "-h", "postgres", "-U", "sakuraops_admin", "-d", "sakuraops", "-f", "/bootstrap/roles.sql"]
+    environment:
+      PGPASSFILE: /run/secrets/postgres_pgpass
+      SAKURAOPS_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator_password
+      SAKURAOPS_APP_PASSWORD_FILE: /run/secrets/app_password
+      SAKURAOPS_SIGNER_PASSWORD_FILE: /run/secrets/signer_password
+      SAKURAOPS_ISSUER_PASSWORD_FILE: /run/secrets/issuer_password
+      SAKURAOPS_GATEWAY_PASSWORD_FILE: /run/secrets/gateway_password
+      SAKURAOPS_WORKER_PASSWORD_FILE: /run/secrets/worker_password
+    volumes:
+      - ../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro
+    secrets:
+      - postgres_pgpass
+      - migrator_password
+      - app_password
+      - signer_password
+      - issuer_password
+      - gateway_password
+      - worker_password
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,uid=10001,gid=10001,mode=0700
+    networks:
+      - db_setup
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-shot: applies the embedded forward-only migrations as sakuraops_migrator, then exits.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/hub.Dockerfile
+      target: migrator
+    image: sakuraops-lab-migrate:local
+    user: "10007:10007"
+    restart: "no"
+    read_only: true
+    command: ["-database-url-file", "/run/secrets/migrator_database_url", "up"]
+    secrets:
+      - migrator_database_url
+    networks:
+      - db_setup
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+
+  hub:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/hub.Dockerfile
+      target: hub
+    image: sakuraops-lab-hub:local
+    user: "10002:10002"
+    restart: unless-stopped
+    read_only: true
+    # Plain HTTP inside the container; the only host publication is loopback. The public origin is the https origin of the TLS
+    # front of part B (nothing serves it yet, so a browser cannot log in until part B lands; see docs/dev/lab-deploy.md).
+    # Enrollment (-enroll-*, -issuer-socket) is deliberately not configured: it moves to its own process in part C (#99).
+    command:
+      - "-listen"
+      - "0.0.0.0:8080"
+      - "-database-url-file"
+      - "/run/secrets/app_database_url"
+      - "-public-origin"
+      - "${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
+    secrets:
+      - app_database_url
+    networks:
+      - db_hub
+      - hub_edge
+    ports:
+      - "127.0.0.1:${SAKURAOPS_LAB_HUB_PORT:-8080}:8080"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/sakuraops-server", "-healthcheck", "-listen", "127.0.0.1:8080"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  # The only holder of the Ed25519 command-signing key. Unix socket only, no network listener. The journal is a table (pgdata).
+  signer:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: signer
+    image: sakuraops-lab-signer:local
+    # Primary group 10010 owns the socket (0660); the worker joins it with group_add. Peer uid 10003 (the worker) is the only
+    # uid the signer accepts (-allowed-uid).
+    user: "10004:10010"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "serve"
+      - "-key"
+      - "/run/secrets/signer_key"
+      - "-database-url-file"
+      - "/run/secrets/signer_database_url"
+      - "-socket"
+      - "/run/sakuraops/signer/signer.sock"
+      - "-allowed-uid"
+      - "10003"
+    secrets:
+      - signer_key
+      - signer_database_url
+    volumes:
+      - signer_run:/run/sakuraops/signer
+    networks:
+      - db_signer
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "socket", "/run/sakuraops/signer/signer.sock"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  # The only holder of the lab agent CA key. Unix socket only. Nothing connects to it in part A: the enrollment process of part C
+  # will (uid 10008 is reserved for it, -allowed-uid). It certifies hosts of the lab environment only (the default of -envs).
+  issuer:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: issuer
+    image: sakuraops-lab-issuer:local
+    user: "10006:10011"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "serve"
+      - "-ca-dir"
+      - "/run/secrets/issuer-ca"
+      - "-database-url-file"
+      - "/run/secrets/issuer_database_url"
+      - "-socket"
+      - "/run/sakuraops/issuer/issuer.sock"
+      - "-allowed-uid"
+      - "10008"
+    secrets:
+      - issuer_database_url
+      - source: issuer_ca_key
+        target: /run/secrets/issuer-ca/ca.key
+      - source: issuer_ca_crt
+        target: /run/secrets/issuer-ca/ca.crt
+    volumes:
+      - issuer_run:/run/sakuraops/issuer
+    networks:
+      - db_issuer
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "socket", "/run/sakuraops/issuer/issuer.sock"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  # The agent endpoint: mTLS 1.3 terminated by this process (never by a proxy). Holds its server key and the pinned agent CA
+  # bundle (the issuer's PUBLIC certificate), no signing or CA key. Published on loopback only; LAN exposure is an explicit
+  # opt-in documented in docs/dev/lab-deploy.md and not part of this file.
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: gateway
+    image: sakuraops-lab-gateway:local
+    user: "10005:10005"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "serve"
+      - "-listen"
+      - "0.0.0.0:8443"
+      - "-tls-cert"
+      - "/run/secrets/gateway_tls_crt"
+      - "-tls-key"
+      - "/run/secrets/gateway_tls_key"
+      - "-client-ca"
+      - "/run/secrets/gateway_client_ca"
+      - "-database-url-file"
+      - "/run/secrets/gateway_database_url"
+      - "-instance-id"
+      - "lab-gateway-1"
+    secrets:
+      - gateway_database_url
+      - gateway_tls_crt
+      - gateway_tls_key
+      - gateway_client_ca
+    networks:
+      - db_gateway
+      - gw_edge
+    ports:
+      - "127.0.0.1:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}:8443"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "tcp", "127.0.0.1:8443"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  # Starts runs and asks the signer for the first command of each host. Holds no key. Its readiness is its own path to the signer.
+  worker:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: worker
+    image: sakuraops-lab-worker:local
+    user: "10003:10003"
+    group_add:
+      - "10010"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "run"
+      - "-database-url-file"
+      - "/run/secrets/worker_database_url"
+      - "-signer-socket"
+      - "/run/sakuraops/signer/signer.sock"
+      - "-instance-id"
+      - "lab-worker-1"
+    secrets:
+      - worker_database_url
+    volumes:
+      - signer_run:/run/sakuraops/signer:ro
+    networks:
+      - db_worker
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      signer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "signer-info", "/run/sakuraops/signer/signer.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+networks:
+  # One private internal network per database client: a service reaches PostgreSQL and nothing else (no route outside, no other
+  # service on the same network). PostgreSQL is attached to all of them.
+  db_setup:
+    internal: true
+  db_hub:
+    internal: true
+  db_worker:
+    internal: true
+  db_signer:
+    internal: true
+  db_issuer:
+    internal: true
+  db_gateway:
+    internal: true
+  # The two networks that carry a published loopback port. Docker cannot publish a port from an internal network, so these are not
+  # internal, but IP masquerading is off: the containers have no outbound route to the internet (checked in CI).
+  hub_edge:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  gw_edge:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  pgdata: {}
+  # Runtime socket directories (no data): signer socket shared with the worker, issuer socket reserved for part C.
+  signer_run: {}
+  issuer_run: {}
+
+# Secret FILES generated by scripts/lab-secrets.sh into a directory outside the repository. Outside Swarm Compose bind-mounts each
+# file with its host owner and mode, so the script makes every file 0400 and owned by the uid of the one service that reads it
+# (docs/dev/lab-deploy.md, "Secrets"). A container can therefore read exactly the files it lists, and even a mistaken extra mount
+# would be unreadable to another uid.
+secrets:
+  postgres_password: # admin password: postgres only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/postgres_password
+  postgres_pgpass: # the same admin password in .pgpass format: db-bootstrap only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/postgres_pgpass
+  migrator_password: # db-bootstrap only (the five *_password files)
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/migrator_password
+  app_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/app_password
+  signer_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/signer_password
+  issuer_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/issuer_password
+  gateway_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_password
+  worker_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/worker_password
+  migrator_database_url: # DSN of sakuraops_migrator: migrate only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/migrator_database_url
+  app_database_url: # DSN of sakuraops_app: hub only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/app_database_url
+  signer_database_url: # signer only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/signer_database_url
+  issuer_database_url: # issuer only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/issuer_database_url
+  gateway_database_url: # gateway only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_database_url
+  worker_database_url: # worker only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/worker_database_url
+  signer_key: # Ed25519 command-signing key: signer only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/signer_key
+  issuer_ca_key: # lab agent CA private key: issuer only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/issuer_ca_key
+  issuer_ca_crt: # lab agent CA certificate (public): issuer only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/issuer_ca_crt
+  gateway_tls_key: # gateway server private key: gateway only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_key
+  gateway_tls_crt: # gateway server certificate (public): gateway only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_crt
+  gateway_client_ca: # the issuer's CA certificate (public), pinned as the agent CA: gateway only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_client_ca
