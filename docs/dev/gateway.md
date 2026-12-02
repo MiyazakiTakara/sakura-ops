@@ -309,6 +309,9 @@ belongs to the single command offered on this epoch. `unknown_command` / `alread
 payload <= 8 KiB JSON), move the command, compute the highest contiguous seq, commit. **Only then** a `ResultAck(highest)` is queued (for a result;
 `started` is released by the cumulative ack of the result). A failed transaction sends nothing; the agent resends after reconnect. Rules:
 
+- `event_seq` is chosen by the agent, so it is bounded: 1..4096 (`server.MaxEventSeq`). The gateway answers `invalid_field` and closes the stream
+  for 0 or a larger value; the store refuses it again (error, no row) because the column is 32 bits and the highest contiguous seq is a scan over
+  `1..max(seq)` (NEXT-021, F1).
 - `started` moves `offered/acked -> running`, sets `started_at` and `deadline_at = now + timeout_seconds + 60 s`.
 - A result moves an `offered/acked/running` command to `succeeded | failed | cancelled | unknown`; for a command that is already terminal (worker
   timeout, expiry, cancel) it is **stored as an event only**; state never moves backwards (the trigger also refuses it).

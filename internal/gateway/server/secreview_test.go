@@ -19,6 +19,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	pb "github.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1"
+	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
 )
 
 // NEXT-021 security review: fake-agent certificates. Every certificate below is either
@@ -167,7 +168,7 @@ func TestEventSequenceNumbersAreBounded(t *testing.T) {
 	r := newRig(t)
 	c := r.dial(r.agent(agentA, hostA))
 	c.hello(agentA, hostA, "b", 1)
-	for _, m := range []*pb.AgentMessage{event(1), event(2), result(3), event(4096), result(4096)} {
+	for _, m := range []*pb.AgentMessage{event(1), event(2), result(3), event(server.MaxEventSeq), result(server.MaxEventSeq)} {
 		if err := c.st.Send(m); err != nil {
 			t.Fatal(err)
 		}
@@ -177,8 +178,10 @@ func TestEventSequenceNumbersAreBounded(t *testing.T) {
 		t.Fatal("a valid sequence number closed the stream")
 	}
 	for name, m := range map[string]*pb.AgentMessage{
-		"event past the bound":         event(4097),
-		"result past the bound":        result(4097),
+		"event with sequence zero":     event(0),
+		"result with sequence zero":    result(0),
+		"event past the bound":         event(server.MaxEventSeq + 1),
+		"result past the bound":        result(server.MaxEventSeq + 1),
 		"event that wraps an int32":    event(1<<32 + 1),
 		"event at the int32 sign bit":  event(1 << 31),
 		"result at the uint64 maximum": result(^uint64(0)),
