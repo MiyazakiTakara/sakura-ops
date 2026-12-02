@@ -2,8 +2,45 @@ package release
 
 import (
 	"fmt"
+	"path"
+	"regexp"
 	"strings"
 )
+
+var accountRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// ValidateMeta is the one metadata validator both writers call: every field is a single line without a macro character, the
+// description lines are non-empty text or ".", and dependency names are plain package names.
+func ValidateMeta(m PackageMeta) error {
+	single := func(name, v string) error {
+		if v == "" || strings.ContainsAny(v, "\r\n%\x00") || strings.TrimSpace(v) != v {
+			return fmt.Errorf("release: metadata %s must be one non-empty line without %%, NUL or surrounding space", name)
+		}
+		return nil
+	}
+	for name, v := range map[string]string{"name": m.Name, "release": m.Release, "section": m.Section, "priority": m.Priority,
+		"maintainer": m.Maintainer, "summary": m.Summary, "homepage": m.Homepage, "license": m.License} {
+		if err := single(name, v); err != nil {
+			return err
+		}
+	}
+	if len(m.Description) == 0 {
+		return fmt.Errorf("release: metadata description is empty")
+	}
+	for _, l := range m.Description {
+		if l != "." {
+			if err := single("description line", l); err != nil {
+				return err
+			}
+		}
+	}
+	for _, d := range append(append([]string(nil), m.DebDepends...), m.RPMDepends...) {
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`).MatchString(d) {
+			return fmt.Errorf("release: dependency %q is not a plain package name", d)
+		}
+	}
+	return nil
+}
 
 // The single description of what the SakuraOps agent package contains (ADR-0004). The deb writer (deb.go) and the rpm spec generator
 // (rpmspec.go) both read it, so the two formats cannot drift apart; layout_test.go and the package contents check pin it.
@@ -91,7 +128,7 @@ func ValidateLayout(l []LayoutEntry) error {
 	seen := map[string]bool{}
 	for _, e := range l {
 		switch {
-		case e.Path == "" || e.Path[0] != '/' || strings.HasSuffix(e.Path, "/") || strings.Contains(e.Path, "//") || strings.Contains(e.Path, "/../") || strings.Contains(e.Path, "/./"):
+		case e.Path == "" || e.Path[0] != '/' || e.Path == "/" || path.Clean(e.Path) != e.Path:
 			return fmt.Errorf("release: layout path %q is not a clean absolute path", e.Path)
 		case strings.ContainsAny(e.Path, " \t\n%*?[]\\\"'"):
 			return fmt.Errorf("release: layout path %q has a character that needs quoting", e.Path)
@@ -99,8 +136,8 @@ func ValidateLayout(l []LayoutEntry) error {
 			return fmt.Errorf("release: layout path %s listed twice", e.Path)
 		case e.Mode&0o7000 != 0 || e.Mode&0o002 != 0 || e.Mode > 0o777:
 			return fmt.Errorf("release: layout %s has setuid, setgid, sticky or world-writable mode %04o", e.Path, e.Mode)
-		case e.Owner == "" || e.Group == "":
-			return fmt.Errorf("release: layout %s has no owner or group", e.Path)
+		case !accountRE.MatchString(e.Owner) || !accountRE.MatchString(e.Group):
+			return fmt.Errorf("release: layout %s has an owner or group that is not a plain account name", e.Path)
 		case strings.Contains(e.Path, "sudoers") || strings.HasPrefix(e.Path, "/usr/bin/") || strings.HasPrefix(e.Path, "/bin/") || strings.HasPrefix(e.Path, "/usr/sbin/") || strings.HasPrefix(e.Path, "/sbin/"):
 			return fmt.Errorf("release: layout %s is a sudoers entry or a PATH binary", e.Path)
 		}
@@ -138,4 +175,16 @@ func archNames(arch string) (deb, rpm string, err error) {
 		return "arm64", "aarch64", nil
 	}
 	return "", "", fmt.Errorf("release: architecture %q is not amd64 or arm64", arch)
+}
+
+var hookRE = regexp.MustCompile(`^[a-z]{2,10}$`)
+
+// ValidateScriptlets accepts only plain hook names (they become a control member name and a spec section header).
+func ValidateScriptlets(l []Scriptlet) error {
+	for _, s := range l {
+		if !hookRE.MatchString(s.Deb) || !hookRE.MatchString(s.RPM) {
+			return fmt.Errorf("release: scriptlet hook names %q/%q are not plain lower-case names", s.Deb, s.RPM)
+		}
+	}
+	return nil
 }

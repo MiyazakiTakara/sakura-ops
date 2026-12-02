@@ -54,7 +54,7 @@ Klucz publiczny wydania **nie pochodzi z pobranego katalogu** (tam leży tylko m
 - **Generacja i przechowywanie:** ceremonia offline z dwiema osobami i protokołem; klucz na nośniku offline lub tokenie sprzętowym; kopia zapasowa szyfrowana, w drugiej lokalizacji. Nigdy w repozytorium, sekretach CI, obrazie, logu ani na runnerze.
 - **Podpisywanie:** budowa na CI jest bez klucza (daje katalog niepodpisany z digestami); podpisuje człowiek offline po porównaniu digestów z niezależną, reprodukowalną przebudową (drugi builder), po ręcznej akceptacji wydania (docs/19: protected release/manual approval). CI nigdy nie dostaje klucza i nic nie publikuje.
 - **Rotacja:** nowy klucz jest dodawany do zestawu przypiętych kluczy (panel) przed pierwszym użyciem, z nakładką obu kluczy; zestaw zmienia się komunikatem podpisanym poprzednim kluczem lub ręcznie (docs/05, rotacja kluczy kontrolera). `key_id` w manifeście wskazuje klucz.
-- **Kompromitacja:** właściciel ogłasza nowy `key_id` niezależnym kanałem, panel przestaje przyjmować stary, minimum wersji idzie do wydania podpisanego nowym kluczem; hosty z wcześniej zaufanym kluczem wymagają ręcznej wymiany przypiętego klucza (to jest koszt braku PKI i jest jawny).
+- **Kompromitacja:** kolejność ma znaczenie. (1) **Najpierw** usunąć lub odpiąć stary klucz na każdym hoście i w panelu (przypięty klucz decyduje o zaufaniu; zmiana `key_id` w manifeście niczego nie chroni, a podpisany skradzionym kluczem manifest 999.0.0 przejdzie weryfikację dopóki klucz jest przypięty). (2) Dopiero potem ogłosić nowy `key_id` niezależnym kanałem i przypiąć nowy klucz. **Podniesienie minimum wersji nie jest odwołaniem klucza**: napastnik podpisze wyższą wersję, a zainstalowana staje się progiem, który zablokuje prawowite wydania. (3) **Host zatruty wysoką wersją:** jego próg (zainstalowana wersja) jest za wysoki dla prawowitych wydań. Instalator uruchamia się wtedy świadomie z `-min-version 0.0.0-0` na pakiecie podpisanym nowym kluczem i z flagą obniżenia menedżera pakietów (`dpkg -i --force-downgrade`, `rpm -U --oldpackage`), a kod napastnika działał jako root przy instalacji, więc host traktuje się jako skompromitowany: usunąć pakiet, wyczyścić `/var/lib/sakuraops-agent`, de-enroll i ponowny enrollment (docs/05). Koszt braku PKI jest jawny.
 
 ### 6. Układ plików
 
@@ -113,7 +113,7 @@ Build jest funkcją źródła, toolchainu Go, wersji `rpmbuild` i `SOURCE_DATE_E
 - Konto i stan zostają po usunięciu pakietu (celowo); sprzątanie wymaga de-enroll.
 - Własny zapis deb to kod, który trzeba utrzymać; ograniczają go testy (czytnik niezależny od dpkg, `dpkg-deb` jako drugi czytnik, porównanie z manifestem zawartości, powtarzalność) i to, że czyta wyłącznie plik regularny z katalogu stage, bez symlinków.
 - Powtarzalność rpm zależy od wersji `rpmbuild` (4.18 na ubuntu-24.04); zmiana runnera może zmienić digesty, co wykryje test powtarzalności, ale nie zachowanie.
-- Licencja pakietów: **MIT** (decyzja właściciela, #30). Plik LICENSE dodaje osobny PR koordynatora.
+- Licencja pakietów: **MIT** (decyzja właściciela, #30). Plik LICENSE (MIT) jest w repozytorium (commit e584536); zawiadomienia stron trzecich: issue #107.
 - Testy w kontenerze nie dowodzą zachowania pod systemd, SELinux ani na prawdziwym hoście.
 
 ## Decyzje właściciela (2026-12-02, #30)
@@ -121,6 +121,6 @@ Build jest funkcją źródła, toolchainu Go, wersji `rpmbuild` i `SOURCE_DATE_E
 1. ADR-0004 **Accepted**: format dystrybucji, Ed25519 detached nad kanonicznym manifestem, anti-downgrade, układ plików, konto bez uprawnień, szkielet fail-closed, niezależny bootstrap zaufania.
 2. Wyjątki detekcji licencji: tylko dwa wąskie, na dokładną wersję, z dowodem hasha. Wyjątek, który staje się zbędny, jest usuwany: po usunięciu nfpm oba (`mergo`, `nfpm`) zostały usunięte.
 3. GHSA-8r27-mm5g-38ww: bez wyjątku bezpieczeństwa i bez osłabienia Dependency review; zależność usunięta (ten PR).
-4. Licencja MIT dla oryginalnego kodu; metadane pakietu `MIT`; LICENSE w osobnym PR koordynatora.
+4. Licencja MIT dla oryginalnego kodu; metadane pakietu `MIT`; LICENSE w repozytorium (e584536; zawiadomienia stron trzecich: #107).
 5. Klucz LAB offline u właściciela, CI tylko efemeryczne, ceremonia klucza produkcyjnego w [ADR-0005](0005-release-key-ceremony.md); żaden klucz ani wydanie jeszcze nie istnieją.
 6. `Agent package` jako wymagany check ustawia koordynator po scaleniu; VM (Ubuntu 24.04, Oracle Linux 8 enforcing) na Proxmoxie właściciela zatwierdzone, ale bez dostępu: **NOT RUN**. Test w kontenerze nie jest dowodem VM.

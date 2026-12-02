@@ -76,12 +76,15 @@ deb)
 	for pair in preinst:preinstall.sh postinst:postinstall.sh prerm:preremove.sh; do
 		cmp -s "${tmp}/ctl/${pair%%:*}" "${scripts}/${pair##*:}" || die "${pair%%:*} differs from ${pair##*:}"
 	done
-	for extra in postrm triggers shlibs; do
-		[[ ! -e "${tmp}/ctl/${extra}" ]] || die "unexpected control member ${extra}"
-	done
-	meta="$(dpkg-deb -f "${pkg}" Package Version Architecture Depends License)"
-	exp_meta="$(printf 'Package: sakuraops-agent\nVersion: %s-1\nArchitecture: %s\nDepends: passwd\nLicense: MIT' "${pkgver}" "${arch}")"
-	[[ "${meta}" == "${exp_meta}" ]] || { printf '%s\n--- want\n%s\n' "${meta}" "${exp_meta}" >&2; die "deb metadata differs"; }
+	# An allowlist, not a denylist: the control archive holds exactly these members (no debconf config/templates, postrm, triggers, shlibs, ...).
+	members="$(find "${tmp}/ctl" -mindepth 1 -printf '%P\n' | LC_ALL=C sort | tr '\n' ' ')"
+	[[ "${members}" == "conffiles control md5sums postinst preinst prerm " ]] || die "the control archive holds: ${members}"
+	# The complete control file is compared exactly (every field, so no Essential, Provides, Conflicts, Pre-Depends, ...); only the
+	# Installed-Size number is free, and it must be a single plain number.
+	if [[ "$(grep -c '^Installed-Size: [0-9][0-9]*$' "${tmp}/ctl/control")" != 1 || "$(grep -c '^Installed-Size:' "${tmp}/ctl/control")" != 1 ]]; then die "Installed-Size is missing, repeated or not a number"; fi
+	sed -e "s/@VERSION@/${pkgver}-1/" -e "s/@ARCH@/${arch}/" "${root}/deployment/package/agent/expected-control.deb.txt" >"${tmp}/control.want"
+	grep -v '^Installed-Size: [0-9][0-9]*$' "${tmp}/ctl/control" >"${tmp}/control.got"
+	diff -u "${tmp}/control.want" "${tmp}/control.got" || die "the deb control file differs from expected-control.deb.txt"
 	;;
 rpm)
 	command -v rpm >/dev/null || die "rpm is required"
@@ -102,6 +105,26 @@ rpm)
 	for tag in POSTUN PRETRANS POSTTRANS; do
 		[[ "$(rpm -qp --qf "%{${tag}}" "${pkg}")" == "(none)" ]] || die "unexpected ${tag} scriptlet (removal must never delete state or the account)"
 	done
+	# Allowlist of everything else the header can carry: provides/requires exactly, nothing conflicting, obsoleting, triggering, capable,
+	# verifying or weakly depending; every scriptlet runs under /bin/sh; the build host is the fixed reproducible one.
+	case "${arch}" in x86_64) cap=x86-64 ;; aarch64) cap=aarch-64 ;; *) die "unknown rpm arch ${arch}" ;; esac
+	[[ "$(rpm -qp --provides "${pkg}" | LC_ALL=C sort)" == "$(printf 'sakuraops-agent = %s-1\nsakuraops-agent(%s) = %s-1' "${pkgver}" "${cap}" "${pkgver}" | LC_ALL=C sort)" ]] || die "unexpected provides"
+	[[ "$(rpm -qp --requires "${pkg}" | grep -v '^rpmlib(')" == "shadow-utils" ]] || die "unexpected requires (want exactly shadow-utils besides rpmlib)"
+	for what in --conflicts --obsoletes --recommends --suggests --supplements --enhances; do
+		[[ -z "$(rpm -qp "${what}" "${pkg}" | grep -v '^(none)$' || true)" ]] || die "unexpected ${what}"
+	done
+	for tag in CONFLICTNAME OBSOLETENAME TRIGGERNAME TRIGGERSCRIPTS; do
+		[[ -z "$(rpm -qp --qf "[%{${tag}}\n]" "${pkg}")" ]] || die "unexpected ${tag} (triggers and conflicts are not allowed)"
+	done
+	[[ -z "$(rpm -qp --qf '[%{FILECAPS}\n]' "${pkg}" | tr -d '[:space:]')" ]] || die "a file carries capabilities"
+	[[ "$(rpm -qp --qf '%{VERIFYSCRIPT}' "${pkg}")" == "(none)" ]] || die "a %verifyscript is present"
+	for tag in PREINPROG POSTINPROG PREUNPROG; do
+		[[ "$(rpm -qp --qf "[%{${tag}}]" "${pkg}")" == "/bin/sh" ]] || die "${tag} is not /bin/sh"
+	done
+	for tag in POSTUNPROG PRETRANSPROG POSTTRANSPROG VERIFYSCRIPTPROG; do
+		[[ -z "$(rpm -qp --qf "[%{${tag}}]" "${pkg}" | grep -v '^(none)$' || true)" ]] || die "${tag} is set"
+	done
+	[[ "$(rpm -qp --qf '%{BUILDHOST}' "${pkg}")" == "sakuraops-reproducible" ]] || die "BUILDHOST is not the fixed reproducible host"
 	meta="$(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n' "${pkg}")"
 	exp_meta="sakuraops-agent ${pkgver} 1 ${arch} MIT"
 	[[ "${meta}" == "${exp_meta}" ]] || { printf '%s\n--- want\n%s\n' "${meta}" "${exp_meta}" >&2; die "rpm metadata differs"; }

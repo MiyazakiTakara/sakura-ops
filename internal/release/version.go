@@ -18,7 +18,7 @@ type Version struct {
 }
 
 var (
-	versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$`)
+	versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-([0-9A-Za-z]+(\.[0-9A-Za-z]+)*))?$`)
 	numericRE = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 )
 
@@ -31,7 +31,7 @@ func ParseVersion(s string) (Version, error) {
 	}
 	m := versionRE.FindStringSubmatch(s)
 	if m == nil {
-		return Version{}, fmt.Errorf("version: %q is not MAJOR.MINOR.PATCH[-prerelease] (no build metadata, no leading zeros)", s)
+		return Version{}, fmt.Errorf("version: %q is not MAJOR.MINOR.PATCH[-prerelease] (no build metadata, no leading zeros, no hyphen inside a pre-release identifier: rpm would refuse it)", s)
 	}
 	var v Version
 	v.Major, _ = strconv.ParseUint(m[1], 10, 64)

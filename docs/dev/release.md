@@ -92,10 +92,12 @@ must agree (`TestPackageLayout`): the layout in `internal/release/layout.go`, `d
 
 **Package contents check** (`scripts/package-contents-check.sh deb|rpm PACKAGE EXPECTED VERSION ARCH`): reads a built package (`dpkg-deb -c`, `rpm -qp`, nothing is
 installed or run) and compares type, mode, owner, group and path of every entry with `expected-contents.txt` (the deb's implicit `root:root 0755` parents are the only
-accepted extras), the config flag (`conffiles` / `%config(noreplace)`), the scriptlets (byte-identical to the repository scripts; no postrm/postun/trigger),
-the metadata (name, version, release, architecture, licence MIT, the one dependency), and it fails on any setuid, setgid, sticky bit or non-regular entry.
+accepted extras), the config flag (`conffiles` / `%config(noreplace)`), the scriptlets (byte-identical to the repository scripts), and it fails on any setuid, setgid, sticky bit or non-regular entry.
+It is an **allowlist**: the deb control archive holds exactly `control conffiles md5sums preinst postinst prerm` and the whole control file is compared field for field with `expected-control.deb.txt` (only the `Installed-Size` number is free); the rpm must have exactly the two self-provides, exactly the `shadow-utils` requirement besides `rpmlib(...)`, no conflicts, obsoletes, weak dependencies, triggers, file capabilities or `%verifyscript`, every scriptlet under `/bin/sh`, no postun/pretrans/posttrans, and the fixed `BUILDHOST`.
 Negative tests (Go test `TestContentsCheckDeb`, `package-ci.sh`): wrong owner, group or mode, an extra file, a missing file, a config that is not a config file, another licence or dependency,
-a changed scriptlet, an expected manifest that disagrees, a corrupted package: all refused.
+a changed scriptlet, an expected manifest that disagrees, a corrupted package, a debconf `config` member, an extra `postrm`, injected `Essential`/`Provides`/`Conflicts`/`Pre-Depends`/`Replaces`/`Breaks` fields, and (in `package-ci.sh`, rpms built from the generated spec with one line changed) extra provides, conflicts, obsoletes, requires, a trigger, a `%verifyscript`, a `%postun`, a non-`/bin/sh` interpreter, file capabilities and another build host: all refused. The unmodified variants and repacks are shown to pass, so each refusal comes from the changed property.
+
+**Validation shared by both writers** (`ValidateMeta`, `ValidateLayout`, `ValidateScriptlets`): metadata fields are one line without `%`, description lines non-empty or `.`, dependency names plain, owners and groups match `^[a-z_][a-z0-9_-]{0,31}$`, paths satisfy `path.Clean(p) == p` and are not `/`, hook names are plain lower-case. Pre-release identifiers may not contain `-` (`1.0.0-rc-1` is refused up front, in `ParseVersion` and in `release-build.sh`, because rpm cannot take it).
 
 **The skeleton configuration.** Issue #97 (coordinator decision): the installed configuration allows exactly `agent.ping`,
 `agent.version` and `linux.facts` (version 1). `agent.json` also needs a `host_id` and 1 to 8 `trust_keys` before the agent accepts it, and
@@ -141,7 +143,7 @@ document, the job runs on every pull request to `v2/native-agent-blueprint` (no 
 covers the workflow. Renaming the job or the workflow would silently detach it from protection: do that only together with the protection rule. Making it
 required is done by the coordinator after the merge and a green run on the exact head; this pull request does not change branch protection.
 
-Pull requests only; pinned action SHAs; no secrets; no upload; nothing is published. In one job on `ubuntu-latest`:
+Pull requests only; pinned action SHAs; no secrets; no upload; nothing is published. In one job on `ubuntu-24.04` (pinned: systemd 255 and rpm 4.18 are what is measured):
 
 1. `make package-shellcheck`, `make package-scripts-test` (the scripts against stub `getent`, `useradd`, `systemctl`; nothing is created).
 2. `make release-test`: unit tests and the opt-in build tests (`SAKURAOPS_RELEASE_BUILD_TESTS=1`): two real builds with different output and temporary directories give identical manifests and packages (deb and rpm), a different `SOURCE_DATE_EPOCH` changes them, the contents of every built package are checked against `expected-contents.txt`. `SAKURAOPS_REQUIRE_UNIT_CHECKS=1` turns a missing `strace`, `systemd-analyze`, `dpkg-deb`, `rpmbuild` or `rpm` into a failure. The job installs `strace` and `rpm` with apt on the runner (`rpm` provides `rpmbuild` and `rpm -qp`).
@@ -250,7 +252,7 @@ artefact to production (a production release is rebuilt and signed under ADR-000
 4. **Publish the public key only.** Copy `sakuraops-lab-release.pub` (never the `.key`) out on read-only media; pin it on the lab hosts and in the lab panel by the independent channel of ADR-0004 section 3.
    Operators compare the `key_id` shown in the panel with the paper copy.
 5. **Sign.** Bring the unsigned release directory (from CI, which signs nothing, or a local build) on read-only media. Rebuild it independently on a second builder with the same `SOURCE_DATE_EPOCH` and compare the sha256 of every package and `manifest.json`;
-   continue only if they are identical. Then, with the release tool (built from the reviewed source, static):
+   continue only if they are identical. **Also verify the signing tool itself**: build `sakuraops-release` independently on the second builder (`make release-tool`, static, same Go toolchain) and compare its sha256 with the binary you carry to the offline machine (`sha256sum bin/sakuraops-release`); sign only if they match, because the tool that holds the key decides what it blesses. Then:
    ```sh
    sakuraops-release sign -dir "$DIR" -key "$V/sakuraops-lab-release.key"
    ```
@@ -262,12 +264,13 @@ artefact to production (a production release is rebuilt and signed under ADR-000
    Both must succeed. Only `manifest.json.sig` goes back to the networked side.
 7. **Back up.** Copy the private key to the second encrypted volume, kept in a second physical location; check it by signing a throwaway directory from the copy and verifying with the stored public key.
    Record dates and the location of the copies (not the passphrase) in the owner's records.
-8. **Compromise or loss.** Announce a new `key_id` by the independent channel, pin the new key on the lab hosts, raise the minimum version (ADR-0004 section 5). A lab key never becomes a production key.
+8. **Compromise or loss.** Order matters. First **remove or unpin the old key on every lab host and in the lab panel**: while it is pinned, an attacker can sign a manifest for version 999.0.0 and it verifies. Only then announce a new `key_id` by the independent channel and pin the new key. **Raising the minimum version is not a revocation**: the attacker signs a higher version, and once installed it becomes the host's floor and locks out the legitimate releases. A host that took a forged high version recovers only by an explicit reinstall of a package signed by the new key with `-min-version 0.0.0-0` and the package manager's downgrade flag (`dpkg -i --force-downgrade`, `rpm -U --oldpackage`); because the attacker's code ran as root at install time, treat that host as compromised (remove the package, wipe `/var/lib/sakuraops-agent`, de-enroll and enroll again). A lab key never becomes a production key.
 
 ## Honest limits
 
 - No release key exists (neither the LAB key nor the production key); signing in CI proves the format, not a release process. No tag, release or publication was made.
 - Anti-downgrade protects against an old signed manifest under a raised minimum; it does not detect a withheld newer release (freeze) or a revoked key (ADR-0004 section 4).
+- Licence: the repository LICENSE (MIT) is merged (e584536) and the packages declare MIT; they do not ship a copyright file (a possible follow-up that would change the expected contents). Third-party notices: issue #107.
 - Reproducibility is shown for one Go toolchain and one `rpmbuild` (4.18 of ubuntu-24.04, in CI; locally only the deb could be built, no `rpmbuild` here); other toolchains or `rpmbuild` versions may give other digests.
 - The rpm is checked on the runner (`rpm -qp`) and installed in an `oraclelinux:8` container (rpm 4.14); the deb in `ubuntu:24.04`. **Containers are not VM evidence.** Real VM installs (Ubuntu 24.04, Oracle Linux 8 with SELinux enforcing, systemd start of the hardened unit) are approved for the owner's Proxmox but no access was granted: **NOT RUN**.
 - The manifest says nothing about SBOM, provenance or CVE scan results of the package; docs/19 asks for them before a release.

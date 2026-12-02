@@ -41,6 +41,12 @@ func WriteDeb(w io.Writer, o DebOptions) error {
 	if err := ValidateLayout(o.Layout); err != nil {
 		return err
 	}
+	if err := ValidateMeta(o.Meta); err != nil {
+		return err
+	}
+	if err := ValidateScriptlets(o.Scriptlets); err != nil {
+		return err
+	}
 	if _, err := ParseVersion(o.Version); err != nil {
 		return err
 	}

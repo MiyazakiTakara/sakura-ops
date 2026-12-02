@@ -1,0 +1,12 @@
+Package: sakuraops-agent
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: @ARCH@
+Depends: passwd
+Maintainer: SakuraOps maintainers <sakuraops@invalid.example>
+Homepage: https://github.com/MiyazakiTakara/sakura-ops
+License: MIT
+Description: SakuraOps host agent.
+ Unprivileged outbound-only agent for the SakuraOps controller (read-only D0 actions).
+ Not enabled or started by the package; enrollment completes the configuration.

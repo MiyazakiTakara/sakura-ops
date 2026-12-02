@@ -250,6 +250,7 @@ func TestBuildScriptRefusals(t *testing.T) {
 		"arch":         repl("-a", "riscv64"),
 		"arch list":    repl("-a", "amd64,amd64;x"),
 		"format":       repl("-f", "deb,tar"),
+		"hyphen pre":   repl("-v", "1.0.0-rc-1"),
 		"no key file":  repl("-k", filepath.Join(t.TempDir(), "missing")),
 	}
 	for name, args := range cases {

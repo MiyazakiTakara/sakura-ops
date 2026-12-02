@@ -26,13 +26,13 @@ func TestVersionOrder(t *testing.T) {
 }
 
 func TestVersionRefusals(t *testing.T) {
-	for _, s := range []string{"", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "v1.2.3", "1.2.3+build", "1.2.3-", "1.2.3-01", "1.2.3-a..b", "1.2.3-a_b", " 1.2.3", "1.2.3\n",
+	for _, s := range []string{"", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "v1.2.3", "1.2.3+build", "1.2.3-", "1.2.3-01", "1.2.3-a..b", "1.2.3-a_b", "1.0.0-rc-1", "1.0.0-x-y.z", "1.2.3-a.b-c", " 1.2.3", "1.2.3\n",
 		"1.2.3-1234567890", "9999999999.0.0", "1.2.3-" + string(make([]byte, 70))} {
 		if _, err := ParseVersion(s); err == nil {
 			t.Errorf("%q accepted", s)
 		}
 	}
-	for _, s := range []string{"0.0.0", "0.2.0-alpha.1", "1.0.0-0", "1.0.0-x-y.z"} {
+	for _, s := range []string{"0.0.0", "0.2.0-alpha.1", "1.0.0-0", "1.0.0-rc.1x"} {
 		if _, err := ParseVersion(s); err != nil {
 			t.Errorf("%q: %v", s, err)
 		}

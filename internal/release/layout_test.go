@@ -2,6 +2,7 @@ package release
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -103,10 +104,66 @@ func TestValidateLayoutRefusals(t *testing.T) {
 		"source path":    with(func(e *LayoutEntry) { e.Src = "../x" }),
 		"unknown kind":   with(func(e *LayoutEntry) { e.Kind = "symlink" }),
 		"duplicate":      {ok, ok},
+		"dot dot end":    with(func(e *LayoutEntry) { e.Path = "/usr/lib/.." }),
+		"dot end":        with(func(e *LayoutEntry) { e.Path = "/etc/sakuraops/." }),
+		"root":           with(func(e *LayoutEntry) { e.Path = "/" }),
+		"dot dot root":   with(func(e *LayoutEntry) { e.Path = "/.." }),
+		"owner inject":   with(func(e *LayoutEntry) { e.Owner = "root,0)\n%post\nid" }),
+		"group inject":   with(func(e *LayoutEntry) { e.Group = "root)\n%post" }),
+		"owner upper":    with(func(e *LayoutEntry) { e.Owner = "Root" }),
+		"owner long":     with(func(e *LayoutEntry) { e.Owner = strings.Repeat("a", 33) }),
 	}
 	for name, l := range cases {
 		if err := ValidateLayout(l); err == nil {
 			t.Errorf("%s: layout accepted", name)
 		}
+	}
+}
+
+// ValidateMeta guards both writers against injected control fields and spec macros.
+func TestValidateMetaRefusals(t *testing.T) {
+	if err := ValidateMeta(AgentMeta); err != nil {
+		t.Fatal(err)
+	}
+	with := func(f func(m *PackageMeta)) PackageMeta {
+		m := AgentMeta
+		m.Description = append([]string(nil), m.Description...)
+		m.DebDepends = append([]string(nil), m.DebDepends...)
+		f(&m)
+		return m
+	}
+	cases := map[string]PackageMeta{
+		"newline in maintainer":    with(func(m *PackageMeta) { m.Maintainer = "a\nEssential: yes" }),
+		"newline in summary":       with(func(m *PackageMeta) { m.Summary = "x\nProvides: passwd" }),
+		"macro in summary":         with(func(m *PackageMeta) { m.Summary = "%(id)" }),
+		"macro in license":         with(func(m *PackageMeta) { m.License = "MIT%{x}" }),
+		"empty homepage":           with(func(m *PackageMeta) { m.Homepage = "" }),
+		"CR in release":            with(func(m *PackageMeta) { m.Release = "1\r" }),
+		"empty description line":   with(func(m *PackageMeta) { m.Description = []string{"a", ""} }),
+		"newline in description":   with(func(m *PackageMeta) { m.Description = []string{"a\nEssential: yes"} }),
+		"macro in description":     with(func(m *PackageMeta) { m.Description = []string{"%post"} }),
+		"no description":           with(func(m *PackageMeta) { m.Description = nil }),
+		"dependency with operator": with(func(m *PackageMeta) { m.DebDepends = []string{"passwd, sudo"} }),
+		"leading space":            with(func(m *PackageMeta) { m.Section = " admin" }),
+	}
+	stage := stageDir(t)
+	for name, m := range cases {
+		if err := ValidateMeta(m); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		o := debOpts(stage)
+		o.Meta = m
+		if err := WriteDeb(io.Discard, o); err == nil {
+			t.Errorf("%s: WriteDeb accepted", name)
+		}
+		if _, err := RPMSpec(RPMSpecOptions{Version: "1.0.0", Arch: ArchAMD64, SourceDateEpoch: 1, StageDir: stage, Meta: m, Layout: AgentLayout, Scriptlets: AgentScriptlets}); err == nil {
+			t.Errorf("%s: RPMSpec accepted", name)
+		}
+	}
+	if err := ValidateMeta(with(func(m *PackageMeta) { m.Description = []string{"a", "."} })); err != nil {
+		t.Errorf("a dot line is allowed: %v", err)
+	}
+	if ValidateScriptlets([]Scriptlet{{Src: "x", Deb: "pre\ninst", RPM: "pre"}}) == nil || ValidateScriptlets([]Scriptlet{{Src: "x", Deb: "preinst", RPM: "pre -p /bin/x"}}) == nil {
+		t.Error("a hook name with a newline or option was accepted")
 	}
 }

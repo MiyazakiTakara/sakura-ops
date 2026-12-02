@@ -28,7 +28,7 @@ done
 [[ -n "${out}" && -n "${version}" && -n "${commit}" && -n "${pubkey}" && -n "${sde}" ]] || usage
 
 # Values reach -ldflags and file names: only these characters get through (the Go side validates again, strictly).
-[[ ${#version} -le 64 && "${version}" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || { echo "release-build: version is not MAJOR.MINOR.PATCH[-prerelease]" >&2; exit 2; }
+[[ ${#version} -le 64 && "${version}" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] || { echo "release-build: version is not MAJOR.MINOR.PATCH[-prerelease]" >&2; exit 2; }
 [[ "${commit}" =~ ^[0-9a-f]{7,40}$ ]] || { echo "release-build: commit must be 7..40 lower-case hex digits" >&2; exit 2; }
 [[ "${sde}" =~ ^[0-9]{1,11}$ ]] || { echo "release-build: SOURCE_DATE_EPOCH must be an integer" >&2; exit 2; }
 IFS=, read -r -a arch_list <<<"${arches}"

@@ -156,6 +156,39 @@ for bad in bad-owner bad-mode bad-extra; do
 		expect_fail "rpm against a manifest with ${bad}" bash scripts/package-contents-check.sh rpm "${rpmpkg}" "${work}/${bad}.txt" "${ver_a}" x86_64
 	fi
 done
+if [[ "${formats}" == *rpm* ]]; then
+	# Negative: rpms that differ from the good one in exactly one allowlisted property (built from the generated spec with one line
+	# changed and a dummy binary). The unmodified variant must pass, so a refusal can only come from the changed line.
+	variant_rpm() { # variant_rpm NAME SED_EXPRESSION -> path of the rpm
+		local v="${work}/variant-$1"
+		mkdir -p "${v}/stage" "${v}/top/BUILD" "${v}/top/RPMS" "${v}/top/SOURCES" "${v}/top/SPECS" "${v}/top/SRPMS" "${v}/top/home"
+		cp -R deployment/package/agent/. "${v}/stage/"
+		printf 'stand-in binary' >"${v}/stage/sakuraops-agent.bin"
+		"${rel}" rpmspec -stage "${v}/stage" -version "${ver_a}" -arch amd64 -source-date-epoch "${sde}" | sed -e "$2" >"${v}/top/SPECS/v.spec"
+		env -i PATH="${PATH}" HOME="${v}/top/home" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="${sde}" \
+			rpmbuild -bb --quiet --target x86_64-linux --define "_topdir ${v}/top" --define "stagedir ${v}/stage" --define "_rpmfilename v.rpm" "${v}/top/SPECS/v.spec" >/dev/null
+		printf '%s' "${v}/top/RPMS/v.rpm"
+	}
+	base="$(variant_rpm base 's/^$//')"
+	bash scripts/package-contents-check.sh rpm "${base}" "${expected}" "${ver_a}" x86_64 >/dev/null || die "the unmodified variant rpm is refused: the negative runs below would prove nothing"
+	ok "variant rpm (unmodified spec, stand-in binary) passes the contents check"
+	declare -A mut=(
+		[provides]='/^AutoReqProv/a Provides: passwd'
+		[conflicts]='/^AutoReqProv/a Conflicts: sudo'
+		[obsoletes]='/^AutoReqProv/a Obsoletes: passwd'
+		[requires]='/^AutoReqProv/a Requires: sudo'
+		[trigger]=$'$a %triggerin -- bash\n$a true'
+		[verifyscript]=$'$a %verifyscript\n$a true'
+		[interpreter]='s#^%post -p /bin/sh#%post -p /bin/bash#'
+		[filecaps]='s#^\(%attr(0755,root,root) /usr/lib/sakuraops/agent/sakuraops-agent\)#%caps(cap_net_raw=ep) \1#'
+		[postun]=$'$a %postun\n$a true'
+		[buildhost]='s#^%global _buildhost .*#%global _buildhost other-host#'
+	)
+	for name in "${!mut[@]}"; do
+		v="$(variant_rpm "${name}" "${mut[${name}]}")" || die "could not build the ${name} variant rpm"
+		expect_fail "rpm with ${name} changed" bash scripts/package-contents-check.sh rpm "${v}" "${expected}" "${ver_a}" x86_64
+	done
+fi
 if dpkg-deb -c "${deb}" | awk '{ print $1 }' | grep -Eq '^.{3}[sS]|^.{6}[sS]|t$|^.{8}w'; then die "setuid, setgid, sticky or world-writable entry in the deb"; fi
 if dpkg-deb -c "${deb}" | grep -Eq 'sudoers|/bin/|/sbin/'; then die "the deb ships a sudoers file or a PATH binary"; fi
 ok "deb: no setuid/setgid/sticky/world-writable entry, no sudoers, no PATH binary"
