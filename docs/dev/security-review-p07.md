@@ -6,7 +6,11 @@ runs, the worker, delivery and results, audit, the lab (P07). Method: a STRIDE-s
 proves it, and a verdict; every gap found became an executable negative test, and a failing one became a fix or an issue. Lab, loopback and
 fictional data only; no attack on anything but processes started by the tests.
 
-**Not in scope, and listed as a follow-up:** SSE, the runs UI and the `skr` run commands (NEXT-018b2, PR #88, not yet merged): issue #92.
+**NEXT-021b (#92), added after PR #88 was merged:** SSE, the runs UI and the `skr` run commands. The route-table matrices cover the
+SSE route `GET /api/v1/runs/{run_id}/events` automatically, because it is registered through the same route table: authentication,
+the token refusal, headers, the existence oracle and hostile input. Rows F5, F12 and I9 cover the rest. PR #88 had its own independent
+review, with two medium findings fixed before the merge: a transient recheck failure ended a stream as `not_visible`, and shutdown
+cancelled in-flight requests.
 Supply chain: docs/dev/supply-chain.md. Dependencies, SBOM and licences are reviewed there.
 
 Verdicts: **covered** (control and test existed before this review), **closed** (a gap that this review closed with a new test, and a fix where
@@ -20,7 +24,7 @@ the test failed), **accepted** (residual risk with the reason and where the deci
 | F2 | Low (hardening) | The hub role has a table-wide `SELECT` on `signer_journal` and `signer_cancels` (envelope and signature bytes) although no hub query reads them; docs/dev/runs.md says the hub cannot read envelopes. A hub that could be made to run arbitrary SQL could read still-valid envelopes (they cannot be delivered anywhere without the agent's own connection, so no capability is gained). | Issue #91 (needs a migration number; the grant matrix pins the current state until then) |
 | F3 | Info | Hub has no connection cap or general request-rate limit for authenticated routes. | Accepted for the lab, owner decision needed before a non-lab deployment: issue #93 |
 | F4 | Info | `readJSON` answers a too-large body with 400 `bad_request` (the task and plan routes answer 413). Both stop reading at the limit; cosmetic. | **Accepted**: no security effect (both answers stop reading at the limit and reveal nothing); unifying the status code would change the documented error contract of existing routes for no gain. The route tests accept either 400 or 413. |
-| F5 | Info | `WriteTimeout` of the hub is 30 s. Fine for every current route; SSE will need a per-response deadline. | Follow-up #92 |
+| F5 | Info | `WriteTimeout` of the hub is 30 s. SSE needs a per-response deadline. | **Closed in #88:** per-frame write deadline (`TestRunEventsOutliveServerTimeouts`) |
 
 No finding allows an unauthenticated caller to do anything, an authenticated user to exceed its permissions, a command to run without a valid
 signature, or a secret to leave a process.
@@ -122,7 +126,7 @@ of certificate, identity, host every <= 5 s), (5) agent (signature, validity, bi
 | F9 | Pagination and query abuse | `limit` 1-200, cursors validated | `TestHostileInputNeverReachesAServerErrorOrALeak`, `TestUsersListPaging` | closed |
 | F10 | Worker starvation by one user | FIFO by `next_attempt_at`, SKIP LOCKED, per-host lock, plan cap | `TestWorkersDrainManyHostsExactlyOnce`, `TestWorkerPerHostLockQueuesTheSecondRun` | accepted: no per-user fairness; one user can queue at most 50 runs |
 | F11 | No connection cap or request-rate limit on the hub | headers 16 KiB, timeouts | - | accepted for the lab; owner decision #93 |
-| F12 | SSE streams (count, lifetime, slow readers) | - | - | follow-up #92 |
+| F12 | SSE streams (count, lifetime, slow readers, shutdown, authorisation during a stream) | 5 streams per user, 100 per hub, slot released on every path, 30 min lifetime, per-frame write deadline, heartbeat, session and visibility rechecked every 15 s (`Peek` does not extend idle expiry), 3 consecutive transient recheck failures close with `unavailable`, shutdown closes streams without cancelling requests | `TestRunEventsLimitsAndHeartbeat`, `TestRunEventsGlobalLimit`, `TestRunEventsSlotsAreExactUnderChurn`, `TestRunEventsClosedAtMaxLife`, `TestRunEventsOutliveServerTimeouts`, `TestRunEventsClosedWhenTheSessionEnds`, `TestRunEventsClosedWhenGrantsChange`, `TestRunEventsClosedWhenTheRunIsNoLongerVisible`, `TestRunEventsSurviveATransientSessionRecheckFailure`, `TestRunEventsEndUnavailableWhenTheSessionCannotBeVerified`, `TestRunEventsShutdownEndsStreamsButNotRequestsInFlight`, `TestRunEventsAccessRules`, route matrices | closed (#92) |
 
 ### G. Privilege boundaries
 
@@ -161,7 +165,7 @@ of certificate, identity, host every <= 5 s), (5) agent (signature, validity, bi
 | I6 | Security headers and caching on API and SPA | CSP without `unsafe-inline` for scripts, `nosniff`, `DENY`, `no-referrer`, `no-store` on JSON | `TestWebRouteMatrix` (every route), `TestSecurityHeaders`, `TestCSPNoUnsafeInlineForScripts` | closed |
 | I7 | Hostile ids, queries and headers | strict parsing | `TestHostileInputNeverReachesAServerErrorOrALeak` (about 1900 probes, no 5xx, no leaked internals) | closed |
 | I8 | Privilege escalation through grants, reauth skipped | reauth and in-transaction recheck | `TestSelfEscalationIsImpossible`, `TestEveryMutatingRouteIsGuarded`, `TestMutationRecheckInTransaction` | covered |
-| I9 | XSS in the UI | Svelte escaping, CSP | e2e and axe suites of P04-P05; SSE and runs UI | follow-up #92 |
+| I9 | XSS in the UI, including live SSE frames, run, host and task names, reasons and skr output | Svelte escaping only. There is no raw-HTML sink anywhere in the application source: no `{@html}`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `DOMParser`, `javascript:` URL or `eval`. `href` values are built with `encodeURIComponent`, skr output is sanitised in `TerminalPane`, and the CSP has no `unsafe-inline` for scripts. | `frontend/src/lib/security/noRawHtml.test.ts` (with a self-test of every sink form), `TestCSPNoUnsafeInlineForScripts`, e2e and axe suites | closed (#92) |
 
 ## Mutation spot-checks
 
@@ -185,6 +189,9 @@ Each control was broken on purpose, the named tests were run, and the change was
 | M13 | the log scanner restricted to Debug/Info/Warn/Error again | `TestLogScannerFlagsEveryLoggingForm` (10 of the 16 fixture forms: Log, LogAttrs, With in a chain or assignment, slog.Attr values) |
 | M14 | `GetTaskDraft` no longer filters on the owner | `TestNoRouteIsAnExistenceOracle` (another administrator reads the draft); the earlier version, with scoped callers only, passed |
 | M15 | lab leak check as before (`Bearer sk` marker, signer and CA keys only) | `TestNoSecretLeakFlagsTokensAndEveryPrivateKeyBody`: a `sot_` token and the bodies of the gateway TLS key and of the agent keys were not flagged |
+| M16 | `{@html}` added to `PlanView.svelte` | `noRawHtml.test.ts` (`lib/runs/PlanView.svelte: {@html}`) |
+| M17 | stream shutdown signal ignored (coordinator, on #88) | `TestRunEventsShutdownEndsStreamsButNotRequestsInFlight` |
+| M18 | transient recheck returns an empty subject again (coordinator, on #88) | `TestRecheckKeepsTheCurrentSubjectOnATransientFailure`, `TestRunEventsSurviveATransientSessionRecheckFailure` |
 
 ## Where the new tests are
 
@@ -199,6 +206,7 @@ Each control was broken on purpose, the named tests were run, and the change was
 | Signer socket | `test/integration/secreview_overload_test.go` |
 | Privilege matrix: every grantee of every ACL (relations, columns, functions, types, schemas, languages, database, default ACLs), roles, memberships | `test/integration/grants_matrix_test.go` and `testdata/role_grants.golden` |
 | Store bound of `event_seq` | `test/integration/delivery_cancel_test.go` (`TestEventSeqIsBoundedByTheStore`) |
+| UI: no raw-HTML sink (I9) | `frontend/src/lib/security/noRawHtml.test.ts` |
 | Lab: leak check, issuer and signer outage | `test/lab/labkit/check.go`, `test/lab/scenario_test.go` |
 
 ## Rules this review adds
@@ -214,7 +222,7 @@ Each control was broken on purpose, the named tests were run, and the change was
 
 ## Follow-ups
 
-- #92 NEXT-021b: SSE, the runs UI and `skr` run commands, reviewed when #88 lands (stream limits, authorisation during a stream, `WriteTimeout`, XSS).
+- #92 NEXT-021b: done in this PR (rows F5, F12, I9, and the route matrices over the SSE route).
 - #91 hardening: narrow the hub role's read access on `signer_journal` and `signer_cancels`.
 - #93 hardening: hub connection cap and request-rate limit, or a deployment requirement for the proxy (owner decision).
 - #95 Before D1/Z/SSH and production: a separate review (docs/20, docs/17).
