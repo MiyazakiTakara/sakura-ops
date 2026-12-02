@@ -602,3 +602,42 @@ func TestEnrollmentEveryCertificateDeliveryIsAudited(t *testing.T) {
 	}
 	w.assertNoSecretAnywhere(att.AttemptCredential)
 }
+
+// F5: the audit API shows which enrollment and attempt a row is about, and never the claimed key's fingerprint (before approval the
+// operator must read it from the host's console; the audit trail must not be a second screen that shows it).
+func TestAuditAPIShowsEnrollmentIdsAndNeverTheKeyFingerprint(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	host := w.pendingHost("lab-enr-audit-api")
+	inv, tok := w.mustInvite(host.Id)
+	ag := newFakeAgent(t)
+	att := w.mustClaim(inv.Id, tok, ag)
+	hexfp := strings.TrimPrefix(ag.fp, "sha256:")
+	r := w.e.as(w.a, "GET", "/api/v1/audit?limit=200", nil)
+	if r.code != 200 {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	body := string(r.body)
+	if !strings.Contains(body, "enrollment.claim") || !strings.Contains(body, inv.Id) {
+		t.Fatalf("the claim row does not name the enrollment: %s", body)
+	}
+	if strings.Contains(body, hexfp) || strings.Contains(strings.ToLower(body), "fingerprint") {
+		t.Fatalf("the claimed key's fingerprint reached /api/v1/audit before approval: %s", body)
+	}
+	// A mismatch row carries the counter; after approval the fingerprint is still not served by the audit API (the enrollment shows it).
+	other := newFakeAgent(t)
+	w.approve(inv.Id, other.fp)
+	if r := w.e.as(w.a, "GET", "/api/v1/audit?limit=200", nil); !strings.Contains(string(r.body), `"mismatches":"1"`) {
+		t.Fatalf("no mismatch counter in the audit API: %s", r.body)
+	}
+	if r := w.approve(inv.Id, ag.fp); r.code != 200 {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	w.mustFetch(att.AttemptId, att.AttemptCredential, ag)
+	all := string(w.e.as(w.a, "GET", "/api/v1/audit?limit=200", nil).body)
+	if strings.Contains(all, hexfp) {
+		t.Fatal("the key fingerprint is served by the audit API after approval")
+	}
+	if !strings.Contains(all, att.AttemptId) {
+		t.Fatalf("the cert_fetch row does not name the attempt: %s", all)
+	}
+}
