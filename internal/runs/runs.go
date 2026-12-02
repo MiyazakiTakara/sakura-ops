@@ -132,7 +132,7 @@ type Store interface {
 	// on every target), with its audit row, in one transaction. recorded is false when the run is finished or the request already
 	// exists (nothing changes, nothing is audited).
 	CancelRun(ctx context.Context, c admin.Check, id string, ev auth.AuditEvent) (r Run, recorded bool, err error)
-	ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error)
+	ListRuns(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int, state string) ([]Run, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
 }
 
@@ -270,9 +270,9 @@ func (s *Service) Get(ctx context.Context, sub authz.Subject, id string) (Run, e
 	return s.st.GetRun(ctx, sub, id)
 }
 
-// List returns the subject's own runs, newest first.
-func (s *Service) List(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int) ([]Run, error) {
-	return s.st.ListRuns(ctx, sub, after, limit)
+// List returns the subject's own runs, newest first. state, when not empty, keeps only runs in that state (before paging).
+func (s *Service) List(ctx context.Context, sub authz.Subject, after admin.Cursor, limit int, state string) ([]Run, error) {
+	return s.st.ListRuns(ctx, sub, after, limit, state)
 }
 
 // Cancel requests the cancel of a run. It records the request durably and returns at once: queued host runs and commands that

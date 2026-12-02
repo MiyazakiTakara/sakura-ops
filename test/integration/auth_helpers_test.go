@@ -65,6 +65,12 @@ type authOpts struct {
 	reauth   time.Duration
 	// planAvail replaces task.Availability in the plan service (construction-time test seam).
 	planAvail plans.AvailabilityFunc
+	// streams bounds the run event streams (zero: the defaults).
+	streams httpserver.RunStreamConfig
+	// shutdown, when set, ends every open run stream with closed:shutdown once closed.
+	shutdown <-chan struct{}
+	// streamFault fails session rechecks of run streams (construction-time test seam).
+	streamFault func(context.Context) error
 }
 
 // authEnv is one hub instance (store pool, service, handler, server) on a migrated database.
@@ -150,6 +156,9 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithAdmin(adm),
 		httpserver.WithAudit(audit.New(st)),
 		httpserver.WithPlans(plansSvc),
+		httpserver.WithRunStreams(o.streams),
+		httpserver.WithShutdownSignal(o.shutdown),
+		httpserver.WithStreamSessionFault(o.streamFault),
 		httpserver.WithRuns(runs.New(st, planComp, runs.Config{Now: clock.Now, Availability: o.planAvail}, log)),
 		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),

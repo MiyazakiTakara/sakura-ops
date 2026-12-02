@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
@@ -229,4 +230,25 @@ export function axeScan(page: Page): AxeBuilder {
 		b.disableRules(FIREFOX_AXE_CRASH_RULES);
 	}
 	return b;
+}
+
+/**
+ * Runs SQL as the OWNER of the throwaway e2e database (test seam of e2e/support/auth-server.mjs): simulates enrollment
+ * and drives run states while no worker or agent runs. Returns the unaligned rows as text. Never used against a real hub.
+ */
+export function ownerSql(query: string): string {
+	const port = process.env.SAKURAOPS_E2E_AUTH_PORT ?? '18182';
+	const file = new URL(`../../bin/e2e-auth-${port}/sql-command.json`, import.meta.url);
+	const c = JSON.parse(readFileSync(file, 'utf8')) as {
+		cmd: string;
+		args: string[];
+		env: Record<string, string>;
+	};
+	const r = spawnSync(c.cmd, c.args, {
+		input: query,
+		encoding: 'utf8',
+		env: { ...process.env, ...c.env }
+	});
+	if (r.status !== 0) throw new Error(`ownerSql failed: ${(r.stderr || '').trim().slice(-300)}`);
+	return r.stdout.trim();
 }

@@ -1328,7 +1328,7 @@ export interface paths {
         /**
          * List the caller's own runs
          * @description Needs `host.read` in at least one scope; session only. Returns the runs the caller created whose EVERY target host the
-         *     caller may still read, newest first (no host runs; read one run for them).
+         *     caller may still read, newest first (no host runs; read one run for them). `state` filters before paging.
          */
         get: operations["listRuns"];
         put?: never;
@@ -1384,6 +1384,43 @@ export interface paths {
          *     or a request already exists). Idempotent.
          */
         post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{run_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Live events of one run (Server-Sent Events)
+         * @description `text/event-stream`. Session cookie only (a token is 403 `token_not_allowed`; EventSource cannot send headers). Needs
+         *     `host.read` in some scope and the visibility of the run as for `getRun` (404 otherwise, before any byte of the stream).
+         *     Visibility and the session are rechecked every 15 s by default and the stream ends with a `closed` event when either is
+         *     lost; the idle expiry of the session is NOT extended by a stream. At most 5 streams per user and 100 per hub (429
+         *     `too_many_streams` with `Retry-After`).
+         *
+         *     **There is no event log and no replay.** Every connection starts with a `snapshot` event holding the whole run exactly as
+         *     `getRun` returns it; `Last-Event-ID` is accepted and ignored (a reconnect is a resync). After that the server compares
+         *     its reads of the run (about once a second; PostgreSQL notifications are not used) and sends only what changed:
+         *     `run.status`, `host.status`, `step.status`. The event `id` is a revision derived from the state (the sum of progress
+         *     ranks of the run, host runs, steps and commands, docs/dev/runs.md): it grows with every change, equal state gives an
+         *     equal id, and the same id may repeat for the events of one change. Delivery is at-least-once in order within a
+         *     connection; clients ignore events whose id is lower than the newest they applied and re-read `getRun` after a
+         *     terminal state. When the run has been terminal and unchanged for a few seconds the server sends `end` and closes.
+         *     A comment line `: hb` is sent every 15 s. Nothing but the fields below is sent: no envelope, no signature, no agent
+         *     output (typed results arrive with the result contract of NEXT-018b part 1).
+         */
+        get: operations["streamRunEvents"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2324,6 +2361,50 @@ export interface components {
         RunPage: {
             items: components["schemas"]["Run"][];
             next_cursor?: string;
+        };
+        /** @description Data of the SSE event `run.status`. */
+        RunEventRunStatus: {
+            run_id: components["schemas"]["UUID"];
+            state: components["schemas"]["RunState"];
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: date-time */
+            cancel_requested_at?: string;
+        };
+        /** @description Data of the SSE event `host.status`. */
+        RunEventHostStatus: {
+            run_id: components["schemas"]["UUID"];
+            host_id: components["schemas"]["UUID"];
+            state: components["schemas"]["HostRunState"];
+            reason?: string;
+            current_step: number;
+            step_count: number;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        /** @description Data of the SSE event `step.status`. */
+        RunEventStepStatus: {
+            run_id: components["schemas"]["UUID"];
+            host_id: components["schemas"]["UUID"];
+            index: number;
+            step_id: string;
+            state: components["schemas"]["StepRunState"];
+            reason?: string;
+            command?: components["schemas"]["RunCommand"];
+        };
+        /**
+         * @description Data of the SSE event `closed`: the server ended the stream and the client must NOT reconnect blindly. `session_ended`
+         *     (logout, revoked, expired, user disabled or its grants changed), `not_visible` (the run is no longer visible),
+         *     `forbidden` (the permission is gone), `lifetime` (the connection reached its maximum age; reconnecting is fine),
+         *     `unavailable` (the hub could not read the run or verify the session repeatedly; reconnect with back-off), `shutdown` (the hub is stopping; reconnect with back-off).
+         */
+        RunEventClosed: {
+            /** @enum {string} */
+            reason: "session_ended" | "not_visible" | "forbidden" | "lifetime" | "unavailable" | "shutdown";
         };
         RunConflictError: {
             /** @enum {string} */
@@ -4653,6 +4734,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Only runs in this state (an unknown value is 400). */
+                state?: components["schemas"]["RunState"];
             };
             header?: never;
             path?: never;
@@ -4736,6 +4819,42 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    streamRunEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stream. Frames are `id:`, `event:` and one-line JSON `data:` as described in the schemas below. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            /** @description Too many open streams for this user or for the hub. `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

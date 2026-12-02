@@ -10,6 +10,7 @@ const ROUTES: ReadonlyArray<readonly [string, string]> = [
 	['/', 'Pulpit'],
 	['/servers', 'Serwery'],
 	['/tasks', 'Zadania'],
+	['/runs', 'Uruchomienia'],
 	['/settings', 'Ustawienia']
 ];
 const apiError = (code: string) => ({ code, message: 'fictional', request_id: 'req-route-1' });
@@ -131,7 +132,7 @@ test.describe('routes and navigation', () => {
 				hrefs.add(h);
 			}
 		}
-		expect([...hrefs].sort()).toEqual(['/', '/servers', '/settings', '/tasks']);
+		expect([...hrefs].sort()).toEqual(['/', '/runs', '/servers', '/settings', '/tasks']);
 	});
 
 	test('keyboard only: Tab to a nav link and Enter navigate; the content gets focus', async ({
@@ -146,8 +147,10 @@ test.describe('routes and navigation', () => {
 		await expect(page).toHaveURL('/servers');
 		await expect(page.getByRole('main')).toBeFocused();
 		await page.keyboard.press('Shift+Tab');
-		// Back to the nav, then two links on to Ustawienia.
+		// Back to the nav, then two links on to Ustawienia (Zadania, Uruchomienia, Ustawienia).
 		await nav(page).getByRole('link', { name: 'Zadania' }).focus();
+		await page.keyboard.press('Tab');
+		await expect(nav(page).getByRole('link', { name: 'Uruchomienia' })).toBeFocused();
 		await page.keyboard.press('Tab');
 		await expect(nav(page).getByRole('link', { name: 'Ustawienia' })).toBeFocused();
 		await page.keyboard.press('Enter');

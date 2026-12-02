@@ -2444,12 +2444,18 @@ paths:
       summary: List the caller's own runs
       description: |
         Needs `host.read` in at least one scope; session only. Returns the runs the caller created whose EVERY target host the
-        caller may still read, newest first (no host runs; read one run for them).
+        caller may still read, newest first (no host runs; read one run for them). `state` filters before paging.
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: state
+          in: query
+          required: false
+          description: Only runs in this state (an unknown value is 400).
+          schema:
+            $ref: "#/components/schemas/RunState"
       responses:
         "200":
           description: One page of runs.
@@ -2538,6 +2544,73 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/runs/{run_id}/events:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [runs]
+      operationId: streamRunEvents
+      summary: Live events of one run (Server-Sent Events)
+      description: |
+        `text/event-stream`. Session cookie only (a token is 403 `token_not_allowed`; EventSource cannot send headers). Needs
+        `host.read` in some scope and the visibility of the run as for `getRun` (404 otherwise, before any byte of the stream).
+        Visibility and the session are rechecked every 15 s by default and the stream ends with a `closed` event when either is
+        lost; the idle expiry of the session is NOT extended by a stream. At most 5 streams per user and 100 per hub (429
+        `too_many_streams` with `Retry-After`).
+
+        **There is no event log and no replay.** Every connection starts with a `snapshot` event holding the whole run exactly as
+        `getRun` returns it; `Last-Event-ID` is accepted and ignored (a reconnect is a resync). After that the server compares
+        its reads of the run (about once a second; PostgreSQL notifications are not used) and sends only what changed:
+        `run.status`, `host.status`, `step.status`. The event `id` is a revision derived from the state (the sum of progress
+        ranks of the run, host runs, steps and commands, docs/dev/runs.md): it grows with every change, equal state gives an
+        equal id, and the same id may repeat for the events of one change. Delivery is at-least-once in order within a
+        connection; clients ignore events whose id is lower than the newest they applied and re-read `getRun` after a
+        terminal state. When the run has been terminal and unchanged for a few seconds the server sends `end` and closes.
+        A comment line `: hb` is sent every 15 s. Nothing but the fields below is sent: no envelope, no signature, no agent
+        output (typed results arrive with the result contract of NEXT-018b part 1).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The stream. Frames are `id:`, `event:` and one-line JSON `data:` as described in the schemas below.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                frames:
+                  value: |
+                    retry: 3000
+
+                    id: 3
+                    event: snapshot
+                    data: {"id":"11111111-1111-4111-8111-111111111111","plan_id":"22222222-2222-4222-8222-222222222222","created_by":"33333333-3333-4333-8333-333333333333","state":"queued","created_at":"2026-03-04T05:06:07Z","host_runs":[]}
+
+                    id: 4
+                    event: run.status
+                    data: {"run_id":"11111111-1111-4111-8111-111111111111","state":"running","started_at":"2026-03-04T05:06:08Z"}
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "429":
+          description: Too many open streams for this user or for the hub. `Retry-After` says when to try again.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api:
@@ -4539,6 +4612,83 @@ components:
             $ref: "#/components/schemas/Run"
         next_cursor:
           type: string
+    RunEventRunStatus:
+      description: Data of the SSE event `run.status`.
+      type: object
+      additionalProperties: false
+      required: [run_id, state]
+      properties:
+        run_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/RunState"
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        cancel_requested_at:
+          type: string
+          format: date-time
+    RunEventHostStatus:
+      description: Data of the SSE event `host.status`.
+      type: object
+      additionalProperties: false
+      required: [run_id, host_id, state, current_step, step_count]
+      properties:
+        run_id:
+          $ref: "#/components/schemas/UUID"
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/HostRunState"
+        reason:
+          type: string
+        current_step:
+          type: integer
+        step_count:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+    RunEventStepStatus:
+      description: Data of the SSE event `step.status`.
+      type: object
+      additionalProperties: false
+      required: [run_id, host_id, index, step_id, state]
+      properties:
+        run_id:
+          $ref: "#/components/schemas/UUID"
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        index:
+          type: integer
+          minimum: 0
+        step_id:
+          type: string
+        state:
+          $ref: "#/components/schemas/StepRunState"
+        reason:
+          type: string
+        command:
+          $ref: "#/components/schemas/RunCommand"
+    RunEventClosed:
+      description: |
+        Data of the SSE event `closed`: the server ended the stream and the client must NOT reconnect blindly. `session_ended`
+        (logout, revoked, expired, user disabled or its grants changed), `not_visible` (the run is no longer visible),
+        `forbidden` (the permission is gone), `lifetime` (the connection reached its maximum age; reconnecting is fine),
+        `unavailable` (the hub could not read the run or verify the session repeatedly; reconnect with back-off), `shutdown` (the hub is stopping; reconnect with back-off).
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [session_ended, not_visible, forbidden, lifetime, unavailable, shutdown]
     RunConflictError:
       type: object
       additionalProperties: false

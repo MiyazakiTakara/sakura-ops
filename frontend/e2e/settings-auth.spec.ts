@@ -372,7 +372,7 @@ test.describe('signed-in routes and status', () => {
 	}) => {
 		await signIn(page, authCreds());
 		await nav(page).getByRole('link', { name: 'Pulpit' }).focus();
-		for (const name of ['Serwery', 'Zadania', 'Ustawienia']) {
+		for (const name of ['Serwery', 'Zadania', 'Uruchomienia', 'Ustawienia']) {
 			await page.keyboard.press('Tab');
 			await expect(nav(page).getByRole('link', { name })).toBeFocused();
 		}

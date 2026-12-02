@@ -120,6 +120,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"POST /api/v1/runs/{run_id}/cancel host.read any-scope hidden",
 		"GET /api/v1/runs host.read any-scope",
 		"GET /api/v1/runs/{run_id} host.read any-scope hidden",
+		"GET /api/v1/runs/{run_id}/events host.read any-scope hidden",
 		"GET /api/v1/tokens self",
 		"GET /api/v1/settings host.read any-scope",
 		"PATCH /api/v1/settings rbac.manage reauth",

@@ -47,6 +47,7 @@ ORDER BY s.host_run_id, s.step_index;
 SELECT r.id
 FROM sakuraops.runs r
 WHERE r.created_by = @creator::uuid
+  AND (@state_filter::text = '' OR r.state = @state_filter::text)
   AND (NOT @has_after::bool OR r.created_at < @after_at::timestamptz OR (r.created_at = @after_at::timestamptz AND r.id < @after_id::uuid))
   AND NOT EXISTS (
       SELECT 1 FROM sakuraops.plan_targets t

@@ -1,0 +1,70 @@
+/* Plan and run screens. Builds on account.css (acc-*), hosts.css (hs-*) and DESIGN.md tokens only. */
+.rn-hosts {
+	border: 1px solid var(--line);
+	border-radius: var(--radius-panel);
+	padding: var(--space-3) var(--space-4);
+	margin: 0;
+	min-width: 0;
+}
+.rn-hosts legend {
+	font-weight: 600;
+	padding: 0 var(--space-2);
+}
+.rn-hosts ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.rn-host-off {
+	color: var(--muted);
+}
+.rn-host-off .acc-hint {
+	margin-left: calc(1.5rem + var(--space-2));
+}
+.rn-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	max-width: 40rem;
+}
+.rn-live {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	color: var(--muted);
+	margin: 0;
+}
+.rn-state {
+	display: inline-block;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-control);
+	border: 1px solid var(--line);
+	font-size: 0.875rem;
+}
+.rn-state-succeeded {
+	border-color: var(--success, #3f8f5f);
+}
+.rn-state-failed,
+.rn-state-blocked,
+.rn-state-unknown {
+	border-color: var(--danger);
+}
+.rn-state-running {
+	border-color: var(--accent, #d9a0b7);
+}
+.rn-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.rn-code {
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
+}

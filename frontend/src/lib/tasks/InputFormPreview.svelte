@@ -30,8 +30,8 @@
 <section class="hs-card ts-preview" aria-labelledby="{idPrefix}-h" data-testid="form-preview">
 	<h2 id="{idPrefix}-h">Podgląd formularza</h2>
 	<p class="acc-notice warn" data-testid="form-preview-note">
-		Podgląd formularza — uruchamianie zadań będzie dostępne po wdrożeniu planów. Wartości nie są
-		wysyłane ani zapisywane.
+		Podgląd formularza — wartości z podglądu nie są wysyłane ani zapisywane. Plan utworzysz w sekcji
+		„Zaplanuj”, o ile zadanie jest uruchamialne, a Twoje konto ma uprawnienie run.plan.
 	</p>
 	{#if fields.length === 0}
 		<p class="acc-lead">To zadanie nie ma wejść, więc formularz jest pusty.</p>
