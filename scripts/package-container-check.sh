@@ -58,6 +58,28 @@ install_pkg() { # install_pkg FILE
 }
 as_agent() { runuser -s /bin/sh -c "$1" "$user"; }
 
+# 2b. A hostile pre-existing account must make the install fail without changes (the account is not adopted).
+refuse_install() { # refuse_install DESCRIPTION
+	if install_pkg "$pkg_a" >/tmp/hostile.log 2>&1; then die "install adopted a hostile account: $1"; fi
+	[ ! -e "$agent" ] && [ ! -e /etc/sakuraops ] || die "files were installed despite the refusal: $1"
+	grep -q 'refusing to install' /tmp/hostile.log || { cat /tmp/hostile.log; die "refused for another reason: $1"; }
+	pass "hostile account refused, nothing installed: $1"
+}
+useradd --system --shell /bin/bash "$user"
+refuse_install "login shell"
+userdel "$user"
+getent group "$user" >/dev/null 2>&1 && groupdel "$user" 2>/dev/null || true
+groupadd --system docker
+useradd --system --shell /usr/sbin/nologin --groups docker "$user"
+refuse_install "supplementary group docker"
+userdel "$user"
+getent group "$user" >/dev/null 2>&1 && groupdel "$user" 2>/dev/null || true
+groupdel docker
+useradd --system --shell /usr/sbin/nologin --gid 0 "$user"
+refuse_install "primary group 0"
+userdel "$user"
+getent passwd "$user" >/dev/null 2>&1 && die "test account was not removed"
+
 # 3. Install.
 install_pkg "$pkg_a" >/tmp/install.log 2>&1 || { cat /tmp/install.log; die "install failed"; }
 pass "package installs"
