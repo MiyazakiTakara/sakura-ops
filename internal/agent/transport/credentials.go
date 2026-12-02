@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/agent/action"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/config"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident"
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/secretfile"
@@ -71,7 +72,7 @@ func LoadServerCAs(path string) (*x509.CertPool, error) {
 }
 
 // FromConfig builds the Client of a configured agent. cfg.Gateway must be set.
-func FromConfig(l *config.Loaded, c Core, version, digest string, log *slog.Logger) (*Client, error) {
+func FromConfig(l *config.Loaded, c Core, version, digest string, log *slog.Logger, proto *action.Protocol) (*Client, error) {
 	if l.Gateway == nil {
 		return nil, errors.New("transport: no gateway configured")
 	}
@@ -80,5 +81,5 @@ func FromConfig(l *config.Loaded, c Core, version, digest string, log *slog.Logg
 		return nil, err
 	}
 	return New(Config{Address: l.Gateway.Address, ServerName: l.Gateway.ServerName, ServerCAs: pool, Credentials: CredentialsFrom(l),
-		Core: c, AgentID: l.AgentID, HostID: l.HostID, AgentVersion: version, BuildDigest: digest, Logger: log})
+		Core: c, AgentID: l.AgentID, HostID: l.HostID, AgentVersion: version, BuildDigest: digest, Protocol: proto, Logger: log})
 }

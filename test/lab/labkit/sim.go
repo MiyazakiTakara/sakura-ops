@@ -94,7 +94,7 @@ func (l *Lab) StartFleet(ctx context.Context, admin *Client, n int, log *slog.Lo
 			return nil, fmt.Errorf("%s: %w", node.Alias, err)
 		}
 		f.cores = append(f.cores, c)
-		cl, err := transport.FromConfig(cfg, c, "lab-sim", "lab", log.With("agent", node.Alias))
+		cl, err := transport.FromConfig(cfg, c, "lab-sim", "lab", log.With("agent", node.Alias), nil)
 		if err != nil {
 			f.Stop()
 			return nil, fmt.Errorf("%s: %w", node.Alias, err)

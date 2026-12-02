@@ -184,7 +184,7 @@ func TestOpenRefusesUnimplementedAllow(t *testing.T) {
 	d := t.TempDir()
 	os.Chmod(d, 0o700)
 	ts, _ := signing.NewTrustSet(pub(keyA))
-	_, err := Open(d, Config{Trust: ts, HostID: hostID, Actions: action.Default(), Allow: []AllowedAction{{"linux.facts", 1}}})
+	_, err := Open(d, Config{Trust: ts, HostID: hostID, Actions: action.Default(), Allow: []AllowedAction{{"linux.resources", 1}}})
 	if err == nil {
 		t.Fatal("must refuse")
 	}

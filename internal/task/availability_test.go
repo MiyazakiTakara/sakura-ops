@@ -7,17 +7,35 @@ func TestAvailabilityOnlyAcceptedAdaptersAreRunnable(t *testing.T) {
 	if ok, reason := Availability([]string{SimulatorEchoID}); !ok || reason != "" {
 		t.Errorf("simulator echo = %v %q", ok, reason)
 	}
-	// Every other registered action is described but has no accepted adapter.
+	// The D0 adapters of NEXT-022 are accepted, alone or together.
+	for _, id := range []string{"agent.ping", "agent.version", "linux.facts"} {
+		if ok, reason := Availability([]string{id}); !ok || reason != "" {
+			t.Errorf("%s = %v %q, want runnable", id, ok, reason)
+		}
+	}
+	if ok, _ := Availability([]string{"agent.ping", "agent.version", "linux.facts", SimulatorEchoID}); !ok {
+		t.Error("all accepted actions together must be runnable")
+	}
+	// Every other registered action is described but has no accepted adapter (15 of them).
+	n := 0
 	for _, c := range BuiltinContracts() {
-		if c.ID == SimulatorEchoID {
+		switch c.ID {
+		case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts":
 			continue
 		}
+		n++
 		if ok, reason := Availability([]string{c.ID}); ok || reason != ReasonAdapterNotAccepted {
 			t.Errorf("%s = %v %q, want not runnable", c.ID, ok, reason)
 		}
 		if ok, _ := Availability([]string{SimulatorEchoID, c.ID}); ok {
 			t.Errorf("a task mixing the simulator with %s must not be runnable", c.ID)
 		}
+		if ok, _ := Availability([]string{"linux.facts", c.ID}); ok {
+			t.Errorf("a task mixing linux.facts with %s must not be runnable", c.ID)
+		}
+	}
+	if n != 15 {
+		t.Errorf("%d actions without an adapter, want 15", n)
 	}
 	if ok, reason := Availability(nil); ok || reason == "" {
 		t.Error("no actions must not be runnable")
