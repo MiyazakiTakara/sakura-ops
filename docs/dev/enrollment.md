@@ -154,12 +154,17 @@ Only `sakuraops_app` has grants: SELECT, INSERT and column-level UPDATE (not `ac
 |---|---|---|---|
 | `enrollment_invites_guard` | INVOKER | the hub (or the migrator, inside the DEFINER connection trigger) | SELECT on attempts, identities (state, host_id), agent_connections (agent_id, host_id, epoch) |
 | `enrollment_attempts_guard` | INVOKER | the hub | SELECT on invites |
-| `enrollment_on_host_change` | INVOKER | the hub (the only role that may UPDATE `hosts.state`) | SELECT/FOR UPDATE and column UPDATE on invites, INSERT on `audit_events` |
+| `enrollment_on_host_change` | INVOKER | the hub (the only role that may UPDATE `hosts.state`), or the migrator inside the DEFINER connection trigger | SELECT/FOR UPDATE and column UPDATE on invites, INSERT on `audit_events` |
 | `enrollment_on_identity_revoked` | INVOKER | the hub (the only role that may UPDATE `agent_identities`) | the same as above |
 | `enrollment_on_connection` | DEFINER (owner = migrator) | the gateway, which has no grant on invites, hosts or `audit_events` | UPDATE invites and hosts, INSERT `audit_events` |
 
 An INVOKER cascade is refused with 42501 for an actor without those grants, instead of acting with the owner's rights
-(`TestEnrollmentCascadesNeedTheActorsOwnPrivileges`; `TestMigration00024Upgrade` pins `prosecdef` before and after).
+(`TestEnrollmentCascadesNeedTheActorsOwnPrivileges`, for the two cascades only). The two guards are pinned only structurally
+(`prosecdef` in `TestMigration00024Upgrade` plus `role_grants.golden`): leaving one DEFINER would not fail that test, because the
+cascade's own SELECT is refused first. `TestEnrollmentGatewayActivatesThroughTheDefinerTrigger` runs the real gateway role through
+the DEFINER `enrollment_on_connection` into the nested INVOKER guard and host-change functions (running as the owner).
+Enabling row level security on `enrollment_attempts` or `enrollment_invites` must be reviewed against the INVOKER guards: a row hidden
+from the invoking role would make a guard see no row and fail open.
 Forward-only; rollback is restore from backup. Merge order: migration 00021 needs 00020 (reserved for the NEXT-022 review fix) and 00019 to be applied first on a database that has them.
 
 ## Threats

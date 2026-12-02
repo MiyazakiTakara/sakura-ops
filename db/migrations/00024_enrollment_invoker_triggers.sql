@@ -2,8 +2,8 @@
 -- Enrollment triggers: SECURITY INVOKER where the invoking role already holds every privilege the body needs (issue #99).
 -- Forward-only; rollback is restore from backup (docs/dev/database.md).
 --
--- 00021 made all five enrollment trigger functions SECURITY DEFINER (owner = migrator). Four of them run only in statements of
--- sakuraops_app (the hub), which holds every privilege their bodies use, so DEFINER only widened the blast radius of a bug in the
+-- 00021 made all five enrollment trigger functions SECURITY DEFINER (owner = migrator). Four of them run in statements of
+-- sakuraops_app (the hub), or of the migrator inside the DEFINER connection trigger, and the hub holds every privilege their bodies use, so DEFINER only widened the blast radius of a bug in the
 -- body (it would run with the owner's rights). They become INVOKER; the search_path pin and the EXECUTE grants are unchanged
 -- (ALTER FUNCTION keeps both):
 --

@@ -4,7 +4,10 @@ package integration
 
 import (
 	"context"
+	"strings"
 	"testing"
+
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 )
 
 var enrollTriggerFuncs = []struct {
@@ -19,7 +22,7 @@ var enrollTriggerFuncs = []struct {
 }
 
 // TestMigration00024Upgrade: a database at 00023 has all five enrollment trigger functions SECURITY DEFINER; applying only 00024
-// makes four of them INVOKER, keeps enrollment_on_connection DEFINER, keeps the search_path pin and the grants, and a second up is
+// makes four of them INVOKER, keeps enrollment_on_connection DEFINER, keeps the search_path pin, and PUBLIC without EXECUTE (the explicit grants are pinned by role_grants.golden), and a second up is
 // a no-op.
 func TestMigration00024Upgrade(t *testing.T) {
 	c := sharedPG
@@ -65,7 +68,8 @@ func TestMigration00024Upgrade(t *testing.T) {
 
 // With INVOKER cascades the actor's own privileges decide. A role that may retire a host (or revoke an identity) but has no grant on
 // enrollment_invites is refused (42501) and nothing changes: the cascade no longer acts with the owner's rights. The positive proof
-// that the hub's privileges suffice is the whole enrollment suite (host retire and identity revoke cascades, activation).
+// that the hub's privileges suffice is the whole enrollment suite. This test covers the two cascades only: the two guards are pinned
+// structurally (prosecdef in TestMigration00024Upgrade and the golden), because the cascade's own SELECT is refused first.
 func TestEnrollmentCascadesNeedTheActorsOwnPrivileges(t *testing.T) {
 	c := sharedPG
 	db := c.newDB(t)
@@ -115,7 +119,7 @@ func TestEnrollmentCascadesNeedTheActorsOwnPrivileges(t *testing.T) {
 
 	retire := `UPDATE sakuraops.hosts SET state='retired', state_reason='other', retired_at=now(), retired_by=$2, policy_rev=policy_rev+1, updated_at=now() WHERE id=$1`
 	mustExec(`SET ROLE ` + role)
-	if _, err := su.Exec(ctx, retire, h1, user); pgCode(err) != "42501" {
+	if _, err := su.Exec(ctx, retire, h1, user); pgCode(err) != "42501" || !strings.Contains(err.Error(), "enrollment_invites") {
 		t.Errorf("retiring a host with an open invite without any grant on invites: %v (want 42501)", err)
 	}
 	// Control: the same role may suspend a host. The cascade function still fires (UPDATE OF state) but its body touches no invite.
@@ -141,7 +145,7 @@ func TestEnrollmentCascadesNeedTheActorsOwnPrivileges(t *testing.T) {
 	mustExec(`UPDATE sakuraops.enrollment_invites SET state='pending_verification', pending_at=now(), updated_at=now() WHERE id=$1`, inv3)
 	mustExec(`UPDATE sakuraops.enrollment_invites SET state='approved', approved_at=now(), approved_by=created_by, agent_id=$2, updated_at=now() WHERE id=$1`, inv3, ag3)
 	mustExec(`SET ROLE ` + role)
-	if _, err := su.Exec(ctx, `UPDATE sakuraops.agent_identities SET state='revoked', revoked_at=now(), revoked_by=$2, revoked_reason='other' WHERE id=$1`, ag3, user); pgCode(err) != "42501" {
+	if _, err := su.Exec(ctx, `UPDATE sakuraops.agent_identities SET state='revoked', revoked_at=now(), revoked_by=$2, revoked_reason='other' WHERE id=$1`, ag3, user); pgCode(err) != "42501" || !strings.Contains(err.Error(), "enrollment_invites") {
 		t.Errorf("revoking an identity with an approved invite without any grant on invites: %v (want 42501)", err)
 	}
 	mustExec(`RESET ROLE`)
@@ -150,5 +154,31 @@ func TestEnrollmentCascadesNeedTheActorsOwnPrivileges(t *testing.T) {
 	mustScan(&ist, `SELECT state FROM sakuraops.agent_identities WHERE id=$1`, ag3)
 	if is != "approved" || ist != "active" {
 		t.Errorf("the refused statement must change nothing: invite %s, identity %s", is, ist)
+	}
+}
+
+// The real gateway role (no grant on invites, hosts or audit_events) inserts its connection row and moves the epoch to 1: the DEFINER
+// enrollment_on_connection activates the approved invite and the host, running the INVOKER guard and host-change functions as the owner.
+func TestEnrollmentGatewayActivatesThroughTheDefinerTrigger(t *testing.T) {
+	w := newEnrollWorld(t, enrollment.RateConfig{})
+	e := w.e
+	ctx := context.Background()
+	h, inv, _, _, cert := w.fullEnroll("lab-enr-gwdef")
+	if s := w.state(inv.Id); s != "approved" {
+		t.Fatalf("before the connection: %s", s)
+	}
+	gw := mustConnect(t, e.c.gatewayDSN(e.db))
+	if _, err := gw.Exec(ctx, `INSERT INTO sakuraops.agent_connections (agent_id, host_id) VALUES ($1, $2)`, cert.AgentId, h.Id); err != nil {
+		t.Fatal(describe(err))
+	}
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.agent_connections SET epoch = 1, state = 'connected', stream_open = true, gateway_instance_id = 'gw-test', connected_at = now(), last_heartbeat_at = now() WHERE agent_id = $1`, cert.AgentId); err != nil {
+		t.Fatal(describe(err))
+	}
+	if s := w.state(inv.Id); s != "active" {
+		t.Errorf("invite after the gateway's accepted stream: %s", s)
+	}
+	var hs string
+	if err := e.c.superConn(t, e.db).QueryRow(ctx, `SELECT state FROM sakuraops.hosts WHERE id = $1`, h.Id).Scan(&hs); err != nil || hs != "active" {
+		t.Errorf("host after the gateway's accepted stream: %q %v", hs, err)
 	}
 }
