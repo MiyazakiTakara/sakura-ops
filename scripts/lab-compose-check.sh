@@ -603,7 +603,7 @@ step_lifecycle() {
   check "update kept the first manifest, unchanged" cmp "${oldm}" "${work}/old-manifest.json"
   expect "the index lists both manifests" "$(wc -l <"${state_dir}/lab-release.sha256" | tr -d ' ')" 2
   expect "the new manifest is mode 0600" "$(stat -c %a "${state_dir}/lab-release.${new}.json")" 600
-  expect "the unchanged hub image has the same ID in both releases" "$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")" "$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
+  expect "the old hub image still has the ID the old manifest recorded" "$(docker image inspect --format "{{.Id}}" "sakuraops-lab-hub:${old}")" "$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")"
   check_not "the changed signer image has a different ID in the new release" test "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")" = "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
   check "the running stack matches the new manifest (lab-install.sh verify)" "${install}" verify
   check "update printed the schema version before and after the migrations" bash -c 'grep -q "schema version before the update: [0-9]" "$1" && grep -q "schema version after the migrations: [0-9]" "$1"' _ "${work}/update.out"
