@@ -133,6 +133,22 @@ type lossy struct {
 	swallowAll  bool // events and results are not recorded and not acknowledged (as if the gateway died before the commit)
 	noResultAck bool // events are recorded but the ResultAck is not sent (ResultAck lost)
 	events      int
+
+	// holdEventsUntilOffer makes ApplyEvent wait until this gateway has successfully offered a command (MarkOffered true).
+	// After a gateway restart the agent's resent `started` event and the new gateway's re-offer race; the protocol allows either
+	// order (a `started` first moves offered -> running and the re-offer is correctly skipped). A test that asserts the re-offer
+	// fixes the order with this instead of depending on scheduling.
+	holdEventsUntilOffer bool
+	offeredOnce          sync.Once
+	offered              chan struct{}
+}
+
+func (l *lossy) MarkOffered(ctx context.Context, agentID, instanceID string, epoch uint64, commandID string, margin time.Duration) (bool, error) {
+	ok, err := l.Commands.MarkOffered(ctx, agentID, instanceID, epoch, commandID, margin)
+	if ok && err == nil && l.offered != nil {
+		l.offeredOnce.Do(func() { close(l.offered) })
+	}
+	return ok, err
 }
 
 func (l *lossy) set(f func(*lossy)) { l.mu.Lock(); f(l); l.mu.Unlock() }
@@ -149,9 +165,16 @@ func (l *lossy) ApplyAck(ctx context.Context, agentID string, a server.AckReport
 
 func (l *lossy) ApplyEvent(ctx context.Context, agentID string, e server.EventReport) (server.EventOutcome, error) {
 	l.mu.Lock()
-	all, noAck := l.swallowAll, l.noResultAck
+	all, noAck, hold := l.swallowAll, l.noResultAck, l.holdEventsUntilOffer
 	l.events++
 	l.mu.Unlock()
+	if hold && l.offered != nil {
+		select {
+		case <-l.offered:
+		case <-ctx.Done():
+			return server.EventOutcome{}, ctx.Err()
+		}
+	}
 	if all {
 		return server.EventOutcome{}, fmt.Errorf("lab: the gateway died before the commit")
 	}

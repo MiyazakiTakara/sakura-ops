@@ -101,7 +101,9 @@ func TestDeliveryGatewayRestartReoffersTheSameBytes(t *testing.T) {
 	}
 	digest := d.q(`SELECT envelope_digest FROM sakuraops.commands WHERE offer_attempts > 0`)
 	g1.stop()
-	g2, _ := d.lossyGateway(t, "gw-2", func(*lossy) {})
+	// The new gateway's re-offer and the agent's resent `started` event race (both legal); hold events until the re-offer is
+	// committed so this test checks the re-offer deterministically.
+	g2, _ := d.lossyGateway(t, "gw-2", func(l *lossy) { l.holdEventsUntilOffer, l.offered = true, make(chan struct{}) })
 	d.waitRun(t, run.Id, 90*time.Second, "succeeded")
 	if got := d.q(`SELECT offer_attempts::text || ':' || (envelope_digest = '` + digest + `')::text FROM sakuraops.commands ORDER BY created_at LIMIT 1`); got != "2:true" {
 		t.Fatalf("attempts/digest %s: the first command must be offered twice with the same bytes", got)
