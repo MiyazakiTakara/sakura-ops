@@ -27,18 +27,20 @@ branch filter or the absence of `secrets.*` references, which remain review item
 | Supply chain | `Container image vulnerability scan` | builds every image of `compose.dev.yaml` (hub, migrator, derived postgres; plus any pinned external) and scans each one twice, directly and from its syft SBOM, with grype after validating every report and the SBOM identity; fails on fixable HIGH/CRITICAL of the union; uploads `image-scan-reports` (direct and SBOM-mode grype JSON, syft JSON, CycloneDX) | `make image-scan` |
 | Compose (`compose.yml`) | `Compose clean start` | clean start of the development stack (bootstrap, migrator, hub) and the smoke test: hardening, secret isolation, DB permissions (docker) | `make dev-up dev-smoke dev-down` |
 | Compose | `Compose DB scenarios` | restart on an existing volume, database down, schema behind, migration failure (docker) | `make dev-scenarios` |
-| Lab Compose (`lab-compose.yml`) | `Lab Compose` | #105 part A, LAB ONLY: static policy of the lab compose file and Dockerfile, ShellCheck, builds the lab images, generates fresh lab secrets and keys, starts the lab stack and checks health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway certificate, the simulator being off, restart without data loss and the negative cases (docker). Not in the required list (the coordinator decides); docs/dev/lab-deploy.md | `make lab-deploy-test` (docker-free part) |
-| Package (`package.yml`) | `Agent package` | NEXT-024: ShellCheck and stub tests of the package scripts, release tests (reproducible build, manifest, signature, unit against the real binary), `govulncheck` of the release tool, contents check of the deb and rpm against the expected manifest, then build with an EPHEMERAL key, verify with the Go verifier and openssl, inspect, and install in disposable `ubuntu:24.04` and `oraclelinux:8` containers (digest-pinned, no network). Publishes and uploads nothing. Not in the required list yet (the coordinator adds the context `Agent package` after the merge; the context name is stable, see docs/dev/release.md); docs/dev/release.md | `make package-shellcheck package-scripts-test release-test release-vuln package-ci` |
+| Lab Compose (`lab-compose.yml`) | `Lab Compose` | #105 parts A and B, LAB ONLY: static policy of the lab compose file and Dockerfile, ShellCheck, builds the lab images, generates fresh lab secrets and keys, starts the lab stack and checks health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway certificate, the simulator being off, restart without data loss and the negative cases (docker). Required since 2026-12-03 (#105); docs/dev/lab-deploy.md | `make lab-deploy-test` (docker-free part) |
+| Package (`package.yml`) | `Agent package` | NEXT-024: ShellCheck and stub tests of the package scripts, release tests (reproducible build, manifest, signature, unit against the real binary), `govulncheck` of the release tool, contents check of the deb and rpm against the expected manifest, then build with an EPHEMERAL key, verify with the Go verifier and openssl, inspect, and install in disposable `ubuntu:24.04` and `oraclelinux:8` containers (digest-pinned, no network). Publishes and uploads nothing. Required since #100 merged (#30); docs/dev/release.md | `make package-shellcheck package-scripts-test release-test release-vuln package-ci` |
 | Database (`db.yml`) | `Migrations and store` | sqlc drift, unit tests, integration tests against a throwaway PostgreSQL (docker) | `make sqlc-check test-integration` |
-| Database | `Lab end-to-end` | NEXT-020: the whole stack as separate non-root processes on loopback with PostgreSQL from the runner's own binaries (no docker): real and simulated agents, revocation, kill -9, gateway down, replay/tamper, network boundary and no-root checks, `shellcheck` of `scripts/lab.sh`. Not in the required list yet (the coordinator adds the context `Agent package` after the merge; the context name is stable, see docs/dev/release.md) | `make lab-lint lab-test` |
+| Database | `Lab end-to-end` | NEXT-020: the whole stack as separate non-root processes on loopback with PostgreSQL from the runner's own binaries (no docker): real and simulated agents, revocation, kill -9, gateway down, replay/tamper, network boundary and no-root checks, `shellcheck` of `scripts/lab.sh`. Not in the required list (owner decision pending) | `make lab-lint lab-test` |
 
 `make check` bundles the Go, web, secret and workflow checks (needs network for `vuln`); the other
 jobs are run with the targets above.
 
 ## Required checks for branch protection
 
-The owner should mark these exact job names as required on `v2/native-agent-blueprint`
-(repository settings are not changed by this repository):
+These exact job names are required on `v2/native-agent-blueprint` (state of 2026-12-03, read
+from the branch protection API; strict up-to-date on, force-push and deletion off, all contexts from
+GitHub Actions, app id 15368). The repository does not change settings; the coordinator records each
+change with evidence on the issue that decided it:
 
 1. `Go`
 2. `Web and embedded build`
@@ -52,6 +54,9 @@ The owner should mark these exact job names as required on `v2/native-agent-blue
 10. `Migrations and store`
 11. `Container image vulnerability scan`
 12. `Compose DB scenarios`
+13. `Dependency review` (restored in #84)
+14. `Agent package` (owner decision on #30, added after #100 merged)
+15. `Lab Compose` (owner decision on #105, added 2026-12-03)
 
 `Playwright (Firefox)` and `Playwright (WebKit)` run on every pull request but are not in this list yet; the owner decides when to require them (see `docs/dev/e2e.md`).
 
