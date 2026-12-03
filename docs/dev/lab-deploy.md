@@ -124,8 +124,8 @@ Every container runs with a numeric non-root `user:` that no other service share
 | `worker` | 10003:10003 | none (signer volume mounted read-only) | `db_worker` | `worker_database_url` | `lab.Dockerfile` target `worker` |
 | `enroll` | 10008:10008, group 10011 added | none (issuer volume mounted read-only: it only connects to the socket) | `db_enroll`, `enroll_edge` | `enroll_database_url`, `enroll_tls_key`, `enroll_tls_crt` | `lab.Dockerfile` target `enroll` (distroless, `cmd/sakuraops-enroll`); no capability: it listens on 8444 |
 
-The `image:` of every service is `sakuraops-lab-<service>:${SAKURAOPS_LAB_TAG:-local}`; `lab-install.sh update` also tags the running images `:previous`, which is
-what a rollback starts (`SAKURAOPS_LAB_TAG=previous`).
+The `image:` of every service is `sakuraops-lab-<service>:<git-sha-12>` (`${SAKURAOPS_LAB_TAG:?...}`, no default, set by `lab-install.sh` from the release
+manifest; see "Release manifests").
 
 uid 10008 is the enrollment process (it is the one peer uid the issuer accepts, `-allowed-uid 10008`). gid 10010 is the
 signer socket group (the signer's primary group, the worker's supplementary group); gid 10011 the issuer socket group (the issuer's primary group, the enrollment process's supplementary group).
@@ -306,8 +306,9 @@ What the design relies on, and what it does not claim:
 ## What is NOT done (parts A to C)
 
 - No trusted-proxy handling in the hub (see Trust model), no TLS to PostgreSQL, no hub-side client address behind the front.
-- No registry, no signed images, no digest pinning of the SakuraOps images themselves: `docker compose build` builds from the checkout on the VM from base
-  images pinned by digest. `update` keeps one previous generation as `:previous` and a backup; it does not make a build reproducible across machines.
+- No registry, no signed images, **no signature on the release manifest** (pending owner decision): images are built on the VM from one clean commit
+  and recorded by image ID in an on-VM manifest that protects against accidental change only (see "Release manifests"). A build is not claimed to be
+  reproducible across machines.
 - No automatic rollback: rollback is a documented, owner-run restore into a new project. Nothing deletes data, volumes, backups or secrets.
 - Agents enroll against the `enroll` service (part C), but a real host doing it against the VM, and the re-delivery source binding (issue #99, after a trusted-proxy review) and cluster-wide limits (#93), are NOT done. Source addresses seen by the enrollment process behind Docker's published port are Docker's, not the host's (as with the front).
 - No image vulnerability scan of the lab images (the existing scan covers `compose.dev.yaml`); no SBOM for them.
@@ -316,37 +317,101 @@ What the design relies on, and what it does not claim:
   real L4 proxy and its idle timeouts, an upgrade between two different releases (CI updates to a rebuild of the same source: a real image
   rebuild and a real backup, but no schema change), a restore from a backup older than the images (the migrations run forward on start).
 
-## Runbook (part B)
+## Release manifests (lab-only image IDs)
 
-All commands are run from the checkout on the VM by the user who runs Docker, never as root unless a step says `sudo`. Nothing here changes a firewall,
-installs a package or deletes data.
+**LAB ONLY. Not a release process, not signed, no registry, no keys.** What it gives the owner on the VM: the stack that runs is exactly the images that
+were built from one named commit, and any difference is noticed and stops the stack.
 
-### Install
+- **Source.** The images are built on the VM from the checked-out commit. `lab-install.sh` refuses a dirty working tree (`git status --porcelain`
+  must be empty, untracked files included) and records `git rev-parse HEAD`. The owner checks beforehand that the commit is on
+  `v2/native-agent-blueprint` and has green required checks (`--expect-sha` makes the script refuse any other commit). Base images stay pinned by digest
+  in the Dockerfiles.
+- **Tags.** Every service image is `sakuraops-lab-<service>:<git-sha-12>` (postgres, migrate, hub, front, signer, issuer, gateway, worker, enroll;
+  `db-bootstrap` runs the postgres image). There is no `:local`, no `:latest` and no `:previous`: the compose file has no default for the tag
+  (`${SAKURAOPS_LAB_TAG:?...}`), so a hand-made `docker compose up` cannot start an unrecorded image.
+- **Manifest.** After the build the script writes `lab-release.<sha12>.json` into the **state directory** (outside the repository, directory 0700, files
+  0600): format, git sha, build time, the Go version of the pinned build image, the base-image digests, and per service the **image ID** (`sha256:...`,
+  content-addressed) and its tag. It records the manifest's sha256 in the index `lab-release.sha256` and **prints that sha256: store it off the VM**
+  (paper or a password manager). A manifest is never rewritten: building the same commit again reuses the recorded images (a rebuild would give
+  different IDs, see "Reproducibility").
+- **Current release.** The pointer file `current` in the state directory holds one release id (12 hex characters). It must be a private regular file
+  (never a symlink) that names a release with a manifest; anything else is refused.
+- **Enforcement.** The stack is started with the manifest's tag (`SAKURAOPS_LAB_TAG`). After the start, `verify` (and `install`, `update` and
+  `restore` themselves) compare the image ID of **every container** (including the one-shot bootstrap and migration containers) with the manifest, and
+  that every image still exists locally under the recorded tag with the recorded ID. On **any** difference (a retagged image, a container created from
+  another image, a missing image, an edited or loosened manifest, a manifest whose sha256 differs from the index or from `--manifest-sha256`)
+  the script runs `docker compose stop`, says what differs and refuses. It **deletes nothing**: no container, image, volume, manifest or backup.
+  Start the stack again (`docker compose up -d --no-build ...` through `lab-install.sh verify` after fixing the cause) only after you understand it.
+- **Update.** `update` builds the new commit into a **new** manifest and keeps the old ones, after taking the backup. **Restore by release**
+  (`restore --release <sha12>`) starts exactly the image IDs of that manifest and refuses when any of them is missing locally (no pull, no build) or
+  the manifest does not match its recorded sha256.
+
+**Trust model of the manifest (be exact about what it is).** The manifest lives on the VM. It protects against **accidental** change (a wrong tag, a
+stale image, a half-finished update, an edited file) and against a mistake in the procedure. It does **not** protect against anyone with root or the
+`docker` group on the VM: they can change the images and the manifest and the index together. The sha256 printed at build time, **stored by the owner off
+the VM**, is the only independent reference: give it to `verify --manifest-sha256` and `restore --manifest-sha256` to check the file against it.
+**The manifest is not signed.** Signing it with the LAB key (an Ed25519 signature checked on the VM) is a pending owner decision and is NOT implemented;
+nothing in this repository signs anything.
+
+**Reproducibility.** The build is NOT claimed to be reproducible across machines. CI runs an observation (`scripts/lab-compose-check.sh repro`: two
+`docker buildx` builds of the worker image with `SOURCE_DATE_EPOCH` and `rewrite-timestamp`, compared by manifest digest) and prints the result in the
+job log; read it there. Whatever it shows, the manifest holds locally because it records the IDs of the images that were actually built.
+
+## Runbook (part B and the release manifests)
+
+All commands are run from the checkout on the VM by the user who runs Docker (a member of the `docker` group), never as root unless a step says
+`sudo`. Nothing here changes a firewall, installs a package or deletes data. **Do not run `docker compose up` by hand**; the scripts do the checks.
+
+### First install (exact steps)
 
 ```
-# 0. prerequisites you do yourself: Docker Engine >= 28.0 with the Compose plugin (rootless Docker and userns-remap are not supported), no host user
-#    or group with an id in 10001-10011.
-# 1. images first (the key tools run from them), then the secrets, once:
-docker compose -f deployment/compose/compose.lab.yaml build        # needs SAKURAOPS_LAB_SECRETS_DIR set to anything for interpolation; see below
-sudo scripts/lab-secrets.sh /srv/sakuraops-lab/secrets             # or add --front-cert chain.pem --front-key key.pem --front-name NAMES
+# 0. Prerequisites YOU provide (the scripts check them and refuse, changing nothing, when one is missing): Ubuntu 24.04, Docker Engine >= 28.0 with the
+#    Compose plugin (rootless Docker and userns-remap are not supported), git, your user in the docker group, no host user or group with an id in
+#    10001-10011. LAN access is off unless you opt in (see "LAN opt-in"); the default is loopback only.
+
+# 1. Get exactly the commit you verified (it is on v2/native-agent-blueprint and its required checks are green). Replace SHA with the full commit id.
+git clone https://github.com/MiyazakiTakara/sakura-ops.git /srv/sakuraops-lab/src
+cd /srv/sakuraops-lab/src
+git checkout SHA
+git rev-parse HEAD                 # must print SHA
+git status --porcelain             # must print nothing
+
+# 2. The state directory (release manifests) and the secrets directory live OUTSIDE the checkout:
+sudo mkdir -p /srv/sakuraops-lab && sudo chown "$USER" /srv/sakuraops-lab
+export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state
+
+# 3. Build the images and write the manifest. Prints "manifest sha256: ..." and the release id (the first 12 characters of SHA).
+scripts/lab-install.sh build --expect-sha SHA
+#    -> WRITE DOWN the manifest sha256 and store it OFF this VM (paper or a password manager). Call the 12-character release id REL below.
+
+# 4. The secrets and keys, once (fresh, random, lab only; never printed). Optional: --front-cert chain.pem --front-key key.pem --front-name NAMES for your own
+#    UI certificate; without them a self-signed lab certificate is made and public/front-ca.crt is the CA to import into your browser.
+sudo scripts/lab-secrets.sh --tag REL /srv/sakuraops-lab/secrets
 export SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
-# 2. checks and start (preflight, build, up, wait until healthy). This is the only supported way to start the stack: do not run `docker compose up`
-#    by hand, it skips the checks of the bind addresses, ports, public origin and secret files.
-scripts/lab-install.sh install
-# 3. the first administrator (once):
-scripts/lab-bootstrap-admin.sh --username alice                    # typed twice on the terminal, no echo
-# 4. import /srv/sakuraops-lab/secrets/public/front-ca.crt into the browser (only if the UI certificate was generated), open https://127.0.0.1:9443/
+#    -> COPY the secrets directory somewhere safe yourself (it is in no backup; the signer key and the CAs cannot be recreated).
+
+# 5. Preflight, start the manifest's images, wait until healthy, compare the running image IDs with the manifest, mark the release current:
+scripts/lab-install.sh install --expect-sha SHA
+
+# 6. The first administrator (once). Typed twice on the terminal, no echo:
+scripts/lab-bootstrap-admin.sh --username alice
+
+# 7. Check the running stack against the manifest AND the hash you stored off the VM:
+scripts/lab-install.sh verify --manifest-sha256 THE_HASH_YOU_STORED
+
+# 8. Import /srv/sakuraops-lab/secrets/public/front-ca.crt into your browser (only when the UI certificate was generated) and open https://127.0.0.1:9443/
+#    (from another machine use an SSH tunnel, or the LAN opt-in below).
 ```
 
-Copy the secrets directory to somewhere safe yourself: it is not part of any backup the scripts make, and the signer key and the CAs cannot be recreated for
-agents that trust them. (For step 1, `export SAKURAOPS_LAB_SECRETS_DIR=$(mktemp -d)` is enough for the `build`; the CI job does the same with empty
-placeholder files.)
+If any command says anything but success, stop and read it: every refusal changes nothing. The same variables must be exported in every new shell
+(`SAKURAOPS_LAB_STATE_DIR`, `SAKURAOPS_LAB_SECRETS_DIR`, and for a non-default origin or ports the `SAKURAOPS_LAB_*` variables of the LAN opt-in).
 
 `scripts/lab-install.sh preflight` (also run by `install`, `update` and `restore`) refuses to continue, changing nothing, when: the Engine is older than
-28.0 or Compose older than 2.24; Docker is rootless or uses userns-remap; a host user or group has an id in 10001-10011; the secrets directory is not
-0700 or is inside the repository; a secret file is missing, empty, not 0400 or not owned by its service uid; an unexpected file is in the directory; a
-bind variable is not a single IPv4 address (or is `0.0.0.0`); a port variable is not an integer from 1024 to 65535; the public origin is not
-`https://host[:port]`, does not agree with `SAKURAOPS_LAB_PUBLIC_HOST`, or its port is not `SAKURAOPS_LAB_FRONT_PORT`.
+28.0 or Compose older than 2.24; git is missing; Docker is rootless or uses userns-remap; a host user or group has an id in 10001-10011; the secrets
+directory is not 0700 or is inside the repository; a secret file is missing, empty, not 0400 or not owned by its service uid; an unexpected file is in
+the directory; the state directory is inside the repository, not 0700, or its current manifest is not intact; a bind variable is not a single IPv4
+address (or is `0.0.0.0`); a port variable is not an integer from 1024 to 65535; the public origin is not `https://host[:port]`, does not agree with
+`SAKURAOPS_LAB_PUBLIC_HOST`, or its port is not `SAKURAOPS_LAB_FRONT_PORT`.
 
 ### First administrator (one time)
 
@@ -362,18 +427,27 @@ under an advisory lock, writes one `auth.bootstrap` audit event, never takes the
 - A second attempt, with any name or password, is refused with exit 4 and changes nothing. The password never appears in a log, an argument, the
   environment or the script output (CI greps all of them).
 
-### Update
+### Update to a new commit (exact steps)
 
 ```
-scripts/lab-install.sh update --backup-dir /srv/sakuraops-lab/backups
+cd /srv/sakuraops-lab/src
+git fetch origin
+git checkout NEWSHA                # the new verified commit
+git rev-parse HEAD                 # must print NEWSHA
+git status --porcelain             # must print nothing
+export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
+scripts/lab-install.sh update --backup-dir /srv/sakuraops-lab/backups --expect-sha NEWSHA
+#    -> WRITE DOWN the new manifest sha256 and store it OFF the VM next to the first one.
+scripts/lab-install.sh verify --manifest-sha256 THE_NEW_HASH
 ```
 
-It runs the preflight, refuses to start unless the stack is healthy, takes the **backup first** (below), tags the running images `:previous`, rebuilds, then
-runs the role bootstrap and the **forward-only migrations** as one-shots BEFORE touching any service (a failure stops there, the old services still run),
-brings the stack up and waits until every long-running service is healthy. It prints the schema version (`sakuraops.goose_db_version`) before and after
-the migrations, the backup and the rollback command. `:previous` is made from the image ids of the **running containers**, never from `:local`.
+`update` runs the preflight, requires a clean tree and a commit different from the current release, verifies that the **running** stack still matches
+the current manifest, takes the **backup first** (below), builds the new commit into a **new manifest** (the old manifests, images and tags stay),
+runs the role bootstrap and the **forward-only migrations** as one-shots with the new images BEFORE touching any service (a failure stops there, the old
+services still run), brings the new release up, waits until healthy, compares the running image IDs with the new manifest and only then marks the new
+release current. It prints the schema version (`sakuraops.goose_db_version`) before and after the migrations, the backup, and the rollback command.
 **A failed migration can leave the schema partly migrated** (each migration is transactional, a multi-step update is not): the message says so and
-shows the versions before and now, the services were not touched and still run the old images, and **restore is the rollback** (below); there is no
+shows the versions before and now, the services were not touched and still run the old release, and **restore is the rollback** (below); there is no
 `down` migration.
 
 ### Backup
@@ -384,31 +458,38 @@ scripts/lab-install.sh backup --backup-dir /srv/sakuraops-lab/backups     # also
 
 `BACKUP_DIR` must be outside the repository (created 0700). Each run makes `BACKUP_DIR/<UTC timestamp>/` (0700) with `db.dump` (`pg_dump --format=custom
 --schema=sakuraops` as the admin role, 0600, verified with `pg_restore --list`), `signer_run.tar` and `issuer_run.tar` (the two runtime volumes; they hold
-only sockets, so the archives are empty of data and are copied so that the procedure covers them), and `manifest.txt` (schema version, the ids of the images the running containers use, sha256 of
-every file; the sha256 of the manifest itself is printed so you can store it elsewhere). The secrets directory is not included.
-**The manifest is a corruption check, not a tamper check**: it sits next to the files, so someone who can replace the dump can replace the manifest too;
-keep its printed hash elsewhere if you need that. **`pg_restore` runs as the database superuser, so a backup must be protected like a secret** (0700
-directory, 0600 files, never shared, never restored from an untrusted source): a crafted dump can run SQL as the superuser.
+only sockets, so the archives are empty of data and are copied so that the procedure covers them), and `manifest.txt` (the release id and the sha256 of its
+manifest, the schema version, the ids of the images the running containers use, sha256 of
+every file; the sha256 of the backup manifest itself is printed so you can store it elsewhere). The secrets directory is not included.
+**The backup manifest is a corruption check, not a tamper check**: it sits next to the files, so someone who can replace the dump can replace the
+manifest too; keep its printed hash elsewhere if you need that. **`pg_restore` runs as the database superuser, so a backup must be protected like a
+secret** (0700 directory, 0600 files, never shared, never restored from an untrusted source): a crafted dump can run SQL as the superuser.
 
 ### Restore and rollback (non-destructive)
 
 ```
-docker compose -f deployment/compose/compose.lab.yaml down                  # optional; NEVER add -v: the old data volume stays
-scripts/lab-install.sh restore --from /srv/sakuraops-lab/backups/20261203T101500Z --project sakuraops-lab-rb1 --tag previous
+# Roll back to the previous release after a bad update: the backup the update printed, the release it printed (OLD = the 12-character id of the OLD release).
+export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
+docker compose -f deployment/compose/compose.lab.yaml down        # optional; NEVER add -v: the old data volume stays. (Needs SAKURAOPS_LAB_TAG set to any release id.)
+export SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443 SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_ENROLL_PORT=19447 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.98
+scripts/lab-install.sh restore --from /srv/sakuraops-lab/backups/20261203T101500Z --project sakuraops-lab-rb1 --release OLD --manifest-sha256 THE_OLD_HASH
 ```
 
-Before restoring, set for the NEW stack `SAKURAOPS_LAB_PUBLIC_ORIGIN`, `SAKURAOPS_LAB_PUBLIC_HOST` and `SAKURAOPS_LAB_FRONT_PORT` (and
-`SAKURAOPS_LAB_GATEWAY_PORT`) so that the origin, the host and the published port agree (preflight checks it), for example
-`https://127.0.0.1:19443`, `127.0.0.1:19443`, `19443`. `restore` checks the sha256 of the dump **and of both volume tars** against the manifest (corruption
-check), **warns when an image tagged for the restore is not the image that wrote the backup, refuses to start images whose migrations are older than the
-backup's schema version**, **refuses a project that already has a database volume**, starts a NEW project (new
-volume `<project>_pgdata`), runs the role bootstrap, `pg_restore --clean --if-exists --exit-on-error` into it, and starts the services with the chosen
-image tag (`previous` = the generation before the last update, `local` = the current build; no image is built or pulled). Rollback of a bad update is
-exactly this: the backup taken by the update, the `previous` images, a new project. If the old stack is still running, give the new one other ports
-(`SAKURAOPS_LAB_FRONT_PORT`, `SAKURAOPS_LAB_GATEWAY_PORT`) or stop the old one first. The old stack and its volume are never touched; you remove them
-yourself, deliberately, when you are satisfied (`docker compose -p NAME down -v` is the only command that deletes data, and no script runs it).
-Restored data is the state at the time of the backup: anything created after it is not there. Creating the administrator again is not needed (the users are in
-the dump).
+Before restoring, set for the NEW stack the origin, host and ports shown above so that they agree (preflight checks it) and, when the old stack runs beside
+it, its own `SAKURAOPS_LAB_FRONT_HUB_PREFIX`. `restore` checks the sha256 of the dump **and of both volume tars** against the backup manifest (corruption
+check), the **release manifest** (its sha256 against the index and against `--manifest-sha256`), that **every image of that release exists locally with
+exactly the recorded ID** (no pull, no build; a missing or moved image is refused before anything is created), **warns when a release image is not the
+image that wrote the backup, refuses to start images whose migrations are older than the backup's schema version**, **refuses a project that already has a
+database volume**, starts a NEW project (new volume `<project>_pgdata`), runs the role bootstrap, `pg_restore --clean --if-exists --exit-on-error` into
+it, starts the services with that release's tag and compares the running image IDs with its manifest. The old stack and its volume are never touched;
+you remove them yourself, deliberately, when you are satisfied (`docker compose -p NAME down -v` is the only command that deletes data, and no script
+runs it). Restored data is the state at the time of the backup: anything created after it is not there. Creating the administrator again is not needed
+(the users are in the dump).
+
+**Backups made before release manifests** (they record no release): `restore --from BACKUP --project NAME --tag TAG` still works as a compatibility path.
+`TAG` must name existing local images `sakuraops-lab-<service>:TAG` (for example ones you tagged by hand with `docker tag`); no manifest is checked, the
+script says so in a warning, and the other checks (corruption check, schema version, project must be new) stay. The documented manual alternative is to
+check out the commit that wrote the backup, run `build` for it (a new manifest) and use `--release`.
 
 ## Part C: the enrollment process (issue #99)
 
@@ -425,7 +506,7 @@ otherwise; the name must match what the agent connects to). The invite is create
 must exist first and `lab-secrets.sh` never touches an existing directory. Make them with a one-off run of the script into a NEW directory and copy only the four enroll files plus `public/enroll-server-ca.crt` into the existing
 secrets directory (as root, `0400`, owner 10001 for `enroll_password` and 10008 for the other three), then run `update`. `preflight` fails with the missing file names until you have done it. No existing secret, volume or backup is changed.
 
-**Rollback of the FIRST update to part C.** The old stack had no `enroll` container, so `update` tags no `sakuraops-lab-enroll:previous` and the backup's manifest has an empty `image_enroll=`. `restore --tag previous` of such a backup leaves the `enroll` service out (it says so, does not require or fake an image, starts the other services and does not wait for `enroll`): the restored stack is the old one. The next `update` made from a part C stack records and tags the enrollment image as usual. (Tagging the new image as `previous` was rejected as misleading: it would restore the enrollment process into a stack that is meant to predate it.) Checked statically by `TestRestoreSkipsTheEnrollServiceOfAnOlderBackup`.
+**Backups from before part C.** A backup made by a stack that had no `enroll` container records an empty `image_enroll=`. Restoring it with the compatibility path `--tag TAG` leaves the `enroll` service out (it says so, does not require or fake an image, starts the other services and does not wait for `enroll`): the restored stack is the old one. A release manifest always lists `enroll`; one that does not (never written by this script) would be restored the same way. Checked statically by `TestRestoreSkipsTheEnrollServiceOfAnOlderBackup`.
 
 **Issuer binding.** The Compose issuer has no `-direct-uid`: its only peer (uid 10008) is bound to approved enrollment attempts (migration 00028, docs/dev/issuer.md). `scripts/lab.sh` marks its own uid direct because the lab helper that certifies the simulated agents runs as the same user; that is lab-only and says nothing about the Compose stack (`internal/labdeploy` refuses `-direct-uid` there).
 
@@ -447,8 +528,9 @@ not in the Compose job.
 | `lab-secrets.sh`: files, modes, no overwrite, outside the repo, nothing printed, no fixture values, fresh randomness, no partial directory on failure | same package (builds the three tools) | no | locally and in CI |
 | Health probe (including `issuer-info`) | `cmd/sakuraops-probe` | no | locally and in CI |
 | TLS front: forwards, strips every forwarding and client-address header and adds none, per-client login limiter (429, bounded table, refund, path variants), AEAD-only TLS 1.2 suites, connection cap, 413, HSTS once, 421 for a wrong Host, refuses Upgrade, TLS 1.2/1.3 only, no plain HTTP, SSE flushing, body limit, plain 502, refusals at start (root, loose key, bad upstream) | `cmd/sakuraops-front` | no | locally and in CI |
+| Release manifests against the REAL `lab-install.sh` with a fake `docker` and a throw-away git repository: manifest contents, modes, index, printed hash, reuse on a second build, dirty tree and wrong commit refused, state directory rules (inside the repo, relative, 0755, symlink), `verify` (matching, mismatch of a container or a one-shot, moved tag, missing image, wrong offline hash: all stop the stack and remove nothing), edited or loosened manifest, hostile pointer files, `restore --release` guards (unknown release, missing image, moved tag, wrong hash, edited manifest, corrupted dump) with no docker call that creates anything, and a static check that the script has no `:local`, `:previous`, `docker tag`, `docker rmi` or unguarded `compose up` | `internal/labdeploy/release_test.go` | no | locally and in CI |
 | Install and bootstrap scripts: usage and refusals without docker (relative or in-repo backup directory, bad project name or tag, restore from a non-backup, bad user name, loose password file), no firewall/package/data-deleting commands in them, the owner table equals `lab-secrets.sh`, owner-provided UI certificate | `internal/labdeploy` | no | locally and in CI |
-| Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with the previous images (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, `:previous` equals the manifest's running image, original stack untouched**, the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
+| Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with EXACTLY the image IDs of the old release (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, original stack untouched**, the **release manifest** (modes 0700/0600, index hash, git sha, running image IDs equal the manifest, a retagged image, an edited or loosened manifest and a wrong offline hash each refused with the stack stopped and nothing removed, a dirty tree refused, `update` writes a second manifest and keeps the first, `restore --release OLD` starts exactly the old IDs, a manifest with a wrong hash and a missing image are refused), the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
 
 The job is not a required check; the coordinator decides. `make lab-deploy-test` runs the docker-free tests and ShellCheck.
 

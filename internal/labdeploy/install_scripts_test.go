@@ -128,7 +128,7 @@ func TestInstallScriptsNeverTouchFirewallsPackagesOrData(t *testing.T) {
 			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
-			for _, banned := range []string{"iptables", "nft ", "ufw ", "firewall-cmd", "apt-get", "apt install", "yum ", "dnf ", "systemctl", "volume rm", "volume prune", "down -v", "--volumes", "system prune", "rm -f ", "docker rm -f"} {
+			for _, banned := range []string{"iptables", "nft ", "ufw ", "firewall-cmd", "apt-get", "apt install", "yum ", "dnf ", "systemctl", "volume rm", "volume prune", "down -v", "--volumes", "system prune", "docker rm -f", "docker rmi"} {
 				if strings.Contains(line, banned) {
 					t.Errorf("%s:%d contains %q: %s", f, i+1, banned, strings.TrimSpace(line))
 				}

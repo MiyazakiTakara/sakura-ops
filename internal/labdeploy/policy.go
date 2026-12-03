@@ -349,8 +349,10 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 
 		// Image: built here, tagged locally; never a registry image, never latest.
 		img, _ := s["image"].(string)
-		if !strings.HasPrefix(img, "sakuraops-lab-") || !(strings.HasSuffix(img, ":local") || strings.HasSuffix(img, ":${SAKURAOPS_LAB_TAG:-local}")) {
-			bad("service %s: image %q must be a locally built sakuraops-lab-*:local image", name, img)
+		// The tag is the release (the git commit, 12 hex characters), required: there is no default, so a hand-made `docker compose up` cannot run
+		// an unrecorded image. `:local`, `:latest`, `:previous` and a defaulted tag are refused.
+		if !strings.HasPrefix(img, "sakuraops-lab-") || !strings.HasSuffix(img, ":${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}") {
+			bad("service %s: image %q must be a locally built sakuraops-lab-*:${SAKURAOPS_LAB_TAG:?...} image (the tag is the release and has no default)", name, img)
 		}
 		if b, ok := s["build"].(map[string]any); ok {
 			checkBuild(name, b, bad)

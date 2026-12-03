@@ -3,7 +3,7 @@
 # CI job on a disposable runner; it needs docker, sudo (passwordless), jq, curl, openssl and go. It prints no secret value.
 #
 #   scripts/lab-compose-check.sh STEP
-#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | enroll | simulator | front | persistence | lifecycle | negative
+#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | enroll | simulator | front | persistence | release | lifecycle | repro | negative
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (the directory made by scripts/lab-secrets.sh; the stack is up), LAB_WORK (an existing
 # scratch directory the script may write to; default: a new mktemp directory), SAKURAOPS_LAB_FRONT_PORT / SAKURAOPS_LAB_GATEWAY_PORT / SAKURAOPS_LAB_ENROLL_PORT as
@@ -23,11 +23,22 @@ gw_port="${SAKURAOPS_LAB_GATEWAY_PORT:-8443}"
 enroll_port="${SAKURAOPS_LAB_ENROLL_PORT:-8444}"
 secdir="${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR}"
 work="${LAB_WORK:-$(mktemp -d)}"
-pg_image="sakuraops-lab-postgres:local"
+state_dir="${SAKURAOPS_LAB_STATE_DIR:-}"
+pg_image=""
 public_origin="${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
 public_hp="${public_origin#https://}"
 fail=0
 cd "${root}"
+
+# The release in use is the one the pointer file of the state directory names (the git sha, 12 hex characters): every image is tagged with it.
+refresh_tag() {
+  if [[ -n "${state_dir}" && -f "${state_dir}/current" ]]; then
+    SAKURAOPS_LAB_TAG="$(tr -d '\n' <"${state_dir}/current")"
+    export SAKURAOPS_LAB_TAG
+    pg_image="sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG}"
+  fi
+}
+refresh_tag
 
 ok()  { echo "ok   - $1"; }
 bad() { echo "FAIL - $1" >&2; fail=1; }
@@ -175,7 +186,7 @@ step_hardening() {
   check_not "postgres has no gosu" compose exec -T postgres bash -c 'test -e /usr/local/bin/gosu'
   # Distroless images: no shell to exec.
   for img in hub front migrate signer issuer gateway worker enroll; do
-    check_not "image ${img} has no shell" docker run --rm --entrypoint /bin/sh "sakuraops-lab-${img}:local" -c true
+    check_not "image ${img} has no shell" docker run --rm --entrypoint /bin/sh "sakuraops-lab-${img}:${SAKURAOPS_LAB_TAG}" -c true
   done
 }
 
@@ -361,10 +372,10 @@ step_enroll() {
   issuer_c="$(cid issuer)"
   enroll_c="$(cid enroll)"
   check "the enrollment container asks the issuer for its CA certificate over the socket" docker exec "${enroll_c}" /sakuraops-probe issuer-info /run/sakuraops/issuer/issuer.sock
-  check "control: uid 10008 with the issuer's socket group reaches the issuer" docker run --rm --volumes-from "${issuer_c}:ro" --user 10008:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:local" issuer-info /run/sakuraops/issuer/issuer.sock
-  check_not "uid 10008 WITHOUT the socket group cannot connect" docker run --rm --volumes-from "${issuer_c}:ro" --user 10008:10008 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:local" issuer-info /run/sakuraops/issuer/issuer.sock
-  check_not "the worker's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10003:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:local" issuer-info /run/sakuraops/issuer/issuer.sock
-  check_not "the hub's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10002:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:local" issuer-info /run/sakuraops/issuer/issuer.sock
+  check "control: uid 10008 with the issuer's socket group reaches the issuer" docker run --rm --volumes-from "${issuer_c}:ro" --user 10008:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
+  check_not "uid 10008 WITHOUT the socket group cannot connect" docker run --rm --volumes-from "${issuer_c}:ro" --user 10008:10008 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
+  check_not "the worker's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10003:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
+  check_not "the hub's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10002:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
   check_not "the hub container mounts no issuer socket" bash -c "docker inspect --format '{{json .Mounts}}' '$(cid hub)' | grep -q issuer"
   check_not "the enrollment container has no database password of another role" bash -c "docker inspect --format '{{json .Mounts}}' '${enroll_c}' | grep -Eq 'app_database_url|issuer_ca_key|signer_key'"
 
@@ -401,12 +412,12 @@ images_clean() {
   mkdir -p "${work}/bin"
   for entry in "hub /sakuraops-server" "front /sakuraops-front" "migrate /sakuraops-migrate" "signer /sakuraops-signer" "issuer /sakuraops-issuer" "gateway /sakuraops-gateway" "worker /sakuraops-worker" "enroll /sakuraops-enroll"; do
     read -r name path <<<"${entry}"
-    cx="$(docker create "sakuraops-lab-${name}:local")"
+    cx="$(docker create "sakuraops-lab-${name}:${SAKURAOPS_LAB_TAG}")"
     docker cp "${cx}:${path}" "${work}/bin/${name}" >/dev/null
     docker rm "${cx}" >/dev/null
     check_not "${name} image binary was built without build tags" bash -c "go version -m '${work}/bin/${name}' | grep -Eq 'build[[:space:]]+-tags'"
     check_not "${name} image binary contains no gatewaylab seam" grep -aqE 'LabPushRaw|gateway lab seam' "${work}/bin/${name}"
-    v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}' "sakuraops-lab-${name}:local")"
+    v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}' "sakuraops-lab-${name}:${SAKURAOPS_LAB_TAG}")"
     if grep -Eqi 'simulator|gatewaylab|insecure-dev|lab-seam' <<<"${v}"; then bad "${name} image carries a simulator or lab flag"; else ok "${name} image carries no simulator or lab flag"; fi
   done
   for img in hub front signer issuer gateway worker enroll; do
@@ -549,7 +560,7 @@ step_persistence() {
 
 # Backup, update, restore drill, rollback path, with the repository's own script. The restored stack is a second project beside the first.
 step_lifecycle() {
-  local rc b backups="${work}/backups" rproj="sakuraops-labrestore" rb mode id orig_front_port="${front_port}" orig_origin="${public_origin}" orig_hp="${public_hp}"
+  local rc b backups="${work}/backups" rproj="sakuraops-labrestore" rb mode id old oldm new orig_front_port="${front_port}" orig_origin="${public_origin}" orig_hp="${public_hp}"
   local install="${root}/scripts/lab-install.sh"
   if [[ ! -s "${work}/state" ]]; then bad "no state file: run the simulator step first"; return 0; fi
   check "preflight passes on this runner" "${install}" preflight
@@ -577,30 +588,51 @@ step_lifecycle() {
 
   # An object that exists BEFORE the backup; another is created AFTER the update.
   check "the object exists before the update" labapi verify -state "${work}/state"
+  old="$(tr -d '\n' <"${state_dir}/current")"
+  oldm="${state_dir}/lab-release.${old}.json"
+  cp -p "${oldm}" "${work}/old-manifest.json"
+  # A NEW commit that changes what the probe binary (and so six of the nine images) contains; the images of hub, migrate and postgres stay.
+  sed -i 's/usage: sakuraops-probe http URL/usage: sakuraops-probe (lab ci update marker) http URL/' cmd/sakuraops-probe/main.go
+  git -c user.name=ci -c user.email=ci@example.invalid -c commit.gpgsign=false commit -q -a -m "lab ci: second release"
+  new="$(git rev-parse HEAD | cut -c1-12)"
   b="$("${install}" update --backup-dir "${backups}" 2>&1 | tee "${work}/update.out" | sed -n 's/^lab-install: backup before the update: //p' || true)"
-  if [[ -n "${b}" && -s "${b}/db.dump" ]]; then ok "update made a backup first: ${b##*/}"; else bad "update printed no backup directory"; return 0; fi
+  refresh_tag
+  if [[ -n "${b}" && -s "${b}/db.dump" ]]; then ok "update made a backup first: ${b##*/}"; else bad "update printed no backup directory"; tail -20 "${work}/update.out" >&2; return 0; fi
+  expect "update made the new release current (pointer file)" "$(tr -d '\n' <"${state_dir}/current")" "${new}"
+  check "update wrote a second manifest" test -f "${state_dir}/lab-release.${new}.json"
+  check "update kept the first manifest, unchanged" cmp "${oldm}" "${work}/old-manifest.json"
+  expect "the index lists both manifests" "$(wc -l <"${state_dir}/lab-release.sha256" | tr -d ' ')" 2
+  expect "the new manifest is mode 0600" "$(stat -c %a "${state_dir}/lab-release.${new}.json")" 600
+  expect "the unchanged hub image has the same ID in both releases" "$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")" "$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
+  check_not "the changed signer image has a different ID in the new release" test "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")" = "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
+  check "the running stack matches the new manifest (lab-install.sh verify)" "${install}" verify
   check "update printed the schema version before and after the migrations" bash -c 'grep -q "schema version before the update: [0-9]" "$1" && grep -q "schema version after the migrations: [0-9]" "$1"' _ "${work}/update.out"
-  check "update printed the sha256 of the manifest" grep -q '^manifest sha256 (' "${work}/update.out"
+  check "update printed the sha256 of the new manifest" grep -q "manifest sha256: $(sha256sum "${state_dir}/lab-release.${new}.json" | cut -d' ' -f1)" "${work}/update.out"
+  check "update refused nothing and removed nothing: the old images are still there" docker image inspect "sakuraops-lab-signer:${old}" "sakuraops-lab-hub:${old}"
   expect "the backup directory is mode 0700" "$(stat -c %a "${backups}")" 700
   for mode in db.dump manifest.txt signer_run.tar issuer_run.tar; do expect "backup file ${mode} is mode 0600" "$(stat -c %a "${b}/${mode}")" 600; done
   check "the manifest records the schema version" grep -Eq '^schema_version=[0-9]+$' "${b}/manifest.txt"
+  expect "the backup records the release it was made under" "$(sed -n 's/^release=//p' "${b}/manifest.txt")" "${old}"
   check "the manifest records the volume tar hashes too" grep -Eq '^sha256_(signer_run|issuer_run).tar=[0-9a-f]{64}$' "${b}/manifest.txt"
   check "the updated stack is healthy and readiness answers" fcurl -f /readyz
   check "the object survived the update" labapi verify -state "${work}/state"
-  # ':previous' is the image the RUNNING container had before the update, and that is what the manifest recorded.
   for id in hub front gateway; do
-    expect "sakuraops-lab-${id}:previous is the image the running container used (manifest)" "$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${id}:previous")" "$(sed -n "s/^image_${id}=//p" "${b}/manifest.txt")"
+    expect "the backup recorded the image of the OLD release for ${id}" "$(sed -n 's/^    "'"${id}"'": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")" "$(sed -n "s/^image_${id}=//p" "${b}/manifest.txt")"
   done
   check "a host is created after the update" labapi addhost -alias lab-ci-after-update -state "${work}/state_after"
 
-  # Restore drill into a fresh second project (its own ports, origin and host), with the PREVIOUS images (the rollback path).
+  # Restore drill into a fresh second project (its own ports, origin and host) with EXACTLY the image IDs of the OLD release (the rollback path).
   export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_ENROLL_PORT=19447 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.98
   front_port=19443
   public_origin="https://127.0.0.1:19443"
   public_hp="127.0.0.1:19443"
   rc=0
-  "${install}" restore --from "${b}" --project "${rproj}" --tag previous >"${work}/restore.out" 2>&1 || rc=$?
-  if [[ "${rc}" == 0 ]]; then ok "restore into a fresh project succeeded (previous images)"; else bad "restore failed (exit ${rc})"; tail -20 "${work}/restore.out" >&2; fi
+  "${install}" restore --from "${b}" --project "${rproj}" --release "${old}" >"${work}/restore.out" 2>&1 || rc=$?
+  if [[ "${rc}" == 0 ]]; then ok "restore --release ${old} into a fresh project succeeded"; else bad "restore failed (exit ${rc})"; tail -20 "${work}/restore.out" >&2; fi
+  for id in signer front hub; do
+    expect "the restored ${id} container runs exactly the image ID of the OLD manifest" "$(docker inspect --format '{{.Image}}' "$(docker compose -f "${compose_file}" -p "${rproj}" ps -q "${id}")")" "$(sed -n 's/^    "'"${id}"'": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")"
+  done
+  check_not "the restored signer is NOT the image of the new release" test "$(docker inspect --format '{{.Image}}' "$(docker compose -f "${compose_file}" -p "${rproj}" ps -q signer)")" = "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
   check_not "restore with the images that wrote the backup printed no image warning" grep -q WARNING "${work}/restore.out"
   check "restored stack: the object from before the backup and the login are present" labapi verify -state "${work}/state"
   check_not "restored stack: the object created after the backup is NOT present (point in time)" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
@@ -612,7 +644,7 @@ step_lifecycle() {
     cp -r "${b}" "${rb}"
     printf 'x' >>"${rb}/${mode}"
     rc=0
-    "${install}" restore --from "${rb}" --project sakuraops-labbad --tag previous >/dev/null 2>&1 || rc=$?
+    "${install}" restore --from "${rb}" --project sakuraops-labbad --release "${old}" >/dev/null 2>&1 || rc=$?
     if [[ "${rc}" != 0 ]] && ! docker volume inspect sakuraops-labbad_pgdata >/dev/null 2>&1; then ok "a backup whose ${mode} changed is refused by the corruption check before anything is created"; else bad "a backup with a changed ${mode} was restored"; fi
   done
   # A backup whose schema is NEWER than the images' migrations is refused (a future migration row is added to the original database for a moment).
@@ -625,7 +657,7 @@ step_lifecycle() {
   docker compose -f "${compose_file}" -p "${proj}" exec -T postgres psql -X -q -U sakuraops_admin -d sakuraops -c 'delete from sakuraops.goose_db_version where version_id = 99999' >/dev/null
   export SAKURAOPS_LAB_FRONT_PORT=19445 SAKURAOPS_LAB_GATEWAY_PORT=19446 SAKURAOPS_LAB_ENROLL_PORT=19448 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19445 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19445 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.97
   rc=0
-  "${install}" restore --from "${b}" --project sakuraops-labnewer --tag previous >"${work}/newer.out" 2>&1 || rc=$?
+  "${install}" restore --from "${b}" --project sakuraops-labnewer --release "${old}" >"${work}/newer.out" 2>&1 || rc=$?
   if [[ "${rc}" != 0 ]] && grep -q 'newer than the migrations' "${work}/newer.out"; then ok "a backup newer than the images' migrations is refused"; else bad "restore of a backup newer than the images was not refused"; tail -5 "${work}/newer.out" >&2; fi
   check_not "no service was started for the refused restore (the project is left for inspection)" test -n "$(docker compose -f "${compose_file}" -p sakuraops-labnewer ps -q hub)"
   docker compose -f "${compose_file}" -p sakuraops-labnewer down -v --remove-orphans >/dev/null 2>&1 || true
@@ -638,6 +670,112 @@ step_lifecycle() {
   check "the original stack still serves both objects" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
   check "the original stack is still healthy after the future-schema marker was removed" fcurl -f /readyz
   docker compose -f "${compose_file}" -p "${rproj}" down -v --remove-orphans >/dev/null 2>&1 || true
+
+  # Restore by release refuses a manifest that does not match its recorded sha256 and an image that is missing locally (no pull, no build).
+  export SAKURAOPS_LAB_FRONT_PORT=19449 SAKURAOPS_LAB_GATEWAY_PORT=19450 SAKURAOPS_LAB_ENROLL_PORT=19451 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19449 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19449 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.95
+  printf ' ' >>"${oldm}"
+  rc=0
+  "${install}" restore --from "${b}" --project sakuraops-labedit --release "${old}" >"${work}/edited.out" 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]] && grep -q 'was changed' "${work}/edited.out" && ! docker volume inspect sakuraops-labedit_pgdata >/dev/null 2>&1; then ok "restore refuses a release manifest that does not match its recorded sha256, before anything is created"; else bad "restore accepted an edited manifest"; fi
+  cp -p "${work}/old-manifest.json" "${oldm}"
+  rc=0
+  "${install}" restore --from "${b}" --project sakuraops-labhash --release "${old}" --manifest-sha256 "$(printf '0%.0s' {1..64})" >"${work}/hash.out" 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]] && grep -q 'does not match the sha256 you gave' "${work}/hash.out"; then ok "restore refuses a manifest whose hash differs from the one the owner stored offline"; else bad "restore ignored --manifest-sha256"; fi
+  docker rmi "sakuraops-lab-front:${old}" >/dev/null
+  rc=0
+  "${install}" restore --from "${b}" --project sakuraops-labmiss --release "${old}" >"${work}/missing.out" 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]] && grep -q 'is missing on this machine' "${work}/missing.out" && ! docker volume inspect sakuraops-labmiss_pgdata >/dev/null 2>&1; then ok "restore refuses a release whose image is missing locally (no pull, no build, nothing created)"; else bad "restore did not refuse a missing image"; tail -5 "${work}/missing.out" >&2; fi
+  check_not "the refused restore pulled or built nothing" docker image inspect "sakuraops-lab-front:${old}"
+  export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}" SAKURAOPS_LAB_ENROLL_PORT="${enroll_port}"
+  export SAKURAOPS_LAB_PUBLIC_ORIGIN="${orig_origin}" SAKURAOPS_LAB_PUBLIC_HOST="${orig_hp}"
+  unset SAKURAOPS_LAB_FRONT_HUB_PREFIX
+  check "the current release still verifies after all the refused restores" "${install}" verify
+}
+
+# The release manifest: modes, hash, running IDs, and the refusals (retagged image, edited manifest, dirty tree) with the stack stopped.
+step_release() {
+  local install="${root}/scripts/lab-install.sh" rel m h orig_id tmpf svc out rc
+  rel="$(tr -d '\n' <"${state_dir}/current")"
+  m="${state_dir}/lab-release.${rel}.json"
+  expect "the state directory is mode 0700" "$(stat -c %a "${state_dir}")" 700
+  expect "the manifest is mode 0600" "$(stat -c %a "${m}")" 600
+  expect "the index is mode 0600" "$(stat -c %a "${state_dir}/lab-release.sha256")" 600
+  expect "the pointer file is mode 0600" "$(stat -c %a "${state_dir}/current")" 600
+  check "the pointer file is a regular file, not a symlink" test -f "${state_dir}/current" -a ! -L "${state_dir}/current"
+  check "the state directory is outside the repository" bash -c 'case "$1/" in "$2/"*) exit 1 ;; esac' _ "${state_dir}" "${root}"
+  h="$(sha256sum "${m}" | cut -d' ' -f1)"
+  expect "the index records the manifest's sha256" "$(awk -v n="lab-release.${rel}.json" '$2 == n {print $1}' "${state_dir}/lab-release.sha256")" "${h}"
+  check "the manifest records the git sha of the checked-out commit" grep -q "\"git_sha\": \"$(git rev-parse HEAD)\"" "${m}"
+  check "the manifest records the build time, the Go version and pinned base images" bash -c 'grep -q "\"build_time_utc\": \"20" "$1" && grep -q "\"go_version\": \"1\." "$1" && grep -Eq "@sha256:[0-9a-f]{64}" "$1"' _ "${m}"
+  for svc in postgres migrate hub front signer issuer gateway worker enroll; do
+    expect "the running ${svc} container has the image ID of the manifest" "$(docker inspect --format '{{.Image}}' "$(cid "${svc}")")" "$(sed -n 's/^    "'"${svc}"'": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${m}")"
+  done
+  check "lab-install.sh verify passes" "${install}" verify
+  check "lab-install.sh verify passes with the hash the owner stored offline" "${install}" verify --manifest-sha256 "${h}"
+
+  # 1. A running container whose image is not the manifest's: the worker is recreated from the front's image (a retagged image).
+  orig_id="$(sed -n 's/^    "worker": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${m}")"
+  docker tag "sakuraops-lab-front:${rel}" "sakuraops-lab-worker:${rel}"
+  compose up -d --no-build --no-deps --force-recreate worker >/dev/null 2>&1 || true
+  out="$("${install}" verify 2>&1 || true)"
+  if grep -q 'MISMATCH worker' <<<"${out}" || grep -q 'tag was moved' <<<"${out}"; then ok "a retagged image is refused by verify"; else bad "verify did not refuse a retagged image: ${out}"; fi
+  check_not "the stack was STOPPED after the mismatch (the hub is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid hub)")" = true
+  check "nothing was removed: the hub container still exists" test -n "$(cid hub)"
+  docker tag "${orig_id}" "sakuraops-lab-worker:${rel}"
+  compose up -d --no-build --wait --wait-timeout 300 --force-recreate worker >/dev/null 2>&1 || true
+  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
+  check "after the tag is put back and the stack started again, verify passes" "${install}" verify
+
+  # 2. An edited manifest.
+  cp -p "${m}" "${work}/manifest.keep"
+  printf ' ' >>"${m}"
+  out="$("${install}" verify 2>&1 || true)"
+  if grep -q 'was changed' <<<"${out}" && grep -q STOPPED <<<"${out}"; then ok "an edited manifest is refused and the stack is stopped"; else bad "an edited manifest was not refused: ${out}"; fi
+  check_not "the stack is stopped after the edited manifest (the front is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid front)")" = true
+  cp -p "${work}/manifest.keep" "${m}"
+  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
+  check "after the manifest is put back and the stack started again, verify passes" "${install}" verify
+  # 3. A loosened manifest and a hash the owner did not store.
+  chmod 0644 "${m}"
+  check_not "a manifest with mode 0644 is refused" "${install}" verify
+  chmod 0600 "${m}"
+  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
+  check_not "a wrong offline hash is refused" "${install}" verify --manifest-sha256 "$(printf '0%.0s' {1..64})"
+  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
+  check "the stack is whole again" "${install}" verify
+
+  # 4. A dirty working tree is refused (an untracked file, a modified tracked file) and builds nothing.
+  tmpf="${root}/untracked-release-check.txt"
+  : >"${tmpf}"
+  rc=0
+  out="$("${install}" build 2>&1)" || rc=$?
+  rm -f -- "${tmpf}"
+  if [[ "${rc}" != 0 ]] && grep -q 'working tree is not clean' <<<"${out}"; then ok "an untracked file makes the build refuse (dirty tree)"; else bad "build accepted a dirty tree (untracked file): ${out}"; fi
+  printf '\n' >>"${root}/README.md"
+  rc=0
+  out="$("${install}" install 2>&1)" || rc=$?
+  git checkout -- README.md
+  if [[ "${rc}" != 0 ]] && grep -q 'working tree is not clean' <<<"${out}"; then ok "a modified tracked file makes install refuse (dirty tree)"; else bad "install accepted a dirty tree (modified file): ${out}"; fi
+  expect "the working tree is clean again" "$(git status --porcelain)" ""
+}
+
+# Optional observation: are two BuildKit builds with SOURCE_DATE_EPOCH and rewrite-timestamp bit-identical? Prints the result; never fails.
+step_repro() {
+  local epoch i d1 d2 dig=()
+  epoch="$(git log -1 --format=%ct)"
+  echo "reproducibility observation: SOURCE_DATE_EPOCH=${epoch}, docker buildx, --no-cache, OCI export with rewrite-timestamp, target worker"
+  for i in 1 2; do
+    if ! docker buildx build --no-cache -f deployment/docker/lab.Dockerfile --target worker --build-arg SOURCE_DATE_EPOCH="${epoch}" \
+      --output "type=oci,dest=${work}/repro-${i}.tar,rewrite-timestamp=true" . >"${work}/repro-${i}.log" 2>&1; then
+      echo "OBSERVATION: the buildx rewrite-timestamp build failed (not claimed as reproducible):"
+      tail -5 "${work}/repro-${i}.log"
+      return 0
+    fi
+    dig+=("$(tar -xOf "${work}/repro-${i}.tar" index.json | grep -o 'sha256:[0-9a-f]\{64\}' | head -n1)")
+  done
+  d1="${dig[0]}"
+  d2="${dig[1]}"
+  if [[ -n "${d1}" && "${d1}" == "${d2}" ]]; then echo "OBSERVATION: IDENTICAL: two builds of the worker image give the same manifest digest ${d1}"; else echo "OBSERVATION: DIFFERENT: ${d1} vs ${d2}: the build is NOT reproducible"; fi
 }
 
 neg_secrets() { # name -> a fresh secrets directory under ${work}
@@ -714,8 +852,10 @@ case "${step}" in
   simulator) step_simulator ;;
   front) step_front ;;
   persistence) step_persistence ;;
+  release) step_release ;;
+  repro) step_repro ;;
   lifecycle) step_lifecycle ;;
   negative) step_negative ;;
-  *) echo "usage: lab-compose-check.sh preflight|health|ports|hardening|secrets|networks|gateway-tls|enroll|simulator|front|persistence|lifecycle|negative" >&2; exit 2 ;;
+  *) echo "usage: lab-compose-check.sh preflight|health|ports|hardening|secrets|networks|gateway-tls|enroll|simulator|front|persistence|release|lifecycle|repro|negative" >&2; exit 2 ;;
 esac
 finish

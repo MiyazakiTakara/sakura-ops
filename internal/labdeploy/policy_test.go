@@ -96,15 +96,21 @@ func TestComposeConfigValidates(t *testing.T) {
 		}
 	}
 	cmd := exec.Command("docker", "compose", "-f", composePath, "config", "-q")
-	cmd.Env = append(os.Environ(), "SAKURAOPS_LAB_SECRETS_DIR="+dir)
+	cmd.Env = append(os.Environ(), "SAKURAOPS_LAB_SECRETS_DIR="+dir, "SAKURAOPS_LAB_TAG=0123456789ab")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker compose config: %v\n%s", err, out)
 	}
 	// Without the secrets directory the configuration must not render (fail closed).
 	cmd = exec.Command("docker", "compose", "-f", composePath, "config", "-q")
-	cmd.Env = withoutEnv(os.Environ(), "SAKURAOPS_LAB_SECRETS_DIR")
+	cmd.Env = append(withoutEnv(os.Environ(), "SAKURAOPS_LAB_SECRETS_DIR"), "SAKURAOPS_LAB_TAG=0123456789ab")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("docker compose config succeeded without SAKURAOPS_LAB_SECRETS_DIR:\n%s", out)
+	}
+	// Without the release tag (a hand-made start) it must not render either: the tag has no default.
+	cmd = exec.Command("docker", "compose", "-f", composePath, "config", "-q")
+	cmd.Env = append(withoutEnv(os.Environ(), "SAKURAOPS_LAB_TAG"), "SAKURAOPS_LAB_SECRETS_DIR="+dir)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("docker compose config succeeded without SAKURAOPS_LAB_TAG:\n%s", out)
 	}
 }
 
@@ -213,7 +219,10 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"migrate not awaited", "      migrate:\n        condition: service_completed_successfully\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-server\"", "      migrate:\n        condition: service_started\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-server\"", "service_completed_successfully"},
 		{"docker socket", "      - signer_run:/run/sakuraops/signer:ro", "      - /var/run/docker.sock:/var/run/docker.sock", "not allowed"},
 		{"writable signer socket for the worker", "      - signer_run:/run/sakuraops/signer:ro", "      - signer_run:/run/sakuraops/signer", "not allowed"},
-		{"registry image", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:-local}", "    image: nginx:latest", "locally built"},
+		{"registry image", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}", "    image: nginx:latest", "locally built"},
+		{"image tag :local", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}", "    image: sakuraops-lab-hub:local", "locally built"},
+		{"image tag with a default", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:-local}", "has no default"},
+		{"image tag :previous", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}", "    image: sakuraops-lab-hub:previous", "locally built"},
 		{"extra build arg", `        POSTGRES_UID: "10001"`, `        POSTGRES_UID: "10001"` + "\n        GOFLAGS: \"-tags=gatewaylab\"", "build arg"},
 		{"unknown service", "networks:\n  # One private", "  evil:\n    image: sakuraops-lab-x:local\nnetworks:\n  # One private", "not in the allowed set"},
 		{"include", "name: sakuraops-lab\n", "include:\n  - other.yaml\nname: sakuraops-lab\n", "top-level key \"include\""},
