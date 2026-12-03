@@ -40,10 +40,11 @@ const (
 // memStore models the database behaviour the issuer relies on: identity lookup, unique key fingerprint, unique
 // (issuer, serial), and the guard that refuses a certificate for an inactive identity.
 type memStore struct {
-	mu   sync.Mutex
-	ids  map[string]Identity
-	recs []Record
-	fail error
+	mu    sync.Mutex
+	ids   map[string]Identity
+	recs  []Record
+	binds map[string]Binding
+	fail  error
 }
 
 func (m *memStore) InTx(ctx context.Context, fn func(Tx) error) error {
@@ -68,6 +69,11 @@ type memTx struct {
 func (t *memTx) Identity(_ context.Context, id string) (Identity, bool, error) {
 	v, ok := t.m.ids[id]
 	return v, ok, nil
+}
+
+func (t *memTx) Binding(_ context.Context, id string) (Binding, bool, error) {
+	b, ok := t.m.binds[id]
+	return b, ok, nil
 }
 
 func (t *memTx) Insert(_ context.Context, r Record) error {
@@ -104,6 +110,9 @@ func newEnv(t *testing.T, cfg Config) *env {
 		agentA: {ID: agentA, HostID: hostA, State: "active", HostState: "active", HostEnv: "lab"},
 		agentB: {ID: agentB, HostID: hostB, State: "active", HostState: "pending", HostEnv: "lab"},
 	}}
+	if cfg.DirectUIDs == nil { // the older tests issue without an enrollment; the binding tests pass an empty non-nil list
+		cfg.DirectUIDs = []uint32{1, 1234, uint32(os.Getuid())}
+	}
 	e := &env{st: st, ca: ca, clock: time.Now().UTC().Truncate(time.Second)}
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return e.clock }

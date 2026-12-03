@@ -325,6 +325,10 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		if name == "enroll" {
 			checkEnrollArgs(strList(s["command"]), bad)
 		}
+		// The issuer binds its peers to approved enrollment attempts (issue #99 review F1): no uid of the deployment is a direct uid.
+		if name == "issuer" && contains(strList(s["command"]), "-direct-uid") {
+			bad("service issuer: -direct-uid lets a peer have certificates issued without an approved enrollment; the deployment binds every peer")
+		}
 
 		// Volumes: named volumes of the design, the roles.sql bind, nothing else. Never the docker socket or a host path.
 		for _, vol := range anyList(s["volumes"]) {

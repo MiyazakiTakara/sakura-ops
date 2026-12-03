@@ -39,9 +39,15 @@ func TestEnrollRoleIsRefusedEverywhereElse(t *testing.T) {
 	h3 := w.pendingHost("lab-enr-role3")
 	inv3, tok3 := w.mustInvite(h3.Id)
 	w.mustClaim(inv3.Id, tok3, newFakeAgent(t))
+	// An invite that is merely CLAIMED (no attempt yet): the only thing the role may do with it is pending_verification.
+	h4 := w.pendingHost("lab-enr-role4")
+	inv4, _ := w.mustInvite(h4.Id)
 
 	en := w.enrollConn()
 	defer en.Close(ctx)
+	if _, err := en.Exec(ctx, `UPDATE sakuraops.enrollment_invites SET state = 'claimed', claimed_at = now(), updated_at = now() WHERE id = '`+inv4.Id+`'`); err != nil {
+		t.Fatalf("issued -> claimed is the role's own step: %s", describe(err))
+	}
 	refused := func(name, q string, args ...any) {
 		t.Helper()
 		if _, err := en.Exec(ctx, q, args...); err == nil {
@@ -147,8 +153,19 @@ func TestEnrollRoleIsRefusedEverywhereElse(t *testing.T) {
 	}
 
 	// Values a column grant cannot restrict: the two enrollment guards of 00027 refuse them (42501) for this role only.
+	// The details an action defines (internal/store/enrollment_agent.go): the keys are exactly these.
+	keys := map[string]string{
+		"enrollment.claim":      `{"attempt_id":"a","enrollment_id":"e","host_id":"h","key_fingerprint":"f"}`,
+		"agent.cert_issue":      `{"agent_id":"a","enrollment_id":"e","host_id":"h","issuer_key_id":"i","serial":"s"}`,
+		"enrollment.cert_fetch": `{"agent_id":"a","attempt_id":"t","delivery":"first","enrollment_id":"e","host_id":"h","serial":"s"}`,
+		"enrollment.expire":     `{"enrollment_id":"e","from_state":"issued","host_id":"h"}`,
+	}
 	audit := func(action string) string {
-		return `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), '` + action + `', 'success', 'ok')`
+		d := keys[action]
+		if d == "" {
+			d = "{}"
+		}
+		return `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code, details) VALUES (now(), '` + action + `', 'success', 'ok', '` + d + `')`
 	}
 	for _, a := range []string{"auth.login", "auth.bootstrap", "role.grant", "user.create", "token.create", "authz.denied", "audit.prune", "agent.revoke", "agent.identity_create",
 		"host.create", "enrollment.approve", "enrollment.revoke", "enrollment.reject", "enrollment.activate", "enrollment.create", "run.create"} {
@@ -157,6 +174,29 @@ func TestEnrollRoleIsRefusedEverywhereElse(t *testing.T) {
 	for _, a := range []string{"enrollment.claim", "agent.cert_issue", "enrollment.cert_fetch", "enrollment.expire"} {
 		if _, err := en.Exec(ctx, audit(a)); err != nil {
 			t.Errorf("audit action %s must be allowed: %s", a, describe(err))
+		}
+	}
+	// Review F4: inside the four actions the row is still bound to what the action defines.
+	row := func(action, result, code, details string) string {
+		return `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code, details) VALUES (now(), '` + action + `', '` + result + `', '` + code + `', '` + details + `')`
+	}
+	refused("claim without details", row("enrollment.claim", "success", "ok", "{}"))
+	refused("claim with an extra key", row("enrollment.claim", "success", "ok", `{"attempt_id":"a","enrollment_id":"e","host_id":"h","key_fingerprint":"f","note":"x"}`))
+	refused("claim with a missing key", row("enrollment.claim", "success", "ok", `{"attempt_id":"a","enrollment_id":"e","host_id":"h"}`))
+	refused("expire with the keys of a claim", row("enrollment.expire", "success", "ok", keys["enrollment.claim"]))
+	refused("a failure row", row("enrollment.claim", "failure", "ok", keys["enrollment.claim"]))
+	refused("another code", row("enrollment.claim", "success", "forged", keys["enrollment.claim"]))
+	if _, err := en.Exec(ctx, row("enrollment.claim", "success", "ok", `[1]`)); err == nil {
+		t.Error("an array as details was accepted")
+	}
+	// The writer's clock is not trusted: a back-dated or future-dated row is stamped with the database's own time.
+	for _, ts := range []string{`now() - interval '40 days'`, `now() + interval '40 days'`} {
+		if _, err := en.Exec(ctx, `INSERT INTO sakuraops.audit_events (occurred_at, action, result, code, details) VALUES (`+ts+`, 'enrollment.claim', 'success', 'ok', '`+keys["enrollment.claim"]+`')`); err != nil {
+			t.Fatalf("%s: %s", ts, describe(err))
+		}
+		var skew float64
+		if err := e.c.superConn(t, e.db).QueryRow(ctx, `SELECT abs(extract(epoch FROM now() - occurred_at)) FROM sakuraops.audit_events ORDER BY seq DESC LIMIT 1`).Scan(&skew); err != nil || skew > 30 {
+			t.Errorf("a writer-supplied time (%s) was kept: skew %.0f s (%v)", ts, skew, err)
 		}
 	}
 	// The same actions are not restricted for the hub's role: the guard is for the enrollment role only.
@@ -168,15 +208,23 @@ func TestEnrollRoleIsRefusedEverywhereElse(t *testing.T) {
 
 	// State transitions that pass the column grant (state, closed_at, closed_reason are granted) but are not the claim.
 	for name, q := range map[string]string{
-		"approve":                 `UPDATE sakuraops.enrollment_invites SET state = 'approved', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"reject":                  `UPDATE sakuraops.enrollment_invites SET state = 'rejected', closed_at = now(), closed_reason = 'fingerprint_mismatch', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"revoke a pending invite": `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'host_retired', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"revoke an issued invite": `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'identity_revoked', updated_at = now() WHERE id = '` + inv2.Id + `'`,
-		"activate":                `UPDATE sakuraops.enrollment_invites SET state = 'active', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"claim twice":             `UPDATE sakuraops.enrollment_invites SET state = 'claimed', claimed_at = now(), updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"back to issued":          `UPDATE sakuraops.enrollment_invites SET state = 'issued', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"expire a pending invite": `UPDATE sakuraops.enrollment_invites SET state = 'expired', closed_at = now(), closed_reason = 'expired', updated_at = now() WHERE id = '` + inv3.Id + `'`,
-		"touch without a change":  `UPDATE sakuraops.enrollment_invites SET updated_at = now() WHERE id = '` + inv2.Id + `'`,
+		"approve":                           `UPDATE sakuraops.enrollment_invites SET state = 'approved', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"reject":                            `UPDATE sakuraops.enrollment_invites SET state = 'rejected', closed_at = now(), closed_reason = 'fingerprint_mismatch', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"revoke a pending invite":           `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'host_retired', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"revoke an issued invite":           `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'identity_revoked', updated_at = now() WHERE id = '` + inv2.Id + `'`,
+		"activate":                          `UPDATE sakuraops.enrollment_invites SET state = 'active', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"claim twice":                       `UPDATE sakuraops.enrollment_invites SET state = 'claimed', claimed_at = now(), updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"back to issued":                    `UPDATE sakuraops.enrollment_invites SET state = 'issued', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"expire a pending invite":           `UPDATE sakuraops.enrollment_invites SET state = 'expired', closed_at = now(), closed_reason = 'expired', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"claimed -> revoked (host_retired)": `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'host_retired', updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"claimed -> revoked (identity)":     `UPDATE sakuraops.enrollment_invites SET state = 'revoked', closed_at = now(), closed_reason = 'identity_revoked', updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"claimed -> rejected":               `UPDATE sakuraops.enrollment_invites SET state = 'rejected', closed_at = now(), closed_reason = 'fingerprint_mismatch', mismatches = 0, updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"claimed -> expired":                `UPDATE sakuraops.enrollment_invites SET state = 'expired', closed_at = now(), closed_reason = 'expired', updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"claimed -> approved":               `UPDATE sakuraops.enrollment_invites SET state = 'approved', updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"claimed -> issued":                 `UPDATE sakuraops.enrollment_invites SET state = 'issued', updated_at = now() WHERE id = '` + inv4.Id + `'`,
+		"pending -> claimed":                `UPDATE sakuraops.enrollment_invites SET state = 'claimed', updated_at = now() WHERE id = '` + inv3.Id + `'`,
+		"issued -> pending (skips claim)":   `UPDATE sakuraops.enrollment_invites SET state = 'pending_verification', updated_at = now() WHERE id = '` + inv2.Id + `'`,
+		"touch without a change":            `UPDATE sakuraops.enrollment_invites SET updated_at = now() WHERE id = '` + inv2.Id + `'`,
 	} {
 		refused(name, q)
 	}
@@ -185,6 +233,28 @@ func TestEnrollRoleIsRefusedEverywhereElse(t *testing.T) {
 	}
 	if s := w.state(inv3.Id); s != "pending_verification" {
 		t.Errorf("the refused statements changed an invite: %s", s)
+	}
+	if s := w.state(inv4.Id); s != "claimed" {
+		t.Errorf("the refused statements changed a claimed invite: %s", s)
+	}
+
+	// Review F5: resource limits of the role and large objects.
+	var lim int
+	var cfg string
+	if err := e.c.superConn(t, e.db).QueryRow(ctx, `SELECT rolconnlimit, coalesce(array_to_string(rolconfig, ';'), '') FROM pg_roles WHERE rolname = 'sakuraops_enroll'`).Scan(&lim, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if lim != 16 || !strings.Contains(cfg, "statement_timeout=15s") || !strings.Contains(cfg, "idle_in_transaction_session_timeout=30s") {
+		t.Errorf("the enrollment role's limits: connection limit %d, config %q", lim, cfg)
+	}
+	refused("create a large object", `SELECT lo_create(0)`)
+	refused("create a large object (lo_creat)", `SELECT lo_creat(-1)`)
+	refused("create a large object (lo_from_bytea)", `SELECT lo_from_bytea(0, 'x'::bytea)`)
+	for _, role := range []string{"sakuraops_app", "sakuraops_signer", "sakuraops_issuer", "sakuraops_gateway", "sakuraops_worker"} {
+		var ok bool
+		if err := e.c.superConn(t, e.db).QueryRow(ctx, `SELECT has_function_privilege($1, 'pg_catalog.lo_create(oid)', 'EXECUTE')`, role).Scan(&ok); err != nil || ok {
+			t.Errorf("%s can still create large objects (%v)", role, err)
+		}
 	}
 }
 

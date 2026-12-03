@@ -59,9 +59,27 @@ GRANT INSERT (occurred_at, action, result, code, client_addr, request_id, detail
 -- unchanged), is SECURITY INVOKER and reads nothing.
 -- +goose StatementBegin
 CREATE FUNCTION sakuraops.audit_events_enroll_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = sakuraops, pg_catalog AS $$
+DECLARE
+    want text[];
 BEGIN
-    IF current_user = 'sakuraops_enroll' AND NEW.action NOT IN ('enrollment.claim', 'agent.cert_issue', 'enrollment.cert_fetch', 'enrollment.expire') THEN
-        RAISE EXCEPTION 'permission denied: the enrollment role may only write enrollment audit actions' USING ERRCODE = 'insufficient_privilege';
+    IF current_user = 'sakuraops_enroll' THEN
+        want := CASE NEW.action
+            WHEN 'enrollment.claim'      THEN ARRAY['attempt_id', 'enrollment_id', 'host_id', 'key_fingerprint']
+            WHEN 'agent.cert_issue'      THEN ARRAY['agent_id', 'enrollment_id', 'host_id', 'issuer_key_id', 'serial']
+            WHEN 'enrollment.cert_fetch' THEN ARRAY['agent_id', 'attempt_id', 'delivery', 'enrollment_id', 'host_id', 'serial']
+            WHEN 'enrollment.expire'     THEN ARRAY['enrollment_id', 'from_state', 'host_id']
+        END;
+        IF want IS NULL THEN
+            RAISE EXCEPTION 'permission denied: the enrollment role may only write enrollment audit actions' USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        -- The row says what happened and when, as this database saw it: the writer's own clock is not trusted, the result and code are the
+        -- success the process records, and the details are exactly the keys of the action (a host that does not exist is still possible: the
+        -- trail of a compromised process is flooding and wrong ids, never another kind of event or another time).
+        IF NEW.result <> 'success' OR NEW.code <> 'ok' OR jsonb_typeof(NEW.details) <> 'object'
+           OR ARRAY(SELECT jsonb_object_keys(NEW.details) ORDER BY 1) <> want THEN
+            RAISE EXCEPTION 'permission denied: the enrollment role writes only the audit rows its actions define' USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        NEW.occurred_at := clock_timestamp();
     END IF;
     RETURN NEW;
 END $$;

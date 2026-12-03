@@ -63,10 +63,12 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.QueryRow(ctx, "SELECT 1").Scan(&one)
 }
 
-// CurrentUser returns the database role of the connection.
+// CurrentUser returns the database role of the connection. When the session user is another role (a login role that was switched with
+// SET ROLE or an equivalent: not something any SakuraOps DSN does) the answer is "current/session", which is never a SakuraOps role
+// name, so every binary that compares it with its own role (worker, signer, issuer, gateway, enrollment, audit prune) refuses to run.
 func (s *Store) CurrentUser(ctx context.Context) (string, error) {
 	var u string
-	err := s.pool.QueryRow(ctx, "SELECT current_user::text").Scan(&u)
+	err := s.pool.QueryRow(ctx, "SELECT CASE WHEN session_user = current_user THEN current_user::text ELSE current_user::text || '/' || session_user::text END").Scan(&u)
 	return u, err
 }
 

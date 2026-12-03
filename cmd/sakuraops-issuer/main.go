@@ -3,7 +3,7 @@
 // gateway and the signer. See docs/dev/issuer.md.
 //
 //	sakuraops-issuer init-ca -out-dir DIR [-name NAME] [-valid-days N]
-//	sakuraops-issuer serve   -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-validity 168h] [-envs lab[,prod]]
+//	sakuraops-issuer serve   -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-direct-uid N[,M]] [-validity 168h] [-envs lab[,prod]]
 //	sakuraops-issuer request -socket PATH -agent-id UUID -csr FILE -out CERTFILE     (client of the socket: lab helper)
 //	sakuraops-issuer info    -socket PATH                                             (client of the socket)
 //
@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -122,6 +123,7 @@ func serve(args []string, stderr io.Writer) int {
 	uids := fs.String("allowed-uid", "", "comma-separated peer uids allowed to connect (required)")
 	validity := fs.Duration("validity", agentident.DefaultValidity, "certificate validity (1h..720h)")
 	envs := fs.String("envs", "lab", "comma-separated host environments the issuer certifies (lab, prod)")
+	direct := fs.String("direct-uid", "", "optional comma-separated subset of -allowed-uid that may have a certificate issued WITHOUT an approved enrollment (the lab helper); every other peer, the enrollment process included, gets one only for the key of an approved enrollment attempt, once")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *caDir == "" || *urlFile == "" || *socket == "" || *uids == "" {
 		usage(stderr)
 		return exitUsage
@@ -130,6 +132,19 @@ func serve(args []string, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
+	}
+	var directUIDs []uint32
+	if *direct != "" {
+		if directUIDs, err = parseUIDs(*direct); err != nil {
+			fmt.Fprintln(stderr, "-direct-uid must be a comma-separated list of numeric uids")
+			return exitUsage
+		}
+		for _, d := range directUIDs {
+			if !slices.Contains(allowed, d) {
+				fmt.Fprintln(stderr, "-direct-uid must be a subset of -allowed-uid")
+				return exitUsage
+			}
+		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
@@ -161,7 +176,7 @@ func serve(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "serve: the database role must be %s (refusing to run as another role)\n", issuerRole)
 		return exitConfig
 	}
-	svc, err := issuer.New(ca, sqlstore.New(st), issuer.Config{Validity: *validity, AllowedEnvs: strings.Split(*envs, ",")})
+	svc, err := issuer.New(ca, sqlstore.New(st), issuer.Config{Validity: *validity, AllowedEnvs: strings.Split(*envs, ","), DirectUIDs: directUIDs})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig

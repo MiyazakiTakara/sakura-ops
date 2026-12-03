@@ -180,9 +180,11 @@ relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE R
 relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
 relation enrollment_attempts [r] sakuraops_app: SELECT INSERT UPDATE(cert_issued_at,cert_issuer_key_id,cert_serial,nonce_expires_at,nonce_hash)
 relation enrollment_attempts [r] sakuraops_enroll: SELECT INSERT(created_at,credential_expires_at,credential_hash,csr_pem,host_id,invite_id,key_fingerprint,source_addr) UPDATE(cert_issued_at,cert_issuer_key_id,cert_serial,nonce_expires_at,nonce_hash)
+relation enrollment_attempts [r] sakuraops_issuer: SELECT(cert_serial,invite_id,key_fingerprint)
 relation enrollment_attempts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation enrollment_invites [r] sakuraops_app: SELECT INSERT UPDATE(agent_id,approved_at,approved_by,claimed_at,closed_at,closed_by,closed_reason,mismatches,pending_at,state,updated_at)
 relation enrollment_invites [r] sakuraops_enroll: SELECT UPDATE(claimed_at,closed_at,closed_reason,pending_at,state,updated_at)
+relation enrollment_invites [r] sakuraops_issuer: SELECT(agent_id,id,state)
 relation enrollment_invites [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_facts [r] sakuraops_app: SELECT
@@ -267,7 +269,7 @@ relation users [r] sakuraops_signer: SELECT(disabled,id,revision)
 relation users [r] sakuraops_worker: SELECT(disabled,id,revision)
 role postgres: super=true login=true createdb=true createrole=true replication=true bypassrls=true inherit=true connlimit=-1
 role sakuraops_app: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
-role sakuraops_enroll: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_enroll: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=16
 role sakuraops_gateway: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_issuer: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_migrator: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1

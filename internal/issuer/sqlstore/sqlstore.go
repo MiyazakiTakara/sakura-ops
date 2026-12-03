@@ -75,6 +75,21 @@ func (t *tx) Identity(ctx context.Context, agentID string) (issuer.Identity, boo
 	return issuer.Identity{ID: r.ID.String(), HostID: r.HostID.String(), State: r.State, HostState: r.HostState, HostEnv: r.HostEnv}, true, nil
 }
 
+func (t *tx) Binding(ctx context.Context, agentID string) (issuer.Binding, bool, error) {
+	id, ok := uuid(agentID)
+	if !ok {
+		return issuer.Binding{}, false, nil
+	}
+	r, err := t.q.IssuerGetEnrollmentBinding(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return issuer.Binding{}, false, nil
+	}
+	if err != nil {
+		return issuer.Binding{}, false, err
+	}
+	return issuer.Binding{KeyFingerprint: r.KeyFingerprint, Issued: r.Issued}, true, nil
+}
+
 func (t *tx) Insert(ctx context.Context, r issuer.Record) error {
 	aid, ok1 := uuid(r.AgentID)
 	hid, ok2 := uuid(r.HostID)

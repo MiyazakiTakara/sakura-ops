@@ -332,7 +332,7 @@ launch() {
       start signer serve -key "${LAB}/signer/signer.key" -database-url-file "${LAB}/secrets/signer_database_url" -socket "${LAB}/run/signer.sock" -allowed-uid "${uid}" -simulator lab
       wait_for "the signer socket" 30 test -S "${LAB}/run/signer.sock" ;;
     issuer)
-      start issuer serve -ca-dir "${LAB}/issuer" -database-url-file "${LAB}/secrets/issuer_database_url" -socket "${LAB}/run/issuer.sock" -allowed-uid "${uid}"
+      start issuer serve -ca-dir "${LAB}/issuer" -database-url-file "${LAB}/secrets/issuer_database_url" -socket "${LAB}/run/issuer.sock" -allowed-uid "${uid}" -direct-uid "${uid}"
       wait_for "the issuer socket" 30 test -S "${LAB}/run/issuer.sock" ;;
     gateway)
       start gateway serve -listen "127.0.0.1:${GW_PORT}" -tls-cert "${LAB}/gateway-tls/server.crt" -tls-key "${LAB}/gateway-tls/server.key" \

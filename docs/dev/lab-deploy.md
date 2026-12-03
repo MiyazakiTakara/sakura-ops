@@ -408,6 +408,10 @@ otherwise; the name must match what the agent connects to). The invite is create
 must exist first and `lab-secrets.sh` never touches an existing directory. Make them with a one-off run of the script into a NEW directory and copy only the four enroll files plus `public/enroll-server-ca.crt` into the existing
 secrets directory (as root, `0400`, owner 10001 for `enroll_password` and 10008 for the other three), then run `update`. `preflight` fails with the missing file names until you have done it. No existing secret, volume or backup is changed.
 
+**Rollback of the FIRST update to part C.** The old stack had no `enroll` container, so `update` tags no `sakuraops-lab-enroll:previous` and the backup's manifest has an empty `image_enroll=`. `restore --tag previous` of such a backup leaves the `enroll` service out (it says so, does not require or fake an image, starts the other services and does not wait for `enroll`): the restored stack is the old one. The next `update` made from a part C stack records and tags the enrollment image as usual. (Tagging the new image as `previous` was rejected as misleading: it would restore the enrollment process into a stack that is meant to predate it.) Checked statically by `TestRestoreSkipsTheEnrollServiceOfAnOlderBackup`.
+
+**Issuer binding.** The Compose issuer has no `-direct-uid`: its only peer (uid 10008) is bound to approved enrollment attempts (migration 00028, docs/dev/issuer.md). `scripts/lab.sh` marks its own uid direct because the lab helper that certifies the simulated agents runs as the same user; that is lab-only and says nothing about the Compose stack (`internal/labdeploy` refuses `-direct-uid` there).
+
 **State and backup.** The enrollment process keeps nothing on disk. Everything it writes is in PostgreSQL (covered by the dump); the issuer volume it mounts holds a socket only. `restore` and `update` therefore list `enroll` among the images
 and nothing more.
 

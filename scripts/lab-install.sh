@@ -140,9 +140,11 @@ cmd_preflight() {
   note "preflight passed"
 }
 
+skip_enroll=0 # set by restore for a backup that predates the enrollment process
 wait_healthy() {
   local s state bad=0
   for s in postgres hub front signer issuer gateway worker enroll; do
+    if [[ "${s}" == enroll && "${skip_enroll}" == 1 ]]; then continue; fi
     state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$(compose ps -a -q "${s}")" 2>/dev/null || true)"
     if [[ "${state}" != "running healthy" ]]; then echo "lab-install: ${s}: '${state}'" >&2; bad=1; fi
   done
@@ -280,10 +282,18 @@ cmd_restore() {
   done
   if docker volume inspect "${name}_pgdata" >/dev/null 2>&1; then die "the project ${name} already has a database volume (${name}_pgdata); restore never overwrites data: choose a new --project name"; fi
   cmd_preflight
+  # A backup made by a stack that had no enrollment process (the first update to part C) records no image for it, and the update could not tag
+  # one as ':previous' (there was no container). Restoring that backup must not need one: the service is left out, not faked with a newer image.
+  if [[ -z "$(sed -n 's/^image_enroll=//p' "${from}/manifest.txt")" ]]; then
+    skip_enroll=1
+    note "the backup records no enrollment process image (it predates part C): the restored stack starts without the enroll service"
+  fi
   for b in hub migrate signer issuer gateway worker enroll front postgres; do
+    if [[ "${b}" == enroll && "${skip_enroll}" == 1 ]]; then continue; fi
     docker image inspect "sakuraops-lab-${b}:${tag}" >/dev/null 2>&1 || die "image sakuraops-lab-${b}:${tag} does not exist on this machine (no image is built or pulled by restore)"
   done
   for b in hub migrate signer issuer gateway worker enroll front postgres; do
+    if [[ "${b}" == enroll && "${skip_enroll}" == 1 ]]; then continue; fi
     id="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${b}:${tag}")"
     if [[ "$(sed -n "s/^image_${b}=//p" "${from}/manifest.txt")" != "${id}" ]]; then
       echo "lab-install: WARNING: the ${b} image tagged ${tag} is not the image that wrote this backup" >&2
@@ -303,7 +313,11 @@ cmd_restore() {
   if (( cur > latest )); then
     die "the backup's schema version (${cur}) is newer than the migrations of the ${tag} images (${latest}): refusing to start them. Use --tag local with images built from the newer source. The new project ${name} was left stopped for inspection (nothing deleted)"
   fi
-  compose up -d --no-build --wait --wait-timeout 300
+  if [[ "${skip_enroll}" == 1 ]]; then
+    compose up -d --no-build --wait --wait-timeout 300 postgres hub front signer issuer gateway worker
+  else
+    compose up -d --no-build --wait --wait-timeout 300
+  fi
   wait_healthy || die "the restored stack is not healthy; it was left running for inspection (docker compose -p ${name} ps/logs). Nothing was deleted."
   note "restored into project ${name}. The old stack and its volumes are untouched; stop it yourself (docker compose down, never -v) when you are satisfied."
 }

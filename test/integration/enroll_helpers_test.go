@@ -70,7 +70,7 @@ type enrollWorld struct {
 func newEnrollWorld(t *testing.T, rate enrollment.RateConfig) *enrollWorld {
 	t.Helper()
 	e := newRBACEnv(t, authOpts{idle: 48 * time.Hour, abs: 72 * time.Hour, reauth: 15 * time.Minute})
-	ie := newIssuerEnv(t, e, issuerOpts{})
+	ie := newIssuerEnv(t, e, issuerOpts{bound: true}) // like the lab Compose issuer: the enrollment peer is bound to approved attempts
 	if rate.PerSource == 0 {
 		rate.PerSource = 100000
 	}

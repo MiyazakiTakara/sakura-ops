@@ -110,6 +110,18 @@ ALTER ROLE sakuraops_gateway WITH LOGIN PASSWORD :'gateway_password';
 ALTER ROLE sakuraops_worker WITH LOGIN PASSWORD :'worker_password';
 ALTER ROLE sakuraops_enroll WITH LOGIN PASSWORD :'enroll_password';
 
+-- The enrollment process is the internet-facing one: bound what a compromised copy can use up (issue #99 review F5). 16 connections (the
+-- process pools 8), no statement longer than 15 s and no transaction left idle for more than 30 s, as role defaults (the process asks for the
+-- same; a connection made by anyone else with this role's password gets them too).
+ALTER ROLE sakuraops_enroll CONNECTION LIMIT 16;
+ALTER ROLE sakuraops_enroll SET statement_timeout = '15s';
+ALTER ROLE sakuraops_enroll SET idle_in_transaction_session_timeout = '30s';
+
+-- Large objects: nothing in SakuraOps uses them, but every role may create them by default and they are an unbounded store outside any table
+-- grant. Creation is withdrawn from PUBLIC in this database (a superuser can still use them; lo_import from a server file already is
+-- superuser-only).
+REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC;
+
 -- Nothing for PUBLIC: only the seven roles may connect, and nobody creates in public.
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()) \gexec
 SELECT format('GRANT CONNECT ON DATABASE %I TO sakuraops_migrator, sakuraops_app, sakuraops_signer, sakuraops_issuer, sakuraops_gateway, sakuraops_worker, sakuraops_enroll', current_database()) \gexec

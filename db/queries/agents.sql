@@ -40,6 +40,13 @@ SELECT i.id, i.host_id, i.state, h.state AS host_state, h.env AS host_env
 FROM sakuraops.agent_identities i JOIN sakuraops.hosts h ON h.id = i.host_id
 WHERE i.id = @id::uuid;
 
+-- name: IssuerGetEnrollmentBinding :one
+-- The enrollment an identity was created for (issue #99 review F1): the APPROVED invite whose agent_id it is, and its attempt's claimed key and
+-- whether a certificate was already recorded. Exactly the five columns migration 00028 grants the issuer.
+SELECT a.key_fingerprint, (a.cert_serial IS NOT NULL)::bool AS issued
+FROM sakuraops.enrollment_invites i JOIN sakuraops.enrollment_attempts a ON a.invite_id = i.id
+WHERE i.agent_id = @agent_id::uuid AND i.state = 'approved';
+
 -- name: InsertAgentCertificate :exec
 INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, issued_at, cert_der)
 VALUES (@issuer_key_id, @serial, @agent_id, @host_id, @key_fingerprint, @not_before, @not_after, @issued_at, @cert_der);

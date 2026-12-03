@@ -190,6 +190,7 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"signer volume on the issuer", "      - issuer_run:/run/sakuraops/issuer", "      - signer_run:/run/sakuraops/signer", "not allowed"},
 		{"env_file", "  worker:\n", "  worker:\n    env_file: .env\n", "env_file"},
 		// Issue #99: the separate enrollment process.
+		{"issuer with a direct uid", "      - \"-allowed-uid\"\n      - \"10008\"\n", "      - \"-allowed-uid\"\n      - \"10008\"\n      - \"-direct-uid\"\n      - \"10008\"\n", "-direct-uid"},
 		{"enroll on all interfaces", `"${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}:8444"`, `"0.0.0.0:8444:8444"`, "must be 127.0.0.1"},
 		{"enroll bind default is not loopback", `${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_ENROLL_BIND:-0.0.0.0}`, "must be 127.0.0.1"},
 		{"enroll with the gateway bind variable", `${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}`, "must be 127.0.0.1"},
