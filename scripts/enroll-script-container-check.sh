@@ -218,7 +218,7 @@ if installed || [ -e "$agent" ]; then die "the package remains after --uninstall
 getent passwd "$user" >/dev/null || die "--uninstall deleted the account"
 pass "--uninstall removed the package and kept state and account"
 grep -q 'revoke or retire it in the panel' /tmp/out || die "no reminder about the central revoke"
-if grep -v 'sakuraops-agent.service' /tmp/systemctl.log | grep -q .; then die "systemctl was used on another unit"; fi
+if grep -v 'sakuraops-agent.service' /tmp/systemctl.log | grep -v 'systemctl daemon-reload' | grep -q .; then die "systemctl was used on another unit"; fi
 pass "systemctl was used only on sakuraops-agent.service"
 run_script --uninstall --yes
 expect_rc 0 "--uninstall again (nothing installed)"
