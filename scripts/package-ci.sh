@@ -51,6 +51,8 @@ openssl version
 ( umask 077 && openssl genpkey -algorithm ed25519 -out "${work}/keys/other.key" 2>/dev/null )
 openssl pkey -in "${work}/keys/release.key" -pubout -out "${work}/pin/release.pub"
 openssl pkey -in "${work}/keys/other.key" -pubout -out "${work}/pin/other.pub"
+# A throwaway CA certificate for the installer-script container check (the key is discarded at once: nothing is ever issued from it).
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null -out "${work}/pin/ca.crt" -subj "/CN=ci-ephemeral-ca" -days 1 2>/dev/null
 stat -c '  %a %n' "${work}"/keys/*.key | sed "s#${work}/##"
 
 sde="$(git log -1 --format=%ct)"
@@ -233,6 +235,11 @@ if [[ "${containers}" == 1 ]]; then
 		docker run --rm --network none \
 			-v "${work}/dist-a:/dist-a:ro" -v "${work}/dist-b:/dist-b:ro" -v "${work}/pin:/pin:ro" -v "${work}/bin:/tools:ro" -v "${root}/scripts:/ci:ro" \
 			"${image}" sh /ci/package-container-check.sh "${fmt}" /dist-a "/dist-a/${pa}" /dist-b "/dist-b/${pb}" /pin/release.pub /tools/sakuraops-release "${ver_a}" "${ver_b}"
+		# NEXT-025: the real installer script against the same signed release (no network; systemd and SELinux are NOT RUN in a container).
+		step "disposable container ${image%%@*} (${fmt}): sakuraops-enroll.sh (verify, install, configure, enroll up to the network, uninstall, purge)"
+		docker run --rm --network none \
+			-v "${work}/dist-a:/dist-a:ro" -v "${work}/pin:/pin:ro" -v "${work}/bin:/tools:ro" -v "${root}/scripts:/ci:ro" -v "${root}/deployment/enroll:/enroll:ro" \
+			"${image}" sh /ci/enroll-script-container-check.sh "${fmt}" /dist-a /pin /tools/sakuraops-release "${ver_a}"
 	done
 else
 	echo "NOT RUN: container install checks (--no-containers)"
