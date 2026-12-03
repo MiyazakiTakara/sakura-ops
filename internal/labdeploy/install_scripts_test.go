@@ -134,7 +134,7 @@ func TestBootstrapScriptRefusals(t *testing.T) {
 		{"bad username", env, []string{"--username", "a b"}, 2, "username"},
 		{"username with a slash", env, []string{"--username", "../x"}, 2, "username"},
 		{"unknown flag", env, []string{"--username", "alice", "--password", "x"}, 2, "usage"},
-		{"no secrets directory", []string{"PATH=" + pathWithoutDocker(t)}, []string{"--username", "alice"}, 1, "SAKURAOPS_LAB_SECRETS_DIR"},
+		{"no secrets directory", []string{"PATH=" + pathWithoutDocker(t)}, []string{"--username", "alice"}, 1, "--secrets-dir"},
 		{"password file needs root", env, []string{"--username", "alice", "--password-file", pw}, 3, "needs root"},
 		{"no terminal", env, []string{"--username", "alice"}, 3, "no terminal"},
 	}

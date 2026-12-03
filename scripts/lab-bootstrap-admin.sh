@@ -4,11 +4,11 @@
 # and never accepts the password through argv or the environment. LAB ONLY. Prints no password.
 #
 #   scripts/lab-bootstrap-admin.sh --username NAME                      password typed twice on the terminal, no echo (needs a TTY)
-#   sudo -E scripts/lab-bootstrap-admin.sh --username NAME --password-file FILE
+#   sudo scripts/lab-bootstrap-admin.sh --secrets-dir DIR --username NAME --password-file FILE
 #                                                                        password from a file (0600 or tighter, a regular file you own);
 #                                                                        root is needed to give the temporary copy to the hub's uid
-#   --project NAME selects another Compose project (for example a restored one). SAKURAOPS_LAB_SECRETS_DIR must be set
-#   (sudo -E keeps it). The password file is only read; the temporary copy in a 0700 directory is deleted when the script ends.
+#   --project NAME selects another Compose project (for example a restored one). The secrets directory is --secrets-dir DIR or
+#   SAKURAOPS_LAB_SECRETS_DIR (sudo does not pass the environment on, so use the flag with sudo). The password file is only read; the temporary copy in a 0700 directory is deleted when the script ends.
 #   Delete or shred your own password file afterwards.
 #
 # Exit codes: 0 created; 1 failure; 2 usage; 3 refused (unsafe password file, no TTY, policy: at least 12 characters); 4 an administrator
@@ -21,7 +21,7 @@ compose_file="${root}/deployment/compose/compose.lab.yaml"
 hub_uid=10002
 
 usage() {
-  echo "usage: lab-bootstrap-admin.sh --username NAME [--password-file FILE] [--project NAME]" >&2
+  echo "usage: lab-bootstrap-admin.sh --username NAME [--password-file FILE] [--secrets-dir DIR] [--project NAME]" >&2
   exit 2
 }
 
@@ -32,6 +32,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --username) [[ $# -ge 2 ]] || usage; username="$2"; shift 2 ;;
     --password-file) [[ $# -ge 2 ]] || usage; pwfile="$2"; shift 2 ;;
+    --secrets-dir) [[ $# -ge 2 ]] || usage; SAKURAOPS_LAB_SECRETS_DIR="$2"; shift 2 ;;
     --project) [[ $# -ge 2 ]] || usage; project="$2"; shift 2 ;;
     *) usage ;;
   esac
@@ -41,7 +42,8 @@ if [[ ! "${username}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
   echo "lab-bootstrap-admin: the username must be 1-64 ASCII letters, digits, '.', '_' or '-', starting with a letter or digit" >&2
   exit 2
 fi
-: "${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR (with sudo use -E)}"
+: "${SAKURAOPS_LAB_SECRETS_DIR:?give --secrets-dir DIR or set SAKURAOPS_LAB_SECRETS_DIR}"
+export SAKURAOPS_LAB_SECRETS_DIR
 
 compose=(docker compose -f "${compose_file}")
 if [[ -n "${project}" ]]; then compose+=(-p "${project}"); fi
@@ -60,7 +62,7 @@ if [[ -z "${pwfile}" ]]; then
   run_bootstrap --entrypoint /sakuraops-server hub admin bootstrap -database-url-file /run/secrets/app_database_url -username "${username}" || rc=$?
 else
   if [[ "$(id -u)" != 0 ]]; then
-    echo "lab-bootstrap-admin: --password-file needs root (sudo -E) to hand a private copy to the hub's uid ${hub_uid}; or omit it and type the password" >&2
+    echo "lab-bootstrap-admin: --password-file needs root (sudo) to hand a private copy to the hub's uid ${hub_uid}; or omit it and type the password" >&2
     exit 3
   fi
   if [[ ! -f "${pwfile}" || -L "${pwfile}" ]]; then
