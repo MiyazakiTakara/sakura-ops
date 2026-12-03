@@ -1,0 +1,93 @@
+name: Lab Compose
+
+# Pull requests only: no push, schedule or manual trigger, no secrets, no deploy. Brings the LAB central deployment
+# (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md, part A of #105) up from scratch on the runner, with secrets and keys
+# generated for this run only, and checks it: health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway
+# certificate, the simulator being off, restart without data loss and the negative cases. LAB ONLY; a real homelab VM is NOT RUN here.
+# Not a required check (the coordinator decides).
+on:
+  pull_request:
+    branches:
+      - v2/native-agent-blueprint
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-compose-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab-compose:
+    name: Lab Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scratch paths (outside the workspace)
+        run: |
+          echo "LAB_WORK=${RUNNER_TEMP}/lab-work" >> "${GITHUB_ENV}"
+          echo "SAKURAOPS_LAB_SECRETS_DIR=${RUNNER_TEMP}/lab-secrets" >> "${GITHUB_ENV}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Static policy of the deployment files (no docker) and the probe
+        run: go test -race -count=1 ./internal/labdeploy/... ./cmd/sakuraops-probe/...
+      - name: ShellCheck
+        run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh
+      - name: Docker Engine version (at least 28.0, printed in the log)
+        run: scripts/lab-compose-check.sh preflight
+      - name: Build the lab images
+        run: |
+          # Compose wants the secrets variable even to build; empty placeholders are enough for that and are removed again.
+          ph="${RUNNER_TEMP}/lab-placeholder"
+          mkdir "${ph}"
+          sed -n 's#.*}/\([a-z_]*\)$#\1#p' deployment/compose/compose.lab.yaml | sort -u | while read -r n; do : >"${ph}/${n}"; done
+          SAKURAOPS_LAB_SECRETS_DIR="${ph}" docker compose -f deployment/compose/compose.lab.yaml build
+          rm -rf "${ph}"
+      - name: Generate the lab secrets and keys (fresh, outside the repository, never printed)
+        run: |
+          mkdir "${LAB_WORK}"
+          sudo scripts/lab-secrets.sh "${SAKURAOPS_LAB_SECRETS_DIR}"
+      - name: Start the stack from scratch
+        id: up
+        run: docker compose -f deployment/compose/compose.lab.yaml up -d --wait --wait-timeout 300
+      - name: Health and readiness
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh health
+      - name: Ports are loopback only
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh ports
+      - name: Container hardening
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh hardening
+      - name: Each service sees only its own secrets
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh secrets
+      - name: Network isolation
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh networks
+      - name: Gateway certificate and TLS
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh gateway-tls
+      - name: Images carry no lab seam; simulator plan refused on a fresh host (not proof the simulator is off)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh simulator
+      - name: Restart keeps data
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh persistence
+      - name: Negative cases (missing secret, wrong DB password, role limits)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh negative
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker compose -f deployment/compose/compose.lab.yaml ps -a
+          docker compose -f deployment/compose/compose.lab.yaml logs --no-color --tail=60
+      - name: Tear down and remove the volumes (ephemeral CI runner only)
+        if: always()
+        run: |
+          docker compose -f deployment/compose/compose.lab.yaml down -v --remove-orphans
+          sudo rm -rf "${SAKURAOPS_LAB_SECRETS_DIR}" "${LAB_WORK}"
