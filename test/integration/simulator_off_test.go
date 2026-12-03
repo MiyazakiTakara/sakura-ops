@@ -89,8 +89,9 @@ func TestSimulatorOffWorker(t *testing.T) {
 		store  task.SimulatorMode // sqlstore.WithSimulator: the capability rule before signing
 		reason string
 	}{
-		"worker and store off (the default)":       {task.SimulatorOff, task.SimulatorOff, "simulator_disabled"},
-		"recheck on, store off: the store refuses": {task.SimulatorLab, task.SimulatorOff, "simulator_disabled"},
+		"worker and store off (the default)":          {task.SimulatorOff, task.SimulatorOff, "simulator_disabled"},
+		"recheck on, store off: the store refuses":    {task.SimulatorLab, task.SimulatorOff, "simulator_disabled"},
+		"recheck off, store lab: the recheck refuses": {task.SimulatorOff, task.SimulatorLab, "simulator_disabled"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDelWorld(t)
@@ -156,7 +157,7 @@ func TestSimulatorOffSignerRefusesToSign(t *testing.T) {
 	if sg.n.Load() == 0 {
 		t.Fatal("the worker never reached the signer: the test proves nothing")
 	}
-	if st, why := d.hostRunOf(run.Id); st == "running" || st == "succeeded" || why == "" {
+	if st, why := d.hostRunOf(run.Id); st != "blocked" || why != "simulator_disabled" {
 		t.Fatalf("host run: %s %s", st, why)
 	}
 }

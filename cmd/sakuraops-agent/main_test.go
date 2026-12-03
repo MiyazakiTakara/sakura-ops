@@ -72,7 +72,7 @@ func TestCheckSummary(t *testing.T) {
 		t.Fatal(code, errb.String())
 	}
 	s := out.String()
-	for _, want := range []string{"config: ok", "enrolled: false", "simulator: false", "allow: agent.ping@1", "allow: agent.version@1", "allow: linux.facts@1", "trusted_key: ed25519:", "not_enrolled"} {
+	for _, want := range []string{"config: ok", "enrolled: false", "simulator: false", "trusted_key: ed25519:", "not_enrolled"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in %q", want, s)
 		}

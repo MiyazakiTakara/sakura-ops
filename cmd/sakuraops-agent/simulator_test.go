@@ -40,14 +40,14 @@ func TestSimulatorInAllowWithoutTheSwitchIsAConfigurationError(t *testing.T) {
 	}
 }
 
-// "simulator": false is the same as absent, and the D0 default allow-list never contains the simulator.
+// "simulator": false is the same as absent; an absent allow allows nothing at all (D0 included).
 func TestCheckReportsTheSwitchAndNoSimulatorByDefault(t *testing.T) {
 	cfg, _ := setupWith(t, agent, `,"simulator":false`)
 	e, out, errb := testEnv(os.Geteuid())
 	if code := run([]string{"check", "-config", cfg}, e); code != exitOK {
 		t.Fatal(code, errb.String())
 	}
-	if s := out.String(); !strings.Contains(s, "simulator: false") || strings.Contains(s, "sakura.simulator") {
+	if s := out.String(); !strings.Contains(s, "simulator: false") || strings.Contains(s, "sakura.simulator") || strings.Contains(s, "allow:") {
 		t.Errorf("check output: %q", s)
 	}
 	cfg, _ = setupWith(t, agent, simOptIn)

@@ -78,9 +78,9 @@ reason. The server enforces everything; the UI only explains.
   and the Hello does not report it (`Capabilities()` is the allow-list intersected with the registry).
 * An `allow` entry that names `sakura.simulator.*` while `simulator` is not true **stops the start** with a configuration error (it would otherwise be
   a silent no-op); `check` and `run` both refuse.
-* **The default allow-list changed.** Absent `allow` used to mean "only `sakura.simulator.echo@1`". It now means exactly the three D0 actions
-  `agent.ping@1`, `agent.version@1`, `linux.facts@1`, the list the installer writes (#97 coordinator decision; docs/dev/release.md). Present and
-  empty still means nothing. `check` prints `simulator: true|false`.
+* **The default allow-list is now empty.** Absent `allow` used to mean "only `sakura.simulator.echo@1`". It now means **nothing is allowed**, the D0
+  actions included: real adapters stay opt-in through the local `allow` list. The installer's skeleton (`deployment/package/agent/agent.json`) and
+  the lab agent configs list their actions explicitly. `check` prints `simulator: true|false`.
 
 ## Opting in (dev, CI, e2e, lab)
 
@@ -93,8 +93,9 @@ reason. The server enforces everything; the UI only explains.
 | Playwright (`frontend/e2e/support/auth-server.mjs`) | the test hub is started with `-simulator lab` |
 | systemd examples (worker, gateway) | `-simulator off`, written out |
 
-The lab Compose of #112 (central LAB deployment) must set `-simulator=off` explicitly on the hub, worker, signer and gateway in a follow-up; with
-the default it is already off.
+The lab Compose of #112 (central LAB deployment) states `-simulator off` explicitly on the hub, worker, signer and gateway (done in this change). The
+`internal/labdeploy` policy test requires exactly that pair once per service (not `lab`, not the `=` form), `scripts/lab-compose-check.sh` asserts it on
+the running containers, and the CI probe requires 423 `simulator_disabled`.
 
 ## Upgrade
 

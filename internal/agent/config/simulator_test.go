@@ -28,6 +28,9 @@ func TestSimulatorSwitch(t *testing.T) {
 		if err != nil || l.Simulator {
 			t.Fatalf("%q: %v %+v", extra, err, l)
 		}
+		if len(l.Allow) != 0 {
+			t.Errorf("%q: an absent allow must allow nothing, got %+v", extra, l.Allow)
+		}
 		for _, a := range l.Allow {
 			if strings.HasPrefix(a.ID, "sakura.simulator.") {
 				t.Errorf("%q: the default allow-list contains %s", extra, a.ID)

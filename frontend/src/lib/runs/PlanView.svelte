@@ -249,7 +249,11 @@
 					<div class="acc-notice warn" data-testid="plan-check-failed">
 						<p>Plan nie przechodzi sprawdzenia i nie można go uruchomić:</p>
 						<ul>
-							{#each check.reasons as r (r)}<li>{PLAN_REASON_LABEL[r] ?? reasonLabel(r)}</li>{/each}
+							{#each check.reasons as r (r)}<li>
+									{check.blockedBy === 'simulator_disabled' && r === 'action_unavailable'
+										? reasonLabel('simulator_disabled')
+										: (PLAN_REASON_LABEL[r] ?? reasonLabel(r))}
+								</li>{/each}
 						</ul>
 					</div>
 				{/if}

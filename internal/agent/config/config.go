@@ -56,7 +56,7 @@ type File struct {
 	HostID    string     `json:"host_id"`
 	AgentID   string     `json:"agent_id"` // empty until enrollment: the agent then refuses every command
 	TrustKeys []TrustKey `json:"trust_keys"`
-	Allow     *[]Allowed `json:"allow"` // absent: exactly agent.ping@1, agent.version@1 and linux.facts@1 (the D0 actions, as the installer writes them); present and empty: nothing
+	Allow     *[]Allowed `json:"allow"` // absent or empty: nothing is allowed (fail closed); every action, the D0 ones included, is listed explicitly
 	// Simulator registers the test simulator adapter (sakura.simulator.echo@1). Default false (issue #105): the adapter is then not
 	// compiled into the registry, is never reported in Hello and cannot be allow-listed (the configuration is refused).
 	Simulator     bool `json:"simulator"`
@@ -207,7 +207,7 @@ func Parse(b []byte) (*Loaded, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	allowed := []Allowed{{ActionID: "agent.ping", Version: 1}, {ActionID: "agent.version", Version: 1}, {ActionID: "linux.facts", Version: 1}}
+	allowed := []Allowed{} // absent allow: nothing is allowed (fail closed); every action, D0 included, is an explicit entry
 	if fl.Allow != nil {
 		allowed = *fl.Allow
 	}
