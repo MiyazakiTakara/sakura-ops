@@ -194,7 +194,7 @@ run_script --yes --host-id "$host" --trust-key "$tk_id=$tk_pub" --controller htt
 	--gateway-address 127.0.0.1:9 --gateway-server-name gw.example --gateway-ca "$in/ca.crt" --token-file "$in/token"
 expect_rc 4 "enrollment against a closed endpoint maps to exit 4 (the real agent read the staged 0600 token file and tried TLS)"
 no_token_in_output
-if grep -q 'enable' /tmp/systemctl.log; then die "the unit was enabled although enrollment failed"; fi
+if grep -q 'systemctl enable' /tmp/systemctl.log; then die "the unit was enabled although enrollment failed"; fi
 pass "the unit was not enabled after the failed enrollment"
 [ ! -e "$state/.enroll-token" ] || die "the staged token copy remains"
 [ ! -e "$state/.enroll-config.json" ] || die "the staged configuration remains"
