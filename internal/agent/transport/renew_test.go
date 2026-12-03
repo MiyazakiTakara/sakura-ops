@@ -48,8 +48,13 @@ func TestRenewOnceOverTheRealSession(t *testing.T) {
 	var installErr error
 	cfg := e.clientCfg(e.newCore())
 	cfg.Renewal = &transport.Renewal{
-		CSR:     func() ([]byte, error) { return []byte("csr"), nil },
-		Install: func(b []byte, _ time.Time) error { mu.Lock(); defer mu.Unlock(); installed = append(installed, b); return installErr },
+		CSR: func() ([]byte, error) { return []byte("csr"), nil },
+		Install: func(b []byte, _ time.Time) error {
+			mu.Lock()
+			defer mu.Unlock()
+			installed = append(installed, b)
+			return installErr
+		},
 	}
 	cl, err := transport.New(cfg)
 	if err != nil {
