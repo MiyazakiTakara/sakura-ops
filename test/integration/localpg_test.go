@@ -32,7 +32,7 @@ func startLocalCluster(bin string) (*cluster, error) {
 		return nil, err
 	}
 	l := &localPG{bin: bin, root: root, data: filepath.Join(root, "data"), sock: filepath.Join(root, "s")}
-	c := &cluster{name: "local", superPW: randHex(16), migPW: randHex(16), appPW: randHex(16), signPW: randHex(16), issuePW: randHex(16), gwPW: randHex(16), wkPW: randHex(16), local: l}
+	c := &cluster{name: "local", superPW: randHex(16), migPW: randHex(16), appPW: randHex(16), signPW: randHex(16), issuePW: randHex(16), gwPW: randHex(16), wkPW: randHex(16), enPW: randHex(16), local: l}
 	fail := func(err error) (*cluster, error) { l.stop(); return nil, err }
 	if err := os.Mkdir(l.sock, 0o700); err != nil {
 		return fail(err)

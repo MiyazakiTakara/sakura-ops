@@ -7,6 +7,8 @@
 //	sakuraops-probe socket PATH         PATH exists and is a Unix socket (the listener of a process that only serves a socket)
 //	sakuraops-probe signer-info PATH    asks the signer on its socket for its public key (an end-to-end check of the worker's path
 //	                                    to the signer: socket permission, peer uid, process alive)
+//	sakuraops-probe issuer-info PATH    asks the issuer on its socket for its CA certificate (an end-to-end check of the enrollment
+//	                                    process's path to the issuer: socket group, peer uid allow-list, process alive; no certificate is issued)
 //	sakuraops-probe process PATH        PID 1 of this container runs the executable PATH
 //
 // Exit codes: 0 healthy; 1 not healthy; 2 usage.
@@ -24,6 +26,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/MiyazakiTakara/sakura-ops/internal/issuerwire"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
 )
 
@@ -33,7 +36,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
 func run(args []string, stderr io.Writer) int {
 	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: sakuraops-probe http URL | tcp ADDR | socket PATH | signer-info PATH | process PATH")
+		fmt.Fprintln(stderr, "usage: sakuraops-probe http URL | tcp ADDR | socket PATH | signer-info PATH | issuer-info PATH | process PATH")
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -48,6 +51,8 @@ func run(args []string, stderr io.Writer) int {
 		err = probeSocket(args[1])
 	case "signer-info":
 		err = probeSigner(ctx, args[1])
+	case "issuer-info":
+		err = probeIssuer(ctx, args[1])
 	case "process":
 		err = probeProcess(args[1], "/proc/1/exe")
 	default:
@@ -113,6 +118,14 @@ func probeSigner(ctx context.Context, path string) error {
 		return errors.New("an absolute path is required")
 	}
 	_, _, err := signerclient.Client{Socket: path}.Info(ctx)
+	return err
+}
+
+func probeIssuer(ctx context.Context, path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("an absolute path is required")
+	}
+	_, _, err := issuerwire.Client{Socket: path}.Info(ctx)
 	return err
 }
 

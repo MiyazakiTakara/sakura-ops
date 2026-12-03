@@ -1,7 +1,7 @@
 # The certificate issuer, agent identity and persistent revocation (NEXT-017a)
 
 Code: `cmd/sakuraops-issuer` (the process), `internal/issuer` (policy, service, socket server), `internal/issuer/cakey` (the CA key and its files: issuer
-process only), `internal/issuer/sqlstore` (the issuer's PostgreSQL adapter), `internal/issuerwire` (wire protocol and client: no key, the hub may link it),
+process only), `internal/issuer/sqlstore` (the issuer's PostgreSQL adapter), `internal/issuerwire` (wire protocol and client: no key; since issue #99 only the enrollment process `cmd/sakuraops-enroll` and the health probe link it, the hub does not),
 `internal/agentident` (**verification only**: profile, strict parser, pinned roots, the `RevocationChecker` contract; the agent and the gateway link it),
 `internal/agentident/agentkey` + `secretfile` (the agent's own key and CSR, key and certificate files), `internal/agents` (hub-side identity use cases),
 `internal/gateway/revocation` (the gateway's database lookup), migration `00012_agent_identity.sql`. Design: ADR 0001/0002, docs/05-enrollment.md,
@@ -88,7 +88,7 @@ sakuraops-issuer info -socket PATH                                             #
 ```
 
 No TCP listener at all. The socket is created with mode `0660`; on every accepted connection the issuer reads `SO_PEERCRED` and closes the connection **without a reply** when the
-uid is not in `-allowed-uid` (required: not even the issuer's own uid is implicit). 16 concurrent connections, 10 s per request.
+uid is not in `-allowed-uid` (required: not even the issuer's own uid is implicit). The caller is the enrollment process (`cmd/sakuraops-enroll`, uid 10008 in the lab Compose stack): list its uid and no other (not the hub's, the worker's or the gateway's); `TestEnrollProcessIsRefusedByTheIssuerForAnotherUID` shows that with another uid the certificate fetch is refused with no detail to the host. 16 concurrent connections, 10 s per request.
 
 **Protocol.** One request and one reply per connection; each a 4-byte big-endian length (1..65536) plus JSON; strict request decoding (duplicate keys, unknown members and wrong
 types are `invalid_request`):

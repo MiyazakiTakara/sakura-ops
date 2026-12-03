@@ -14,7 +14,7 @@
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (required: the directory made by scripts/lab-secrets.sh), and optionally the variables of
 # compose.lab.yaml (SAKURAOPS_LAB_PUBLIC_ORIGIN, SAKURAOPS_LAB_PUBLIC_HOST, SAKURAOPS_LAB_FRONT_BIND, SAKURAOPS_LAB_FRONT_PORT,
-# SAKURAOPS_LAB_GATEWAY_BIND, SAKURAOPS_LAB_GATEWAY_PORT, SAKURAOPS_LAB_TAG). Run it as the user who runs docker compose (no sudo).
+# SAKURAOPS_LAB_GATEWAY_BIND, SAKURAOPS_LAB_GATEWAY_PORT, SAKURAOPS_LAB_ENROLL_BIND, SAKURAOPS_LAB_ENROLL_PORT, SAKURAOPS_LAB_TAG). Run it as the user who runs docker compose (no sudo).
 #
 # - preflight: Docker Engine >= 28.0, Compose >= 2.24, no rootless Docker, no userns-remap, no host user or group with an id in 10001-10011,
 #   the secrets directory 0700 with exactly the expected files, each 0400 and owned by its service uid, the bind variables sane.
@@ -44,10 +44,11 @@ note() { echo "lab-install: $*"; }
 # secret file -> owner uid; the same table as scripts/lab-secrets.sh (a test compares the two).
 declare -A secret_owner=(
   [postgres_password]=10001 [postgres_pgpass]=10001 [migrator_password]=10001 [app_password]=10001 [signer_password]=10001
-  [issuer_password]=10001 [gateway_password]=10001 [worker_password]=10001
+  [issuer_password]=10001 [gateway_password]=10001 [worker_password]=10001 [enroll_password]=10001
   [migrator_database_url]=10007 [app_database_url]=10002 [signer_database_url]=10004 [issuer_database_url]=10006
-  [gateway_database_url]=10005 [worker_database_url]=10003 [signer_key]=10004 [issuer_ca_key]=10006 [issuer_ca_crt]=10006
-  [gateway_tls_key]=10005 [gateway_tls_crt]=10005 [gateway_client_ca]=10005 [front_tls_crt]=10009 [front_tls_key]=10009)
+  [gateway_database_url]=10005 [worker_database_url]=10003 [enroll_database_url]=10008 [signer_key]=10004 [issuer_ca_key]=10006 [issuer_ca_crt]=10006
+  [gateway_tls_key]=10005 [gateway_tls_crt]=10005 [gateway_client_ca]=10005 [enroll_tls_key]=10008 [enroll_tls_crt]=10008
+  [front_tls_crt]=10009 [front_tls_key]=10009)
 
 version_ge() { # have want
   [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
@@ -104,7 +105,7 @@ cmd_preflight() {
   fi
 
   # Addresses: loopback unless the owner opts in with ONE explicit IPv4 address; never a wildcard.
-  for v in SAKURAOPS_LAB_FRONT_BIND SAKURAOPS_LAB_GATEWAY_BIND; do
+  for v in SAKURAOPS_LAB_FRONT_BIND SAKURAOPS_LAB_GATEWAY_BIND SAKURAOPS_LAB_ENROLL_BIND; do
     ip="${!v:-127.0.0.1}"
     if [[ ! "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "${ip}" == 0.0.0.0 ]]; then
       problem "${v}=${ip}: must be one IPv4 address of this machine, never a wildcard"
@@ -112,12 +113,16 @@ cmd_preflight() {
       note "LAN opt-in: ${v}=${ip} (documented in docs/dev/lab-deploy.md; no firewall is changed by this script)"
     fi
   done
-  for v in SAKURAOPS_LAB_FRONT_PORT SAKURAOPS_LAB_GATEWAY_PORT; do
+  for v in SAKURAOPS_LAB_FRONT_PORT SAKURAOPS_LAB_GATEWAY_PORT SAKURAOPS_LAB_ENROLL_PORT; do
     n="${!v:-}"
     if [[ -n "${n}" && ( ! "${n}" =~ ^[0-9]{4,5}$ || "${n}" -lt 1024 || "${n}" -gt 65535 ) ]]; then
       problem "${v}=${n}: must be an integer from 1024 to 65535"
     fi
   done
+  # The three published services need three different host ports (the defaults are 9443, 8443 and 8444).
+  if [[ "${SAKURAOPS_LAB_FRONT_PORT:-9443}" == "${SAKURAOPS_LAB_GATEWAY_PORT:-8443}" || "${SAKURAOPS_LAB_FRONT_PORT:-9443}" == "${SAKURAOPS_LAB_ENROLL_PORT:-8444}" || "${SAKURAOPS_LAB_GATEWAY_PORT:-8443}" == "${SAKURAOPS_LAB_ENROLL_PORT:-8444}" ]]; then
+    problem "SAKURAOPS_LAB_FRONT_PORT, SAKURAOPS_LAB_GATEWAY_PORT and SAKURAOPS_LAB_ENROLL_PORT must be three different ports"
+  fi
   origin="${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
   host="${SAKURAOPS_LAB_PUBLIC_HOST:-127.0.0.1:9443}"
   if [[ ! "${origin}" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]]; then problem "SAKURAOPS_LAB_PUBLIC_ORIGIN=${origin}: must be https://host[:port], lower case, no path"; fi
@@ -137,7 +142,7 @@ cmd_preflight() {
 
 wait_healthy() {
   local s state bad=0
-  for s in postgres hub front signer issuer gateway worker; do
+  for s in postgres hub front signer issuer gateway worker enroll; do
     state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$(compose ps -a -q "${s}")" 2>/dev/null || true)"
     if [[ "${state}" != "running healthy" ]]; then echo "lab-install: ${s}: '${state}'" >&2; bad=1; fi
   done
@@ -194,7 +199,7 @@ do_backup() {
     echo "created_utc=${stamp}"
     echo "project=$(proj_name)"
     echo "schema_version=${ver}"
-    for v in hub migrate signer issuer gateway worker front postgres; do
+    for v in hub migrate signer issuer gateway worker enroll front postgres; do
       echo "image_${v}=$(running_image "${v}")"
     done
     for f in db.dump signer_run.tar issuer_run.tar; do echo "sha256_${f}=$(sha "${b}/${f}")"; done
@@ -233,7 +238,7 @@ cmd_update() {
   note "backup before the update: ${b}"
   # Keep the images the RUNNING containers use reachable as ':previous' for a rollback (never the ':local' tag, which may already be a newer
   # build; the previous generation is replaced, no data is touched).
-  for svc in hub migrate signer issuer gateway worker front postgres; do
+  for svc in hub migrate signer issuer gateway worker enroll front postgres; do
     id="$(running_image "${svc}")"
     if [[ -n "${id}" ]]; then docker tag "${id}" "sakuraops-lab-${svc}:previous"; else echo "lab-install: no container of ${svc} yet: no ':previous' image for it" >&2; fi
   done
@@ -275,10 +280,10 @@ cmd_restore() {
   done
   if docker volume inspect "${name}_pgdata" >/dev/null 2>&1; then die "the project ${name} already has a database volume (${name}_pgdata); restore never overwrites data: choose a new --project name"; fi
   cmd_preflight
-  for b in hub migrate signer issuer gateway worker front postgres; do
+  for b in hub migrate signer issuer gateway worker enroll front postgres; do
     docker image inspect "sakuraops-lab-${b}:${tag}" >/dev/null 2>&1 || die "image sakuraops-lab-${b}:${tag} does not exist on this machine (no image is built or pulled by restore)"
   done
-  for b in hub migrate signer issuer gateway worker front postgres; do
+  for b in hub migrate signer issuer gateway worker enroll front postgres; do
     id="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${b}:${tag}")"
     if [[ "$(sed -n "s/^image_${b}=//p" "${from}/manifest.txt")" != "${id}" ]]; then
       echo "lab-install: WARNING: the ${b} image tagged ${tag} is not the image that wrote this backup" >&2

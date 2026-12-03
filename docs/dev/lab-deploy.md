@@ -9,8 +9,11 @@ This is the design of the whole of #105 and the status of each part. It is a sub
 | Part | Content | Status |
 | --- | --- | --- |
 | **A** | Isolated topology (hub, PostgreSQL, one-shot role bootstrap, one-shot migrate, worker, signer, gateway, issuer), per-service identities, secrets and networks, health and start order, lab secret and key generator, CI job `Lab Compose` | Merged (#112). |
-| **B** | TLS front for the UI with owner-provided certificate files, gateway mTLS reachable by plain L4 publishing, scripted first-admin bootstrap, install, update, backup, restore and rollback scripts | **This PR.** Implemented; CI result in the PR. |
-| **C** | Separate enrollment process (#99) | Designed here (section "Part C"), **not implemented**, blocked on #99 |
+| **B** | TLS front for the UI with owner-provided certificate files, gateway mTLS reachable by plain L4 publishing, scripted first-admin bootstrap, install, update, backup, restore and rollback scripts | Merged (#115). |
+| **C** | Separate enrollment process (#99): the `enroll` service, its own database role, its own TLS certificate and port | **This PR.** Implemented (section "Part C"); CI result in the PR. |
+
+Files of part C: `cmd/sakuraops-enroll` (the process), migration `00027` (its role), the `enroll` service, networks `db_enroll` and `enroll_edge` and the issuer-socket mount in `compose.lab.yaml`, the `enroll` stage of `lab.Dockerfile`,
+the `issuer-info` check of `cmd/sakuraops-probe`, `enroll_*` secrets in `scripts/lab-secrets.sh` / `lab-install.sh`, the step `enroll` of `scripts/lab-compose-check.sh`, and `internal/labdeploy` (`enrollargs.go`).
 
 Files of part B: `cmd/sakuraops-front` (the TLS front), `scripts/lab-install.sh`, `scripts/lab-bootstrap-admin.sh`, and the changes to
 `compose.lab.yaml`, `lab.Dockerfile`, `scripts/lab-secrets.sh`, `scripts/lab-compose-check.sh`, `internal/labdeploy`, `test/labdeploy/labapi` and the workflow.
@@ -54,7 +57,15 @@ secrets and networks, so that the owner can look at the product on a dedicated l
         |                                         +--+---+                                                 |
         |   Unix socket, volume signer_run (0660, group 10010)                                             |
         +---------------------------------------------------------------------------------------------------+
-                                  issuer_run volume: socket reserved for the enrollment process of part C (nobody connects yet)
+                                  issuer_run volume: the issuer socket (0660, group 10011); the enrollment process below is its only peer
+
+   127.0.0.1:8444 (HTTPS) [enroll_edge: no masquerade]
+          |
+      +---+----+  10008 (+ group 10011, read-only issuer_run)
+      | enroll |  the agent-facing enrollment listener, its own TLS certificate and database role (sakuraops_enroll)
+      +---+----+
+          |
+    [db_enroll, internal] --- postgres
 ```
 
 Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
@@ -63,10 +74,10 @@ Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
   cannot resolve or reach the hub, the gateway, the worker or the issuer, and has no route to the internet. (`internal: true` networks have no
   gateway.)
 - `front_hub` is internal too and holds only the front and the hub (plain HTTP between them); the hub is not on any network with a published port.
-- Only two networks are not internal, `front_edge` and `gw_edge`, because Docker cannot publish a port from an internal network. IP masquerading is
-  off on both (`com.docker.network.bridge.enable_ip_masquerade: "false"`). That removes NAT only, **not routing**: replies from the internet cannot
+- Only three networks are not internal, `front_edge`, `gw_edge` and `enroll_edge`, because Docker cannot publish a port from an internal network. IP masquerading is
+  off on all three (`com.docker.network.bridge.enable_ip_masquerade: "false"`). That removes NAT only, **not routing**: replies from the internet cannot
   come back, so a connection to 1.1.1.1 times out (CI checks exactly that with a throwaway container), but the host and the LAN remain reachable at
-  the IP level from these two networks, and nothing here blocks egress by policy. Only the front and the gateway are on them. A real egress block is a
+  the IP level from these networks, and nothing here blocks egress by policy. Only the front, the gateway and the enrollment process are on them (one each). A real egress block is a
   host firewall rule in the `DOCKER-USER` chain; that is an owner decision, this repository adds no firewall rule and the scripts never touch one.
 - The signer and the issuer have no network listener at all: they serve a Unix socket. The worker reaches the signer through a named volume that holds
   only that socket.
@@ -77,20 +88,22 @@ Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
 | --- | --- | --- | --- |
 | `9443` | front (HTTPS only) | `${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}:${SAKURAOPS_LAB_FRONT_PORT:-9443}` | UI and API. The only way to the hub. |
 | `8443` | gateway (mTLS 1.3, terminated by the gateway) | `${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}` | Agent endpoint. |
+| `8444` | enroll (HTTPS, the agent-facing enrollment listener) | `${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}` | Enrollment of a host: claim, status, certificate. The agent pins this listener's own CA (`public/enroll-server-ca.crt`). |
 | `8080` | hub (plain HTTP) | **not published** | Reachable only by the front over `front_hub`. |
 | `5432` | PostgreSQL | none (no `ports:`) | Reachable only on the internal `db_*` networks. |
 | none | worker, signer, issuer | none | Sockets and outbound database connections only. |
 
 ### LAN opt-in (explicit, owner decision)
 
-Both published ports are bound to `127.0.0.1` unless the owner sets **one** of two variables to **one IPv4 address of this machine**:
-`SAKURAOPS_LAB_FRONT_BIND` and `SAKURAOPS_LAB_GATEWAY_BIND`. There is no wildcard (`scripts/lab-install.sh preflight` refuses `0.0.0.0` and anything that
-is not a single IPv4 address), the front accepts only HTTPS and the gateway only mTLS, and plain HTTP is never published at all, so a LAN client can
+The published ports are bound to `127.0.0.1` unless the owner sets **one** of three variables to **one IPv4 address of this machine**:
+`SAKURAOPS_LAB_FRONT_BIND`, `SAKURAOPS_LAB_GATEWAY_BIND` and `SAKURAOPS_LAB_ENROLL_BIND` (the ports: `SAKURAOPS_LAB_FRONT_PORT`, `SAKURAOPS_LAB_GATEWAY_PORT`, `SAKURAOPS_LAB_ENROLL_PORT`; three different ones, preflight checks). There is no wildcard (`scripts/lab-install.sh preflight` refuses `0.0.0.0` and anything that
+is not a single IPv4 address), the front and the enrollment listener accept only HTTPS and the gateway only mTLS, and plain HTTP is never published at all, so a LAN client can
 never send a password or token in clear text to this stack. For a non-loopback front address the owner must also set `SAKURAOPS_LAB_PUBLIC_ORIGIN`
 (for example `https://lab-hub.example.test:9443`, lower case, the origin the browser shows) and `SAKURAOPS_LAB_PUBLIC_HOST` (the same host[:port] the
 browser sends in `Host`), and the front certificate must cover that name (`lab-secrets.sh --front-name`, or your own certificate files); the front
 answers 421 to any other Host, the hub answers 403 to any other Origin, and `preflight` checks that origin and host agree. Nothing here changes a
-firewall: letting the LAN reach the port, or not, is the owner's firewall decision. Before opting in, read the Trust model below.
+firewall: letting the LAN reach the port, or not, is the owner's firewall decision. The enrollment listener is the one unauthenticated, internet-style surface of the stack (a host presents a one-time token): opt in only for the time a host
+enrolls, and keep the invite short-lived. Its certificate must cover the name the agent uses (`lab-secrets.sh --enroll-name`). Before opting in, read the Trust model below.
 
 ## Identities: user, uid, filesystem, network, secrets
 
@@ -100,8 +113,8 @@ Every container runs with a numeric non-root `user:` that no other service share
 
 | Service | uid:gid | Writable filesystem | Networks | Secrets (files, 0400, owned by this uid) | Image |
 | --- | --- | --- | --- | --- | --- |
-| `postgres` | 10001:10001 | volume `pgdata` at `/var/lib/postgresql`; tmpfs `/tmp` and `/var/run/postgresql` (noexec, nosuid) | all six `db_*` | `postgres_password` | derived from the pinned official image, `gosu` removed (`postgres.Dockerfile`) |
-| `db-bootstrap` (one-shot) | 10001:10001 | tmpfs `/tmp` | `db_setup` | `postgres_pgpass` (admin password as a `.pgpass` file), the six `*_password` files | same image as `postgres` (it ships `psql`) |
+| `postgres` | 10001:10001 | volume `pgdata` at `/var/lib/postgresql`; tmpfs `/tmp` and `/var/run/postgresql` (noexec, nosuid) | all seven `db_*` | `postgres_password` | derived from the pinned official image, `gosu` removed (`postgres.Dockerfile`) |
+| `db-bootstrap` (one-shot) | 10001:10001 | tmpfs `/tmp` | `db_setup` | `postgres_pgpass` (admin password as a `.pgpass` file), the seven `*_password` files | same image as `postgres` (it ships `psql`) |
 | `migrate` (one-shot) | 10007:10007 | none | `db_setup` | `migrator_database_url` | `hub.Dockerfile` target `migrator` (distroless, one binary) |
 | `hub` | 10002:10002 | none | `db_hub`, `front_hub` | `app_database_url` | `hub.Dockerfile` target `hub` (distroless, embedded UI) |
 | `front` | 10009:10009 | none | `front_hub`, `front_edge` | `front_tls_crt`, `front_tls_key` | `lab.Dockerfile` target `front` (distroless, `cmd/sakuraops-front`); no capability: it listens on 9443 |
@@ -109,12 +122,13 @@ Every container runs with a numeric non-root `user:` that no other service share
 | `issuer` | 10006:10011 | volume `issuer_run` (the socket) | `db_issuer` | `issuer_database_url`, `issuer_ca_key`, `issuer_ca_crt` | `lab.Dockerfile` target `issuer` |
 | `gateway` | 10005:10005 | none | `db_gateway`, `gw_edge` | `gateway_database_url`, `gateway_tls_key`, `gateway_tls_crt`, `gateway_client_ca` | `lab.Dockerfile` target `gateway` |
 | `worker` | 10003:10003 | none (signer volume mounted read-only) | `db_worker` | `worker_database_url` | `lab.Dockerfile` target `worker` |
+| `enroll` | 10008:10008, group 10011 added | none (issuer volume mounted read-only: it only connects to the socket) | `db_enroll`, `enroll_edge` | `enroll_database_url`, `enroll_tls_key`, `enroll_tls_crt` | `lab.Dockerfile` target `enroll` (distroless, `cmd/sakuraops-enroll`); no capability: it listens on 8444 |
 
 The `image:` of every service is `sakuraops-lab-<service>:${SAKURAOPS_LAB_TAG:-local}`; `lab-install.sh update` also tags the running images `:previous`, which is
 what a rollback starts (`SAKURAOPS_LAB_TAG=previous`).
 
-uid 10008 is reserved for the enrollment process of part C (it is the one peer uid the issuer accepts, `-allowed-uid 10008`). gid 10010 is the
-signer socket group (the signer's primary group, the worker's supplementary group); gid 10011 the issuer socket group (for part C).
+uid 10008 is the enrollment process (it is the one peer uid the issuer accepts, `-allowed-uid 10008`). gid 10010 is the
+signer socket group (the signer's primary group, the worker's supplementary group); gid 10011 the issuer socket group (the issuer's primary group, the enrollment process's supplementary group).
 
 The runtime images contain exactly one SakuraOps binary and the probe `sakuraops-probe`; they have no shell, no package manager and no data, key,
 certificate or password (CI runs `/bin/sh` in each image and expects it to fail). The binaries are built without build tags: `lab.Dockerfile` fails the
@@ -122,7 +136,7 @@ build if `go version -m` reports any tag or the string `gatewaylab` is in a bina
 pinned by digest, the same digests as `hub.Dockerfile` (a test fails if the two files drift apart).
 
 `restart: unless-stopped` plus Compose `depends_on` conditions give the start order: `postgres` (healthy) -> `db-bootstrap` (completed successfully) ->
-`migrate` (completed successfully) -> `hub`, `signer`, `issuer`, `gateway` -> `front` (needs the hub healthy), `worker` (needs the signer healthy). A failed bootstrap or migration
+`migrate` (completed successfully) -> `hub`, `signer`, `issuer`, `gateway` -> `front` (needs the hub healthy), `worker` (needs the signer healthy), `enroll` (needs the issuer healthy). A failed bootstrap or migration
 therefore leaves every service in `created`.
 
 ### Health and readiness
@@ -135,6 +149,7 @@ therefore leaves every service in `created`.
 | `signer`, `issuer` | `sakuraops-probe socket PATH` | the Unix socket exists (the process created it only after loading its key, role and configuration) |
 | `gateway` | `sakuraops-probe tcp 127.0.0.1:8443` | the TLS listener accepts connections (the process had already verified its certificate, CA bundle, role and schema) |
 | `worker` | `sakuraops-probe signer-info SOCKET` | end to end: the worker's own uid and group can reach the signer and get an answer |
+| `enroll` | `sakuraops-probe tcp 127.0.0.1:8444` | the HTTPS listener accepts connections (certificate, key, role and issuer socket path were validated at start). The path to the issuer is asserted by CI with `sakuraops-probe issuer-info` (uid 10008 with the group works; without the group, and the worker's or the hub's uid with the group, do not). |
 
 Every one of these programs refuses to start (exit 3) on a configuration error, so a healthy container is a configured one.
 
@@ -167,16 +182,17 @@ export SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
 | --- | --- | --- | --- |
 | `postgres_password` | admin password | 10001 | `postgres` |
 | `postgres_pgpass` | the admin password as `.pgpass` | 10001 | `db-bootstrap` |
-| `migrator_password` ... `worker_password` (six) | role passwords (the bootstrap sets the roles from them) | 10001 | `db-bootstrap` |
+| `migrator_password` ... `enroll_password` (seven) | role passwords (the bootstrap sets the roles from them) | 10001 | `db-bootstrap` |
 | `migrator_database_url` | DSN of `sakuraops_migrator` | 10007 | `migrate` |
 | `app_database_url` | DSN of `sakuraops_app` | 10002 | `hub` |
-| `signer_database_url` / `issuer_database_url` / `gateway_database_url` / `worker_database_url` | DSN of the matching role | 10004 / 10006 / 10005 / 10003 | the matching service |
+| `signer_database_url` / `issuer_database_url` / `gateway_database_url` / `worker_database_url` / `enroll_database_url` | DSN of the matching role | 10004 / 10006 / 10005 / 10003 / 10008 | the matching service |
 | `signer_key` | Ed25519 command-signing key | 10004 | `signer` only |
 | `issuer_ca_key`, `issuer_ca_crt` | lab agent CA key and certificate | 10006 | `issuer` only |
 | `gateway_tls_key`, `gateway_tls_crt` | gateway server key and certificate | 10005 | `gateway` only |
 | `gateway_client_ca` | a copy of the issuer's CA **certificate** (public), the pinned agent CA bundle | 10005 | `gateway` only |
+| `enroll_tls_key`, `enroll_tls_crt` | the enrollment listener's server key and certificate: a lab pair of its OWN (a CA whose key is discarded, valid 90 days; `--enroll-name` sets the names, default `enroll.lab.invalid,127.0.0.1`), never the gateway's | 10008 | `enroll` only |
 | `front_tls_crt`, `front_tls_key` | UI certificate chain and key: **owner-provided** (`--front-cert`/`--front-key`) or a lab self-signed pair | 10009 | `front` only |
-| `public/` (not a secret, not mounted) | `issuer-ca.crt`, `gateway-server-ca.crt` (to pin in `agent.json` `gateway.server_ca`), `gateway-server.crt`, `front-ca.crt` (only for the generated UI certificate: import it into the browser), `signer-key-id.txt`, `LAB-ONLY.txt` | the invoking user | nobody |
+| `public/` (not a secret, not mounted) | `issuer-ca.crt`, `gateway-server-ca.crt` (to pin in `agent.json` `gateway.server_ca`), `enroll-server-ca.crt` (the CA of the enrollment listener: `sakuraops-agent enroll -controller-ca`), `gateway-server.crt`, `front-ca.crt` (only for the generated UI certificate: import it into the browser), `signer-key-id.txt`, `LAB-ONLY.txt` | the invoking user | nobody |
 
 The UI certificate is **the owner's**: `sudo scripts/lab-secrets.sh --front-cert chain.pem --front-key key.pem DIR` installs the files as given (the front
 refuses to start with a pair that does not match, is expired or is not a serverAuth leaf; it holds no copy anywhere else). Without them the script makes a
@@ -188,7 +204,8 @@ secrets directory (or replace the 0400 files as root and keep their owner 10009)
 - **Signer key**: only in `signer_key`, only in the `signer` container. The hub, worker, gateway and issuer have no path to it. The worker asks the
   signer over the socket; the signer checks the peer uid (`SO_PEERCRED`, only 10003) and its own database role.
 - **Issuer CA key**: only in `issuer_ca_key`, only in the `issuer` container. The gateway has the CA **certificate** only, as its pinned client CA.
-  The hub has neither and, since enrollment is not configured in part A (no `-enroll-*`, no `-issuer-socket`), cannot ask the issuer for anything.
+  The hub has neither and has no issuer socket at all (it mounts no `issuer_run`; the agent-facing listener left the hub, issue #99). The one process that asks the issuer for certificates is the
+  enrollment process (uid 10008, the issuer's only `-allowed-uid`, socket group 10011): it holds no CA key and no signing key.
 - **Gateway**: its server key and certificate and the client-CA bundle. Two independent roots as in docs/dev/gateway.md: the issuer's agent CA
   (agents -> gateway) and the gateway's server CA (the CA key is discarded by `init-tls`; its certificate is in `public/`).
 - **Database passwords**: one per role. The only container that sees all of them is the one-shot `db-bootstrap`, which also holds the admin password
@@ -196,12 +213,13 @@ secrets directory (or replace the 0400 files as root and keep their owner 10009)
 
 ## Database roles
 
-No new role or grant: the existing roles of `db/bootstrap/roles.sql` are used one per service (`sakuraops_migrator`, `sakuraops_app` for the hub,
-`sakuraops_signer`, `sakuraops_issuer`, `sakuraops_gateway`, `sakuraops_worker`). Every one of the long-running programs checks `SELECT current_user`
+The roles of `db/bootstrap/roles.sql` are used one per service (`sakuraops_migrator`, `sakuraops_app` for the hub,
+`sakuraops_signer`, `sakuraops_issuer`, `sakuraops_gateway`, `sakuraops_worker`, and since part C `sakuraops_enroll` for the enrollment process: column-limited writes on the enrollment tables and nothing else,
+docs/dev/enrollment.md "The role sakuraops_enroll"). Every one of the long-running programs checks `SELECT current_user`
 at start and refuses to run as another role (exit 3). PostgreSQL authenticates every network client with `scram-sha-256` (the official image's
 `host all all all scram-sha-256` rule); the `trust` rules of the image apply to the postgres container's own loopback and socket only, which a
 service cannot reach. CI proves: a wrong password, another role's password and a password of the right role against the wrong role are refused; the
-hub's role cannot create objects and cannot read the signer journal.
+hub's role cannot create objects and cannot read the signer journal; the enrollment role can read the enrollment tables and is refused users, sessions, the signer journal, commands, hosts, audit reads and a login audit row.
 
 ## Trust model of the lab
 
@@ -212,7 +230,8 @@ What the design relies on, and what it does not claim:
 - The **separation between services** is: separate uids, separate secret files, separate networks, read-only roots, no capabilities, separate database
   roles. A compromised hub reaches PostgreSQL as `sakuraops_app` only. It cannot read the signer key or the CA key (not mounted, other uid), cannot
   reach the signer or the issuer (no socket, no network) and cannot sign or issue anything. A compromised signer or issuer holds exactly its key and
-  its role.
+  its role. A compromised enrollment process (the one internet-style, unauthenticated surface) reaches PostgreSQL as `sakuraops_enroll` and the issuer socket, and nothing else: it can claim invites it holds a token for, read the
+  enrollment tables and public certificates and ask the issuer to certify a key for an identity that an administrator already APPROVED (the issuer re-checks identity, host and key reuse); it cannot approve, read users or sessions, write hosts or forge audit actions.
 - **Database traffic is not encrypted** (`sslmode=disable` on private internal networks, as in the dev stack). It never leaves the VM's bridge
   networks. TLS to PostgreSQL is a later hardening item, not done.
 - The UI is served by the **TLS front over HTTPS only**; the hub publishes nothing and plain HTTP never leaves the private `front_hub` network.
@@ -267,13 +286,13 @@ What the design relies on, and what it does not claim:
   files on the host). `chmod` on a secret file widens access only to containers that already mount it; the directory owner (the user who ran
   `sudo scripts/lab-secrets.sh`) and members of the `docker` group are trusted (docker group = root).
 
-## What is NOT done (parts A and B)
+## What is NOT done (parts A to C)
 
 - No trusted-proxy handling in the hub (see Trust model), no TLS to PostgreSQL, no hub-side client address behind the front.
 - No registry, no signed images, no digest pinning of the SakuraOps images themselves: `docker compose build` builds from the checkout on the VM from base
   images pinned by digest. `update` keeps one previous generation as `:previous` and a backup; it does not make a build reproducible across machines.
 - No automatic rollback: rollback is a documented, owner-run restore into a new project. Nothing deletes data, volumes, backups or secrets.
-- No enrollment process (part C, #99). No agent can enroll against this stack yet; the issuer runs but nobody is allowed to call it.
+- Agents enroll against the `enroll` service (part C), but a real host doing it against the VM, and the re-delivery source binding (issue #99, after a trusted-proxy review) and cluster-wide limits (#93), are NOT done. Source addresses seen by the enrollment process behind Docker's published port are Docker's, not the host's (as with the front).
 - No image vulnerability scan of the lab images (the existing scan covers `compose.dev.yaml`); no SBOM for them.
 - Not run (NOT RUN): a real Ubuntu 24.04 VM install, a real browser (CI uses a Go client with the same cookie rules), a real agent through the
   gateway with a valid client certificate (the existing gateway tests cover that path, not this deployment), any LAN client or opt-in address, a
@@ -374,22 +393,38 @@ yourself, deliberately, when you are satisfied (`docker compose -p NAME down -v`
 Restored data is the state at the time of the backup: anything created after it is not there. Creating the administrator again is not needed (the users are in
 the dump).
 
-## Part C (design, not implemented)
+## Part C: the enrollment process (issue #99)
 
-The front and the gateway publication stay as they are; part C adds one more service. Blocked on #99 (a separate enrollment process; today `sakuraops-server -enroll-listen ... -issuer-socket ...` runs inside the hub, which is why part A
-leaves it unconfigured). The plan: one more container `enroll` (uid 10008, its own database role if #99 defines one, networks `db_enroll` +
-`enroll_edge`), the only peer allowed on the issuer socket (`issuer_run` mounted, group 10011), its own TLS key as a secret, its own port on
-loopback by default. The hub keeps no path to the issuer. The agent-facing HTTPS enrollment listener is separate from the UI TLS front and from the
-gateway. Until then agents cannot be enrolled against this stack.
+`enroll` is the agent-facing enrollment listener as its own container (design and role: docs/dev/enrollment.md). In `compose.lab.yaml`: uid 10008, `group_add: ["10011"]`, read-only root, no capability, the issuer socket volume mounted read-only (a
+connect needs no write to the volume), networks `db_enroll` (internal, PostgreSQL only) and `enroll_edge` (no masquerade, one published port), its own three secrets, `depends_on` migrate and a healthy issuer. Its whole command line is pinned
+(`internal/labdeploy/enrollargs.go`): `serve -listen 0.0.0.0:8444 -tls-cert-file ... -tls-key-file ... -database-url-file ... -issuer-socket /run/sakuraops/issuer/issuer.sock`, and nothing else.
+
+The hub lost the listener (no `-enroll-*` flags, no issuer socket, no port). `-allowed-uid 10008` on the issuer (set since part A) is now meaningful: the process in this container is the only peer.
+
+**Agent side.** The agent enrolls against `https://HOST:${SAKURAOPS_LAB_ENROLL_PORT}` with `-controller-ca public/enroll-server-ca.crt` (the certificate names are `enroll.lab.invalid` and `127.0.0.1` unless `--enroll-name` said
+otherwise; the name must match what the agent connects to). The invite is created in the UI (through the front), approved there after the fingerprint on the host's console is compared, and the host then connects to the gateway.
+
+**Upgrading a part A or B stack.** `scripts/lab-install.sh update` re-runs the bootstrap and the migrations before it starts anything, but the new secrets (`enroll_password`, `enroll_database_url`, `enroll_tls_key`, `enroll_tls_crt`)
+must exist first and `lab-secrets.sh` never touches an existing directory. Make them with a one-off run of the script into a NEW directory and copy only the four enroll files plus `public/enroll-server-ca.crt` into the existing
+secrets directory (as root, `0400`, owner 10001 for `enroll_password` and 10008 for the other three), then run `update`. `preflight` fails with the missing file names until you have done it. No existing secret, volume or backup is changed.
+
+**State and backup.** The enrollment process keeps nothing on disk. Everything it writes is in PostgreSQL (covered by the dump); the issuer volume it mounts holds a socket only. `restore` and `update` therefore list `enroll` among the images
+and nothing more.
+
+**CI (`Lab Compose`, step `enroll`): NOT RUN on the owner's VM.** Own certificate verifies against its own CA and name, the gateway's CA and a wrong name are refused, the certificate is not the gateway's, no TLS 1.1; only the three routes
+answer (the browser API and `/healthz` are 404, GET is 405, plain HTTP closed); the hub's container listens on 8080 only and mounts no issuer volume; the process connects as `sakuraops_enroll` only; the issuer socket works for uid 10008 with
+group 10011 and for no other combination; the enrollment role's real credentials are accepted for the enrollment tables and refused for users, sessions, the signer journal, commands, hosts, audit reads, a login audit row, updates of hosts and
+DDL; its password does not open `sakuraops_app`; port, network, secret and hardening checks of the other steps include the new service. A real enrollment through the published port is in `scripts/lab.sh` (`go test -tags lab -run TestLabEnrollment ./test/lab/`),
+not in the Compose job.
 
 ## Tests
 
 | What | Where | Needs docker | Ran |
 | --- | --- | --- | --- |
-| Compose and Dockerfile policy (no `0.0.0.0` ports, no privileged, read-only, cap_drop, one uid per service, secrets exactly per service and owned by that service's uid, no env secrets, internal networks, no simulator or lab flag, no tags, pinned bases), with 30 compose and 7 Dockerfile negative mutations | `internal/labdeploy` (`go test ./internal/labdeploy/...`) | no | locally and in CI (`Go`, `Lab Compose`) |
+| Compose and Dockerfile policy (no `0.0.0.0` ports, no privileged, read-only, cap_drop, one uid per service, secrets exactly per service and owned by that service's uid, no env secrets, internal networks, no simulator or lab flag, no tags, pinned bases), with about 60 compose and 7 Dockerfile negative mutations (29 of them for the enrollment process) | `internal/labdeploy` (`go test ./internal/labdeploy/...`) | no | locally and in CI (`Go`, `Lab Compose`) |
 | `docker compose config` of the lab file, and that it does not render without `SAKURAOPS_LAB_SECRETS_DIR` | same package | yes (skipped path logs that docker is absent) | CI only |
 | `lab-secrets.sh`: files, modes, no overwrite, outside the repo, nothing printed, no fixture values, fresh randomness, no partial directory on failure | same package (builds the three tools) | no | locally and in CI |
-| Health probe | `cmd/sakuraops-probe` | no | locally and in CI |
+| Health probe (including `issuer-info`) | `cmd/sakuraops-probe` | no | locally and in CI |
 | TLS front: forwards, strips every forwarding and client-address header and adds none, per-client login limiter (429, bounded table, refund, path variants), AEAD-only TLS 1.2 suites, connection cap, 413, HSTS once, 421 for a wrong Host, refuses Upgrade, TLS 1.2/1.3 only, no plain HTTP, SSE flushing, body limit, plain 502, refusals at start (root, loose key, bad upstream) | `cmd/sakuraops-front` | no | locally and in CI |
 | Install and bootstrap scripts: usage and refusals without docker (relative or in-repo backup directory, bad project name or tag, restore from a non-backup, bad user name, loose password file), no firewall/package/data-deleting commands in them, the owner table equals `lab-secrets.sh`, owner-provided UI certificate | `internal/labdeploy` | no | locally and in CI |
 | Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with the previous images (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, `:previous` equals the manifest's running image, original stack untouched**, the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |

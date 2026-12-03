@@ -114,7 +114,7 @@ func expireOne(ctx context.Context, q *dbgen.Queries, id, agentID pgtype.UUID, s
 	if !isOpen(row.State) || effectiveState(row.State, now, row.ExpiresAt, row.CredentialExpiresAt, row.CertSerial) != enrollment.StateExpired {
 		return nil // someone else moved it first
 	}
-	if n, err := q.CloseEnrollment(ctx, dbgen.CloseEnrollmentParams{ID: id, State: enrollment.StateExpired, At: ts(now), Reason: "expired", By: pgtype.UUID{}}); err != nil || n != 1 {
+	if n, err := q.CloseEnrollmentExpired(ctx, dbgen.CloseEnrollmentExpiredParams{ID: id, At: ts(now)}); err != nil || n != 1 {
 		if err == nil {
 			err = enrollment.ErrInvalidState
 		}
@@ -125,7 +125,7 @@ func expireOne(ctx context.Context, q *dbgen.Queries, id, agentID pgtype.UUID, s
 			return err
 		}
 	}
-	return audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "enrollment.expire", Result: auth.ResultSuccess, Code: "ok",
+	return auditSystem(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "enrollment.expire", Result: auth.ResultSuccess, Code: "ok",
 		Details: map[string]string{"enrollment_id": id.String(), "host_id": row.HostID.String(), "from_state": row.State}})
 }
 

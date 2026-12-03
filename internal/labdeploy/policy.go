@@ -24,8 +24,8 @@ type serviceSpec struct {
 }
 
 var spec = map[string]serviceSpec{
-	"postgres":     {secrets: []string{"postgres_password"}, networks: []string{"db_setup", "db_hub", "db_worker", "db_signer", "db_issuer", "db_gateway"}},
-	"db-bootstrap": {secrets: []string{"postgres_pgpass", "migrator_password", "app_password", "signer_password", "issuer_password", "gateway_password", "worker_password"}, networks: []string{"db_setup"}, oneShot: true},
+	"postgres":     {secrets: []string{"postgres_password"}, networks: []string{"db_setup", "db_hub", "db_worker", "db_signer", "db_issuer", "db_gateway", "db_enroll"}},
+	"db-bootstrap": {secrets: []string{"postgres_pgpass", "migrator_password", "app_password", "signer_password", "issuer_password", "gateway_password", "worker_password", "enroll_password"}, networks: []string{"db_setup"}, oneShot: true},
 	"migrate":      {secrets: []string{"migrator_database_url"}, networks: []string{"db_setup"}, oneShot: true},
 	"hub":          {secrets: []string{"app_database_url"}, networks: []string{"db_hub", "front_hub"}},
 	"front":        {secrets: []string{"front_tls_crt", "front_tls_key"}, networks: []string{"front_hub", "front_edge"}, ports: []string{"9443"}},
@@ -33,14 +33,15 @@ var spec = map[string]serviceSpec{
 	"issuer":       {secrets: []string{"issuer_database_url", "issuer_ca_key", "issuer_ca_crt"}, networks: []string{"db_issuer"}},
 	"gateway":      {secrets: []string{"gateway_database_url", "gateway_tls_crt", "gateway_tls_key", "gateway_client_ca"}, networks: []string{"db_gateway", "gw_edge"}, ports: []string{"8443"}},
 	"worker":       {secrets: []string{"worker_database_url"}, networks: []string{"db_worker"}},
+	"enroll":       {secrets: []string{"enroll_database_url", "enroll_tls_crt", "enroll_tls_key"}, networks: []string{"db_enroll", "enroll_edge"}, ports: []string{"8444"}},
 }
 
 // Networks that carry a published loopback port: not internal, but without IP masquerading.
-var edgeNetworks = map[string]bool{"front_edge": true, "gw_edge": true}
+var edgeNetworks = map[string]bool{"front_edge": true, "gw_edge": true, "enroll_edge": true}
 
 // portEnv names the one variable family that may move the bind address of a published port (an explicit LAN opt-in, always HTTPS or mTLS,
 // never plain HTTP: the hub publishes nothing). The default of every one of them is 127.0.0.1.
-var portEnv = map[string]string{"front": "FRONT", "gateway": "GATEWAY"}
+var portEnv = map[string]string{"front": "FRONT", "gateway": "GATEWAY", "enroll": "ENROLL"}
 
 func portAllowed(service, p string) bool {
 	cp := firstOr(spec[service].ports)
@@ -48,6 +49,9 @@ func portAllowed(service, p string) bool {
 	lan := regexp.MustCompile(`^\$\{SAKURAOPS_LAB_` + portEnv[service] + `_BIND:-127\.0\.0\.1\}:(\$\{SAKURAOPS_LAB_` + portEnv[service] + `_PORT:-[0-9]+\}|[0-9]+):` + cp + `$`)
 	return host.MatchString(p) || lan.MatchString(p)
 }
+
+// socketGroup: the one supplementary group a service may join (the group of the Unix socket it connects to).
+var socketGroup = map[string]string{"worker": "10010", "enroll": "10011"}
 
 var namedVolumes = map[string]bool{"pgdata": true, "signer_run": true, "issuer_run": true}
 
@@ -66,6 +70,7 @@ var allowedVolumes = map[string][]string{
 	"signer":       {"signer_run:/run/sakuraops/signer"},
 	"worker":       {"signer_run:/run/sakuraops/signer:ro"},
 	"issuer":       {"issuer_run:/run/sakuraops/issuer"},
+	"enroll":       {"issuer_run:/run/sakuraops/issuer:ro"}, // connect to the issuer socket only (read-only mount)
 	"db-bootstrap": {"../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro"},
 }
 
@@ -199,8 +204,10 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			}
 			uids[uid] = name
 		}
-		if g := strList(s["group_add"]); len(g) > 0 && name != "worker" {
-			bad("service %s: group_add is only for the worker (the signer socket group)", name)
+		// Supplementary groups: the worker joins the signer socket group, the enrollment process the issuer socket group, nobody else any.
+		wantGroup, mayJoin := socketGroup[name]
+		if g := strList(s["group_add"]); len(g) > 0 && !(mayJoin && len(g) == 1 && g[0] == wantGroup) {
+			bad("service %s: group_add %v is not allowed (only the worker: %s, the enrollment process: %s)", name, g, socketGroup["worker"], socketGroup["enroll"])
 		}
 		for _, g := range strList(s["group_add"]) {
 			if g == "0" || g == "root" || !digitsOnly.MatchString(g) {
@@ -315,6 +322,9 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		if name == "front" {
 			checkFrontArgs(strList(s["command"]), bad)
 		}
+		if name == "enroll" {
+			checkEnrollArgs(strList(s["command"]), bad)
+		}
 
 		// Volumes: named volumes of the design, the roles.sql bind, nothing else. Never the docker socket or a host path.
 		for _, vol := range anyList(s["volumes"]) {
@@ -366,7 +376,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		sort.Strings(members)
 		want := map[string][]string{
 			"db_setup": {"db-bootstrap", "migrate", "postgres"}, "db_hub": {"hub", "postgres"}, "front_hub": {"front", "hub"}, "db_worker": {"postgres", "worker"},
-			"db_signer": {"postgres", "signer"}, "db_issuer": {"issuer", "postgres"}, "db_gateway": {"gateway", "postgres"},
+			"db_signer": {"postgres", "signer"}, "db_issuer": {"issuer", "postgres"}, "db_gateway": {"gateway", "postgres"}, "db_enroll": {"enroll", "postgres"},
 		}[n]
 		if !sameSet(members, want) {
 			bad("network %s: members %v, want %v", n, members, want)
@@ -455,7 +465,7 @@ func checkNoSimulator(name string, s map[string]any, bad func(string, ...any)) {
 				bad("service %s: %q enables a lab or simulator feature (%s)", name, a, w)
 			}
 		}
-		if strings.Contains(a, "0.0.0.0") && !(name == "hub" && a == "0.0.0.0:8080") && !(name == "gateway" && a == "0.0.0.0:8443") && !(name == "front" && a == "0.0.0.0:9443") {
+		if strings.Contains(a, "0.0.0.0") && !(name == "hub" && a == "0.0.0.0:8080") && !(name == "gateway" && a == "0.0.0.0:8443") && !(name == "front" && a == "0.0.0.0:9443") && !(name == "enroll" && a == "0.0.0.0:8444") {
 			bad("service %s: %q listens on all interfaces", name, a)
 		}
 	}
@@ -639,7 +649,7 @@ func SecretOwners(script string) (map[string]int, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range []string{"migrator", "app", "signer", "issuer", "gateway", "worker"} {
+		for _, r := range []string{"migrator", "app", "signer", "issuer", "gateway", "worker", "enroll"} {
 			owners[r+"_password"] = n
 		}
 	}

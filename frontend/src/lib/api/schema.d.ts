@@ -1326,7 +1326,7 @@ export interface paths {
         put?: never;
         /**
          * Claim an invite with its token and a certificate request (agent)
-         * @description Served only by the enrollment listener (`-enroll-listen`), never by the browser API: no session, no cookie, no CSRF, no
+         * @description Served only by the enrollment process (`sakuraops-enroll`), never by the hub or the browser API: no session, no cookie, no CSRF, no
          *     permission model; the credential is the one-time token in `Authorization: Bearer enr_...` (never in the URL, argv or a
          *     log). Strict JSON, at most 16 KiB, `Content-Type: application/json`. The request is a PEM `CERTIFICATE REQUEST` with an
          *     ECDSA P-256 key, a valid signature (proof of possession) and no names or extensions. In one transaction the token is

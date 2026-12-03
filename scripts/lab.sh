@@ -9,7 +9,7 @@
 #   scripts/lab.sh stop|start|kill [-dir DIR] COMPONENT
 #
 # Starts the WHOLE stack as separate non-root processes on 127.0.0.1 and Unix sockets only: a throwaway PostgreSQL cluster
-# (Unix socket, no TCP), migrator, signer, issuer, gateway, worker, hub and N real sakuraops-agent processes. Everything lives
+# (Unix socket, no TCP), migrator, signer, issuer, gateway, worker, enroll (the separate enrollment process), hub and N real sakuraops-agent processes. Everything lives
 # under one directory (default bin/lab/default, git-ignored). Passwords and keys are generated into 0600 files and never
 # printed. Lab and fictional data only; nothing here touches a network beyond loopback.
 set -euo pipefail
@@ -20,7 +20,7 @@ ROOT=$(cd "${SCRIPT_DIR}/.." && pwd)
 DB_NAME=sakuraops
 ADMIN_USER=lab-admin
 GW_NAME=gateway.lab.test
-COMPONENTS=(postgres signer issuer gateway worker hub)
+COMPONENTS=(postgres signer issuer gateway worker enroll hub)
 
 die() { echo "lab: $*" >&2; exit 1; }
 info() { echo "lab: $*"; }
@@ -36,7 +36,7 @@ usage:
   scripts/lab.sh smoke [-dir DIR]
   scripts/lab.sh down [-dir DIR] [-purge]
   scripts/lab.sh stop|start|kill [-dir DIR] COMPONENT      (one component: graceful stop, restart, SIGKILL)
-components: postgres signer issuer gateway worker hub agent-<alias>
+components: postgres signer issuer gateway worker enroll hub agent-<alias>
 EOF
   exit 2
 }
@@ -139,7 +139,7 @@ logfile() { echo "${LAB}/logs/$1.log"; }
 bin_of() {
   case "$1" in
     hub) echo "${LAB}/bin/sakuraops-server" ;;
-    signer|issuer|gateway|worker) echo "${LAB}/bin/sakuraops-$1" ;;
+    signer|issuer|gateway|worker|enroll) echo "${LAB}/bin/sakuraops-$1" ;;
     agent-*) echo "${LAB}/bin/sakuraops-agent" ;;
     postgres) echo "${PG_BIN}/postgres" ;;
     *) die "unknown component $1" ;;
@@ -281,7 +281,7 @@ build() {
   command -v go >/dev/null 2>&1 || die "go is not in PATH (source the toolchain first)"
   mkdir -p "${LAB}/bin"
   local pair
-  for pair in sakuraops-server sakuraops-migrate sakuraops-signer sakuraops-issuer sakuraops-gateway sakuraops-worker sakuraops-agent; do
+  for pair in sakuraops-server sakuraops-migrate sakuraops-signer sakuraops-issuer sakuraops-gateway sakuraops-worker sakuraops-enroll sakuraops-agent; do
     (cd "${ROOT}" && go build -trimpath -o "${LAB}/bin/${pair}" "./cmd/${pair}")
   done
   (cd "${ROOT}" && go build -trimpath -o "${LAB}/bin/labctl" ./test/lab/labctl)
@@ -290,7 +290,7 @@ build() {
 # ------------------------------------------------------------------------------------------------------------------- up
 roles_and_migrate() {
   local r
-  for r in migrator app signer issuer gateway worker; do
+  for r in migrator app signer issuer gateway worker enroll; do
     new_secret "${LAB}/secrets/${r}_password"
     # DSN: unix socket, no TLS (nothing leaves the host). Rewritten on every run from the password files.
     printf 'postgres://sakuraops_%s:%s@/%s?host=%s&sslmode=disable\n' "${r}" "$(cat "${LAB}/secrets/${r}_password")" "${DB_NAME}" "${LAB}/pg/sock" >"${LAB}/secrets/${r}_database_url"
@@ -299,6 +299,7 @@ roles_and_migrate() {
   SAKURAOPS_MIGRATOR_PASSWORD_FILE="${LAB}/secrets/migrator_password" SAKURAOPS_APP_PASSWORD_FILE="${LAB}/secrets/app_password" \
     SAKURAOPS_SIGNER_PASSWORD_FILE="${LAB}/secrets/signer_password" SAKURAOPS_ISSUER_PASSWORD_FILE="${LAB}/secrets/issuer_password" \
     SAKURAOPS_GATEWAY_PASSWORD_FILE="${LAB}/secrets/gateway_password" SAKURAOPS_WORKER_PASSWORD_FILE="${LAB}/secrets/worker_password" \
+    SAKURAOPS_ENROLL_PASSWORD_FILE="${LAB}/secrets/enroll_password" \
     psql_super "${DB_NAME}" -f "${ROOT}/db/bootstrap/roles.sql"
   "${LAB}/bin/sakuraops-migrate" -database-url-file "${LAB}/secrets/migrator_database_url" up >>"$(logfile migrate)" 2>&1 \
     || { tail -n 20 "$(logfile migrate)" >&2; die "migration failed (log: $(logfile migrate))"; }
@@ -314,7 +315,7 @@ crypto_material() {
     "${LAB}/bin/sakuraops-issuer" init-ca -out-dir "${LAB}/issuer" -name "SakuraOps lab agent CA" >/dev/null
   fi
   if [ ! -f "${LAB}/enroll-tls/server.key" ]; then
-    # The hub's agent-facing enrollment listener has its own certificate (never the gateway's); the agent pins server-ca.crt.
+    # The enrollment process's listener has its own certificate (never the gateway's); the agent pins server-ca.crt.
     "${LAB}/bin/sakuraops-gateway" init-tls -out-dir "${LAB}/enroll-tls" -name "enroll.lab.test,127.0.0.1" -valid-days 30 >/dev/null
   fi
   if [ ! -f "${LAB}/gateway-tls/server.key" ]; then
@@ -339,10 +340,15 @@ launch() {
       wait_for "the gateway" 30 port_in_use "${GW_PORT}" ;;
     worker)
       start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s -simulator lab ;;
+    enroll)
+      # The separate enrollment process (issue #99): its own database role, the issuer socket, its own TLS certificate. Its uid is the
+      # issuer's -allowed-uid in this lab (everything runs as the invoking user).
+      start enroll serve -listen "127.0.0.1:${ENROLL_PORT}" -tls-cert-file "${LAB}/enroll-tls/server.crt" -tls-key-file "${LAB}/enroll-tls/server.key" \
+        -database-url-file "${LAB}/secrets/enroll_database_url" -issuer-socket "${LAB}/run/issuer.sock"
+      wait_for "the enrollment listener" 30 port_in_use "${ENROLL_PORT}" ;;
     hub)
       start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url" \
-        -enroll-listen "127.0.0.1:${ENROLL_PORT}" -enroll-tls-cert-file "${LAB}/enroll-tls/server.crt" -enroll-tls-key-file "${LAB}/enroll-tls/server.key" \
-        -issuer-socket "${LAB}/run/issuer.sock" -simulator lab
+        -simulator lab
       wait_for "the hub" 30 curl -fsS "http://127.0.0.1:${HUB_PORT}/readyz" ;;
     agent-*)
       local cfg
@@ -356,7 +362,7 @@ launch() {
 
 start_core() {
   local c
-  for c in signer issuer gateway worker hub; do launch "${c}"; done
+  for c in signer issuer gateway worker enroll hub; do launch "${c}"; done
 }
 
 bootstrap_admin() {
@@ -419,7 +425,7 @@ cmd_up() {
 
   # Anything already running keeps its port; a port that is taken by something else is refused.
   running hub || need_free_port "${HUB_PORT}" "-hub-port"
-  running hub || need_free_port "${ENROLL_PORT}" "-enroll-port"
+  running enroll || need_free_port "${ENROLL_PORT}" "-enroll-port"
   running gateway || need_free_port "${GW_PORT}" "-gateway-port"
 
   fail() {
@@ -476,6 +482,7 @@ stop_all() {
   local n
   for n in $(agent_names); do stop_one "${n}"; done
   stop_one hub
+  stop_one enroll
   stop_one worker
   stop_one gateway
   stop_one issuer

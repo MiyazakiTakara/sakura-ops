@@ -82,7 +82,7 @@ check "hub /readyz is 200 at the latest schema version (${latest})" bash -c "cur
 secret_files() { docker cp "$1:/run/secrets" - 2>/dev/null | tar -t 2>/dev/null | grep -v '/$' | sed 's#.*/##' | sort | tr '\n' ' '; }
 check "hub holds only app_database_url" test "$(secret_files "${hub}")" = "app_database_url "
 check "migrate holds only migrator_database_url" test "$(secret_files "${mig}")" = "migrator_database_url "
-check "db-bootstrap holds only admin and the six role passwords" test "$(secret_files "${boot}")" = "app_password gateway_password issuer_password migrator_password postgres_password signer_password worker_password "
+check "db-bootstrap holds only admin and the seven role passwords" test "$(secret_files "${boot}")" = "app_password enroll_password gateway_password issuer_password migrator_password postgres_password signer_password worker_password "
 check "postgres holds only the admin password" test "$(secret_files "${pg}")" = "postgres_password "
 check "hub has no migrator or admin secret path" bash -c '! docker cp "$1:/run/secrets/migrator_database_url" - >/dev/null 2>&1 && ! docker cp "$1:/run/secrets/postgres_password" - >/dev/null 2>&1' _ "${hub}"
 dsn_user() { docker cp "$1:/run/secrets/$2" - 2>/dev/null | tar -xO 2>/dev/null | sed -n 's#^postgres://\([^:]*\):.*#\1#p'; }
@@ -94,7 +94,7 @@ check "hub DSN file is owned by the hub uid, mode 0600" bash -c 'docker cp "$1:/
 # No secret value in inspect output (env, args) or in any container log.
 leak=0
 logs="$(for c in "${hub}" "${mig}" "${boot}" "${pg}"; do docker logs "$c" 2>&1; done)"
-for f in postgres_password migrator_password app_password signer_password issuer_password gateway_password worker_password; do
+for f in postgres_password migrator_password app_password signer_password issuer_password gateway_password worker_password enroll_password; do
   # grep -F -f takes the secret as the pattern; nothing is printed.
   if docker inspect "${hub}" "${mig}" "${boot}" "${pg}" | grep -qFf "${secdir}/${f}"; then leak=1; fi
   if grep -qFf "${secdir}/${f}" <<<"${logs}"; then leak=1; fi
@@ -114,11 +114,11 @@ denied() { # role password-file sql: must fail with a permission error
   grep -qiE 'permission denied|must be owner' <<<"${out}"
 }
 allowed() { as_role "$1" "$2" "$3" >/dev/null 2>&1; }
-app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"; sig_pw="${secdir}/signer_password"; iss_pw="${secdir}/issuer_password"; gw_pw="${secdir}/gateway_password"; wk_pw="${secdir}/worker_password"
+app_pw="${secdir}/app_password"; mig_pw="${secdir}/migrator_password"; sig_pw="${secdir}/signer_password"; iss_pw="${secdir}/issuer_password"; gw_pw="${secdir}/gateway_password"; wk_pw="${secdir}/worker_password"; en_pw="${secdir}/enroll_password"
 
-check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
-check "all six roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker')")" = 6
-check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker'))")" = 0
+check "roles have no privileged attributes" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker','sakuraops_enroll') AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)")" = 0
+check "all seven roles exist" test "$(admin_sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker','sakuraops_enroll')")" = 7
+check "roles are not members of any role" test "$(admin_sql "SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('sakuraops_app','sakuraops_migrator','sakuraops_signer','sakuraops_issuer','sakuraops_gateway','sakuraops_worker','sakuraops_enroll'))")" = 0
 check "app role logs in with its DSN password and reads settings" allowed sakuraops_app "${app_pw}" "SELECT instance_name FROM sakuraops.instance_settings"
 check "app role reads the schema version through the function" allowed sakuraops_app "${app_pw}" "SELECT sakuraops.schema_version()"
 check "app role cannot CREATE in schema sakuraops" denied sakuraops_app "${app_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
@@ -217,6 +217,24 @@ check "worker role cannot create runs" denied sakuraops_worker "${wk_pw}" "INSER
 check "worker role cannot DELETE queue rows" denied sakuraops_worker "${wk_pw}" "DELETE FROM sakuraops.host_runs"
 check "worker role cannot CREATE in schema sakuraops" denied sakuraops_worker "${wk_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
 check "worker role cannot SET ROLE to migrator" denied sakuraops_worker "${wk_pw}" "SET ROLE sakuraops_migrator"
+# --- The enrollment role (issue #99): the enrollment tables, the public certificate columns, enrollment audit rows; nothing else ---
+check "enroll role reads the enrollment invites" allowed sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.enrollment_invites"
+check "enroll role reads the enrollment attempts" allowed sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.enrollment_attempts"
+check "enroll role reads the public certificate columns" allowed sakuraops_enroll "${en_pw}" "SELECT count(cert_der) FROM sakuraops.agent_certificates"
+check "enroll role cannot read host_id of certificates" denied sakuraops_enroll "${en_pw}" "SELECT count(host_id) FROM sakuraops.agent_certificates"
+check "enroll role cannot read the signer journal" denied sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.signer_journal"
+check "enroll role cannot read password hashes" denied sakuraops_enroll "${en_pw}" "SELECT password_hash FROM sakuraops.users LIMIT 1"
+check "enroll role cannot read sessions" denied sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.sessions"
+check "enroll role cannot read commands" denied sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.commands"
+check "enroll role cannot read hosts" denied sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.hosts"
+check "enroll role cannot UPDATE hosts" denied sakuraops_enroll "${en_pw}" "UPDATE sakuraops.hosts SET state = 'active'"
+check "enroll role cannot INSERT an invite" denied sakuraops_enroll "${en_pw}" "INSERT INTO sakuraops.enrollment_invites (host_id) VALUES (gen_random_uuid())"
+check "enroll role cannot approve an invite (no grant on approved_by)" denied sakuraops_enroll "${en_pw}" "UPDATE sakuraops.enrollment_invites SET approved_by = created_by"
+check "enroll role cannot read audit events" denied sakuraops_enroll "${en_pw}" "SELECT count(*) FROM sakuraops.audit_events"
+check "enroll role cannot write a login audit row" denied sakuraops_enroll "${en_pw}" "INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'auth.login', 'success', 'ok')"
+check "enroll role may write an enrollment audit row" allowed sakuraops_enroll "${en_pw}" "INSERT INTO sakuraops.audit_events (occurred_at, action, result, code) VALUES (now(), 'enrollment.claim', 'success', 'ok')"
+check "enroll role cannot CREATE in schema sakuraops" denied sakuraops_enroll "${en_pw}" "CREATE TABLE sakuraops.smoke_x (i int)"
+check "enroll role cannot SET ROLE to migrator" denied sakuraops_enroll "${en_pw}" "SET ROLE sakuraops_migrator"
 check "issuer role cannot read connections" denied sakuraops_issuer "${iss_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
 check "signer role cannot read connections" denied sakuraops_signer "${sig_pw}" "SELECT count(*) FROM sakuraops.agent_connections"
 check "app role reads connections" allowed sakuraops_app "${app_pw}" "SELECT count(*) FROM sakuraops.agent_connections"

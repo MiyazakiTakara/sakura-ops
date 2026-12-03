@@ -1,15 +1,14 @@
-// Package enrollhttp is the agent-facing enrollment listener of the hub (NEXT-023). It is a handler and a TLS server that share nothing
-// with the browser API (internal/httpserver): no session, no cookie, no CSRF, no permission model, no static files, no /api
-// namespace. A host holding an invite token (claim) or an attempt credential (status, certificate) is its only caller; the credential
-// travels in the Authorization header, never in a URL. Every request is bounded (body, headers, time, concurrency), answers JSON
-// only and never redirects.
+// Package enrollhttp is the agent-facing enrollment listener (NEXT-023), served by its own process, cmd/sakuraops-enroll (issue #99). It
+// is a handler and a TLS server that share nothing with the browser API (internal/httpserver): no session, no cookie, no CSRF, no
+// permission model, no static files, no /api namespace. A host holding an invite token (claim) or an attempt credential (status,
+// certificate) is its only caller; the credential travels in the Authorization header, never in a URL. Every request is bounded (body,
+// headers, time, concurrency), answers JSON only and never redirects.
 //
-// Why the hub and not the gateway: the claim, the approval and the certificate fetch are one transaction family over the same
-// tables (invite, attempt, identity, host), the certificate comes from the issuer socket the hub already may call, and the gateway's
-// database role is deliberately narrow (it writes only its own connection row). A second process would need grants on the
-// enrollment tables and its own issuer access. The cost is that this listener and the administrator API share a process and a
-// database role; the controls are the separate listener, port and certificate, a handler that serves exactly three routes, the
-// per-source and per-secret limits, and the boundary tests (docs/dev/enrollment.md "Why the hub").
+// Why its own process and role: the claim, the status and the certificate fetch are the only unauthenticated, internet-facing database
+// writers. In the hub's process, code execution in this listener would reach PostgreSQL through the hub's role (sessions, users,
+// grants). As sakuraops-enroll it reaches the database as sakuraops_enroll only: column-limited writes on the enrollment tables, the
+// public columns of agent_certificates and enrollment audit rows (migration 00027), and the issuer only through its Unix socket, where
+// the issuer checks the peer uid. The hub links none of this package (internal/boundary).
 package enrollhttp
 
 import (

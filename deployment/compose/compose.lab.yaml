@@ -1,4 +1,4 @@
-# SakuraOps LAB central deployment, part A of #105 (NEXT-046L). LAB ONLY: not production ready, P14 is not complete.
+# SakuraOps LAB central deployment, parts A to C of #105 (NEXT-046L). LAB ONLY: not production ready, P14 is not complete.
 # Design, identities, trust model and what is NOT done: docs/dev/lab-deploy.md. Read it before using this file.
 #
 #   sudo scripts/lab-secrets.sh /path/outside/the/repo/lab-secrets     (once; refuses to overwrite; prints no secret)
@@ -9,8 +9,8 @@
 # `scripts/lab-install.sh preflight`, and a hand-made start skips all of them.
 #
 # Rules this file keeps (internal/labdeploy/policy_test.go enforces them on every change):
-#   - every published port is bound to 127.0.0.1 unless the owner sets the one documented SAKURAOPS_LAB_*_BIND variable of the front or
-#     the gateway (never plain HTTP: the hub publishes nothing); nothing listens on 0.0.0.0 of the host;
+#   - every published port is bound to 127.0.0.1 unless the owner sets the one documented SAKURAOPS_LAB_*_BIND variable of the front, the
+#     gateway or the enrollment process (never plain HTTP: the hub publishes nothing); nothing listens on 0.0.0.0 of the host;
 #   - no privileged mode, no host network, no docker socket, no cap_add, cap_drop ALL, no-new-privileges, read-only root filesystem;
 #   - a numeric non-root uid per service; no service runs as root and no two services share a uid;
 #   - every secret is a file (never an environment value) and each service lists only its own secrets;
@@ -18,7 +18,7 @@
 #   - the test simulator is switched off explicitly (`-simulator off` on hub, signer, gateway and worker, issue #105) and every lab seam is
 #     off (no flag, no build tag); the images are built from lab.Dockerfile / hub.Dockerfile
 #     without build tags.
-# Start order: postgres -> db-bootstrap (roles, one-shot) -> migrate (one-shot) -> hub, signer, issuer, gateway -> worker.
+# Start order: postgres -> db-bootstrap (roles, one-shot) -> migrate (one-shot) -> hub, signer, issuer, gateway -> worker, enroll (after the issuer).
 name: sakuraops-lab
 
 services:
@@ -53,6 +53,7 @@ services:
       - db_signer
       - db_issuer
       - db_gateway
+      - db_enroll
     # Deliberately no "ports:": the database is reachable only on the internal db_* networks.
     cap_drop:
       - ALL
@@ -66,7 +67,7 @@ services:
       retries: 24
       start_period: 15s
 
-  # One-shot: creates the six login roles and the schema with the admin credential (db/bootstrap/roles.sql, idempotent, resets the
+  # One-shot: creates the seven login roles and the schema with the admin credential (db/bootstrap/roles.sql, idempotent, resets the
   # role passwords). The admin password reaches psql through a PGPASSFILE secret, never through the environment or argv.
   db-bootstrap:
     build:
@@ -89,6 +90,7 @@ services:
       SAKURAOPS_ISSUER_PASSWORD_FILE: /run/secrets/issuer_password
       SAKURAOPS_GATEWAY_PASSWORD_FILE: /run/secrets/gateway_password
       SAKURAOPS_WORKER_PASSWORD_FILE: /run/secrets/worker_password
+      SAKURAOPS_ENROLL_PASSWORD_FILE: /run/secrets/enroll_password
     volumes:
       - ../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro
     secrets:
@@ -99,6 +101,7 @@ services:
       - issuer_password
       - gateway_password
       - worker_password
+      - enroll_password
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m,uid=10001,gid=10001,mode=0700
     networks:
@@ -147,7 +150,8 @@ services:
     read_only: true
     # Plain HTTP on the private front_hub network only: the hub publishes NO port. Browsers reach it through the TLS front (service
     # "front"), whose public https origin is the hub's -public-origin (so the session cookie is Secure and __Host-).
-    # Enrollment (-enroll-*, -issuer-socket) is deliberately not configured: it moves to its own process in part C (#99).
+    # The hub serves no agent-facing enrollment listener and has no issuer socket (issue #99): that is the service "enroll" below, with its
+    # own database role. Invites, approval and the audit views stay here.
     command:
       - "-listen"
       - "0.0.0.0:8080"
@@ -271,8 +275,8 @@ services:
       retries: 12
       start_period: 5s
 
-  # The only holder of the lab agent CA key. Unix socket only. Nothing connects to it in part A: the enrollment process of part C
-  # will (uid 10008 is reserved for it, -allowed-uid). It certifies hosts of the lab environment only (the default of -envs).
+  # The only holder of the lab agent CA key. Unix socket only. The enrollment process (uid 10008, group_add 10011 = the socket group) is the
+  # only peer it accepts (-allowed-uid). It certifies hosts of the lab environment only (the default of -envs).
   issuer:
     build:
       context: ../..
@@ -372,6 +376,62 @@ services:
       retries: 6
       start_period: 5s
 
+  # The agent-facing enrollment listener (issue #99): its own process, its own database role (sakuraops_enroll: column-limited writes on the
+  # enrollment tables, nothing else), its own TLS certificate and its own internal database network. It asks the issuer for the certificate
+  # of an approved enrollment through the issuer's Unix socket (uid 10008 is the issuer's only allowed peer). It holds no CA key, no signing
+  # key and no session. Published on loopback only; LAN exposure is an explicit opt-in (docs/dev/lab-deploy.md, "LAN opt-in").
+  enroll:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: enroll
+    image: sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG:-local}
+    user: "10008:10008"
+    group_add:
+      - "10011"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "serve"
+      - "-listen"
+      - "0.0.0.0:8444"
+      - "-tls-cert-file"
+      - "/run/secrets/enroll_tls_crt"
+      - "-tls-key-file"
+      - "/run/secrets/enroll_tls_key"
+      - "-database-url-file"
+      - "/run/secrets/enroll_database_url"
+      - "-issuer-socket"
+      - "/run/sakuraops/issuer/issuer.sock"
+    secrets:
+      - enroll_database_url
+      - enroll_tls_crt
+      - enroll_tls_key
+    volumes:
+      - issuer_run:/run/sakuraops/issuer:ro
+    networks:
+      - db_enroll
+      - enroll_edge
+    ports:
+      # Loopback unless the owner sets SAKURAOPS_LAB_ENROLL_BIND to ONE address of this machine (docs/dev/lab-deploy.md, "LAN opt-in"); HTTPS only.
+      - "${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}:8444"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      issuer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "tcp", "127.0.0.1:8444"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
   # Starts runs and asks the signer for the first command of each host. Holds no key. Its readiness is its own path to the signer.
   worker:
     build:
@@ -432,10 +492,12 @@ networks:
     internal: true
   db_gateway:
     internal: true
+  db_enroll:
+    internal: true
   # The hub and the front only: plain HTTP between them, no route out.
   front_hub:
     internal: true
-  # The two networks that carry a published port (front and gateway). Docker cannot publish a port from an internal network, so these
+  # The networks that carry a published port (front, gateway and enroll). Docker cannot publish a port from an internal network, so these
   # are not internal. IP masquerading is off, which removes NAT: replies to the internet cannot come back, so the containers cannot
   # usefully reach it. It is NOT a firewall: routing is unchanged, so the host and the LAN stay reachable at the IP level from these
   # two networks (the front and the gateway are the only containers on them). A real egress block is a host firewall rule
@@ -446,10 +508,13 @@ networks:
   gw_edge:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"
+  enroll_edge:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
   pgdata: {}
-  # Runtime socket directories (no data): signer socket shared with the worker, issuer socket reserved for part C.
+  # Runtime socket directories (no data): the signer socket shared with the worker, the issuer socket shared with the enrollment process.
   signer_run: {}
   issuer_run: {}
 
@@ -462,7 +527,7 @@ secrets:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/postgres_password
   postgres_pgpass: # the same admin password in .pgpass format: db-bootstrap only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/postgres_pgpass
-  migrator_password: # db-bootstrap only (the five *_password files)
+  migrator_password: # db-bootstrap only (the seven *_password files)
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/migrator_password
   app_password:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/app_password
@@ -474,6 +539,8 @@ secrets:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_password
   worker_password:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/worker_password
+  enroll_password:
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/enroll_password
   migrator_database_url: # DSN of sakuraops_migrator: migrate only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/migrator_database_url
   app_database_url: # DSN of sakuraops_app: hub only
@@ -486,6 +553,8 @@ secrets:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_database_url
   worker_database_url: # worker only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/worker_database_url
+  enroll_database_url: # DSN of sakuraops_enroll: the enrollment process only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/enroll_database_url
   signer_key: # Ed25519 command-signing key: signer only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/signer_key
   issuer_ca_key: # lab agent CA private key: issuer only
@@ -496,6 +565,10 @@ secrets:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_key
   gateway_tls_crt: # gateway server certificate (public): gateway only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_crt
+  enroll_tls_key: # enrollment listener private key: enroll only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/enroll_tls_key
+  enroll_tls_crt: # enrollment listener certificate (public): enroll only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/enroll_tls_crt
   front_tls_crt: # UI certificate chain (owner-provided, or a lab self-signed one): front only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/front_tls_crt
   front_tls_key: # UI private key: front only

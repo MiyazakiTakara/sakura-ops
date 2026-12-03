@@ -21,7 +21,7 @@ var databaseURLFile = flag.String("database-url-file", "",
 // databaseOptions opens the pool when -database-url-file is set and returns the
 // handler options plus a closer (fatal receives a problem found by the background builtin sync). The pool connects lazily, so an unreachable
 // database does not stop the hub from starting; /readyz reports it instead.
-func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger, fatal chan<- error, x *extras) ([]httpserver.Option, func(), error) {
+func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger, fatal chan<- error) ([]httpserver.Option, func(), error) {
 	if path == "" {
 		return nil, func() {}, nil
 	}
@@ -31,12 +31,6 @@ func databaseOptions(ctx context.Context, path, listen string, log *slog.Logger,
 	}
 	for _, w := range warnings {
 		log.Warn(w)
-	}
-	if x != nil {
-		if x.enroll, err = buildEnrollServer(st, log); err != nil {
-			st.Close()
-			return nil, nil, err
-		}
 	}
 	required := migrations.LatestVersion()
 	log.Info("database configured", "required_schema_version", required)

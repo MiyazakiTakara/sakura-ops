@@ -464,23 +464,49 @@ func TestWorkerBoundaries(t *testing.T) {
 	}
 }
 
-// TestEnrollmentListenerOnlyInTheHub (NEXT-023): the agent-facing enrollment listener is hub code. No other binary may link it, and the
-// hub must still link no issuer code (the certificate comes through the issuer socket client's adapter).
-func TestEnrollmentListenerOnlyInTheHub(t *testing.T) {
+// TestEnrollmentListenerOnlyInTheEnrollProcess (issue #99): the agent-facing enrollment listener (internal/enrollhttp) lives in its own
+// binary, sakuraops-enroll, with its own database role. The hub must NOT link it (it keeps the administrator side, internal/enrollment,
+// and no issuer socket client at all), and no other binary may link it. The enroll process links the listener, the issuer SOCKET CLIENT
+// and the shared store, and none of the hub's HTTP server, UI, administrator wiring, signer, issuer, gateway or worker code, and it
+// cannot start a process or a shell.
+func TestEnrollmentListenerOnlyInTheEnrollProcess(t *testing.T) {
 	root := moduleRoot(t)
 	hub := linked(deps(t, root, "./cmd/sakuraops-server"))
-	if !hub[mod+"internal/enrollhttp"] || !hub[mod+"internal/enrollment"] {
-		t.Fatal("the hub no longer links the enrollment listener: the guard is out of date")
+	if !hub[mod+"internal/enrollment"] || !hub[mod+"internal/httpserver"] {
+		t.Fatal("the hub no longer links the administrator side of enrollment: the guard is out of date")
 	}
-	for _, bin := range []string{"./cmd/sakuraops-agent", "./cmd/sakuraops-gateway", "./cmd/sakuraops-issuer", "./cmd/sakuraops-signer", "./cmd/sakuraops-worker", "./cmd/sakuraops-migrate"} {
-		if linked(deps(t, root, bin))[mod+"internal/enrollhttp"] {
-			t.Errorf("%s links internal/enrollhttp: only the hub serves the enrollment listener", bin)
-		}
-	}
-	for _, bad := range []string{"internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore"} {
+	for _, bad := range []string{"internal/enrollhttp", "internal/issuerwire", "internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore"} {
 		if hub[mod+bad] {
-			t.Errorf("the hub links %s", bad)
+			t.Errorf("the hub links %s: the agent-facing listener and the issuer client belong to sakuraops-enroll only", bad)
 		}
+	}
+	for _, bin := range []string{"./cmd/sakuraops-agent", "./cmd/sakuraops-gateway", "./cmd/sakuraops-issuer", "./cmd/sakuraops-signer", "./cmd/sakuraops-worker", "./cmd/sakuraops-migrate", "./cmd/sakuraops-front"} {
+		if linked(deps(t, root, bin))[mod+"internal/enrollhttp"] {
+			t.Errorf("%s links internal/enrollhttp: only sakuraops-enroll serves the enrollment listener", bin)
+		}
+	}
+	en := linked(deps(t, root, "./cmd/sakuraops-enroll"))
+	for _, want := range []string{"internal/enrollhttp", "internal/enrollment", "internal/issuerwire", "internal/store", "internal/agentident"} {
+		if !en[mod+want] {
+			t.Errorf("the enroll binary no longer links %s: the guard is out of date", want)
+		}
+	}
+	for _, bad := range []string{
+		"internal/httpserver", "internal/webui", // internal/store pulls the admin-side packages in (shared store, like the gateway and the worker): the role is the control there
+		"internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "internal/signerclient", "internal/signerwire", "cmd/sakuraops-signer",
+		"internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore", "cmd/sakuraops-issuer",
+		"internal/gateway/server", "internal/gateway/sqlstore", "internal/gateway/servertls", "cmd/sakuraops-gateway", "internal/agent/transport", "internal/agent/core",
+		"internal/worker", "internal/worker/sqlstore", "cmd/sakuraops-worker", "cmd/sakuraops-server", "cmd/sakuraops-migrate", "cmd/sakuraops-agent",
+	} {
+		if en[mod+bad] {
+			t.Errorf("the enroll binary links %s: it runs the enrollment listener and nothing else", bad)
+		}
+	}
+	if en["os/exec"] {
+		t.Error("the enroll binary links os/exec")
+	}
+	if en["google.golang.org/grpc"] {
+		t.Error("the enroll binary links grpc")
 	}
 }
 

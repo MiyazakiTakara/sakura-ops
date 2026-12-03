@@ -150,6 +150,21 @@ func audit(ctx context.Context, q *dbgen.Queries, ev auth.AuditEvent) error {
 	return q.InsertAuditEvent(ctx, ap)
 }
 
+// auditSystem writes an audit row that has no actor and no target user: the host-facing enrollment paths and the deadline expiry. It uses
+// the seven-column insert the separate enrollment role is granted (migration 00027). An event that names a user is a programming
+// error and is refused here, never written.
+func auditSystem(ctx context.Context, q *dbgen.Queries, ev auth.AuditEvent) error {
+	if ev.ActorUserID != "" || ev.TargetUserID != "" {
+		return errors.New("store: a system audit event has no actor or target user")
+	}
+	ap, err := auditParams(ev)
+	if err != nil {
+		return err
+	}
+	return q.InsertSystemAuditEvent(ctx, dbgen.InsertSystemAuditEventParams{OccurredAt: ap.OccurredAt, Action: ap.Action, Result: ap.Result, Code: ap.Code,
+		ClientAddr: ap.ClientAddr, RequestID: ap.RequestID, Details: ap.Details})
+}
+
 func userView(id pgtype.UUID, name string, disabled, mustChange bool, rev int64, created pgtype.Timestamptz) admin.User {
 	return admin.User{ID: id.String(), Username: name, Disabled: disabled, MustChange: mustChange, Revision: rev, CreatedAt: tsOut(created)}
 }
