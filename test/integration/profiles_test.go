@@ -623,7 +623,7 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 		// Nothing becomes runnable on a pending host. The tasks whose adapters exist (NEXT-022) say so; the others still lack an adapter.
 		wantReason := "adapter_not_accepted"
 		switch tk.Slug {
-		case "agent-ping", "agent-version", "linux-facts":
+		case "agent-ping", "agent-version", "linux-facts", "linux-resources":
 			wantReason = "host_not_active"
 		}
 		if tk.Runnable || tk.Reason == nil || string(*tk.Reason) != wantReason || tk.Risk != "D0" || tk.Digest != e.taskDigest(tk.Slug, tk.Version) {

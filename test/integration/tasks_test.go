@@ -114,9 +114,9 @@ func TestBuiltinCatalog(t *testing.T) {
 		t.Fatalf("catalog has %d items", len(page.Items))
 	}
 	for _, it := range page.Items {
-		// NEXT-022: exactly the three tasks whose adapters exist are runnable; the other fifteen stay refused.
+		// NEXT-022 and NEXT-030: exactly the four tasks whose adapters exist are runnable; the other fourteen stay refused.
 		switch it.Slug {
-		case "agent-ping", "agent-version", "linux-facts":
+		case "agent-ping", "agent-version", "linux-facts", "linux-resources":
 			if it.Source != "builtin" || !it.Availability.Runnable || it.Availability.Reason != nil || it.Retired {
 				t.Errorf("builtin %s must be published, runnable and not retired: %+v", it.Slug, it)
 			}

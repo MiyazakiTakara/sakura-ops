@@ -329,6 +329,54 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 	}
 }
 
+// The complete shape: a full `ok` reading is accepted only without an error code, and a full row with a code must say `partial`. Done in a
+// transaction that is rolled back, so it does not interfere with the single-rule cases of the table test.
+func TestHostResourcesOkShapeIsExact(t *testing.T) {
+	d := newDelWorld(t)
+	d.startWorker(t, "w-res-shape", nil)
+	ctx := context.Background()
+	gws := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
+	d.e.reportCaps(d.host.Id, "linux.resources@1")
+	run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+	d.eventually(t, 30*time.Second, "the command is signed", func() bool {
+		return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
+	})
+	cmdID := d.q(`SELECT c.command_id::text FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id)
+	agentID := d.q(`SELECT agent_id::text FROM sakuraops.commands WHERE command_id = $1`, cmdID)
+	d.exec(`UPDATE sakuraops.commands SET status = 'offered', offer_epoch = 1, offer_attempts = 1, offered_at = now() WHERE command_id = $1`, cmdID)
+	i32 := func(v int32) *int32 { return &v }
+	payload := []byte(`{"outcome":"succeeded","effect":"none","schema":"sakuraops.agent.core-result/draft1","outputs":{}}`)
+	if _, err := gws.ApplyEvent(ctx, agentID, server.EventReport{CommandID: cmdID, Seq: 1, Kind: "result", Payload: payload, Final: &server.Final{Status: "succeeded"},
+		Resources: &server.HostResources{Status: "partial", ErrorCode: "meminfo_unavailable", CPUCount: i32(2), ObservedAt: time.Now()}}); err != nil {
+		t.Fatal(describe(err))
+	}
+	gw := mustConnect(t, d.e.c.gatewayDSN(d.e.db))
+	const full = `mem_total_bytes = 1, mem_available_bytes = 1, swap_total_bytes = 0, swap_used_bytes = 0, load1_milli = 0, load5_milli = 0, load15_milli = 0,
+		cpu_count = 1, cpu_model = 'x', uptime_seconds = 0, disk_max_used_percent = 1, disk_max_used_mount = '/', disk_mounts_count = 1`
+	const inode = `, inode_max_used_percent = 1`
+	try := func(set string) error {
+		tx, err := gw.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, `UPDATE sakuraops.host_resources SET `+set)
+		return err
+	}
+	if err := try(full + inode + `, status = 'ok', error_code = NULL`); err != nil {
+		t.Errorf("a complete ok reading must be accepted: %s", describe(err))
+	}
+	if err := try(full + inode + `, status = 'ok'`); pgCode(err) != "23514" {
+		t.Errorf("ok with an error code: %v", err)
+	}
+	if err := try(full + `, status = 'ok', error_code = NULL, inode_max_used_percent = NULL`); pgCode(err) != "23514" {
+		t.Errorf("ok without inodes: %v", err)
+	}
+	if err := try(full + inode + `, status = 'partial', error_code = 'inodes_unsupported'`); err != nil {
+		t.Errorf("a complete reading with a reason may still be partial: %s", describe(err))
+	}
+}
+
 // Upgrade: 00029 applies on top of 00028 alone (forward only), changes no existing table, is idempotent, and its grants are the ones the
 // golden file pins.
 func TestMigration00029Upgrade(t *testing.T) {
