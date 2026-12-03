@@ -404,9 +404,9 @@ probe_endpoint() {
 
 REL_VERSION='' REL_KEYID='' REL_PKG=''
 verify_release() {
-	[ -n "$OPT_RELEASE_DIR" ] && [ -n "$OPT_PUBKEY" ] && [ -n "$OPT_MINVER" ] && [ -n "$OPT_VERIFIER" ] ||
+	{ [ -n "$OPT_RELEASE_DIR" ] && [ -n "$OPT_PUBKEY" ] && [ -n "$OPT_MINVER" ] && [ -n "$OPT_VERIFIER" ]; } ||
 		fail 2 "installing needs --release-dir, --public-key, --min-version and --verifier (see --help)"
-	[ -d "$OPT_RELEASE_DIR" ] && [ ! -L "$OPT_RELEASE_DIR" ] || fail 3 "--release-dir is not a directory (a symbolic link is refused)"
+	{ [ -d "$OPT_RELEASE_DIR" ] && [ ! -L "$OPT_RELEASE_DIR" ]; } || fail 3 "--release-dir is not a directory (a symbolic link is refused)"
 	root_file "$OPT_VERIFIER" "verifier" 134217728 022
 	root_file "$OPT_PUBKEY" "public key" 4096 022
 	WORK=$(mktemp -d "$ROOT/var/tmp/sakuraops-enroll.XXXXXXXX") || fail 3 "cannot create a private working directory under /var/tmp"
@@ -439,7 +439,7 @@ verify_release() {
 	match '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$REL_VERSION" || fail 8 "the verifier did not report a release version"
 	match '^rel-ed25519:[0-9a-f]{32}$' "$REL_KEYID" || fail 8 "the verifier did not report a release key id"
 	match '^[A-Za-z0-9._~+-]{1,128}$' "$REL_PKG" || fail 8 "the manifest lists no $PKG_FORMAT package for $ARCH"
-	[ -f "$WORK/release/$REL_PKG" ] && [ ! -L "$WORK/release/$REL_PKG" ] || fail 8 "the listed package is not in the verified copy"
+	{ [ -f "$WORK/release/$REL_PKG" ] && [ ! -L "$WORK/release/$REL_PKG" ]; } || fail 8 "the listed package is not in the verified copy"
 	log "release $REL_VERSION verified; signed by pinned key $REL_KEYID"
 	log "COMPARE this key id with the one published by the release owner (independent channel) before you continue"
 	log "package $REL_PKG sha256 $(sha256sum "$WORK/release/$REL_PKG" | cut -d' ' -f1)"
@@ -510,7 +510,7 @@ trust_matches() { # the requested trust keys equal the configured ones (ids and 
 	while IFS= read -r tk_line; do
 		[ -n "$tk_line" ] || continue
 		want_n=$((want_n + 1))
-		grep -qF "\"key_id\": \"${tk_line%%=*}\"" "$CFG" && grep -qF "\"public_key\": \"${tk_line#*=}\"" "$CFG" || return 1
+		{ grep -qF "\"key_id\": \"${tk_line%%=*}\"" "$CFG" && grep -qF "\"public_key\": \"${tk_line#*=}\"" "$CFG"; } || return 1
 	done <<EOF
 $OPT_TRUST
 EOF
@@ -560,7 +560,7 @@ confirm() { # confirm TEXT: reads the answer from the terminal, never from a pip
 }
 
 start_unit() {
-	have systemctl && [ -d "$ROOT/run/systemd/system" ] || fail 3 "systemd is not running; the agent was not started"
+	{ have systemctl && [ -d "$ROOT/run/systemd/system" ]; } || fail 3 "systemd is not running; the agent was not started"
 	as_agent "$AGENT" check -config "$CFG" >/dev/null || fail 1 "the installed configuration does not pass 'sakuraops-agent check'; the unit was not enabled"
 	systemctl enable --now "$UNIT_NAME" || {
 		systemctl disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
@@ -684,10 +684,10 @@ mode_run() {
 	if [ "$attempt" = 0 ] && [ "$keyfile" = 1 ]; then fail 5 "$STATE/agent.key exists without a saved attempt; the agent never overwrites a key. Remove it deliberately (--uninstall --purge) to start over"; fi
 
 	if [ "$need_provision" = 1 ]; then
-		[ -n "$OPT_HOST_ID" ] && [ "$N_TRUST" -gt 0 ] || fail 2 "writing the configuration needs --host-id and at least one --trust-key"
+		{ [ -n "$OPT_HOST_ID" ] && [ "$N_TRUST" -gt 0 ]; } || fail 2 "writing the configuration needs --host-id and at least one --trust-key"
 	fi
 	if [ "$OPT_INSTALL_ONLY" = 0 ]; then
-		[ -n "$OPT_CONTROLLER" ] && [ -n "$OPT_CONTROLLER_CA" ] && [ -n "$OPT_INVITE" ] && [ -n "$OPT_GW_ADDR" ] && [ -n "$OPT_GW_NAME" ] && [ -n "$OPT_GW_CA" ] ||
+		{ [ -n "$OPT_CONTROLLER" ] && [ -n "$OPT_CONTROLLER_CA" ] && [ -n "$OPT_INVITE" ] && [ -n "$OPT_GW_ADDR" ] && [ -n "$OPT_GW_NAME" ] && [ -n "$OPT_GW_CA" ]; } ||
 			fail 2 "enrolling needs --controller, --controller-ca, --invite-id, --gateway-address, --gateway-server-name and --gateway-ca (or --install-only)"
 		root_file "$OPT_CONTROLLER_CA" "controller CA" 262144 022
 		root_file "$OPT_GW_CA" "gateway CA" 262144 022
@@ -709,7 +709,7 @@ mode_run() {
 	if [ "$installed" = 0 ]; then
 		ROLLBACK_PKG=1
 		install_pkg || fail 1 "the package manager failed; the package was not installed"
-		[ -x "$AGENT" ] && [ -f "$UNIT" ] || fail 1 "the package did not install the expected files"
+		{ [ -x "$AGENT" ] && [ -f "$UNIT" ]; } || fail 1 "the package did not install the expected files"
 		log "package installed (not enabled, not started)"
 		PKG_INSTALLED=$(pkg_installed_version)
 		config_state

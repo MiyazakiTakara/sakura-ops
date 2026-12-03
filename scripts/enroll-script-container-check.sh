@@ -200,7 +200,7 @@ pass "the unit was not enabled after the failed enrollment"
 [ ! -e "$state/.enroll-config.json" ] || die "the staged configuration remains"
 pass "the staged token copy and configuration are removed"
 if grep -q '"agent_id": "[^"]' "$etc/agent.json"; then die "agent_id was written without an enrollment"; fi
-[ -e "$etc/controller-ca.crt" ] && [ "$(stat -c '%a %U' "$etc/controller-ca.crt")" = "644 root" ] || die "controller CA copy missing or wrong mode"
+{ [ -e "$etc/controller-ca.crt" ] && [ "$(stat -c '%a %U' "$etc/controller-ca.crt")" = "644 root" ]; } || die "controller CA copy missing or wrong mode"
 installed || die "the package was removed after a failed enrollment"
 pass "the failed enrollment left the package, the provisioned configuration and the pinned CA copies"
 if [ -e "$state/agent.key" ] && [ ! -e "$state/enroll-attempt.json" ]; then die "a key without a saved attempt remains"; fi

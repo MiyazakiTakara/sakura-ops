@@ -99,7 +99,7 @@ echo "chown $*" >>"$T/ctl/calls"
 EOS
 	w runuser <<'EOS'
 # runuser -s SHELL -c CMD USER: the stub runs the command string with sh as the test user
-[ "$1" = -s ] && [ "$3" = -c ] || exit 2
+{ [ "$1" = -s ] && [ "$3" = -c ]; } || exit 2
 echo "runuser $5" >>"$T/ctl/calls"
 exec /bin/sh -c "$4"
 EOS
@@ -220,7 +220,7 @@ exit 0
 EOS
 	w rpm <<'EOS'
 case "$1" in
--q) [ -e "$T/ctl/pkgdb" ] && echo "$(cat "$T/ctl/pkgdb")-1" || echo "package sakuraops-agent is not installed" ;;
+-q) if [ -e "$T/ctl/pkgdb" ]; then echo "$(cat "$T/ctl/pkgdb")-1"; else echo "package sakuraops-agent is not installed"; fi ;;
 -V) cat "$T/ctl/dpkgverify" ;;
 esac
 exit 0
