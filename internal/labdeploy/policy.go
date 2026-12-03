@@ -312,6 +312,9 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			}
 		}
 		checkNoSimulator(name, s, bad)
+		if name == "front" {
+			checkFrontArgs(strList(s["command"]), bad)
+		}
 
 		// Volumes: named volumes of the design, the roles.sql bind, nothing else. Never the docker socket or a host path.
 		for _, vol := range anyList(s["volumes"]) {

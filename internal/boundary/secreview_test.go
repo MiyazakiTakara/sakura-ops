@@ -41,7 +41,7 @@ func TestNoBinaryCanSpawnAProcessOrExposeADebugSurface(t *testing.T) {
 			bins = append(bins, e.Name())
 		}
 	}
-	for _, must := range []string{"sakuraops-server", "sakuraops-agent", "sakuraops-gateway", "sakuraops-worker", "sakuraops-signer", "sakuraops-issuer", "sakuraops-migrate", "sakuraops-probe"} {
+	for _, must := range []string{"sakuraops-server", "sakuraops-agent", "sakuraops-gateway", "sakuraops-worker", "sakuraops-signer", "sakuraops-issuer", "sakuraops-migrate", "sakuraops-probe", "sakuraops-front"} {
 		found := false
 		for _, b := range bins {
 			found = found || b == must

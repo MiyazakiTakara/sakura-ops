@@ -49,6 +49,7 @@ func start(t *testing.T, upstream http.Handler) *fixture {
 		case f.seen <- r.Header.Clone():
 		default:
 		}
+		w.Header().Set("Strict-Transport-Security", "max-age=1")
 		w.Header().Set("Server", "hub-internal")
 		w.Header().Set("X-Powered-By", "hub")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'")
@@ -61,7 +62,7 @@ func start(t *testing.T, upstream http.Handler) *fixture {
 		t.Fatal(err)
 	}
 	f.addr = lis.Addr().String()
-	srv := newServer(f.addr, newHandler(up, "front.lab.test:9443", slog.New(slog.DiscardHandler)), tlsConfig(cert))
+	srv := newServer(f.addr, newHandler(up, "front.lab.test:9443", slog.New(slog.DiscardHandler), nil), tlsConfig(cert))
 	go func() { _ = srv.ServeTLS(lis, "", "") }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return f

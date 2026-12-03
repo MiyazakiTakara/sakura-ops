@@ -3,7 +3,10 @@
 #
 #   sudo scripts/lab-secrets.sh /path/outside/the/repo/lab-secrets     (once; refuses to overwrite; prints no secret)
 #   export SAKURAOPS_LAB_SECRETS_DIR=/path/outside/the/repo/lab-secrets
-#   docker compose -f deployment/compose/compose.lab.yaml up -d --build --wait
+#   scripts/lab-install.sh install                                     (the ONLY supported way to start, update or restore the stack)
+#
+# Do not run `docker compose up` by hand: the checks of the bind addresses, the ports, the public origin and the secret files live in
+# `scripts/lab-install.sh preflight`, and a hand-made start skips all of them.
 #
 # Rules this file keeps (internal/labdeploy/policy_test.go enforces them on every change):
 #   - every published port is bound to 127.0.0.1 unless the owner sets the one documented SAKURAOPS_LAB_*_BIND variable of the front or

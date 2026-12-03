@@ -41,7 +41,7 @@ const (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost") {
+	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost" && args[0] != "flood") {
 		fmt.Fprintln(stderr, "usage: labapi seed|verify|cookie|origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F")
 		return 2
 	}
@@ -52,6 +52,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	origin := fs.String("origin", "", "the hub's configured public origin")
 	user := fs.String("user", "", "administrator name")
 	pwFile := fs.String("password-file", "", "file with the administrator password")
+	count := fs.Int("n", 8, "flood: number of wrong-password login attempts")
 	alias := fs.String("alias", hostAlias, "host alias used by verify and addhost")
 	state := fs.String("state", "", "file where seed records the id of the host it created and verify reads it")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *origin == "" || *caFile == "" || *user == "" || *pwFile == "" || *state == "" {
@@ -75,6 +76,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	pw := strings.TrimSpace(string(raw))
+	if args[0] == "flood" {
+		if err := flood(ctx, c, *user, pw, *count, stdout); err != nil {
+			fmt.Fprintln(stderr, "labapi: flood:", err)
+			return 1
+		}
+		return 0
+	}
 	if args[0] == "origin" {
 		if err := foreignOrigin(ctx, c, *user, pw, stdout); err != nil {
 			fmt.Fprintln(stderr, "labapi: origin:", err)
@@ -388,5 +396,24 @@ func foreignOrigin(ctx context.Context, c *client, user, pw string, out io.Write
 		return fmt.Errorf("a foreign Origin was answered %d %q, want 403 origin_forbidden", r.code, r.errCode())
 	}
 	fmt.Fprintln(out, "a foreign Origin is refused: 403 origin_forbidden")
+	return nil
+}
+
+// flood sends n login attempts with a wrong password for the given (unknown) user and prints how often each status came back, for example
+// "401=5 429=3". It is how CI shows that the front limits one client address without touching another client.
+func flood(ctx context.Context, c *client, user, pw string, n int, out io.Writer) error {
+	counts := map[int]int{}
+	for i := 0; i < n; i++ {
+		r, err := c.do(ctx, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": user, "password": pw + "-wrong"})
+		if err != nil {
+			return err
+		}
+		counts[r.code]++
+	}
+	var parts []string
+	for _, code := range []int{200, 401, 403, 429} {
+		parts = append(parts, fmt.Sprintf("%d=%d", code, counts[code]))
+	}
+	fmt.Fprintln(out, strings.Join(parts, " "))
 	return nil
 }

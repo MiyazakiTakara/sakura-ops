@@ -1,7 +1,8 @@
 // Command sakuraops-front is the TLS front of the LAB Compose deployment for the browser UI and API (docs/dev/lab-deploy.md, part B of
 // #105). It terminates HTTPS and forwards to the hub over a private network. It is deliberately small:
 //
-//   - HTTPS only (TLS 1.2 minimum, Go's default AEAD suites, ALPN h2 and http/1.1). There is no plain HTTP listener and no redirect.
+//   - HTTPS only (TLS 1.2 minimum with ECDHE + AES-GCM or ChaCha20-Poly1305 suites only, TLS 1.3 preferred, ALPN h2 and http/1.1). There is no
+//     plain HTTP listener and no redirect.
 //
 //   - It forwards NOTHING about the client: the hub trusts no forwarding header (docs/dev/auth.md), so Forwarded, X-Forwarded-* and
 //     X-Real-IP from the client are deleted and none is added. The hub sees the front's address as the peer.
@@ -9,6 +10,9 @@
 //   - Requests whose Host is not the configured public host are refused (421); the hub itself enforces the Origin of every mutation.
 //
 //   - Upgrade requests (WebSocket) are refused: the hub has no such endpoint yet.
+//
+//   - It limits attempts per client address on the login, reauth and password endpoints and answers 429 itself (limiter.go): the hub sees one
+//     address for everybody, so without this one client could lock every login out through the hub's shared per-address throttle.
 //
 //   - It adds Strict-Transport-Security to every response and removes Server and X-Powered-By. The hub's own security headers pass through.
 //
@@ -32,7 +36,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
@@ -51,6 +54,7 @@ const (
 
 	hsts        = "max-age=31536000"
 	maxBodySize = 8 << 20
+	defMaxConns = 512
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr, os.Geteuid)) }
@@ -63,7 +67,8 @@ func run(args []string, stderr io.Writer, euid func() int) int {
 	publicHost := fs.String("public-host", "", "the only Host header value accepted (host or host:port, as the browser sends it)")
 	certFile := fs.String("tls-cert", "", "server certificate chain (PEM)")
 	keyFile := fs.String("tls-key", "", "server private key (PEM, 0600 or 0400, owned by this user)")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *listen == "" || *upstream == "" || *publicHost == "" || *certFile == "" || *keyFile == "" {
+	maxConns := fs.Int("max-conns", defMaxConns, "maximum simultaneous connections (a slow client can hold one for at most the read timeout)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *listen == "" || *upstream == "" || *publicHost == "" || *certFile == "" || *keyFile == "" || *maxConns < 1 {
 		fmt.Fprintln(stderr, "usage: sakuraops-front -listen ADDR -upstream URL -public-host HOST[:PORT] -tls-cert FILE -tls-key FILE")
 		return exitUsage
 	}
@@ -88,12 +93,13 @@ func run(args []string, stderr io.Writer, euid func() int) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv := newServer(*listen, newHandler(up, *publicHost, log), tlsConfig(cert))
-	lis, err := net.Listen("tcp", *listen)
+	srv := newServer(*listen, newHandler(up, *publicHost, log, newLimiter(defaultLimiter(), time.Now)), tlsConfig(cert))
+	tcp, err := net.Listen("tcp", *listen)
 	if err != nil {
 		fmt.Fprintln(stderr, "listen:", err)
 		return exitConfig
 	}
+	lis := limitListener(tcp, *maxConns)
 	log.Info("front listening (HTTPS only)", "addr", lis.Addr().String(), "public_host", *publicHost, "upstream", up.Host, "cert_not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ServeTLS(lis, "", "") }()
@@ -129,7 +135,13 @@ func validPublicHost(h string) error {
 
 func tlsConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
+		MinVersion: tls.VersionTLS12,
+		// TLS 1.2: forward-secret AEAD suites only (no CBC, no SHA-1, no static RSA). TLS 1.3 suites are fixed by the library and all AEAD.
+		CipherSuites: []uint16{
+			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+		},
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"h2", "http/1.1"},
 	}
@@ -148,50 +160,11 @@ func newServer(addr string, h http.Handler, cfg *tls.Config) *http.Server {
 	}
 }
 
-// forwardingHeaders are never passed on: the hub does not trust them and the front does not vouch for the client.
-var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server", "X-Real-Ip", "Via", "True-Client-Ip", "Cf-Connecting-Ip"}
+// forwardingHeaders are never passed on: the hub does not trust them and the front does not vouch for the client. The list also holds the
+// non-standard client-address headers and the request-rewriting overrides some stacks honour.
+var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded",
+	"X-Real-Ip", "Via", "True-Client-Ip", "Cf-Connecting-Ip", "X-Client-Ip", "Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip",
+	"X-Original-Url", "X-Rewrite-Url", "X-Http-Method-Override", "X-Method-Override", "X-Http-Method"}
 
-func newHandler(up *url.URL, publicHost string, log *slog.Logger) http.Handler {
-	rp := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(up)
-			r.Out.Host = r.In.Host
-			for _, h := range forwardingHeaders {
-				r.Out.Header.Del(h)
-			}
-		},
-		FlushInterval: -1, // stream as the hub writes (SSE)
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-			ResponseHeaderTimeout: 60 * time.Second,
-			MaxIdleConnsPerHost:   16,
-			IdleConnTimeout:       60 * time.Second,
-			DisableCompression:    true,
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del("Server")
-			resp.Header.Del("X-Powered-By")
-			resp.Header.Set("Strict-Transport-Security", hsts)
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Warn("upstream error", "path_class", "redacted")
-			w.Header().Set("Strict-Transport-Security", hsts)
-			http.Error(w, "bad gateway", http.StatusBadGateway)
-		},
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Strict-Transport-Security", hsts)
-		if strings.ToLower(r.Host) != publicHost {
-			http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
-			return
-		}
-		if r.Header.Get("Upgrade") != "" || strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") {
-			http.Error(w, "upgrade is not supported", http.StatusNotImplemented)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodySize)
-		rp.ServeHTTP(w, r)
-	})
-}
+// limitedPaths are the endpoints that check a password; they are limited per client address.
+var limitedPaths = map[string]bool{"/api/v1/auth/login": true, "/api/v1/auth/reauth": true, "/api/v1/auth/password": true}

@@ -359,6 +359,15 @@ step_simulator() {
   rc=0
   sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/loose_pw" >/dev/null 2>&1 || rc=$?
   expect "a world-readable password file is refused (exit code)" "${rc}" 3
+  # The password file must be opened safely: a symlink and a file of another owner are refused (exit 3).
+  ln -s "${work}/admin_pw" "${work}/pw_link"
+  rc=0
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/pw_link" >/dev/null 2>&1 || rc=$?
+  expect "a symlinked password file is refused (exit code)" "${rc}" 3
+  sudo install -m 0600 -o root -g root "${work}/admin_pw" "${work}/pw_root"
+  rc=0
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/pw_root" >/dev/null 2>&1 || rc=$?
+  expect "a password file owned by another user is refused (exit code)" "${rc}" 3
   go build -o "${work}/labapi" ./test/labdeploy/labapi
   if out="$(labapi seed -state "${work}/state" 2>&1)"; then
     ok "${out}"
@@ -371,7 +380,7 @@ step_simulator() {
 
 # The TLS front: HTTPS only, secure cookie, wrong host and origin refused, no plain HTTP.
 step_front() {
-  local out code hdr
+  local out code hdr c
   bootstrap_admin
   [[ -x "${work}/labapi" ]] || go build -o "${work}/labapi" ./test/labdeploy/labapi
   hdr="$(fcurl -D - -o /dev/null /healthz)"
@@ -390,6 +399,21 @@ step_front() {
   check_not "plain HTTP is not served on 8080 (the hub publishes nothing)" curl -sS --max-time 5 "http://127.0.0.1:8080/healthz"
   if out="$(labapi cookie -state "${work}/state" 2>&1)"; then ok "login over the TLS front: ${out}"; else bad "login over the TLS front: ${out}"; fi
   if out="$(labapi origin -state "${work}/state" 2>&1)"; then ok "${out}"; else bad "foreign origin: ${out}"; fi
+  # One client is limited by the front, another still logs in. Two long-lived containers on the front's network have two different addresses
+  # (host-side clients all look alike behind Docker's published port, so they cannot show this). The hub sees one address (the front's).
+  CGO_ENABLED=0 go build -o "${work}/labapi-static" ./test/labdeploy/labapi
+  local ca="${secdir}/public/front-ca.crt" a=labcheck-client-a b=labcheck-client-b
+  for c in "${a}" "${b}"; do
+    docker rm -f "${c}" >/dev/null 2>&1 || true
+    docker run -d --name "${c}" --user "$(id -u):$(id -g)" --network "${proj}_front_edge" -v "${work}/labapi-static:/labapi:ro" -v "${ca}:/ca.crt:ro" \
+      -v "${work}/admin_pw:/pw:ro" --entrypoint sleep "${pg_image}" 600 >/dev/null
+  done
+  cl() { docker exec "$1" /labapi "$2" -addr front:9443 -origin "${public_origin}" -ca /ca.crt -user "${3:-lab-admin}" -password-file /pw -state /dev/null "${@:4}"; }
+  out="$(cl "${a}" flood nobody-flood -n 8 2>&1 || true)"
+  expect "client A: 5 wrong logins reach the hub, the rest are answered 429 by the front" "${out}" "200=0 401=5 403=0 429=3"
+  if cl "${b}" cookie lab-admin >/dev/null 2>&1; then ok "client B (another address) still logs in while client A is limited"; else bad "client B could not log in while only client A misbehaved"; fi
+  if cl "${a}" cookie lab-admin >/dev/null 2>&1; then bad "limited client A logged in"; else ok "client A stays limited even with the right password (429 from the front)"; fi
+  docker rm -f "${a}" "${b}" >/dev/null 2>&1 || true
   # The hub sees no forwarded identity: an X-Forwarded-For from the client changes nothing (the hub ignores it; the front deletes it).
   code="$(fcurl -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Forwarded-Proto: http' /healthz || true)"
   expect "forwarding headers from the client do not break or change the request" "${code}" 200
@@ -416,57 +440,86 @@ step_persistence() {
 
 # Backup, update, restore drill, rollback path, with the repository's own script. The restored stack is a second project beside the first.
 step_lifecycle() {
-  local rc b backups="${work}/backups" rproj="sakuraops-labrestore" rb mode orig_front_port="${front_port}"
+  local rc b backups="${work}/backups" rproj="sakuraops-labrestore" rb mode id orig_front_port="${front_port}" orig_origin="${public_origin}" orig_hp="${public_hp}"
+  local install="${root}/scripts/lab-install.sh"
   if [[ ! -s "${work}/state" ]]; then bad "no state file: run the simulator step first"; return 0; fi
-  check "preflight passes on this runner" "${root}/scripts/lab-install.sh" preflight
+  check "preflight passes on this runner" "${install}" preflight
+  refused() { # description, command... (run with the environment given before the call)
+    local d="$1" r=0
+    shift
+    "$@" >/dev/null 2>&1 || r=$?
+    if [[ "${r}" != 0 ]]; then ok "${d}"; else bad "${d} (it was accepted)"; fi
+  }
+  refused "preflight refuses a wildcard front bind address" env SAKURAOPS_LAB_FRONT_BIND=0.0.0.0 "${install}" preflight
+  refused "preflight refuses a public host that differs from the public origin" env SAKURAOPS_LAB_PUBLIC_HOST=evil.example "${install}" preflight
+  refused "preflight refuses a front port that differs from the port of the public host" env SAKURAOPS_LAB_FRONT_PORT=19443 "${install}" preflight
+  refused "preflight refuses a port that is not an integer in range" env SAKURAOPS_LAB_GATEWAY_PORT=70000 "${install}" preflight
+  refused "preflight refuses a non-numeric port" env SAKURAOPS_LAB_FRONT_PORT=abc "${install}" preflight
+  refused "preflight refuses a missing secrets directory" env SAKURAOPS_LAB_SECRETS_DIR="${work}/no-such-dir" "${install}" preflight
   rc=0
-  SAKURAOPS_LAB_FRONT_BIND=0.0.0.0 "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
-  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a wildcard front bind address"; else bad "preflight accepted SAKURAOPS_LAB_FRONT_BIND=0.0.0.0"; fi
-  rc=0
-  SAKURAOPS_LAB_PUBLIC_HOST=evil.example "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
-  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a public host that differs from the public origin"; else bad "preflight accepted a mismatching public host"; fi
-  rc=0
-  SAKURAOPS_LAB_SECRETS_DIR="${work}/no-such-dir" "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
-  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a missing secrets directory"; else bad "preflight accepted a missing secrets directory"; fi
-  rc=0
-  "${root}/scripts/lab-install.sh" backup --backup-dir "${root}/inside-repo-backups" >/dev/null 2>&1 || rc=$?
+  "${install}" backup --backup-dir "${root}/inside-repo-backups" >/dev/null 2>&1 || rc=$?
   if [[ "${rc}" != 0 && ! -e "${root}/inside-repo-backups" ]]; then ok "a backup directory inside the repository is refused"; else bad "a backup directory inside the repository was accepted"; fi
 
   # An object that exists BEFORE the backup; another is created AFTER the update.
   check "the object exists before the update" labapi verify -state "${work}/state"
-  b="$("${root}/scripts/lab-install.sh" update --backup-dir "${backups}" | tee "${work}/update.out" | sed -n 's/^lab-install: backup before the update: //p' || true)"
+  b="$("${install}" update --backup-dir "${backups}" 2>&1 | tee "${work}/update.out" | sed -n 's/^lab-install: backup before the update: //p' || true)"
   if [[ -n "${b}" && -s "${b}/db.dump" ]]; then ok "update made a backup first: ${b##*/}"; else bad "update printed no backup directory"; return 0; fi
+  check "update printed the schema version before and after the migrations" bash -c 'grep -q "schema version before the update: [0-9]" "$1" && grep -q "schema version after the migrations: [0-9]" "$1"' _ "${work}/update.out"
+  check "update printed the sha256 of the manifest" grep -q '^manifest sha256 (' "${work}/update.out"
   expect "the backup directory is mode 0700" "$(stat -c %a "${backups}")" 700
   for mode in db.dump manifest.txt signer_run.tar issuer_run.tar; do expect "backup file ${mode} is mode 0600" "$(stat -c %a "${b}/${mode}")" 600; done
-  check "the manifest records the schema version and the image ids" grep -Eq '^schema_version=[0-9]+$' "${b}/manifest.txt"
+  check "the manifest records the schema version" grep -Eq '^schema_version=[0-9]+$' "${b}/manifest.txt"
+  check "the manifest records the volume tar hashes too" grep -Eq '^sha256_(signer_run|issuer_run).tar=[0-9a-f]{64}$' "${b}/manifest.txt"
   check "the updated stack is healthy and readiness answers" fcurl -f /readyz
   check "the object survived the update" labapi verify -state "${work}/state"
-  check "previous-generation images are tagged for rollback" docker image inspect sakuraops-lab-hub:previous sakuraops-lab-front:previous
+  # ':previous' is the image the RUNNING container had before the update, and that is what the manifest recorded.
+  for id in hub front gateway; do
+    expect "sakuraops-lab-${id}:previous is the image the running container used (manifest)" "$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${id}:previous")" "$(sed -n "s/^image_${id}=//p" "${b}/manifest.txt")"
+  done
   check "a host is created after the update" labapi addhost -alias lab-ci-after-update -state "${work}/state_after"
 
-  # Restore drill into a fresh second project (other ports), with the PREVIOUS images (the rollback path).
-  export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444
+  # Restore drill into a fresh second project (its own ports, origin and host), with the PREVIOUS images (the rollback path).
+  export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443
   front_port=19443
+  public_origin="https://127.0.0.1:19443"
+  public_hp="127.0.0.1:19443"
   rc=0
-  "${root}/scripts/lab-install.sh" restore --from "${b}" --project "${rproj}" --tag previous >"${work}/restore.out" 2>&1 || rc=$?
+  "${install}" restore --from "${b}" --project "${rproj}" --tag previous >"${work}/restore.out" 2>&1 || rc=$?
   if [[ "${rc}" == 0 ]]; then ok "restore into a fresh project succeeded (previous images)"; else bad "restore failed (exit ${rc})"; tail -20 "${work}/restore.out" >&2; fi
+  check_not "restore with the images that wrote the backup printed no image warning" grep -q WARNING "${work}/restore.out"
   check "restored stack: the object from before the backup and the login are present" labapi verify -state "${work}/state"
   check_not "restored stack: the object created after the backup is NOT present (point in time)" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
   check "restored stack answers readiness through its own front" fcurl -f /readyz
-  rc=0
-  "${root}/scripts/lab-install.sh" restore --from "${b}" --project "${rproj}" >/dev/null 2>&1 || rc=$?
-  if [[ "${rc}" != 0 ]]; then ok "restore refuses a project that already has a database volume (never overwrites)"; else bad "restore overwrote an existing project"; fi
-  rb="${work}/tampered"
-  cp -r "${b}" "${rb}"
-  printf 'x' >>"${rb}/db.dump"
-  rc=0
-  "${root}/scripts/lab-install.sh" restore --from "${rb}" --project sakuraops-labtamper --tag previous >/dev/null 2>&1 || rc=$?
-  if [[ "${rc}" != 0 ]] && ! docker volume inspect sakuraops-labtamper_pgdata >/dev/null 2>&1; then ok "a tampered backup is refused before anything is created"; else bad "a tampered backup was restored"; fi
+  refused "restore refuses a project that already has a database volume (never overwrites)" "${install}" restore --from "${b}" --project "${rproj}"
+  # A changed db.dump or volume tar is caught by the corruption check (not a tamper proof: the manifest is next to the files).
+  for mode in db.dump signer_run.tar; do
+    rb="${work}/corrupt-${mode}"
+    cp -r "${b}" "${rb}"
+    printf 'x' >>"${rb}/${mode}"
+    rc=0
+    "${install}" restore --from "${rb}" --project sakuraops-labbad --tag previous >/dev/null 2>&1 || rc=$?
+    if [[ "${rc}" != 0 ]] && ! docker volume inspect sakuraops-labbad_pgdata >/dev/null 2>&1; then ok "a backup whose ${mode} changed is refused by the corruption check before anything is created"; else bad "a backup with a changed ${mode} was restored"; fi
+  done
+  # A backup whose schema is NEWER than the images' migrations is refused (a future migration row is added to the original database for a moment).
+  docker compose -f "${compose_file}" -p "${proj}" exec -T postgres psql -X -q -U sakuraops_admin -d sakuraops -c 'insert into sakuraops.goose_db_version (version_id, is_applied) values (99999, true)' >/dev/null
+  public_origin="${orig_origin}"
+  public_hp="${orig_hp}"
   front_port="${orig_front_port}"
+  b="$("${install}" backup --backup-dir "${backups}" 2>/dev/null || true)"
+  docker compose -f "${compose_file}" -p "${proj}" exec -T postgres psql -X -q -U sakuraops_admin -d sakuraops -c 'delete from sakuraops.goose_db_version where version_id = 99999' >/dev/null
+  export SAKURAOPS_LAB_FRONT_PORT=19445 SAKURAOPS_LAB_GATEWAY_PORT=19446 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19445 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19445
+  rc=0
+  "${install}" restore --from "${b}" --project sakuraops-labnewer --tag previous >"${work}/newer.out" 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]] && grep -q 'newer than the migrations' "${work}/newer.out"; then ok "a backup newer than the images' migrations is refused"; else bad "restore of a backup newer than the images was not refused"; tail -5 "${work}/newer.out" >&2; fi
+  check_not "no service was started for the refused restore (the project is left for inspection)" test -n "$(docker compose -f "${compose_file}" -p sakuraops-labnewer ps -q hub)"
+  docker compose -f "${compose_file}" -p sakuraops-labnewer down -v --remove-orphans >/dev/null 2>&1 || true
+
   export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
+  export SAKURAOPS_LAB_PUBLIC_ORIGIN="${orig_origin}" SAKURAOPS_LAB_PUBLIC_HOST="${orig_hp}"
   # The original stack and its data are untouched and still serve the object created after the update.
   check "the original stack still has its database volume" docker volume inspect "${proj}_pgdata"
   check "the original stack still serves both objects" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
+  check "the original stack is still healthy after the future-schema marker was removed" fcurl -f /readyz
   docker compose -f "${compose_file}" -p "${rproj}" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 

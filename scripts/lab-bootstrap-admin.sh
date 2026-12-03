@@ -5,7 +5,8 @@
 #
 #   scripts/lab-bootstrap-admin.sh --username NAME                      password typed twice on the terminal, no echo (needs a TTY)
 #   sudo scripts/lab-bootstrap-admin.sh --secrets-dir DIR --username NAME --password-file FILE
-#                                                                        password from a file (0600 or tighter, a regular file you own);
+#                                                                        password from a file (0600 or tighter, a regular file owned by the
+#                                                                        invoking user, opened once; a symlink is refused);
 #                                                                        root is needed to give the temporary copy to the hub's uid
 #   --project NAME selects another Compose project (for example a restored one). The secrets directory is --secrets-dir DIR or
 #   SAKURAOPS_LAB_SECRETS_DIR (sudo does not pass the environment on, so use the flag with sudo). The password file is only read; the temporary copy in a 0700 directory is deleted when the script ends.
@@ -65,18 +66,38 @@ else
     echo "lab-bootstrap-admin: --password-file needs root (sudo) to hand a private copy to the hub's uid ${hub_uid}; or omit it and type the password" >&2
     exit 3
   fi
-  if [[ ! -f "${pwfile}" || -L "${pwfile}" ]]; then
-    echo "lab-bootstrap-admin: ${pwfile} must be a regular file (not a symlink)" >&2
+  # Open the file ONCE and judge and copy that open file, never the path again: a symlink or a swap between the check and the use cannot change
+  # what is read. The path itself must not be a symlink (its own inode must be the opened one).
+  if ! exec 3<"${pwfile}"; then
+    echo "lab-bootstrap-admin: cannot open ${pwfile}" >&2
     exit 3
   fi
-  mode="$(stat -c %a "${pwfile}")"
+  kind="$(stat -L -c '%F' /proc/self/fd/3)"
+  read -r owner mode ident <<<"$(stat -L -c '%u %a %d:%i' /proc/self/fd/3)"
+  path_id="$(stat -c '%d:%i' -- "${pwfile}")"
+  want_owner="${SUDO_UID:-$(id -u)}"
+  if [[ "${kind}" != "regular file" && "${kind}" != "regular empty file" ]]; then
+    echo "lab-bootstrap-admin: ${pwfile} must be a regular file" >&2
+    exit 3
+  fi
+  if [[ "${ident}" != "${path_id}" ]]; then
+    echo "lab-bootstrap-admin: ${pwfile} is a symlink or changed while it was opened" >&2
+    exit 3
+  fi
+  if [[ "${owner}" != "${want_owner}" ]]; then
+    echo "lab-bootstrap-admin: ${pwfile} is owned by uid ${owner}, not by the invoking user (uid ${want_owner})" >&2
+    exit 3
+  fi
   if (( 8#${mode} & 8#077 )); then
     echo "lab-bootstrap-admin: ${pwfile} has mode ${mode}; it must be 600 or tighter" >&2
     exit 3
   fi
   tmp="$(mktemp -d)"
   trap 'rm -rf -- "${tmp}"' EXIT
-  install -m 0600 -o "${hub_uid}" -g "${hub_uid}" "${pwfile}" "${tmp}/pw"
+  head -c 1025 <&3 >"${tmp}/pw"
+  exec 3<&-
+  chown "${hub_uid}:${hub_uid}" "${tmp}/pw"
+  chmod 0600 "${tmp}/pw"
   run_bootstrap -T -v "${tmp}/pw:/pw:ro" --entrypoint /sakuraops-server hub admin bootstrap -database-url-file /run/secrets/app_database_url -username "${username}" -password-file /pw || rc=$?
 fi
 
