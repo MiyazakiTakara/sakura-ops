@@ -52,6 +52,8 @@ type issuerOpts struct {
 	allowed  []uint32
 	envs     []string
 	validity time.Duration
+	// caBackdate makes the CA valid from that long ago (a test that needs a certificate issued in the past).
+	caBackdate time.Duration
 	// bound: the allowed uids are NOT direct uids, so every issuance needs an approved enrollment attempt (what the enrollment process gets).
 	bound bool
 }
@@ -72,7 +74,7 @@ func newIssuerEnv(t *testing.T, e *authEnv, o issuerOpts) *issuerEnv {
 	t.Helper()
 	dir := shortDir(t)
 	caDir := filepath.Join(dir, "ca")
-	if _, _, err := cakey.Init(caDir, "SakuraOps test CA", 0, time.Now()); err != nil {
+	if _, _, err := cakey.Init(caDir, "SakuraOps test CA", 0, time.Now().Add(-o.caBackdate)); err != nil {
 		t.Fatal(err)
 	}
 	ca, err := cakey.Load(caDir, time.Now())

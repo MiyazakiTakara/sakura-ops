@@ -37,6 +37,9 @@ const asPage = (v: unknown): { items: Enrollment[] } | null =>
 	isRecord(v) && Array.isArray(v.items) && v.items.every(isEnrollment)
 		? { items: v.items as Enrollment[] }
 		: null;
+const asRevoked = (v: unknown): { n: number } | null =>
+	isRecord(v) && typeof v.certificates_revoked === 'number' ? { n: v.certificates_revoked } : null;
+const SERIAL = /^[0-9a-f]{32}$/;
 const asCreated = (v: unknown): { enrollment: Enrollment; token: string } | null =>
 	isRecord(v) && isEnrollment(v.enrollment) && typeof v.token === 'string'
 		? { enrollment: v.enrollment, token: v.token }
@@ -120,7 +123,8 @@ function refusal(what: string, r: Exclude<ApiResult<unknown>, { ok: true }>): Co
 			enrollment_expired: 'zgłoszenie wygasło; wystaw nowe zaproszenie',
 			enrollment_rejected:
 				'zgłoszenie odrzucone po trzech błędnych odciskach; wystaw nowe zaproszenie',
-			host_retired: 'serwer jest wycofany'
+			host_retired: 'serwer jest wycofany',
+			already_revoked: 'tożsamość albo certyfikat jest już unieważniony'
 		};
 		return {
 			ok: false,
@@ -327,6 +331,101 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 					...show(r.data)
 				],
 				'Klucz zatwierdzony.'
+			);
+		}
+	},
+	{
+		path: ['agent', 'revoke'],
+		summary:
+			'Wyrejestrowuje agenta (de-enroll): unieważnia jego tożsamość i WSZYSTKIE certyfikaty, zamyka połączenie (POST /api/v1/agents/{id}/revoke). Serwer zostaje na liście; ponowna instalacja wymaga nowego zaproszenia i nowego klucza. Pyta o potwierdzenie.',
+		args: [{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' }],
+		options: [
+			{
+				name: 'reason',
+				value: 'powód',
+				help: `jeden z: ${REASONS.join(', ')} (domyślnie decommissioned)`
+			}
+		],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.agent as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const reason = a.reason ?? 'decommissioned';
+			if (!(REASONS as readonly string[]).includes(reason))
+				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
+			if (
+				!(await ctx.confirm(
+					'Wyrejestrować agenta? To nieodwracalne: tożsamość i wszystkie certyfikaty zostaną unieważnione, połączenie zamknięte. Wpisz „tak”, aby potwierdzić.'
+				))
+			)
+				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');
+			const r = await apiPost(ctx, `/api/v1/agents/${id}/revoke`, { reason }, asRevoked);
+			if (!r.ok) return refusal('agent revoke', r);
+			return ok(
+				[
+					{ text: 'Agent wyrejestrowany.', tone: 'ok' },
+					kv('Unieważnione certyfikaty:', String(r.data.n)),
+					{
+						text: 'Na serwerze odinstaluj pakiet agenta dopiero po tym kroku; ponowna instalacja: nowe zaproszenie i nowy klucz.',
+						tone: 'muted'
+					}
+				],
+				'Agent wyrejestrowany.'
+			);
+		}
+	},
+	{
+		path: ['agent', 'cert-revoke'],
+		summary:
+			'Unieważnia JEDEN certyfikat agenta razem z jego odnowieniami (mają ten sam klucz); tożsamość pozostaje aktywna (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj agent revoke. Pyta o potwierdzenie.',
+		args: [
+			{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' },
+			{
+				name: 'serial',
+				help: 'numer seryjny certyfikatu (32 znaki hex)',
+				required: true,
+				kind: 'word'
+			}
+		],
+		options: [
+			{
+				name: 'reason',
+				value: 'powód',
+				help: `jeden z: ${REASONS.join(', ')} (domyślnie other)`
+			}
+		],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.agent as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const serial = (a.serial as string).toLowerCase();
+			if (!SERIAL.test(serial)) return bad('Numer seryjny to 32 znaki szesnastkowe.');
+			const reason = a.reason ?? 'other';
+			if (!(REASONS as readonly string[]).includes(reason))
+				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
+			if (
+				!(await ctx.confirm(
+					'Unieważnić ten certyfikat i jego odnowienia? Otwarte połączenie z nim zostanie zamknięte. Wpisz „tak”, aby potwierdzić.'
+				))
+			)
+				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');
+			const r = await apiPost(
+				ctx,
+				`/api/v1/agents/${id}/certificates/${serial}/revoke`,
+				{ reason },
+				asRevoked
+			);
+			if (!r.ok) return refusal('agent cert-revoke', r);
+			return ok(
+				[
+					{ text: 'Certyfikat unieważniony.', tone: 'ok' },
+					kv('Unieważnione certyfikaty:', String(r.data.n))
+				],
+				'Certyfikat unieważniony.'
 			);
 		}
 	}

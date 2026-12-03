@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAgentCertificatesBySerial = `-- name: CountAgentCertificatesBySerial :one
+SELECT count(*) FROM sakuraops.agent_certificates WHERE agent_id = $1 AND serial = $2
+`
+
+type CountAgentCertificatesBySerialParams struct {
+	AgentID pgtype.UUID
+	Serial  string
+}
+
+func (q *Queries) CountAgentCertificatesBySerial(ctx context.Context, arg CountAgentCertificatesBySerialParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAgentCertificatesBySerial, arg.AgentID, arg.Serial)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countLiveAgentCertificates = `-- name: CountLiveAgentCertificates :one
 SELECT count(*) FROM sakuraops.agent_certificates WHERE agent_id = $1 AND revoked_at IS NULL
 `
@@ -66,20 +82,24 @@ func (q *Queries) GetAgentIdentityHost(ctx context.Context, id pgtype.UUID) (pgt
 }
 
 const insertAgentCertificate = `-- name: InsertAgentCertificate :exec
-INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, issued_at, cert_der)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, issued_at, cert_der,
+                                          renewed_from_issuer_key_id, renewed_from_serial)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11)
 `
 
 type InsertAgentCertificateParams struct {
-	IssuerKeyID    string
-	Serial         string
-	AgentID        pgtype.UUID
-	HostID         pgtype.UUID
-	KeyFingerprint string
-	NotBefore      pgtype.Timestamptz
-	NotAfter       pgtype.Timestamptz
-	IssuedAt       pgtype.Timestamptz
-	CertDer        []byte
+	IssuerKeyID            string
+	Serial                 string
+	AgentID                pgtype.UUID
+	HostID                 pgtype.UUID
+	KeyFingerprint         string
+	NotBefore              pgtype.Timestamptz
+	NotAfter               pgtype.Timestamptz
+	IssuedAt               pgtype.Timestamptz
+	CertDer                []byte
+	RenewedFromIssuerKeyID pgtype.Text
+	RenewedFromSerial      pgtype.Text
 }
 
 func (q *Queries) InsertAgentCertificate(ctx context.Context, arg InsertAgentCertificateParams) error {
@@ -93,6 +113,8 @@ func (q *Queries) InsertAgentCertificate(ctx context.Context, arg InsertAgentCer
 		arg.NotAfter,
 		arg.IssuedAt,
 		arg.CertDer,
+		arg.RenewedFromIssuerKeyID,
+		arg.RenewedFromSerial,
 	)
 	return err
 }
@@ -197,6 +219,88 @@ func (q *Queries) IssuerGetIdentity(ctx context.Context, id pgtype.UUID) (Issuer
 		&i.State,
 		&i.HostState,
 		&i.HostEnv,
+	)
+	return i, err
+}
+
+const issuerGetRenewTarget = `-- name: IssuerGetRenewTarget :one
+SELECT c.agent_id, c.host_id, c.key_fingerprint, c.not_before, c.not_after, (c.revoked_at IS NOT NULL)::bool AS revoked,
+       i.state AS identity_state, h.state AS host_state, h.env AS host_env
+FROM sakuraops.agent_certificates c
+JOIN sakuraops.agent_identities i ON i.id = c.agent_id
+JOIN sakuraops.hosts h ON h.id = c.host_id
+WHERE c.issuer_key_id = $1 AND c.serial = $2
+`
+
+type IssuerGetRenewTargetParams struct {
+	IssuerKeyID string
+	Serial      string
+}
+
+type IssuerGetRenewTargetRow struct {
+	AgentID        pgtype.UUID
+	HostID         pgtype.UUID
+	KeyFingerprint string
+	NotBefore      pgtype.Timestamptz
+	NotAfter       pgtype.Timestamptz
+	Revoked        bool
+	IdentityState  string
+	HostState      string
+	HostEnv        string
+}
+
+// The certificate a renewal is bound to (NEXT-027): its agent, host and key, validity, revocation, and the identity and host state. Read in the
+// same transaction as the insert of the successor.
+func (q *Queries) IssuerGetRenewTarget(ctx context.Context, arg IssuerGetRenewTargetParams) (IssuerGetRenewTargetRow, error) {
+	row := q.db.QueryRow(ctx, issuerGetRenewTarget, arg.IssuerKeyID, arg.Serial)
+	var i IssuerGetRenewTargetRow
+	err := row.Scan(
+		&i.AgentID,
+		&i.HostID,
+		&i.KeyFingerprint,
+		&i.NotBefore,
+		&i.NotAfter,
+		&i.Revoked,
+		&i.IdentityState,
+		&i.HostState,
+		&i.HostEnv,
+	)
+	return i, err
+}
+
+const issuerGetSuccessor = `-- name: IssuerGetSuccessor :one
+SELECT issuer_key_id, serial, key_fingerprint, not_before, not_after, cert_der, (revoked_at IS NOT NULL)::bool AS revoked
+FROM sakuraops.agent_certificates
+WHERE renewed_from_issuer_key_id = $1 AND renewed_from_serial = $2
+`
+
+type IssuerGetSuccessorParams struct {
+	IssuerKeyID pgtype.Text
+	Serial      pgtype.Text
+}
+
+type IssuerGetSuccessorRow struct {
+	IssuerKeyID    string
+	Serial         string
+	KeyFingerprint string
+	NotBefore      pgtype.Timestamptz
+	NotAfter       pgtype.Timestamptz
+	CertDer        []byte
+	Revoked        bool
+}
+
+// The renewal of a certificate, if one exists (a retried renewal gets it back instead of a second one).
+func (q *Queries) IssuerGetSuccessor(ctx context.Context, arg IssuerGetSuccessorParams) (IssuerGetSuccessorRow, error) {
+	row := q.db.QueryRow(ctx, issuerGetSuccessor, arg.IssuerKeyID, arg.Serial)
+	var i IssuerGetSuccessorRow
+	err := row.Scan(
+		&i.IssuerKeyID,
+		&i.Serial,
+		&i.KeyFingerprint,
+		&i.NotBefore,
+		&i.NotAfter,
+		&i.CertDer,
+		&i.Revoked,
 	)
 	return i, err
 }
@@ -328,6 +432,39 @@ func (q *Queries) LookupAgentCertificate(ctx context.Context, arg LookupAgentCer
 		&i.HostState,
 	)
 	return i, err
+}
+
+const revokeAgentCertificateChain = `-- name: RevokeAgentCertificateChain :execrows
+WITH RECURSIVE chain AS (
+    SELECT c.issuer_key_id, c.serial FROM sakuraops.agent_certificates c WHERE c.agent_id = $3 AND c.serial = $4
+  UNION
+    SELECT n.issuer_key_id, n.serial FROM sakuraops.agent_certificates n
+    JOIN chain ON n.renewed_from_issuer_key_id = chain.issuer_key_id AND n.renewed_from_serial = chain.serial
+)
+UPDATE sakuraops.agent_certificates u SET revoked_at = $1, revoked_reason = $2::text
+FROM chain WHERE u.issuer_key_id = chain.issuer_key_id AND u.serial = chain.serial AND u.revoked_at IS NULL
+`
+
+type RevokeAgentCertificateChainParams struct {
+	At      pgtype.Timestamptz
+	Reason  string
+	AgentID pgtype.UUID
+	Serial  string
+}
+
+// Revoke one certificate and every renewal descended from it (they carry the same key). Already revoked rows are not touched (a revocation
+// is final). The caller holds the host and identity row locks, so no renewal can be inserted concurrently.
+func (q *Queries) RevokeAgentCertificateChain(ctx context.Context, arg RevokeAgentCertificateChainParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeAgentCertificateChain,
+		arg.At,
+		arg.Reason,
+		arg.AgentID,
+		arg.Serial,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokeAgentIdentity = `-- name: RevokeAgentIdentity :execrows

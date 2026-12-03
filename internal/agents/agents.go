@@ -102,7 +102,18 @@ type Store interface {
 	// ClearFreeze lifts the duplicate-stream freeze of an agent (the operator's review is done). admin.ErrNotFound (unknown agent
 	// or hidden host), ErrNotFrozen.
 	ClearFreeze(ctx context.Context, c admin.Check, agentID string, ev auth.AuditEvent) (Connection, error)
+	// RevokeCertificate revokes one certificate and the renewals descended from it (same key), bumping the host's policy_rev (NEXT-027).
+	// admin.ErrNotFound (unknown agent, hidden host or a serial the agent does not have), ErrAlreadyRevoked (revoked identity or nothing left to revoke).
+	RevokeCertificate(ctx context.Context, c admin.Check, agentID, serial, reason string, ev auth.AuditEvent) (CertRevokeResult, error)
 	RecordAudit(ctx context.Context, ev auth.AuditEvent) error
+}
+
+// CertRevokeResult is what the revocation of one certificate did.
+type CertRevokeResult struct {
+	AgentID, HostID, Serial string
+	// CertificatesRevoked counts the certificate and its renewals that were still valid.
+	CertificatesRevoked int
+	HostPolicyRev       int64
 }
 
 // Config of the service.
@@ -243,6 +254,38 @@ func (s *Service) Revoke(ctx context.Context, a admin.Actor, agentID, reason str
 	r, err := s.st.RevokeIdentity(ctx, s.check(a), agentID, reason, s.event(a, "agent.revoke", nil))
 	if err != nil {
 		return RevokeResult{}, s.fail(ctx, a, "agent.revoke", "agent_id", agentID, err)
+	}
+	return r, nil
+}
+
+// serialRE is the canonical serial: 32 lower-case hex digits.
+func validSerial(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// RevokeCertificate revokes one certificate (and the renewals made from it: they carry the same key) without ending the identity: the agent
+// keeps any certificate that is not in that chain, and an agent that presented a revoked one is refused at its next handshake or recheck. For a
+// compromised key use Revoke (the whole identity). Needs enrollment.manage globally, a fresh password confirmation and a reason code.
+func (s *Service) RevokeCertificate(ctx context.Context, a admin.Actor, agentID, serial, reason string) (CertRevokeResult, error) {
+	const action = "agent.cert_revoke"
+	if !ValidReason(reason) {
+		return CertRevokeResult{}, s.fail(ctx, a, action, "agent_id", agentID,
+			&admin.ValidationError{Path: "reason", Code: "reason", Message: "must be one of: " + strings.Join(Reasons, ", ")})
+	}
+	if !validSerial(serial) {
+		return CertRevokeResult{}, s.fail(ctx, a, action, "agent_id", agentID, admin.ErrNotFound)
+	}
+	r, err := s.st.RevokeCertificate(ctx, s.check(a), agentID, serial, reason, s.event(a, action, nil))
+	if err != nil {
+		return CertRevokeResult{}, s.fail(ctx, a, action, "agent_id", agentID, err)
 	}
 	return r, nil
 }

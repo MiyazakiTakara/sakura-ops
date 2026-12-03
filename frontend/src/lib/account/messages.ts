@@ -24,6 +24,8 @@ export type Context =
 	| 'host_update'
 	| 'host_env'
 	| 'host_lifecycle'
+	| 'agent'
+	| 'agent_revoke'
 	| 'host_group'
 	| 'tasks'
 	| 'task'
@@ -56,6 +58,8 @@ const WORK: Record<Context, string> = {
 	host_update: 'zapisać zmian serwera',
 	host_env: 'zmienić środowiska serwera',
 	host_lifecycle: 'zmienić stanu serwera',
+	agent: 'wczytać agenta serwera',
+	agent_revoke: 'unieważnić agenta lub certyfikatu',
 	host_group: 'zmienić grup serwera',
 	tasks: 'wczytać katalogu zadań',
 	task: 'wczytać zadania',
@@ -110,6 +114,8 @@ export function failureMessage(f: ApiFailure, ctx: Context): string {
 			return 'Ktoś zmienił ten serwer w międzyczasie. Odśwież kartę i sprawdź aktualne dane.';
 		case 'precondition_required':
 			return 'Brak wersji serwera w żądaniu. Odśwież kartę i spróbuj ponownie.';
+		case 'already_revoked':
+			return 'Ta tożsamość agenta albo ten certyfikat jest już unieważniony. Odśwież kartę serwera.';
 		case 'not_found':
 			return 'Nie znaleziono: obiekt mógł zostać usunięty lub nie masz do niego dostępu.';
 		case 'origin_forbidden':

@@ -40,8 +40,12 @@ func mapErr(err error) error {
 	switch {
 	case pe.Code == "23505" && pe.ConstraintName == "agent_certificates_key_fingerprint_key":
 		return issuer.ErrKeyReused
+	case pe.Code == "23505" && pe.ConstraintName == "agent_certificates_one_successor":
+		return issuer.ErrRenewalRace
 	case pe.Code == "23505":
 		return issuer.ErrSerialConflict
+	case pe.Code == "23514" && pe.ConstraintName == "agent_certificates_renewal_predecessor":
+		return issuer.ErrRenewalPredecessor
 	case pe.Code == "23514" && pe.ConstraintName == "agent_certificates_identity_active":
 		return issuer.ErrIdentityState
 	case pe.Code == "23514" && pe.ConstraintName == "agent_certificates_host_state":
@@ -90,13 +94,43 @@ func (t *tx) Binding(ctx context.Context, agentID string) (issuer.Binding, bool,
 	return issuer.Binding{KeyFingerprint: r.KeyFingerprint, Issued: r.Issued}, true, nil
 }
 
+func (t *tx) RenewTarget(ctx context.Context, issuerKeyID, serial string) (issuer.RenewTarget, bool, error) {
+	r, err := t.q.IssuerGetRenewTarget(ctx, dbgen.IssuerGetRenewTargetParams{IssuerKeyID: issuerKeyID, Serial: serial})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return issuer.RenewTarget{}, false, nil
+	}
+	if err != nil {
+		return issuer.RenewTarget{}, false, err
+	}
+	return issuer.RenewTarget{AgentID: r.AgentID.String(), HostID: r.HostID.String(), KeyFingerprint: r.KeyFingerprint,
+		NotBefore: r.NotBefore.Time.UTC(), NotAfter: r.NotAfter.Time.UTC(), Revoked: r.Revoked,
+		IdentityState: r.IdentityState, HostState: r.HostState, Env: r.HostEnv}, true, nil
+}
+
+func (t *tx) Successor(ctx context.Context, issuerKeyID, serial string) (issuer.Successor, bool, error) {
+	r, err := t.q.IssuerGetSuccessor(ctx, dbgen.IssuerGetSuccessorParams{IssuerKeyID: pgtype.Text{String: issuerKeyID, Valid: true}, Serial: pgtype.Text{String: serial, Valid: true}})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return issuer.Successor{}, false, nil
+	}
+	if err != nil {
+		return issuer.Successor{}, false, err
+	}
+	return issuer.Successor{IssuerKeyID: r.IssuerKeyID, Serial: r.Serial, KeyFingerprint: r.KeyFingerprint,
+		NotBefore: r.NotBefore.Time.UTC(), NotAfter: r.NotAfter.Time.UTC(), CertDER: r.CertDer, Revoked: r.Revoked}, true, nil
+}
+
 func (t *tx) Insert(ctx context.Context, r issuer.Record) error {
 	aid, ok1 := uuid(r.AgentID)
 	hid, ok2 := uuid(r.HostID)
 	if !ok1 || !ok2 {
 		return errors.New("issuer: invalid ids")
 	}
+	var rfIssuer, rfSerial pgtype.Text
+	if r.RenewedFrom != nil {
+		rfIssuer, rfSerial = pgtype.Text{String: r.RenewedFrom.IssuerKeyID, Valid: true}, pgtype.Text{String: r.RenewedFrom.Serial, Valid: true}
+	}
 	if err := t.q.InsertAgentCertificate(ctx, dbgen.InsertAgentCertificateParams{
+		RenewedFromIssuerKeyID: rfIssuer, RenewedFromSerial: rfSerial,
 		IssuerKeyID: r.IssuerKeyID, Serial: r.Serial, AgentID: aid, HostID: hid, KeyFingerprint: r.KeyFingerprint,
 		NotBefore: pgtype.Timestamptz{Time: r.NotBefore.UTC(), Valid: true}, NotAfter: pgtype.Timestamptz{Time: r.NotAfter.UTC(), Valid: true},
 		IssuedAt: pgtype.Timestamptz{Time: r.IssuedAt.UTC(), Valid: true}, CertDer: r.CertDER,

@@ -81,5 +81,6 @@ func FromConfig(l *config.Loaded, c Core, version, digest string, log *slog.Logg
 		return nil, err
 	}
 	return New(Config{Address: l.Gateway.Address, ServerName: l.Gateway.ServerName, ServerCAs: pool, Credentials: CredentialsFrom(l),
-		Core: c, AgentID: l.AgentID, HostID: l.HostID, AgentVersion: version, BuildDigest: digest, Protocol: proto, Logger: log})
+		Core: c, AgentID: l.AgentID, HostID: l.HostID, AgentVersion: version, BuildDigest: digest, Protocol: proto, Logger: log,
+		Renewal: &Renewal{CSR: l.RenewalCSR, Install: l.InstallRenewed}})
 }

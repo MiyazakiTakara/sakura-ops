@@ -1175,6 +1175,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/certificates/{serial}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["schemas"]["UUID"];
+                /** @description The certificate serial, 32 lower-case hex digits (as listed by `GET /api/v1/hosts/{host_id}/agent`). */
+                serial: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke one certificate of an agent (and its renewals)
+         * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+         *     confirmation; session only. Revokes the certificate AND every renewal made from it (they carry the same key), leaves the
+         *     identity active and bumps the host's `policy_rev`; audited as `agent.cert_revoke` with the serial. The gateway refuses the
+         *     certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default); the agent
+         *     can still connect with a certificate that is not in that chain. A key that is compromised needs `revokeAgent` (the whole
+         *     identity) instead. 404 for an unknown agent, a hidden host or a serial the agent does not have; 409 `already_revoked`
+         *     when the identity is revoked or nothing in the chain is left to revoke.
+         */
+        post: operations["revokeAgentCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/clear-freeze": {
         parameters: {
             query?: never;
@@ -2305,6 +2335,14 @@ export interface components {
         RevokeAgentResult: {
             identity: components["schemas"]["AgentIdentity"];
             /** @description How many still-valid certificates this call revoked. */
+            certificates_revoked: number;
+            /** @description The host's policy revision after the bump. */
+            host_policy_rev: number;
+        };
+        RevokeAgentCertificateResult: {
+            agent_id: components["schemas"]["UUID"];
+            serial: string;
+            /** @description How many still-valid certificates this call revoked (the certificate and its renewals). */
             certificates_revoked: number;
             /** @description The host's policy revision after the bump. */
             host_policy_rev: number;
@@ -5091,6 +5129,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevokeAgentResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeAgentCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                agent_id: components["schemas"]["UUID"];
+                /** @description The certificate serial, 32 lower-case hex digits (as listed by `GET /api/v1/hosts/{host_id}/agent`). */
+                serial: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description What the revocation did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeAgentCertificateResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -287,6 +287,8 @@ var detailKeys = map[string]struct{}{
 	// Enrollment (NEXT-023): ids, the mismatch counter, the state a closure came from, first or repeat delivery. NOT key_fingerprint: the
 	// claimed key's fingerprint is what the operator must read from the host's console, so no read API may serve it.
 	"enrollment_id": {}, "attempt_id": {}, "mismatches": {}, "from_state": {}, "delivery": {},
+	// Certificate lifecycle (NEXT-027): the serial of the revoked certificate (public, 32 hex digits).
+	"serial": {},
 }
 
 var detailValueRE = regexp.MustCompile(`^[A-Za-z0-9_.:@,/+=-]{0,128}$`)

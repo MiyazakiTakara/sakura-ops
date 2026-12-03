@@ -188,12 +188,17 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
-	out, err := s.svc.Issue(rctx, uid, req.AgentID, req.CSRPEM)
+	var out Issued
+	if req.Op == issuerwire.OpRenew {
+		out, err = s.svc.Renew(rctx, uid, req.AgentID, req.CSRPEM, req.CertIssuerKeyID, req.CertSerial)
+	} else {
+		out, err = s.svc.Issue(rctx, uid, req.AgentID, req.CSRPEM)
+	}
 	if err != nil {
 		var ref *issuerwire.Refusal
 		if errors.As(err, &ref) {
 			// The agent id is a well-formed UUID or the request was refused as invalid before it mattered; never log the CSR.
-			s.log.Info("issuer: refused", "agent_id", logID(req.AgentID), "code", ref.Code)
+			s.log.Info("issuer: refused", "op", req.Op, "agent_id", logID(req.AgentID), "code", ref.Code)
 			s.reply(conn, issuerwire.Reply{Code: ref.Code})
 			return
 		}
@@ -202,7 +207,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		s.reply(conn, issuerwire.Reply{Code: issuerwire.CodeInternal})
 		return
 	}
-	s.log.Info("issuer: issued", "agent_id", req.AgentID, "serial", out.Serial, "issuer_key_id", out.IssuerKeyID, "not_after", out.NotAfter.Format(time.RFC3339))
+	s.log.Info("issuer: issued", "op", req.Op, "agent_id", req.AgentID, "serial", out.Serial, "issuer_key_id", out.IssuerKeyID, "not_after", out.NotAfter.Format(time.RFC3339))
 	s.reply(conn, issuerwire.Reply{OK: true, CertPEM: string(out.CertPEM), ChainPEM: string(out.ChainPEM), Serial: out.Serial,
 		IssuerKeyID: out.IssuerKeyID, NotBefore: out.NotBefore.Format(time.RFC3339), NotAfter: out.NotAfter.Format(time.RFC3339)})
 }

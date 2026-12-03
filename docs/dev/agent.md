@@ -145,6 +145,15 @@ Failures carry a stable code, never raw error text from the host.
 
 The `key_id` of `CommandOffer` is informational: the verifier reads the key id from inside the signed bytes.
 
+## Certificate renewal (NEXT-027)
+
+With a gateway configured the agent renews its own certificate: every 10 minutes (jittered) it looks at `cert_file`; from two thirds of the certificate's life it calls `AgentHub.Renew` over a
+mutual-TLS connection that presents the **current** certificate, with a CSR signed by its **current key** (same key). The new certificate is verified like at start (pinned `ca_bundle`, profile,
+this `agent_id` and `host_id`, the key in the state directory, valid now, not ending earlier than the current one) and only then replaces `cert_file` atomically (`secretfile.Replace`: temporary
+file, sync, rename); a certificate that fails any check is never written. The stream in use keeps working; the next connection presents the new certificate (credentials are re-read per attempt).
+Failures are logged with the stable refusal code and retried with back-off; the directory of `cert_file` must be writable by the agent user (the enrollment puts it in the state directory).
+A key that must change needs a new enrollment. Details and limits: [cert-lifecycle.md](cert-lifecycle.md). Local uninstall leaves the state on purpose: de-enrol in the hub first.
+
 ## Threats and what answers them
 
 | Threat | Answer |

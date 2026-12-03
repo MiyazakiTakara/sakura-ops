@@ -25,6 +25,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agentident/agentkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
+	"github.com/MiyazakiTakara/sakura-ops/internal/issuerwire"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 )
 
@@ -45,6 +46,8 @@ type gwWorld struct {
 	key      string // agent.key of the first agent
 	agentCt  int
 	port     string
+	// issueVia, when set, issues the agent's first certificate instead of the world's issuer socket (a test that needs an old certificate).
+	issueVia func(ctx context.Context, agentID, csrPEM string) (issuerwire.Issued, error)
 }
 
 func newGWWorld(t *testing.T) *gwWorld {
@@ -53,7 +56,7 @@ func newGWWorld(t *testing.T) *gwWorld {
 	a := e.adminSession()
 	h := e.activeHost(a, "lab-gw", "lab")
 	w := &gwWorld{e: e, a: a, host: h, id: e.identityOf(a, h.Id)}
-	w.ie = newIssuerEnv(t, e, issuerOpts{})
+	w.ie = newIssuerEnv(t, e, issuerOpts{caBackdate: time.Hour})
 	w.dir = shortDir(t)
 	w.caFile = filepath.Join(w.ie.caDir, "ca.crt")
 	w.tlsDir = filepath.Join(w.dir, "tls")
@@ -96,7 +99,11 @@ func (w *gwWorld) agentDir(t *testing.T, copyFrom *agentFiles) (*agentFiles, str
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := w.ie.client.Issue(context.Background(), w.id.AgentId, string(csr))
+		issue := w.ie.client.Issue
+		if w.issueVia != nil {
+			issue = w.issueVia
+		}
+		got, err := issue(context.Background(), w.id.AgentId, string(csr))
 		if err != nil {
 			t.Fatalf("issue: %v", err)
 		}

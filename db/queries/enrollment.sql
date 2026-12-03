@@ -113,7 +113,9 @@ UPDATE sakuraops.enrollment_attempts SET nonce_hash = NULL, nonce_expires_at = N
 
 -- name: FindAgentCertificateByKey :one
 SELECT issuer_key_id, serial, not_before, not_after, cert_der, revoked_at
-FROM sakuraops.agent_certificates WHERE agent_id = @agent_id AND key_fingerprint = @key_fingerprint;
+-- The enrollment certificate: later rows with this key are renewals (NEXT-027).
+FROM sakuraops.agent_certificates WHERE agent_id = @agent_id AND key_fingerprint = @key_fingerprint
+ORDER BY not_before, serial LIMIT 1;
 
 -- name: RecordEnrollmentCertificate :execrows
 UPDATE sakuraops.enrollment_attempts SET cert_issuer_key_id = @issuer_key_id, cert_serial = @serial, cert_issued_at = @at

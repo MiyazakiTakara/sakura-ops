@@ -38,6 +38,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	AgentHub_Connect_FullMethodName = "/sakuraops.agent.v1.AgentHub/Connect"
+	AgentHub_Renew_FullMethodName   = "/sakuraops.agent.v1.AgentHub/Renew"
 )
 
 // AgentHubClient is the client API for AgentHub service.
@@ -49,6 +50,10 @@ type AgentHubClient interface {
 	// Connect is the single long-lived stream. The first frame from the agent MUST be Hello
 	// (within the handshake deadline); the hub answers with ServerHello.
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentMessage, HubMessage], error)
+	// Renew (NEXT-027, additive) certifies the SAME key again, over the agent's existing mutual-TLS session: the caller is the certificate
+	// presented in the handshake, never a field of the request. The gateway verifies and re-checks that certificate in the registry, then asks
+	// the issuer (which binds the request to that certificate's serial, key, identity and state). Not a stream; no Hello is needed.
+	Renew(ctx context.Context, in *RenewRequest, opts ...grpc.CallOption) (*RenewReply, error)
 }
 
 type agentHubClient struct {
@@ -72,6 +77,16 @@ func (c *agentHubClient) Connect(ctx context.Context, opts ...grpc.CallOption) (
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentHub_ConnectClient = grpc.BidiStreamingClient[AgentMessage, HubMessage]
 
+func (c *agentHubClient) Renew(ctx context.Context, in *RenewRequest, opts ...grpc.CallOption) (*RenewReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewReply)
+	err := c.cc.Invoke(ctx, AgentHub_Renew_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentHubServer is the server API for AgentHub service.
 // All implementations must embed UnimplementedAgentHubServer
 // for forward compatibility.
@@ -81,6 +96,10 @@ type AgentHubServer interface {
 	// Connect is the single long-lived stream. The first frame from the agent MUST be Hello
 	// (within the handshake deadline); the hub answers with ServerHello.
 	Connect(grpc.BidiStreamingServer[AgentMessage, HubMessage]) error
+	// Renew (NEXT-027, additive) certifies the SAME key again, over the agent's existing mutual-TLS session: the caller is the certificate
+	// presented in the handshake, never a field of the request. The gateway verifies and re-checks that certificate in the registry, then asks
+	// the issuer (which binds the request to that certificate's serial, key, identity and state). Not a stream; no Hello is needed.
+	Renew(context.Context, *RenewRequest) (*RenewReply, error)
 	mustEmbedUnimplementedAgentHubServer()
 }
 
@@ -93,6 +112,9 @@ type UnimplementedAgentHubServer struct{}
 
 func (UnimplementedAgentHubServer) Connect(grpc.BidiStreamingServer[AgentMessage, HubMessage]) error {
 	return status.Error(codes.Unimplemented, "method Connect not implemented")
+}
+func (UnimplementedAgentHubServer) Renew(context.Context, *RenewRequest) (*RenewReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Renew not implemented")
 }
 func (UnimplementedAgentHubServer) mustEmbedUnimplementedAgentHubServer() {}
 func (UnimplementedAgentHubServer) testEmbeddedByValue()                  {}
@@ -122,13 +144,36 @@ func _AgentHub_Connect_Handler(srv interface{}, stream grpc.ServerStream) error 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentHub_ConnectServer = grpc.BidiStreamingServer[AgentMessage, HubMessage]
 
+func _AgentHub_Renew_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentHubServer).Renew(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentHub_Renew_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentHubServer).Renew(ctx, req.(*RenewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentHub_ServiceDesc is the grpc.ServiceDesc for AgentHub service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var AgentHub_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "sakuraops.agent.v1.AgentHub",
 	HandlerType: (*AgentHubServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Renew",
+			Handler:    _AgentHub_Renew_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Connect",
