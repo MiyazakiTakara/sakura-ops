@@ -106,6 +106,13 @@ func (s *Store) createRunOnce(ctx context.Context, c admin.Check, in runs.NewRun
 			return err
 		}
 		if !res.OK {
+			// The simulator switch (issue #105) is the operator's decision, not a stale host: a plan made while the simulator was on is
+			// refused here with its own stable code (423), before any other staleness is reported.
+			for _, r := range res.Reasons {
+				if r == plans.ReasonSimulatorDisabled {
+					return &plans.RefusedError{Code: plans.CodeSimulatorDisabled, Message: "The simulator is disabled on this server."}
+				}
+			}
 			return &runs.StaleError{Result: res}
 		}
 		tl, err := q.GetTaskLive(ctx, mustUUID(p.TaskVersionID))
@@ -124,7 +131,7 @@ func (s *Store) createRunOnce(ctx context.Context, c admin.Check, in runs.NewRun
 			return err
 		}
 		for _, t := range p.Targets {
-			facts := plans.HostFacts{ID: t.HostID, Env: t.Env, State: t.State, Capabilities: caps[t.HostID], CapabilitiesReported: caps[t.HostID] != nil}
+			facts := plans.HostFacts{ID: t.HostID, Env: t.Env, State: t.State, Capabilities: caps[t.HostID], CapabilitiesReported: caps[t.HostID] != nil, Simulator: in.Simulator}
 			if ref := plans.CheckCapabilities(sp.ActionRefs, facts); ref != nil {
 				return ref
 			}

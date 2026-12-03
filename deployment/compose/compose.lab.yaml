@@ -11,7 +11,8 @@
 #   - a numeric non-root uid per service; no service runs as root and no two services share a uid;
 #   - every secret is a file (never an environment value) and each service lists only its own secrets;
 #   - the database is reachable by a service only over that service's own internal network;
-#   - the test simulator and every lab seam are off (no flag, no build tag); the images are built from lab.Dockerfile / hub.Dockerfile
+#   - the test simulator is switched off explicitly (`-simulator off` on hub, signer, gateway and worker, issue #105) and every lab seam is
+#     off (no flag, no build tag); the images are built from lab.Dockerfile / hub.Dockerfile
 #     without build tags.
 # Start order: postgres -> db-bootstrap (roles, one-shot) -> migrate (one-shot) -> hub, signer, issuer, gateway -> worker.
 name: sakuraops-lab
@@ -150,6 +151,9 @@ services:
       - "/run/secrets/app_database_url"
       - "-public-origin"
       - "${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
+      # The test simulator is off in a deployment (issue #105, owner decision of 2026-12-02): stated explicitly; the default is off too.
+      - "-simulator"
+      - "off"
     secrets:
       - app_database_url
     networks:
@@ -194,6 +198,8 @@ services:
       - "/run/sakuraops/signer/signer.sock"
       - "-allowed-uid"
       - "10003"
+      - "-simulator"
+      - "off"
     secrets:
       - signer_key
       - signer_database_url
@@ -288,6 +294,8 @@ services:
       - "/run/secrets/gateway_database_url"
       - "-instance-id"
       - "lab-gateway-1"
+      - "-simulator"
+      - "off"
     secrets:
       - gateway_database_url
       - gateway_tls_crt
@@ -333,6 +341,8 @@ services:
       - "/run/sakuraops/signer/signer.sock"
       - "-instance-id"
       - "lab-worker-1"
+      - "-simulator"
+      - "off"
     secrets:
       - worker_database_url
     volumes:

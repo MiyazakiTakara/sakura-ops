@@ -3,17 +3,18 @@ package task
 import "testing"
 
 func TestAvailabilityOnlyAcceptedAdaptersAreRunnable(t *testing.T) {
+	lab := AvailabilityFor(SimulatorLab) // the simulator is on only when asked for (issue #105)
 	t.Parallel()
-	if ok, reason := Availability([]string{SimulatorEchoID}); !ok || reason != "" {
+	if ok, reason := lab([]string{SimulatorEchoID}); !ok || reason != "" {
 		t.Errorf("simulator echo = %v %q", ok, reason)
 	}
 	// The D0 adapters of NEXT-022 are accepted, alone or together.
 	for _, id := range []string{"agent.ping", "agent.version", "linux.facts"} {
-		if ok, reason := Availability([]string{id}); !ok || reason != "" {
+		if ok, reason := lab([]string{id}); !ok || reason != "" {
 			t.Errorf("%s = %v %q, want runnable", id, ok, reason)
 		}
 	}
-	if ok, _ := Availability([]string{"agent.ping", "agent.version", "linux.facts", SimulatorEchoID}); !ok {
+	if ok, _ := lab([]string{"agent.ping", "agent.version", "linux.facts", SimulatorEchoID}); !ok {
 		t.Error("all accepted actions together must be runnable")
 	}
 	// Every other registered action is described but has no accepted adapter (15 of them).
@@ -24,23 +25,23 @@ func TestAvailabilityOnlyAcceptedAdaptersAreRunnable(t *testing.T) {
 			continue
 		}
 		n++
-		if ok, reason := Availability([]string{c.ID}); ok || reason != ReasonAdapterNotAccepted {
+		if ok, reason := lab([]string{c.ID}); ok || reason != ReasonAdapterNotAccepted {
 			t.Errorf("%s = %v %q, want not runnable", c.ID, ok, reason)
 		}
-		if ok, _ := Availability([]string{SimulatorEchoID, c.ID}); ok {
+		if ok, _ := lab([]string{SimulatorEchoID, c.ID}); ok {
 			t.Errorf("a task mixing the simulator with %s must not be runnable", c.ID)
 		}
-		if ok, _ := Availability([]string{"linux.facts", c.ID}); ok {
+		if ok, _ := lab([]string{"linux.facts", c.ID}); ok {
 			t.Errorf("a task mixing linux.facts with %s must not be runnable", c.ID)
 		}
 	}
 	if n != 15 {
 		t.Errorf("%d actions without an adapter, want 15", n)
 	}
-	if ok, reason := Availability(nil); ok || reason == "" {
+	if ok, reason := lab(nil); ok || reason == "" {
 		t.Error("no actions must not be runnable")
 	}
-	if ok, _ := Availability([]string{"made.up"}); ok {
+	if ok, _ := lab([]string{"made.up"}); ok {
 		t.Error("unknown action runnable")
 	}
 }

@@ -119,7 +119,7 @@ the source of truth** (docs/10-stack.md). A lost notification costs one polling 
    Reasons: the step is not started, nothing is signed (*Refuse*, below). No reasons: **capabilities** (issue #106): the action@version of
    THIS step must be in the set the host's active agent identity has reported now (`plans.CheckCapabilities`, live host environment, same
    snapshot); if not, `PrepareUnsupported`: host run and step `blocked` with reason `capability_missing` / `capability_unknown`, the signer is
-   not called, later steps `cancelled` / `host_run_blocked`. This runs for every step, so a capability dropped between step one and step two
+   not called, later steps `cancelled` / `host_run_blocked`. This runs for every step, so a capability dropped between step one and step two With the simulator off (`-simulator=off`, default, issue #105) a simulator step is stale at the recheck (reason `simulator_disabled`, host run `blocked`), and the store's capability rule refuses it again (`CheckCapabilities`, `simulator_disabled`); the signer is not called. docs/dev/simulator.md.
    blocks step two. Otherwise reserve `command_id` for the current step (a `uuid` persisted with the step in state `signing`; if it is
    already there, **reuse it**).
 4. *Sign.* Outside any transaction: `sign_command(command_id, plan_id, host_id, step_id)` over the Unix socket (10 s). The signer derives

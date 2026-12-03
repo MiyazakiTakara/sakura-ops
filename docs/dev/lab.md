@@ -59,7 +59,7 @@ fails half way it stops what it started and keeps the data and the logs. Two com
 | mTLS to the gateway, issuer-signed agent certificates, revocation, fencing, delivery, results | real |
 | Hosts | fictional; "host" = a directory and an agent process on this machine |
 | **Simulated agents** (`labkit.StartFleet`, used by `make lab-test`) | the real agent **core** (verification, policy, journal, simulator action) and the real **transport** (mTLS to the real gateway), as goroutines of the test process with their own state directories, keys and issuer certificates. Not simulated by anything fake; only the process boundary and the kernel clock check (adjtimex, a property of the real binary) differ |
-| Actions | `sakura.simulator.echo@1` (no OS effect) and, since NEXT-022, `agent.ping`, `agent.version` and `linux.facts` on the REAL agent processes (their `agent.json` allows them); the simulated fleet stays on the simulator. Other adapters: P10 |
+| Actions | `sakura.simulator.echo@1` (no OS effect; the lab starts every component with `-simulator lab` and its agents with `"simulator": true`, issue #105, docs/dev/simulator.md) and, since NEXT-022, `agent.ping`, `agent.version` and `linux.facts` on the REAL agent processes (their `agent.json` allows them); the simulated fleet stays on the simulator. Other adapters: P10 |
 | Browser | not part of the automation (Playwright runs against its own server, docs/dev/e2e.md); a human can use the lab hub, see below |
 
 ### Lab-only shortcuts that later stages replace

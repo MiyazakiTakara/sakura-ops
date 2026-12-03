@@ -167,6 +167,10 @@ func (s *server) getEffectiveConfig(w http.ResponseWriter, r *http.Request, p *p
 			rs := apitypes.EffectiveTaskReason(t.Reason)
 			et.Reason = &rs
 		}
+		if t.BlockedBy != "" {
+			b := apitypes.EffectiveTaskBlockedBy(t.BlockedBy)
+			et.BlockedBy = &b
+		}
 		out.Tasks = append(out.Tasks, et)
 	}
 	writeJSON(w, http.StatusOK, out)

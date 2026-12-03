@@ -117,6 +117,7 @@ type NewRun struct {
 	Key           string
 	RequestDigest string
 	Avail         plans.AvailabilityFunc
+	Simulator     bool // the hub runs with -simulator=lab (zero value: off)
 }
 
 // StepPlan is what the step policy found in the stored task: the step ids in order and the distinct "<action>@<version>" pairs the
@@ -148,6 +149,7 @@ type Store interface {
 type Config struct {
 	Now          func() time.Time
 	Availability plans.AvailabilityFunc // default task.Availability (construction-time test seam)
+	Simulator    task.SimulatorMode     // hard simulator switch, default off; decides the default availability
 }
 
 // Service is the run use-case layer.
@@ -169,7 +171,7 @@ func New(st Store, comp *task.Compiler, cfg Config, log *slog.Logger) *Service {
 	}
 	av := cfg.Availability
 	if av == nil {
-		av = task.Availability
+		av = task.AvailabilityFor(cfg.Simulator)
 	}
 	return &Service{st: st, comp: comp, cfg: cfg, log: log, avail: av}
 }
@@ -236,7 +238,7 @@ func (s *Service) Create(ctx context.Context, a admin.Actor, planID, key string)
 	if err != nil {
 		return Run{}, false, err
 	}
-	in := NewRun{ID: id, PlanID: planID, Key: key, RequestDigest: RequestDigest(planID), Avail: s.avail}
+	in := NewRun{ID: id, PlanID: planID, Key: key, RequestDigest: RequestDigest(planID), Avail: s.avail, Simulator: s.cfg.Simulator.Enabled()}
 	ev := s.event(a, ActionCreate, map[string]string{"run_id": id, "plan_id": planID})
 	r, created, err := s.st.CreateRun(ctx, admin.Check{Actor: a, Now: s.now()}, in, s.stepPolicy, ev)
 	if err != nil {

@@ -23,7 +23,8 @@ ExecStart=/usr/lib/sakuraops/worker/sakuraops-worker run \
   -database-url-file /etc/sakuraops/worker/database_url \
   -signer-socket /run/sakuraops-signer/signer.sock \
   -instance-id worker-1 \
-  -concurrency 4 -lease 30s -poll 2s
+  -concurrency 4 -lease 30s -poll 2s \
+  -simulator off
 # SIGTERM releases the claims in progress and exits 0.
 Restart=on-failure
 RestartSec=5

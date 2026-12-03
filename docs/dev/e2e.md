@@ -88,7 +88,8 @@ server has built the binary:
 2. `db/bootstrap/roles.sql`, `sakuraops-migrate up`, then the fictional administrator `alice` with
    a random password through `sakuraops-server admin bootstrap -password-file` (0600 file).
 3. The hub with `-database-url-file`, `-public-origin http://127.0.0.1:18182` and
-   `-insecure-dev-cookies` (allowed only on loopback).
+   `-insecure-dev-cookies` (allowed only on loopback) and `-simulator lab`: the explicit opt-in (the hub default is off, issue #105,
+   docs/dev/simulator.md), because the run specs publish and plan a simulator task.
 
 Credentials live in `bin/e2e-auth-<port>/` (0700, git-ignored) and everything, including the
 container or cluster, is removed when the run ends. CI uploads reports from a public repository, so

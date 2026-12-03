@@ -193,12 +193,12 @@ What the design relies on, and what it does not claim:
   so its session cookie is `Secure` and `__Host-`: a browser **cannot log in until part B** exists. This is intentional (no password over
   plain HTTP, no `-insecure-dev-cookies`); the CI job logs in with a test client that dials the loopback listener.
 - The **gateway is the only agent-facing listener** and terminates TLS 1.3 itself with mutual TLS (docs/dev/gateway.md). Loopback only here.
-- **Lab seams are off; the simulator is NOT proven off.** No build tags (no `gatewaylab` seam in any binary), no `-insecure-dev-cookies`, no
-  simulator flag. But the product has **no runtime switch** that disables the test simulator. It is refused only for non-lab hosts
-  (`simulator_lab_only`) and for hosts that are not active (`host_not_active`). The issuer certifies only `lab` hosts (`-envs` defaults to `lab`),
-  so once enrollment exists (part C) every homelab host will be `env=lab` and therefore simulator-eligible. **A hard simulator-off switch is a
-  BLOCKER for part C and for any VM install**; it is being implemented in a separate PR (branch `next/simulator-off`). The CI assertion only
-  proves that a simulator plan on a fresh `prod` host is refused with `host_not_active`; it is not evidence that the simulator is off.
+- **Lab seams are off; the simulator is off, by a hard switch.** No build tags (no `gatewaylab` seam in any binary), no `-insecure-dev-cookies`. Since
+  issue #105 the hub, signer, gateway and worker have `-simulator off|lab` (default off) and the compose file states `-simulator off` on all four
+  (policy test `internal/labdeploy`, `scripts/lab-compose-check.sh` on the running containers). With it off a simulator plan is refused before
+  any host rule (423 `simulator_disabled`), so an `env=lab`, `active` host (what every enrolled homelab host will be once the issuer certifies
+  `lab` hosts) cannot run it either; the CI probe asserts exactly that code. The same applies to run start, the worker, the signer and the gateway
+  (docs/dev/simulator.md).
 - Nothing is encrypted at rest beyond what the VM's disk provides; the audit trail, the signer journal and the registry are plain PostgreSQL
   tables.
 
@@ -270,7 +270,7 @@ The job is not a required check; the coordinator decides. `make lab-deploy-test`
 
 ## Open questions for the owner
 
-1. **Simulator switch.** Decided as a blocker for part C and any VM install (see Trust model); implemented separately on `next/simulator-off`.
+1. **Simulator switch.** Done (issue #105, docs/dev/simulator.md): off by default in every component and written out in the compose file.
 2. **UI TLS front.** `nginx-unprivileged` (one image for UI TLS and the optional gateway TCP passthrough) or two components? Who provides the
    certificate files for the UI (the owner's own CA, mkcert-style, or a public name)?
 3. **Browser login before part B.** Accept that the lab UI cannot be used in a browser until part B, or allow `-insecure-dev-cookies` over an SSH tunnel

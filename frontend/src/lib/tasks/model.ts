@@ -27,10 +27,20 @@ export const SOURCE_LABEL: Record<TaskSource, string> = {
 export const NOT_RUNNABLE = 'niedostępne: adapter nieodebrany';
 export const NOT_RUNNABLE_WHY =
 	'Zadanie można przeglądać i kopiować, ale nie da się go uruchomić: brakuje zaakceptowanego adaptera dla jego akcji.';
+/** The operator switched the simulator off (hub default, issue #105): a different state from a missing adapter, so a different label. */
+export const SIMULATOR_OFF = 'niedostępne: symulator wyłączony na serwerze';
+export const SIMULATOR_OFF_WHY =
+	'Zadanie można przeglądać i kopiować, ale nie da się go zaplanować ani uruchomić: symulator jest wyłączony na tym serwerze (ustawienie administratora, nie brak adaptera).';
 export const RUNNABLE_LABEL = 'dostępne do uruchomienia';
 
+/** Why a task is not runnable, in words (never colour alone). */
+export function notRunnableWhy(a: Availability): string {
+	return a.blocked_by === 'simulator_disabled' ? SIMULATOR_OFF_WHY : NOT_RUNNABLE_WHY;
+}
+
 export function availabilityLabel(a: Availability): string {
-	return a.runnable ? RUNNABLE_LABEL : NOT_RUNNABLE;
+	if (a.runnable) return RUNNABLE_LABEL;
+	return a.blocked_by === 'simulator_disabled' ? SIMULATOR_OFF : NOT_RUNNABLE;
 }
 
 /** The slug pattern of the API (TaskSlug). */

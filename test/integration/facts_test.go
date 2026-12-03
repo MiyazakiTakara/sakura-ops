@@ -13,6 +13,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
 	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 func (d *delWorld) mustPlanBuiltin(slug string) apitypes.Plan {
@@ -310,7 +311,7 @@ func TestTheShownResultIsTheOneThatDecidedTheCommand(t *testing.T) {
 	d := newDelWorld(t)
 	d.startWorker(t, "w-f2", nil)
 	ctx := context.Background()
-	gws := gwsql.NewCommands(d.gst)
+	gws := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
 
 	// A run whose command is signed and offered, with no agent. (Planning needs the host's agent to have reported linux.facts@1.)
 	d.e.reportCaps(d.host.Id, "linux.facts@1")

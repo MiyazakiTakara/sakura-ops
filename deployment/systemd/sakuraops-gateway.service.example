@@ -23,7 +23,8 @@ ExecStart=/usr/lib/sakuraops/gateway/sakuraops-gateway serve \
   -tls-key /etc/sakuraops/gateway/server.key \
   -client-ca /etc/sakuraops/gateway/agent-ca.crt \
   -database-url-file /etc/sakuraops/gateway/database_url \
-  -instance-id gateway-1
+  -instance-id gateway-1 \
+  -simulator off
 Restart=on-failure
 RestartSec=5
 UMask=0077

@@ -22,15 +22,34 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 // Commands implements server.Commands.
-type Commands struct{ st *store.Store }
+type Commands struct {
+	st *store.Store
+	// simulator: this gateway runs with -simulator=lab (zero value: off, fail closed).
+	simulator bool
+}
+
+// Option configures Commands.
+type Option func(*Commands)
+
+// WithSimulator sets the simulator switch of the delivery check. Without it the simulator is OFF: a simulator command is never offered.
+func WithSimulator(m task.SimulatorMode) Option {
+	return func(c *Commands) { c.simulator = m.Enabled() }
+}
 
 var _ server.Commands = (*Commands)(nil)
 
 // NewCommands wraps a store opened with the gateway role's DSN.
-func NewCommands(st *store.Store) *Commands { return &Commands{st: st} }
+func NewCommands(st *store.Store, opts ...Option) *Commands {
+	c := &Commands{st: st}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
 
 // transientCodes are refusals that decide nothing: the same bytes may be offered again until they expire.
 var transientCodes = map[string]bool{"busy": true, "spool_full": true, "journal_full": true, "clock_unsynchronized": true, "draining": true, "cancelled": true}
@@ -125,7 +144,7 @@ func (c *Commands) MarkOffered(ctx context.Context, agentID, instanceID string, 
 		}
 		ref := cl.ActionID + "@" + strconv.FormatInt(cl.ActionVersion, 10)
 		// A set counts only for an identity that is active now (the same rule as plans: ListHostActionCapabilities joins state = 'active').
-		facts := plans.HostFacts{ID: row.HostID.String()}
+		facts := plans.HostFacts{ID: row.HostID.String(), Simulator: c.simulator}
 		if row.IdentityActive && row.ActionCapabilities != nil && row.CapabilitiesReportedAt.Valid {
 			facts.CapabilitiesReported, facts.Capabilities = true, row.ActionCapabilities
 		}

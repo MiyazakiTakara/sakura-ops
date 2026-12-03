@@ -103,7 +103,7 @@ func (e *env) newCore() *core.Core {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	c, err := core.Open(dir, core.Config{Trust: ts, HostID: hostID, AgentID: agentID, Allow: []core.AllowedAction{{ID: echoID, Version: 1}}, Actions: action.Default()})
+	c, err := core.Open(dir, core.Config{Trust: ts, HostID: hostID, AgentID: agentID, Allow: []core.AllowedAction{{ID: echoID, Version: 1}}, Actions: action.DefaultWith(action.Options{Simulator: true})})
 	if err != nil {
 		e.t.Fatal(err)
 	}

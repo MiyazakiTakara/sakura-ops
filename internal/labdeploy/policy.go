@@ -397,11 +397,35 @@ func checkBuild(name string, b map[string]any, bad func(string, ...any)) {
 	}
 }
 
-// checkNoSimulator: the simulator and every lab seam are off. The simulator has no runtime switch in the hub; what the deployment can
-// guarantee is that nothing turns a lab convenience on: no dev cookies, no build tags, no lab flags, no simulator mention.
+// simulatorServices are the services whose binary has the -simulator switch (issue #105). Each MUST say `-simulator off` explicitly (the
+// default is off as well; the explicit pair makes the deployment's intent reviewable and the check below able to fail).
+var simulatorServices = map[string]bool{"hub": true, "signer": true, "gateway": true, "worker": true}
+
+// checkNoSimulator: the simulator and every lab seam are off. The hub, signer, gateway and worker carry the explicit pair `-simulator`,
+// `off` in their command (exactly once, never `lab`, never the `=` form, never in the environment); no other service or argument mentions
+// the simulator. Nothing turns a lab convenience on: no dev cookies, no build tags, no lab flags.
 func checkNoSimulator(name string, s map[string]any, bad func(string, ...any)) {
 	var all []string
-	all = append(all, strList(s["command"])...)
+	cmd := strList(s["command"])
+	explicit := 0
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] != "-simulator" {
+			all = append(all, cmd[i])
+			continue
+		}
+		if i+1 < len(cmd) && cmd[i+1] == "off" {
+			explicit++
+			i++ // the pair is the one allowed mention
+			continue
+		}
+		bad("service %s: -simulator must be followed by exactly \"off\"", name)
+	}
+	if simulatorServices[name] && explicit != 1 {
+		bad("service %s: the command must contain `-simulator`, `off` exactly once (the simulator is off in a deployment, stated explicitly), found %d", name, explicit)
+	}
+	if !simulatorServices[name] && explicit != 0 {
+		bad("service %s: has no -simulator flag", name)
+	}
 	all = append(all, strList(s["entrypoint"])...)
 	for k, v := range envMap(s["environment"]) {
 		all = append(all, k+"="+v)

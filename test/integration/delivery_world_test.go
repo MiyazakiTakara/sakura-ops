@@ -23,6 +23,7 @@ import (
 	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 	wsql "github.com/MiyazakiTakara/sakura-ops/internal/worker/sqlstore"
 )
@@ -108,11 +109,11 @@ func (d *delWorld) waitRun(t *testing.T, id string, dur time.Duration, want ...s
 // startWorker runs an in-process worker (polling 100 ms) until the test ends or the returned stop is called.
 func (d *delWorld) startWorker(t *testing.T, instance string, mut func(*worker.Config)) (stop func()) {
 	t.Helper()
-	cfg := worker.Config{InstanceID: instance, Concurrency: 2, Lease: 30 * time.Second, Poll: 100 * time.Millisecond, Grace: time.Second}
+	cfg := worker.Config{Simulator: task.SimulatorLab, InstanceID: instance, Concurrency: 2, Lease: 30 * time.Second, Poll: 100 * time.Millisecond, Grace: time.Second}
 	if mut != nil {
 		mut(&cfg)
 	}
-	wk, err := worker.New(wsql.New(d.wst), d.sg, cfg)
+	wk, err := worker.New(wsql.New(d.wst, wsql.WithSimulator(task.SimulatorLab)), d.sg, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func (d *delWorld) startInProcGateway(t *testing.T, instance string, wrap func(s
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cmds server.Commands = gwsql.NewCommands(d.gst)
+	var cmds server.Commands = gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
 	if wrap != nil {
 		cmds = wrap(cmds)
 	}

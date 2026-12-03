@@ -149,7 +149,7 @@ func (s *Store) CreatePlan(ctx context.Context, c admin.Check, np plans.NewPlan,
 		targets := make([]plans.Target, 0, len(np.HostIDs))
 		for _, id := range np.HostIDs {
 			h := byID[id]
-			facts := plans.HostFacts{ID: id, Env: h.Env, State: h.State}
+			facts := plans.HostFacts{ID: id, Env: h.Env, State: h.State, Simulator: np.Simulator}
 			facts.Capabilities, facts.CapabilitiesReported = caps[id], caps[id] != nil
 			t := plans.Target{HostID: id, Env: h.Env, State: h.State, PolicyRev: h.PolicyRev}
 			if h.ProfileVersionID.Valid {

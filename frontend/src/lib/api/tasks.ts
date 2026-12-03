@@ -21,6 +21,8 @@ export const MAX_SOURCE_BYTES = 65536;
 export interface Availability {
 	runnable: boolean;
 	reason?: 'adapter_not_accepted';
+	/** Present with the reason when the operator switched the simulator off (hub default, issue #105): not a missing adapter. */
+	blocked_by?: 'simulator_disabled';
 }
 
 export type InputValue = string | number | boolean | string[];
@@ -144,9 +146,13 @@ function toAvailability(v: unknown): Availability | null {
 	if (v.reason !== undefined && v.reason !== 'adapter_not_accepted') return null;
 	// A task that is not runnable always says why; "runnable" never carries a reason.
 	if (!v.runnable && v.reason === undefined) return null;
+	// blocked_by is only ever the simulator switch, only on a task that is not runnable; anything else is a malformed answer.
+	if (v.blocked_by !== undefined && (v.blocked_by !== 'simulator_disabled' || v.runnable))
+		return null;
 	return {
 		runnable: v.runnable,
-		...(v.reason === undefined ? {} : { reason: v.reason as 'adapter_not_accepted' })
+		...(v.reason === undefined ? {} : { reason: v.reason as 'adapter_not_accepted' }),
+		...(v.blocked_by === undefined ? {} : { blocked_by: 'simulator_disabled' as const })
 	};
 }
 

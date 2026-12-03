@@ -38,6 +38,8 @@ export interface PlanCheck {
 	checkedAt: string;
 	ok: boolean;
 	reasons: string[];
+	/** The operator switched the simulator off (issue #105): the reasons then hold action_unavailable, this says why. */
+	blockedBy?: 'simulator_disabled';
 	targets: Array<{ hostId: string; ok: boolean; reasons: string[] }>;
 }
 
@@ -105,12 +107,15 @@ export function toPlanCheck(v: unknown): PlanCheck | null {
 			return null;
 		targets.push({ hostId: t.host_id, ok: t.ok, reasons: t.reasons });
 	}
+	// blocked_by is only ever the simulator switch; anything else is a malformed answer.
+	if (v.blocked_by !== undefined && v.blocked_by !== 'simulator_disabled') return null;
 	return {
 		planId: v.plan_id,
 		planDigest: v.plan_digest,
 		checkedAt: v.checked_at,
 		ok: v.ok,
 		reasons: v.reasons,
+		...(v.blocked_by === 'simulator_disabled' ? { blockedBy: 'simulator_disabled' as const } : {}),
 		targets
 	};
 }

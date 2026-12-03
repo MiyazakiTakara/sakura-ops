@@ -328,21 +328,21 @@ launch() {
   uid=$(id -u)
   case "$1" in
     signer)
-      start signer serve -key "${LAB}/signer/signer.key" -database-url-file "${LAB}/secrets/signer_database_url" -socket "${LAB}/run/signer.sock" -allowed-uid "${uid}"
+      start signer serve -key "${LAB}/signer/signer.key" -database-url-file "${LAB}/secrets/signer_database_url" -socket "${LAB}/run/signer.sock" -allowed-uid "${uid}" -simulator lab
       wait_for "the signer socket" 30 test -S "${LAB}/run/signer.sock" ;;
     issuer)
       start issuer serve -ca-dir "${LAB}/issuer" -database-url-file "${LAB}/secrets/issuer_database_url" -socket "${LAB}/run/issuer.sock" -allowed-uid "${uid}"
       wait_for "the issuer socket" 30 test -S "${LAB}/run/issuer.sock" ;;
     gateway)
       start gateway serve -listen "127.0.0.1:${GW_PORT}" -tls-cert "${LAB}/gateway-tls/server.crt" -tls-key "${LAB}/gateway-tls/server.key" \
-        -client-ca "${LAB}/issuer/ca.crt" -database-url-file "${LAB}/secrets/gateway_database_url" -instance-id lab-gateway-1 -heartbeat-interval 5s
+        -client-ca "${LAB}/issuer/ca.crt" -database-url-file "${LAB}/secrets/gateway_database_url" -instance-id lab-gateway-1 -heartbeat-interval 5s -simulator lab
       wait_for "the gateway" 30 port_in_use "${GW_PORT}" ;;
     worker)
-      start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s ;;
+      start worker run -database-url-file "${LAB}/secrets/worker_database_url" -signer-socket "${LAB}/run/signer.sock" -instance-id lab-worker-1 -concurrency 8 -poll 1s -simulator lab ;;
     hub)
       start hub -listen "127.0.0.1:${HUB_PORT}" -public-origin "http://127.0.0.1:${HUB_PORT}" -insecure-dev-cookies -database-url-file "${LAB}/secrets/app_database_url" \
         -enroll-listen "127.0.0.1:${ENROLL_PORT}" -enroll-tls-cert-file "${LAB}/enroll-tls/server.crt" -enroll-tls-key-file "${LAB}/enroll-tls/server.key" \
-        -issuer-socket "${LAB}/run/issuer.sock"
+        -issuer-socket "${LAB}/run/issuer.sock" -simulator lab
       wait_for "the hub" 30 curl -fsS "http://127.0.0.1:${HUB_PORT}/readyz" ;;
     agent-*)
       local cfg

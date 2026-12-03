@@ -128,7 +128,7 @@ func run(args []string, e env) int {
 	}
 	proto := &action.Protocol{} // fed by the transport, read by agent.version
 	c, err := core.Open(cfg.StateDir, core.Config{
-		Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.DefaultWith(action.Options{Protocol: proto}),
+		Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.DefaultWith(action.Options{Protocol: proto, Simulator: cfg.Simulator}),
 		MaxConcurrent: cfg.MaxConcurrent, MaxSkew: time.Duration(cfg.MaxSkewSecs) * time.Second, ClockSynced: e.clockSynced,
 	})
 	if err != nil {
@@ -148,6 +148,7 @@ func check(cfg *config.Loaded, ident *config.Identity, e env) int {
 	for _, id := range cfg.Trust.KeyIDs() {
 		fmt.Fprintf(e.stdout, "trusted_key: %s\n", id)
 	}
+	fmt.Fprintf(e.stdout, "simulator: %t\n", cfg.Simulator)
 	for _, a := range cfg.Allow {
 		fmt.Fprintf(e.stdout, "allow: %s@%d\n", a.ID, a.Version)
 	}

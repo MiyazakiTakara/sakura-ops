@@ -231,7 +231,8 @@ func seed(ctx context.Context, c *client, pw, statePath string, out io.Writer) e
 		return fmt.Errorf("publish task: status %d %s", pub.code, pub.errCode())
 	}
 
-	// The plan must be REFUSED: the new host is not active (and it is a prod host, so the simulator rule would refuse it too).
+	// The plan must be REFUSED with simulator_disabled (423, issue #105): the hub runs with -simulator off, and that refusal comes before every
+	// host rule, so it is evidence of the switch (host_not_active would be evidence of nothing).
 	// Any other answer, above all 201, fails the check.
 	// Planning needs the operator role: a throwaway operator (same CI-only password as the administrator) plans it.
 	op := "lab-ci-operator"
@@ -269,7 +270,7 @@ func seed(ctx context.Context, c *client, pw, statePath string, out io.Writer) e
 	switch code := pl.errCode(); {
 	case pl.code == http.StatusCreated:
 		return errors.New("a simulator task was planned: the simulator is reachable in this deployment")
-	case pl.code >= 400 && pl.code < 500 && (code == "host_not_active" || code == "simulator_lab_only"):
+	case pl.code == http.StatusLocked && code == "simulator_disabled":
 		fmt.Fprintf(out, "simulator plan refused: %d %s\n", pl.code, code)
 		return nil
 	default:

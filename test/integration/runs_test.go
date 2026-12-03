@@ -23,6 +23,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 	wsql "github.com/MiyazakiTakara/sakura-ops/internal/worker/sqlstore"
 )
@@ -120,11 +121,11 @@ func (c countSigner) SignCommand(ctx context.Context, cmd, plan, host, step stri
 
 func (rw *runWorld) worker(instance string, mut func(*worker.Config)) *worker.Worker {
 	rw.e.t.Helper()
-	cfg := worker.Config{InstanceID: instance, Concurrency: 2, Lease: 30 * time.Second, Poll: 50 * time.Millisecond}
+	cfg := worker.Config{Simulator: task.SimulatorLab, InstanceID: instance, Concurrency: 2, Lease: 30 * time.Second, Poll: 50 * time.Millisecond}
 	if mut != nil {
 		mut(&cfg)
 	}
-	w, err := worker.New(wsql.New(rw.wst), countSigner{rw, rw.sg}, cfg)
+	w, err := worker.New(wsql.New(rw.wst, wsql.WithSimulator(task.SimulatorLab)), countSigner{rw, rw.sg}, cfg)
 	if err != nil {
 		rw.e.t.Fatal(err)
 	}
@@ -571,7 +572,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
 	rw.mustRun(rw.bob, p.Id)
 	ctx := context.Background()
-	a := wsql.New(rw.wst)
+	a := wsql.New(rw.wst, wsql.WithSimulator(task.SimulatorLab))
 	if n, err := a.StartRuns(ctx, time.Now()); err != nil || n != 1 {
 		t.Fatalf("start: %d %v", n, err)
 	}
@@ -583,7 +584,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 	if _, ok, _ := a.Claim(ctx, "worker-b", 30*time.Second, time.Now()); ok {
 		t.Fatal("a claimed host run must not be claimed twice")
 	}
-	prep, err := a.Prepare(ctx, c1, time.Now(), nil)
+	prep, err := a.Prepare(ctx, c1, time.Now(), task.AvailabilityFor(task.SimulatorLab))
 	if err != nil || prep.Kind != worker.PrepareSign || prep.CommandID == "" {
 		t.Fatalf("prepare: %+v %v", prep, err)
 	}
@@ -593,7 +594,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 	if err != nil || !ok || c2.Fence != 2 || c2.Owner != "worker-b" {
 		t.Fatalf("takeover: %+v %v %v", c2, ok, err)
 	}
-	prep2, err := a.Prepare(ctx, c2, time.Now(), nil)
+	prep2, err := a.Prepare(ctx, c2, time.Now(), task.AvailabilityFor(task.SimulatorLab))
 	if err != nil || prep2.CommandID != prep.CommandID {
 		t.Fatalf("takeover must reuse the command id: %+v %v", prep2, err)
 	}
@@ -618,7 +619,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 			t.Errorf("late %s: %v", name, err)
 		}
 	}
-	if _, err := a.Prepare(ctx, c1, time.Now(), nil); !errors.Is(err, worker.ErrFenceLost) {
+	if _, err := a.Prepare(ctx, c1, time.Now(), task.AvailabilityFor(task.SimulatorLab)); !errors.Is(err, worker.ErrFenceLost) {
 		t.Errorf("late prepare: %v", err)
 	}
 	if after := rw.val(`SELECT state || '/' || fence || '/' || lease_owner FROM sakuraops.host_runs`); after != before || before != "running/2/worker-b" {
@@ -717,7 +718,7 @@ func TestWorkerRetriesWhenTheSignerIsDownThenFails(t *testing.T) {
 	p := e.mustPlan(rw.bob, planBody("echo-plan", inputs(nil), rw.host.Id))
 	rw.mustRun(rw.bob, p.Id)
 	fs := &failingSigner{}
-	w, err := worker.New(wsql.New(rw.wst), fs, worker.Config{InstanceID: "w-1", Poll: 50 * time.Millisecond, MaxAttempts: 2})
+	w, err := worker.New(wsql.New(rw.wst, wsql.WithSimulator(task.SimulatorLab)), fs, worker.Config{Simulator: task.SimulatorLab, InstanceID: "w-1", Poll: 50 * time.Millisecond, MaxAttempts: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,7 +782,7 @@ func TestWorkerGracefulShutdownReleasesTheClaim(t *testing.T) {
 	rw.mustRun(rw.bob, p.Id)
 	entered := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
-	w, err := worker.New(wsql.New(rw.wst), blockingSigner{entered}, worker.Config{InstanceID: "w-1", Concurrency: 1, Poll: 50 * time.Millisecond})
+	w, err := worker.New(wsql.New(rw.wst, wsql.WithSimulator(task.SimulatorLab)), blockingSigner{entered}, worker.Config{Simulator: task.SimulatorLab, InstanceID: "w-1", Concurrency: 1, Poll: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1033,7 +1034,7 @@ func TestOutboxIsAppendOnlyAndCommandsAreImmutable(t *testing.T) {
 
 func startWorkerProcess(t *testing.T, rw *runWorld, dsn string, extra ...string) (*exec.Cmd, *syncBuffer, chan error) {
 	t.Helper()
-	args := append([]string{"run", "-database-url-file", writeDSNFile(t, dsn), "-signer-socket", rw.sg.Socket, "-instance-id", "w-proc", "-poll", "1m", "-lease", "30s"}, extra...)
+	args := append([]string{"run", "-database-url-file", writeDSNFile(t, dsn), "-signer-socket", rw.sg.Socket, "-instance-id", "w-proc", "-poll", "1m", "-lease", "30s", "-simulator", "lab"}, extra...)
 	cmd := exec.Command(workerBin, args...)
 	cmd.Env = []string{}
 	logs := &syncBuffer{}

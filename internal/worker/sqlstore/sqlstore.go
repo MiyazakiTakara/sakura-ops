@@ -29,12 +29,27 @@ type Store struct {
 	compOnce sync.Once
 	comp     *task.Compiler
 	compErr  error
+
+	// simulator is the hard simulator switch of this process (zero value: off). The same value as worker.Config.Simulator.
+	simulator bool
 }
 
 var _ worker.Store = (*Store)(nil)
 
 // New wraps an opened store.
-func New(st *store.Store) *Store { return &Store{st: st} }
+// Option configures the store.
+type Option func(*Store)
+
+// WithSimulator sets the simulator switch of the capability check before signing. Without it the simulator is OFF (fail closed).
+func WithSimulator(m task.SimulatorMode) Option { return func(s *Store) { s.simulator = m.Enabled() } }
+
+func New(st *store.Store, opts ...Option) *Store {
+	s := &Store{st: st}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t.UTC(), Valid: !t.IsZero()} }
 
@@ -134,7 +149,7 @@ func newUUID() (pgtype.UUID, string, error) {
 // already reserved and reuses it.
 func (s *Store) Prepare(ctx context.Context, c worker.Claim, now time.Time, avail plans.AvailabilityFunc) (worker.Prepared, error) {
 	if avail == nil {
-		avail = task.Availability
+		avail = task.AvailabilityFor(task.SimulatorOff)
 	}
 	var out worker.Prepared
 	err := s.st.RepeatableRead(ctx, func(t *store.Tx) error {
@@ -245,7 +260,7 @@ func (s *Store) checkStepCapability(ctx context.Context, t *store.Tx, p plans.Pl
 	if err != nil {
 		return nil, err
 	}
-	facts := plans.HostFacts{ID: hostID, Env: hosts[0].Env}
+	facts := plans.HostFacts{ID: hostID, Env: hosts[0].Env, Simulator: s.simulator}
 	for _, r := range caps {
 		if r.ActionCapabilities != nil && r.CapabilitiesReportedAt.Valid {
 			facts.CapabilitiesReported, facts.Capabilities = true, r.ActionCapabilities

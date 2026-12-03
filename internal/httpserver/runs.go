@@ -89,6 +89,8 @@ func (s *server) writeRunError(w http.ResponseWriter, err error) {
 	var stale *runs.StaleError
 	rid := w.Header().Get("X-Request-ID")
 	switch {
+	case errors.As(err, &capRef) && capRef.Code == plans.CodeSimulatorDisabled:
+		writeSimulatorDisabled(w, capRef)
 	case errors.As(err, &capRef) && (capRef.Code == plans.CodeCapabilityMissing || capRef.Code == plans.CodeCapabilityUnknown):
 		// Run start (issue #106): the same typed 424 as plan creation; nothing was stored.
 		writeJSON(w, http.StatusFailedDependency, apitypes.PlanCapabilityRefusedError{Code: apitypes.PlanCapabilityRefusedErrorCode(capRef.Code), Message: capRef.Message,
@@ -103,7 +105,7 @@ func (s *server) writeRunError(w http.ResponseWriter, err error) {
 	case errors.As(err, &stale):
 		rs := make([]apitypes.PlanReason, 0, len(stale.Result.Reasons))
 		for _, x := range stale.Result.Reasons {
-			rs = append(rs, apitypes.PlanReason(x))
+			rs = append(rs, apiPlanReason(x))
 		}
 		writeJSON(w, http.StatusConflict, apitypes.RunConflictError{Code: apitypes.PlanStale, Message: "The plan no longer passes its recheck.", RequestId: rid, Reasons: &rs})
 	case errors.Is(err, runs.ErrIdempotencyConflict):

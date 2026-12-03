@@ -1,13 +1,49 @@
 package task
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // Availability reasons. They are part of the API contract.
 const (
 	// ReasonAdapterNotAccepted: at least one action of the task has no adapter that has been
 	// accepted for execution yet. A registered ActionContract only describes an action.
 	ReasonAdapterNotAccepted = "adapter_not_accepted"
+	// ReasonSimulatorDisabled: the task has a sakura.simulator.* action and this process runs with -simulator=off (the default). It is
+	// stable across every stage that refuses it (plan, run start, worker, signer, gateway).
+	ReasonSimulatorDisabled = "simulator_disabled"
 )
+
+// SimulatorPrefix is the action namespace of the test simulator (SimulatorEchoID).
+const SimulatorPrefix = "sakura.simulator."
+
+// IsSimulatorAction reports whether the action id belongs to the test simulator.
+func IsSimulatorAction(id string) bool { return strings.HasPrefix(id, SimulatorPrefix) }
+
+// SimulatorMode is the hard switch of the simulator (owner decision of 2026-12-02, issue #105: no simulator in a deployed homelab).
+// The zero value behaves as "off": every process without an explicit setting has the simulator OFF, so the switch fails closed.
+type SimulatorMode string
+
+const (
+	// SimulatorOff: no simulator action is planned, started, signed, delivered or registered. The default.
+	SimulatorOff SimulatorMode = "off"
+	// SimulatorLab: the simulator may run (on hosts of the lab environment only). For dev, CI and the lab harness.
+	SimulatorLab SimulatorMode = "lab"
+)
+
+// ParseSimulatorMode accepts exactly "off" and "lab"; anything else (including "") is an error, never a silent default.
+func ParseSimulatorMode(s string) (SimulatorMode, error) {
+	switch SimulatorMode(s) {
+	case SimulatorOff, SimulatorLab:
+		return SimulatorMode(s), nil
+	}
+	return SimulatorOff, fmt.Errorf("simulator mode %q is not one of \"off\", \"lab\"", s)
+}
+
+// Enabled reports whether the simulator may run. Only an explicit "lab" does.
+func (m SimulatorMode) Enabled() bool { return m == SimulatorLab }
 
 // acceptedAction is the one place that says which actions have an accepted adapter. It is
 // deliberately a function over a literal, not a variable: nothing can add to it at runtime.
@@ -26,16 +62,33 @@ func acceptedAction(id string) bool {
 // Availability reports whether every given action has an accepted adapter. The reason is
 // empty when runnable. "Runnable" is a catalog fact, not a promise: planning, policy,
 // approval and the worker still decide whether a run happens.
+//
+// Availability is the fail-closed default: the simulator is OFF. A process with the simulator on uses AvailabilityFor(SimulatorLab).
 func Availability(actions []string) (runnable bool, reason string) {
-	if len(actions) == 0 {
-		return false, ReasonAdapterNotAccepted
-	}
-	for _, a := range actions {
-		if !acceptedAction(a) {
+	return AvailabilityFor(SimulatorOff)(actions)
+}
+
+// AvailabilityFor is Availability under a simulator mode. With the simulator off, a task with any simulator action is not runnable and
+// the reason is ReasonSimulatorDisabled (it wins over adapter_not_accepted: it is the operator's decision, not a missing adapter).
+func AvailabilityFor(m SimulatorMode) func(actions []string) (bool, string) {
+	return func(actions []string) (bool, string) {
+		if len(actions) == 0 {
 			return false, ReasonAdapterNotAccepted
 		}
+		if !m.Enabled() {
+			for _, a := range actions {
+				if IsSimulatorAction(a) {
+					return false, ReasonSimulatorDisabled
+				}
+			}
+		}
+		for _, a := range actions {
+			if !acceptedAction(a) {
+				return false, ReasonAdapterNotAccepted
+			}
+		}
+		return true, ""
 	}
-	return true, ""
 }
 
 // Actions returns the sorted, distinct action ids used by the steps of t.

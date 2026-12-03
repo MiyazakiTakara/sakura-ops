@@ -15,6 +15,7 @@ import (
 	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signer"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 )
 
@@ -170,7 +171,7 @@ func TestDeliveryStartedCommandPastItsDeadlineBecomesUnknownAndALateResultChange
 	stop()
 
 	// A late result from the agent is stored as an event; nothing moves, and nothing can make it a success.
-	cs := gwsql.NewCommands(d.gst)
+	cs := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
 	ctx := context.Background()
 	out, err := cs.ApplyEvent(ctx, d.id.AgentId, server.EventReport{CommandID: cmd, Seq: 1, Kind: "started", Payload: []byte(`{}`)})
 	if err != nil || !out.Known || out.Highest != 1 {
@@ -200,7 +201,7 @@ func TestDeliveryStaleEpochCannotOfferAndForeignAgentsCannotReport(t *testing.T)
 	cmd := d.q(`SELECT command_id::text FROM sakuraops.commands`)
 	ctx := context.Background()
 	st := gwsql.New(d.gst)
-	cs := gwsql.NewCommands(d.gst)
+	cs := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
 	op := server.OpenParams{AgentID: d.id.AgentId, HostID: d.host.Id, InstanceID: "gw-a", IssuerKeyID: "sha256:" + hex64('a'), Serial: hex32('1'), KeyFingerprint: "sha256:" + hex64('c'),
 		BootID: "boot-1", AgentVersion: "t", NonceDigest: nonce(1), ProtoMajor: 1, OfflineAfter: 90 * time.Second,
 		ActionCapabilities: []string{"sakura.simulator.echo@1"}} // the Hello reports the action (issue #106: delivery checks it)
@@ -361,7 +362,7 @@ func TestEventSeqIsBoundedByTheStore(t *testing.T) {
 	cmd := d.craftRunningPastDeadline(t, run.Id)
 	d.waitRun(t, run.Id, 30*time.Second, "failed")
 	stop()
-	cs := gwsql.NewCommands(d.gst)
+	cs := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
 	ctx := context.Background()
 	for _, seq := range []uint64{0, server.MaxEventSeq + 1, 1 << 31, 1<<32 + 1, ^uint64(0)} {
 		for _, final := range []*server.Final{nil, {Status: "succeeded"}} {

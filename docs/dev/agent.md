@@ -37,7 +37,8 @@ writable by group or others, owned by root or the agent user. It holds no secret
 | `cert_file`, `ca_bundle` | NEXT-017a, optional until enrollment: absolute paths of the agent's client certificate and the pinned CA bundle. Both need `agent_id`; at start the certificate must chain to the bundle, satisfy the agent profile, name exactly this `agent_id` and `host_id`, belong to `<state_dir>/agent.key` and be valid now, otherwise exit 3 before the journal is opened (docs/dev/issuer.md) |
 | `gateway` | NEXT-017b, optional (needs `cert_file`): `{"address":"host:port","server_name":"...","server_ca":"/abs/path"}`. The agent connects there over TLS 1.3 with its client certificate, pinned server CA and verified name; no insecure option (docs/dev/gateway.md) |
 | `trust_keys` | 1 to 8 pinned public keys: `key_id` (`ed25519:` + 32 hex) and `public_key` (hex of 32 bytes); the key id must match the key. Never taken from the network |
-| `allow` | local allow-list of `{action_id, version}`; absent = only `sakura.simulator.echo@1`; present and empty = nothing. An entry the binary does not implement stops the start. **The real adapters are opt-in:** to let this agent run the NEXT-022 tasks list `agent.ping`, `agent.version` and `linux.facts` (version 1); a command for an action that is not listed is `rejected` / `action_not_allowed` |
+| `allow` | local allow-list of `{action_id, version}`; absent or empty = nothing is allowed (fail closed; it used to default to the simulator, which issue #105 removed; no default adds D0 actions either) An entry the binary does not implement stops the start; so does an entry naming `sakura.simulator.*` while `simulator` is not true. **The real adapters are opt-in:** to let this agent run the NEXT-022 tasks list `agent.ping`, `agent.version` and `linux.facts` (version 1); a command for an action that is not listed is `rejected` / `action_not_allowed` |
+| `simulator` | bool, **default false** (issue #105, docs/dev/simulator.md): the test adapter `sakura.simulator.echo@1` is registered only when true; otherwise it does not exist in the process, is never reported in Hello and a signed command for it is `rejected` / `action_unsupported`. For dev, CI and the lab only |
 | `max_concurrent` | 1 (the only value in this release) |
 | `max_skew_seconds` | 1..30 (default 30); can only tighten the verifier's 30 s |
 
@@ -117,7 +118,7 @@ for a running one it cancels the context (the simulator honours it; the result i
 
 ## Actions
 
-The registry is compiled in (`action.Default()`; the binary uses `action.DefaultWith` to connect the transport's protocol check): `sakura.simulator.echo@1` and, since NEXT-022,
+The registry is compiled in (`action.Default()`; the binary uses `action.DefaultWith` to connect the transport's protocol check and, only with `"simulator": true`, to register `sakura.simulator.echo@1`; `Default()` has no simulator, issue #105): since NEXT-022
 `agent.ping@1`, `agent.version@1` (adapter `agent-native` 1) and `linux.facts@1` (adapter `linux-common` 1). Their design, results and error codes are in docs/dev/facts.md. Each
 action honours its context and the contract timeout (30 s for the three) and the local policy (allow-list, adapter id, parameters, `timeout_seconds` <= contract) applies before it
 runs; none of them runs a process, uses a shell or the network, or reads anything but `/etc/os-release` (fallback `/usr/lib/os-release`), `/proc/uptime`,

@@ -25,7 +25,7 @@ func TestDeliveryTwoStepRunEndToEnd(t *testing.T) {
 			t.Logf("gateway:\n%s\nagent:\n%s", gw.logs.String(), ag.logs.String())
 		}
 	}()
-	wp := startProc(t, workerBin, "run", "-database-url-file", writeDSNFile(t, d.e.c.workerDSN(d.e.db)), "-signer-socket", d.sg.Socket, "-instance-id", "w-e2e", "-poll", "1m", "-lease", "30s")
+	wp := startProc(t, workerBin, "run", "-database-url-file", writeDSNFile(t, d.e.c.workerDSN(d.e.db)), "-signer-socket", d.sg.Socket, "-instance-id", "w-e2e", "-poll", "1m", "-lease", "30s", "-simulator", "lab")
 
 	done := d.waitRun(t, run.Id, 60*time.Second, "succeeded", "failed", "partial", "cancelled")
 	if done.State != "succeeded" {

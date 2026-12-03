@@ -36,6 +36,10 @@ func permanentSyncError(err error) bool { return catalog.Permanent(err) || profi
 // newServices compiles the embedded builtin tasks and profiles and builds the catalog and
 // profile services. A manifest that does not compile is a build defect: the hub refuses to start.
 func newServices(st *store.Store, log *slog.Logger) (*catalog.Service, *profiles.Service, error) {
+	simMode, err := simulatorMode()
+	if err != nil {
+		return nil, nil, fmt.Errorf("-simulator: %w", err)
+	}
 	comp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
 		return nil, nil, fmt.Errorf("task compiler: %w", err)
@@ -64,8 +68,8 @@ func newServices(st *store.Store, log *slog.Logger) (*catalog.Service, *profiles
 	if err != nil {
 		return nil, nil, fmt.Errorf("builtin profiles: %w", err)
 	}
-	return catalog.New(st, comp, catalog.Config{ReauthWindow: *reauthWindow, Builtins: defs}, log),
-		profiles.New(st, profiles.Config{Builtins: pdefs}, log), nil
+	return catalog.New(st, comp, catalog.Config{ReauthWindow: *reauthWindow, Builtins: defs, Simulator: simMode}, log),
+		profiles.New(st, profiles.Config{Builtins: pdefs, Simulator: simMode}, log), nil
 }
 
 type builtinSyncer interface {

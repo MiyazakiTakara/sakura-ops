@@ -296,6 +296,7 @@ truth**. The gateway never signs and links no signing package: it sends bytes th
 | `acked`, `running` | nothing to offer; a stored signed cancel is sent (and resent every 10 s while valid) |
 | less than 5 s of validity left, a stored cancel, agent frozen, host not active/pending | not offered (a cancel is still sent to a frozen agent) |
 | the command's action@version is not in the set the agent's ACTIVE identity reported (issue #106) | not offered: a `ready` command ends `rejected` with `capability_missing` / `capability_unknown` (a `ready -> rejected` transition that migration 00025 allows only with these reasons); an already `offered` command is left alone and not offered again. The check and the mark share one transaction that locks the command `FOR UPDATE` and the connection row `FOR SHARE` (docs/dev/capabilities.md "The guarantee, and the race with Hello") |
+| the command's action is `sakura.simulator.*` and this gateway runs with `-simulator=off` (the default, issue #105) | not offered, whatever the agent reported: a `ready` command ends `rejected` with `simulator_disabled` (migration 00026 adds this reason to the `ready -> rejected` transition); an `offered` one is left alone. docs/dev/simulator.md |
 
 The mark is **fenced in SQL**: `UPDATE ... WHERE status IN ('ready','offered') AND expires_at > now()+5s AND cancel_envelope IS NULL AND EXISTS
 (agent_connections row with this epoch, this instance, stream_open, not frozen)`. A stream that lost the agent (takeover, close, freeze) marks

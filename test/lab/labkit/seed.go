@@ -108,6 +108,8 @@ func (l *Lab) WriteAgentConfig(n Node) error {
 		"state_dir": n.State(), "host_id": n.HostID, "agent_id": n.AgentID,
 		"trust_keys": []map[string]string{{"key_id": keyID, "public_key": pub}},
 		"cert_file":  n.Cert(), "ca_bundle": l.Path("issuer", "ca.crt"),
+		// The simulator is off by default in the agent (issue #105): the lab opts in, switch and allow-list entry both.
+		"simulator": true,
 		// The agent's own local policy (docs/dev/agent.md): the lab opts in to the simulator and the three D0 adapters of NEXT-022.
 		"allow": []map[string]any{{"action_id": "sakura.simulator.echo", "version": 1}, {"action_id": "agent.ping", "version": 1},
 			{"action_id": "agent.version", "version": 1}, {"action_id": "linux.facts", "version": 1}},

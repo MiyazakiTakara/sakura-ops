@@ -38,6 +38,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/servertls"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 const (
@@ -113,6 +114,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 	caFile := fs.String("client-ca", "", "pinned agent CA bundle (PEM, the issuer's ca.crt)")
 	urlFile := fs.String("database-url-file", "", "file with the DSN of the sakuraops_gateway role")
 	instance := fs.String("instance-id", "", "stable unique id of this gateway instance ([a-z0-9][a-z0-9._-]{0,63})")
+	simFlag := fs.String("simulator", "off", "off or lab: whether a simulator command may be offered to an agent (default off; the hub, worker and signer must agree)")
 	hb := fs.Duration("heartbeat-interval", server.DefaultHeartbeatInterval, "heartbeat interval advertised to agents (1s..45s); offline after three intervals")
 	recheck := fs.Duration("recheck-interval", server.DefaultRecheckInterval, "how often every open stream's certificate is looked up again (1s..30s): the upper bound of the revocation latency")
 	probe := fs.Duration("probe-timeout", server.DefaultProbeTimeout, "how long an older stream of the same key has to answer a liveness probe before it is closed and fenced (100ms..10s)")
@@ -120,6 +122,11 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 	maxAge := fs.Duration("max-connection-age", server.DefaultMaxConnectionAge, "a connection is closed after this long so the agent re-handshakes (at most 24h)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *listen == "" || *certFile == "" || *keyFile == "" || *caFile == "" || *urlFile == "" || *instance == "" {
 		usage(stderr)
+		return exitUsage
+	}
+	simMode, err := task.ParseSimulatorMode(*simFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, "serve: -simulator:", err)
 		return exitUsage
 	}
 	if euid() == 0 {
@@ -175,7 +182,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
 	}
-	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st), ServerCert: cert, InstanceID: *instance, Logger: log,
+	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st, sqlstore.WithSimulator(simMode)), ServerCert: cert, InstanceID: *instance, Logger: log,
 		HeartbeatInterval: *hb, OfflineAfter: 3 * *hb, RecheckInterval: *recheck, ProbeTimeout: *probe, MaxStreams: *maxStreams, MaxConnectionAge: *maxAge})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
