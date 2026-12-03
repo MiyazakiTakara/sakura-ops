@@ -64,6 +64,7 @@ Release (a local directory; nothing is downloaded):
   --public-key FILE          the PINNED release public key (PEM), obtained by an independent channel
   --min-version VERSION      lowest acceptable release version (anti-downgrade)
   --verifier FILE            the sakuraops-release verifier binary; --verifier-sha256 HEX pins it
+  --release-key-id ID        the release key id (rel-ed25519:...) from the independent channel; the verified release must carry exactly it
 Host configuration:
   --host-id UUID             the host id of the invite (lower-case UUID)
   --trust-key ID=HEX         a pinned command-signing public key (repeat 1..8 times)
@@ -72,7 +73,7 @@ Enrollment:
   --controller-ca FILE       CA certificate the enrollment endpoint must chain to
   --invite-id ID             the invite id shown by the administrator
   --gateway-address HOST:PORT --gateway-server-name NAME --gateway-ca FILE
-  --token-file FILE          one-time token, root-owned, mode 0600 (without it the token is asked on the terminal, never an argument)
+  --token-file FILE          one-time token, root-owned, mode 0600 (without it the token is asked on the terminal by this script, never an argument)
 Modes:
   --check                    read-only preflight; changes nothing
   --install-only             install and write the configuration; do not enroll
@@ -91,16 +92,18 @@ TOKEN_COPY=''
 STAGE_CFG=''
 ROLLBACK_PKG=0 # 1 while a package this run installed has no enrollment state yet: a failure then removes it again
 PKG_FORMAT=''
+ECHO_OFF=0
 
 on_exit() {
 	exit_rc=$?
 	set +e
-	trap - EXIT INT TERM
-	[ -z "$TOKEN_COPY" ] || rm -f -- "$TOKEN_COPY"
-	[ -z "$STAGE_CFG" ] || rm -f -- "$STAGE_CFG"
+	trap - EXIT INT TERM HUP QUIT PIPE
+	if [ "$ECHO_OFF" = 1 ]; then stty echo 2>/dev/null; fi
+	# the account owns these paths: root never removes them by name (a planted symbolic link must not be followed by root)
+	if [ -n "$TOKEN_COPY" ] || [ -n "$STAGE_CFG" ]; then as_agent rm -f -- "$TOKEN_COPY" "$STAGE_CFG" >/dev/null 2>&1; fi
 	if [ "$exit_rc" -ne 0 ] && [ "$ROLLBACK_PKG" = 1 ]; then
 		err "rolling back: removing the package this run installed (configuration and state are kept)"
-		if remove_pkg >/dev/null 2>&1; then
+		if remove_pkg remove >/dev/null 2>&1; then
 			err "rollback done"
 		else
 			err "ROLLBACK INCOMPLETE: remove the package by hand ($PKG_FORMAT remove sakuraops-agent)"
@@ -113,11 +116,14 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 131' QUIT
+trap 'exit 141' PIPE
 
 # ---------------------------------------------------------------------------------------------------------------- argument parsing
 
 MODE=run
-OPT_RELEASE_DIR='' OPT_PUBKEY='' OPT_MINVER='' OPT_VERIFIER='' OPT_VERIFIER_SHA=''
+OPT_RELEASE_KEYID='' OPT_RELEASE_DIR='' OPT_PUBKEY='' OPT_MINVER='' OPT_VERIFIER='' OPT_VERIFIER_SHA=''
 OPT_HOST_ID='' OPT_TRUST='' OPT_CONTROLLER='' OPT_CONTROLLER_CA='' OPT_INVITE=''
 OPT_GW_ADDR='' OPT_GW_NAME='' OPT_GW_CA='' OPT_TOKEN_FILE=''
 OPT_INSTALL_ONLY=0 OPT_RESUME=0 OPT_YES=0 OPT_PURGE=0 OPT_CONFIRM_PURGE=''
@@ -150,6 +156,7 @@ while [ $# -gt 0 ]; do
 	--min-version) val "$1" $#; OPT_MINVER=$2; shift ;;
 	--verifier) val "$1" $#; OPT_VERIFIER=$2; req_abs "$1" "$2"; shift ;;
 	--verifier-sha256) val "$1" $#; OPT_VERIFIER_SHA=$2; shift ;;
+	--release-key-id) val "$1" $#; OPT_RELEASE_KEYID=$2; shift ;;
 	--host-id) val "$1" $#; OPT_HOST_ID=$2; shift ;;
 	--trust-key)
 		val "$1" $#
@@ -168,7 +175,7 @@ while [ $# -gt 0 ]; do
 	--confirm-purge) val "$1" $#; OPT_CONFIRM_PURGE=$2; shift ;;
 	# A token must never be an argument: refuse the obvious spellings loudly instead of ignoring them.
 	--token | --token=* | --password | --password=*) fail 2 "a secret is never accepted as an argument; use --token-file or the terminal prompt" ;;
-	*) fail 2 "unknown option '$1' (see --help)" ;;
+	*) fail 2 "unknown argument (the value is not echoed; see --help)" ;;
 	esac
 	shift
 done
@@ -178,6 +185,7 @@ match() { printf '%s\n' "$2" | grep -Eq -- "$1"; }
 check_values() {
 	if [ -n "$OPT_MINVER" ]; then match '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$OPT_MINVER" || fail 2 "--min-version is not a SemVer version"; fi
 	if [ -n "$OPT_VERIFIER_SHA" ]; then match '^[0-9a-f]{64}$' "$OPT_VERIFIER_SHA" || fail 2 "--verifier-sha256 must be 64 lower-case hex digits"; fi
+	if [ -n "$OPT_RELEASE_KEYID" ]; then match '^rel-ed25519:[0-9a-f]{32}$' "$OPT_RELEASE_KEYID" || fail 2 "--release-key-id must be rel-ed25519: followed by 32 hex digits"; fi
 	if [ -n "$OPT_HOST_ID" ]; then match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' "$OPT_HOST_ID" || fail 2 "--host-id must be a lower-case UUID"; fi
 	[ "$OPT_HOST_ID" != "$NIL_UUID" ] || fail 2 "--host-id is the all-zero placeholder"
 	if [ -n "$OPT_CONTROLLER" ]; then match '^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?$' "$OPT_CONTROLLER" || fail 2 "--controller must be a plain https://host[:port] URL"; fi
@@ -209,8 +217,25 @@ meta() {
 $(stat -c '%u %a %F' -- "$1" 2>/dev/null || echo '- - missing')
 EOF
 }
-# private_regular PATH LABEL MAXBYTES MODEMASK: a regular file owned by root with no bit of MODEMASK (octal) set.
+# chain_ok PATH LABEL: every directory from the one holding PATH up to / (resolved physically) is owned by root, a real directory, and not
+# writable by group or others (a sticky directory such as /tmp is accepted: others cannot replace entries they do not own). Like ssh StrictModes:
+# a user who can write a directory of the chain could swap the file between the checks and the copy.
+chain_ok() {
+	co_d=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || fail 3 "$2: cannot resolve the directory of $1"
+	while :; do
+		IFS=' ' read -r C_UID C_MODE C_TYPE <<EOF
+$(stat -c '%u %a %F' -- "$co_d" 2>/dev/null || echo '- - missing')
+EOF
+		[ "$C_TYPE" = directory ] || fail 3 "$2: $co_d (on the path of $1) is not a directory"
+		case "$C_UID" in 0 | "$ROOT_UID") ;; *) fail 3 "$2: directory $co_d (on the path of $1) is not owned by root" ;; esac
+		if [ $((0$C_MODE & 022)) -ne 0 ] && [ $((0$C_MODE & 01000)) -eq 0 ]; then fail 3 "$2: directory $co_d (on the path of $1) is writable by group or others"; fi
+		[ "$co_d" != / ] || break
+		co_d=$(dirname -- "$co_d")
+	done
+}
+# root_file PATH LABEL MAXBYTES MODEMASK: a regular file owned by root with no bit of MODEMASK (octal) set, in a root-owned directory chain.
 root_file() {
+	chain_ok "$1" "$2"
 	meta "$1"
 	[ "$M_TYPE" = 'regular file' ] || fail 3 "$2: $1 is not a regular file ($M_TYPE; a symbolic link is refused)"
 	[ "$M_UID" = "$ROOT_UID" ] || fail 3 "$2: $1 must be owned by root"
@@ -251,6 +276,9 @@ detect_selinux() {
 	if have getenforce; then
 		SEL_MODE=$(getenforce 2>/dev/null || echo unknown)
 		case "$SEL_MODE" in Enforcing | Permissive | Disabled) ;; *) SEL_MODE=unknown ;; esac
+	elif [ -e "$ROOT/sys/fs/selinux/enforce" ]; then
+		# no getenforce, but the kernel says SELinux is loaded: read its switch (fail closed on anything else)
+		case "$(cat "$ROOT/sys/fs/selinux/enforce" 2>/dev/null || echo ?)" in 1) SEL_MODE=Enforcing ;; 0) SEL_MODE=Permissive ;; *) SEL_MODE=unknown ;; esac
 	fi
 }
 
@@ -277,11 +305,19 @@ EOF
 # sq: shell-quote one word with single quotes (every word passed here is also validated, this is the second line of defence).
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # as_agent CMD ARG...: runs CMD as the service account (never root) with a clean environment. runuser -s /bin/sh -c works on util-linux 2.32
-# (Oracle Linux 8) and later; the account's shell is nologin, so the shell is named explicitly. stdin stays the caller's terminal.
-as_agent() {
+# (Oracle Linux 8) and later; the account's shell is nologin, so the shell is named explicitly. as_agent gives it /dev/null as stdin (it never
+# inherits root's terminal: TIOCSTI); as_agent_in leaves stdin to the caller's redirection (a file or a pipe, never the terminal).
+as_agent_in() {
 	aa_cmd="exec env -i PATH=$(sq "$SAFE_PATH") LC_ALL=C"
 	for aa_arg in "$@"; do aa_cmd="$aa_cmd $(sq "$aa_arg")"; done
-	runuser -s /bin/sh -c "$aa_cmd" "$USER_NAME"
+	runuser -s /bin/sh -c "$aa_cmd" "$USER_NAME" 9>&- # not the run lock: a leftover child of the account must not keep the lock held
+}
+as_agent() { as_agent_in "$@" </dev/null; }
+# run_unpriv CMD ARG...: runs a command as nobody with no stdin and a clean environment (the verifier of --check).
+run_unpriv() {
+	ru_cmd="exec env -i PATH=$(sq "$SAFE_PATH") LC_ALL=C"
+	for ru_arg in "$@"; do ru_cmd="$ru_cmd $(sq "$ru_arg")"; done
+	runuser -s /bin/sh -c "$ru_cmd" nobody </dev/null
 }
 
 unit_enabled() { have systemctl && [ -d "$ROOT/run/systemd/system" ] && systemctl is-enabled "$UNIT_NAME" >/dev/null 2>&1; }
@@ -343,6 +379,7 @@ preflight() { # preflight NEED_SYSTEMD(0/1); prints the report rows, counts PROB
 	row "systemd running" "$sd"
 	if [ "$1" = 1 ] && [ "$sd" = no ]; then problem "systemd is not running; the unit cannot be enabled (--install-only needs none)"; fi
 	row "SELinux" "$SEL_MODE"
+	if [ "$SEL_MODE" = unknown ]; then problem "the SELinux mode cannot be determined (getenforce or /sys/fs/selinux/enforce gave an unexpected answer); failing closed"; fi
 	if [ "$SEL_MODE" = Enforcing ] && ! have restorecon; then problem "SELinux is Enforcing and restorecon is missing; file contexts cannot be set (SELinux is never disabled or relaxed)"; fi
 	for t in runuser flock stat df awk sed grep sha256sum mktemp cp mv rm chmod chown wc head tr uname getent; do
 		have "$t" || problem "required command '$t' not found in $SAFE_PATH"
@@ -407,6 +444,7 @@ verify_release() {
 	{ [ -n "$OPT_RELEASE_DIR" ] && [ -n "$OPT_PUBKEY" ] && [ -n "$OPT_MINVER" ] && [ -n "$OPT_VERIFIER" ]; } ||
 		fail 2 "installing needs --release-dir, --public-key, --min-version and --verifier (see --help)"
 	{ [ -d "$OPT_RELEASE_DIR" ] && [ ! -L "$OPT_RELEASE_DIR" ]; } || fail 3 "--release-dir is not a directory (a symbolic link is refused)"
+	chain_ok "$OPT_RELEASE_DIR/x" "release directory"
 	root_file "$OPT_VERIFIER" "verifier" 134217728 022
 	root_file "$OPT_PUBKEY" "public key" 4096 022
 	WORK=$(mktemp -d "$ROOT/var/tmp/sakuraops-enroll.XXXXXXXX") || fail 3 "cannot create a private working directory under /var/tmp"
@@ -440,6 +478,8 @@ verify_release() {
 	match '^rel-ed25519:[0-9a-f]{32}$' "$REL_KEYID" || fail 8 "the verifier did not report a release key id"
 	match '^[A-Za-z0-9._~+-]{1,128}$' "$REL_PKG" || fail 8 "the manifest lists no $PKG_FORMAT package for $ARCH"
 	{ [ -f "$WORK/release/$REL_PKG" ] && [ ! -L "$WORK/release/$REL_PKG" ]; } || fail 8 "the listed package is not in the verified copy"
+	if [ -n "$OPT_RELEASE_KEYID" ] && [ "$REL_KEYID" != "$OPT_RELEASE_KEYID" ]; then fail 8 "the release is signed by $REL_KEYID, not by the --release-key-id you gave; nothing was installed"; fi
+	[ -n "$OPT_RELEASE_KEYID" ] || log "note: pass --release-key-id from the independent channel so that the key id is checked, not only shown"
 	log "release $REL_VERSION verified; signed by pinned key $REL_KEYID"
 	log "COMPARE this key id with the one published by the release owner (independent channel) before you continue"
 	log "package $REL_PKG sha256 $(sha256sum "$WORK/release/$REL_PKG" | cut -d' ' -f1)"
@@ -454,9 +494,9 @@ install_pkg() { # the verified COPY, a local file; dependencies come only from w
 	rpm) dnf install -y --disablerepo='*' --setopt=install_weak_deps=False "$f" ;;
 	esac
 }
-remove_pkg() {
+remove_pkg() { # remove_pkg remove|purge ; purge (deb only) additionally drops the packaged configuration; state and account are kept by the package scripts
 	case "$PKG_FORMAT" in
-	deb) env DEBIAN_FRONTEND=noninteractive apt-get purge -y sakuraops-agent ;; # purge: configuration only; state and account are kept by the package scripts
+	deb) env DEBIAN_FRONTEND=noninteractive apt-get "$1" -y sakuraops-agent ;;
 	rpm) dnf remove -y --disablerepo='*' sakuraops-agent ;;
 	esac
 }
@@ -510,7 +550,8 @@ trust_matches() { # the requested trust keys equal the configured ones (ids and 
 	while IFS= read -r tk_line; do
 		[ -n "$tk_line" ] || continue
 		want_n=$((want_n + 1))
-		{ grep -qF "\"key_id\": \"${tk_line%%=*}\"" "$CFG" && grep -qF "\"public_key\": \"${tk_line#*=}\"" "$CFG"; } || return 1
+		# the id and the key as ONE entry (as write_config lays it out), never matched separately
+		grep -qF "{ \"key_id\": \"${tk_line%%=*}\", \"public_key\": \"${tk_line#*=}\" }" "$CFG" || return 1
 	done <<EOF
 $OPT_TRUST
 EOF
@@ -524,23 +565,48 @@ check_token_file() { # root-owned 0600 regular file (not a symbolic link), one l
 	root_file "$OPT_TOKEN_FILE" "token file" 256 077
 	if ! { [ "$(wc -l <"$OPT_TOKEN_FILE")" -le 1 ] && grep -Eq '^enr_[A-Za-z0-9_-]{43}$' "$OPT_TOKEN_FILE"; }; then fail 3 "token file: not a single enrollment token line"; fi
 }
+# stage_as_agent SRC DST: DST lies in the account's state directory, so it is created BY THE ACCOUNT (exclusively, 0600) from root's SRC. Root never
+# opens, removes, copies to or chowns a path in that directory by name: a symbolic link planted there by a compromised account is never followed by root.
+stage_as_agent() {
+	as_agent rm -f -- "$2" || return 1
+	# shellcheck disable=SC2016 # the single-quoted text is the account's own shell script; $1 is ITS argument
+	as_agent_in /bin/sh -c 'set -C; umask 077; cat >"$1"' sh "$2" <"$1"
+}
 stage_token_file() { # a private copy the service account owns (the agent requires its own file); removed by on_exit
 	TOKEN_COPY=$STATE/.enroll-token
-	rm -f -- "$TOKEN_COPY"
-	cp -- "$OPT_TOKEN_FILE" "$TOKEN_COPY" # umask 077: created 0600
-	chown "$USER_NAME:$USER_NAME" "$TOKEN_COPY"
-	chmod 0600 "$TOKEN_COPY"
+	stage_as_agent "$OPT_TOKEN_FILE" "$TOKEN_COPY" || fail 1 "could not stage the token file for the agent"
+}
+# prompt_token: this script (not the agent) asks, so the agent never gets root's terminal. The token lives in one shell variable and goes
+# to the account's 0600 file through a pipe (printf is a builtin: it is on no command line).
+prompt_token() {
+	have stty || fail 3 "stty is required for the token prompt (or use --token-file)"
+	printf 'Enrollment token (not shown): ' >&2
+	stty -echo || fail 3 "cannot turn the terminal echo off"
+	ECHO_OFF=1
+	read -r pt_tok || pt_tok=''
+	stty echo
+	ECHO_OFF=0
+	printf '\n' >&2
+	if ! printf '%s\n' "$pt_tok" | grep -Eq '^enr_[A-Za-z0-9_-]{43}$'; then
+		pt_tok=''
+		fail 3 "that is not an enrollment token (expected enr_ followed by 43 characters)"
+	fi
+	TOKEN_COPY=$STATE/.enroll-token
+	as_agent rm -f -- "$TOKEN_COPY" || fail 1 "could not prepare the token file"
+	# shellcheck disable=SC2016 # see stage_as_agent
+	if ! printf '%s\n' "$pt_tok" | as_agent_in /bin/sh -c 'set -C; umask 077; cat >"$1"' sh "$TOKEN_COPY"; then
+		pt_tok=''
+		fail 1 "could not stage the token for the agent"
+	fi
+	pt_tok=''
 }
 
 run_enroll() { # returns the stable exit code on failure; the saved attempt and the key stay for --resume
 	STAGE_CFG=$STATE/.enroll-config.json
-	rm -f -- "$STAGE_CFG"
 	# errexit is off in here (the caller tests the status), so every step is checked by hand
-	cp -- "$CFG" "$STAGE_CFG" || return 1
-	chown "$USER_NAME:$USER_NAME" "$STAGE_CFG" || return 1
-	chmod 0600 "$STAGE_CFG" || return 1
+	stage_as_agent "$CFG" "$STAGE_CFG" || return 1
 	# The agent (never root) rewrites the configuration it is given; it has no write access to /etc, so it works on a private copy
-	# in its own state directory and this script installs the result.
+	# in its own state directory and this script installs the result after checking it (install_enrolled_config).
 	if [ -n "$TOKEN_COPY" ]; then
 		as_agent "$AGENT" enroll -config "$STAGE_CFG" -controller "$OPT_CONTROLLER" -controller-ca "$CONTROLLER_CA_CFG" -invite-id "$OPT_INVITE" \
 			-token-file "$TOKEN_COPY" -gateway-address "$OPT_GW_ADDR" -gateway-server-name "$OPT_GW_NAME" -gateway-ca "$GATEWAY_CA_CFG" && return 0
@@ -549,6 +615,39 @@ run_enroll() { # returns the stable exit code on failure; the saved attempt and 
 			-gateway-address "$OPT_GW_ADDR" -gateway-server-name "$OPT_GW_NAME" -gateway-ca "$GATEWAY_CA_CFG" && return 0
 	fi
 	return $?
+}
+
+# staged_config_ok FILE: the configuration the agent wrote may differ from the provisioned one ($CFG) ONLY in agent_id, cert_file, ca_bundle and
+# gateway, and the gateway must be the one given on the command line. Both files are compared whitespace-free, member by member in the agent's order.
+# Anything else (allow, trust_keys, simulator, state_dir, host_id, limits) is refused: a compromised account must not be able to widen its own policy.
+staged_config_ok() {
+	sc_new=$(tr -d ' \t\r\n' <"$1")
+	sc_old=$(tr -d ' \t\r\n' <"$CFG")
+	case "$sc_old" in *'"agent_id":"",'*) ;; *) return 1 ;; esac
+	sc_a=${sc_old%%'"agent_id":"",'*}
+	sc_b=${sc_old#*'"agent_id":"",'}
+	sc_b=${sc_b%\}}
+	sc_id=$(printf '%s' "$sc_new" | sed -n 's/.*"agent_id":"\([0-9a-f-]\{36\}\)".*/\1/p')
+	match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' "$sc_id" || return 1
+	sc_exp="${sc_a}\"agent_id\":\"${sc_id}\",${sc_b},\"cert_file\":\"${STATE_REL}/agent.crt\",\"ca_bundle\":\"${STATE_REL}/agent-ca.crt\",\"gateway\":{\"address\":\"${OPT_GW_ADDR}\",\"server_name\":\"${OPT_GW_NAME}\",\"server_ca\":\"${GATEWAY_CA_CFG}\"}}"
+	[ "$sc_new" = "$sc_exp" ]
+}
+# install_enrolled_config: read the agent's result AS the account into a root-owned file, compare it, let the agent check it, then rename it into place.
+install_enrolled_config() {
+	ie_new=$ETC/.agent.json.new
+	rm -f -- "$ie_new"
+	as_agent cat -- "$STAGE_CFG" >"$ie_new" || fail 1 "could not read the enrolled configuration"
+	if ! staged_config_ok "$ie_new"; then
+		rm -f -- "$ie_new"
+		fail 1 "the configuration the agent wrote differs from the provisioned one in more than agent_id, certificate paths and the gateway; refusing to install it (the old configuration is kept)"
+	fi
+	chown "root:$USER_NAME" "$ie_new"
+	chmod 0640 "$ie_new"
+	if ! as_agent "$AGENT" check -config "$ie_new" | grep -qx 'enrolled: true'; then
+		rm -f -- "$ie_new"
+		fail 1 "the enrolled configuration did not pass the check; not installed"
+	fi
+	mv -f -- "$ie_new" "$CFG"
 }
 
 confirm() { # confirm TEXT: reads the answer from the terminal, never from a pipe
@@ -603,11 +702,29 @@ mode_check() {
 	probe_endpoint
 	if [ -n "$OPT_RELEASE_DIR" ] && [ -n "$OPT_PUBKEY" ] && [ -n "$OPT_MINVER" ] && [ -n "$OPT_VERIFIER" ] && [ "$ARCH_OK" = 1 ]; then
 		if [ -d "$OPT_RELEASE_DIR" ] && [ -x "$OPT_VERIFIER" ] && [ -f "$OPT_PUBKEY" ]; then
-			if out=$("$OPT_VERIFIER" verify -dir "$OPT_RELEASE_DIR" -public-key "$OPT_PUBKEY" -min-version "$OPT_MINVER" -arch "$ARCH" 2>&1); then
-				row "release" "$(printf '%s\n' "$out" | head -n 1) (verified in place; an install copies first)"
+			# The verifier is code: the same owner, mode, directory-chain and pin rules as an install, and when we are root it runs as nobody.
+			chain_ok "$OPT_RELEASE_DIR/x" "release directory"
+			root_file "$OPT_VERIFIER" "verifier" 134217728 022
+			root_file "$OPT_PUBKEY" "public key" 4096 022
+			if [ -n "$OPT_VERIFIER_SHA" ]; then
+				[ "$(sha256sum "$OPT_VERIFIER" | cut -d' ' -f1)" = "$OPT_VERIFIER_SHA" ] || fail 8 "the verifier does not match --verifier-sha256 (it was not run)"
+			else row "verifier pin" "none (--verifier-sha256 not given: the verifier is trusted as given)"; fi
+			chk_ok=0
+			if [ "$(id -u)" = "$ROOT_UID" ]; then
+				if getent passwd nobody >/dev/null 2>&1; then
+					out=$(run_unpriv "$OPT_VERIFIER" verify -dir "$OPT_RELEASE_DIR" -public-key "$OPT_PUBKEY" -min-version "$OPT_MINVER" -arch "$ARCH" 2>&1) && chk_ok=1
+				else
+					out="no 'nobody' account to run the verifier unprivileged"
+				fi
+			else
+				out=$("$OPT_VERIFIER" verify -dir "$OPT_RELEASE_DIR" -public-key "$OPT_PUBKEY" -min-version "$OPT_MINVER" -arch "$ARCH" 2>&1) && chk_ok=1
+			fi
+			if [ "$chk_ok" = 1 ]; then
+				row "release" "$(printf '%s\n' "$out" | head -n 1) (verified in place, as an unprivileged user; an install copies first)"
+				if [ -n "$OPT_RELEASE_KEYID" ] && ! printf '%s\n' "$out" | head -n 1 | grep -qF "signed by $OPT_RELEASE_KEYID"; then problem "the release is not signed by the --release-key-id you gave"; fi
 			else
 				row "release" "VERIFICATION FAILED"
-				problem "the release does not verify against the pinned key and minimum version"
+				problem "the release does not verify against the pinned key and minimum version (or the verifier could not read the inputs as nobody)"
 			fi
 		else
 			row "release" "NOT CHECKED: verifier, key or directory missing"
@@ -627,6 +744,7 @@ mode_run() {
 	if [ "$OPT_YES" = 0 ] && [ -z "$OPT_TOKEN_FILE" ] && [ "$OPT_RESUME" = 0 ] && [ "$OPT_INSTALL_ONLY" = 0 ]; then
 		[ -t 0 ] || fail 2 "no terminal for the token prompt and no --token-file; nothing was changed"
 	fi
+	if [ "$OPT_YES" = 0 ] && [ -z "$OPT_TOKEN_FILE" ] && [ "$OPT_RESUME" = 0 ] && [ "$OPT_INSTALL_ONLY" = 0 ]; then have stty || fail 3 "stty is required for the token prompt (or use --token-file)"; fi
 	take_lock
 	preflight $((1 - OPT_INSTALL_ONLY))
 	[ "$PROBLEMS" -eq 0 ] || fail 3 "$PROBLEMS requirement(s) not met (see above); nothing was changed"
@@ -637,6 +755,8 @@ mode_run() {
 		[ -z "${PKG_INSTALLED:-}" ] && fail 5 "$AGENT exists but the package manager does not own it; refusing to touch an independent installation"
 		pkg_files_intact || fail 5 "the installed agent binary or unit differs from the package (modified); refusing. Reinstall deliberately or uninstall first"
 		[ -f "$UNIT" ] || fail 5 "the package is installed but its unit file is missing"
+		# a run that was killed may have left its staged token or configuration: remove them as the account (never by name as root)
+		if [ -d "$STATE" ] && [ "$(account_status)" = ok ]; then as_agent rm -f -- "$STATE/.enroll-token" "$STATE/.enroll-config.json" || true; fi
 	fi
 
 	# Idempotence first: an enrolled host needs no release input at all.
@@ -743,13 +863,15 @@ mode_run() {
 	put_ca "$OPT_GW_CA" "$GATEWAY_CA_DST"
 	selinux_restore
 	as_agent "$AGENT" check -config "$CFG" >/dev/null || fail 1 "the configuration does not pass 'sakuraops-agent check' before enrollment"
-	[ "$OPT_RESUME" = 1 ] || { [ -z "$OPT_TOKEN_FILE" ] || stage_token_file; }
+	if [ "$OPT_RESUME" = 0 ]; then
+		if [ -n "$OPT_TOKEN_FILE" ]; then stage_token_file; else prompt_token; fi
+	fi
 
 	ROLLBACK_PKG=0 # from here on the agent may have claimed the invite: the package, key and attempt stay so that --resume can finish
 	log "enrolling: the key fingerprint below is what the administrator must compare on this console (never from a message or the panel)"
 	rc=0
 	run_enroll || rc=$?
-	[ -z "$TOKEN_COPY" ] || { rm -f -- "$TOKEN_COPY"; TOKEN_COPY=''; }
+	[ -z "$TOKEN_COPY" ] || { as_agent rm -f -- "$TOKEN_COPY" || true; TOKEN_COPY=''; }
 	if [ "$rc" -ne 0 ]; then
 		case "$rc" in
 		4) code=4 ;;
@@ -759,9 +881,8 @@ mode_run() {
 		[ -e "$STATE/enroll-attempt.json" ] && err "the attempt is saved: after fixing the cause run again with --resume (the token is not used again)"
 		fail "$code" "enrollment did not complete (agent exit $rc); the unit was not enabled and nothing was rolled back that a resume needs"
 	fi
-	as_agent "$AGENT" check -config "$STAGE_CFG" | grep -qx 'enrolled: true' || fail 1 "the enrolled configuration did not pass the check; not installed"
-	put_config "$STAGE_CFG"
-	rm -f -- "$STAGE_CFG"
+	install_enrolled_config
+	as_agent rm -f -- "$STAGE_CFG" || true
 	STAGE_CFG=''
 	selinux_restore
 	log "enrolled; configuration installed"
@@ -777,9 +898,12 @@ mode_uninstall() {
 	PKG_INSTALLED=$(pkg_installed_version)
 	acct=$(account_status)
 	cfg_host=''
-	[ -f "$CFG" ] && cfg_host=$(sed -n 's/^  "host_id": "\([0-9a-f-]\{36\}\)".*/\1/p' "$CFG" | head -n 1)
+	for cf in "$CFG" "$CFG.rpmsave"; do
+		if [ -z "$cfg_host" ] && [ -f "$cf" ] && [ ! -L "$cf" ]; then cfg_host=$(sed -n 's/^  "host_id": "\([0-9a-f-]\{36\}\)".*/\1/p' "$cf" | head -n 1); fi
+	done
 	if [ "$OPT_PURGE" = 1 ]; then
-		want="purge-${cfg_host:-$NIL_UUID}"
+		[ -n "$cfg_host" ] && [ "$cfg_host" != "$NIL_UUID" ] || fail 5 "cannot read this host's id from $CFG (or $CFG.rpmsave); refusing to purge without it. Remove the files by hand if you are sure"
+		want="purge-$cfg_host"
 		if [ -n "$OPT_CONFIRM_PURGE" ]; then
 			[ "$OPT_CONFIRM_PURGE" = "$want" ] || fail 5 "--confirm-purge does not match this host (expected purge-HOSTID of $CFG)"
 		else
@@ -796,7 +920,7 @@ mode_uninstall() {
 		systemctl disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
 	fi
 	if [ -n "$PKG_INSTALLED" ]; then
-		if [ "$OPT_PURGE" = 1 ]; then remove_pkg || fail 7 "the package could not be removed; the purge stopped before deleting state"; else
+		if [ "$OPT_PURGE" = 1 ]; then remove_pkg purge || fail 7 "the package could not be removed; the purge stopped before deleting state"; else
 			case "$PKG_FORMAT" in
 			deb) env DEBIAN_FRONTEND=noninteractive apt-get remove -y sakuraops-agent || fail 7 "the package could not be removed" ;;
 			rpm) dnf remove -y --disablerepo='*' sakuraops-agent || fail 7 "the package could not be removed" ;;
@@ -804,6 +928,10 @@ mode_uninstall() {
 		fi
 		log "package and unit removed"
 	else log "package is not installed"; fi
+	# rpm saves an edited configuration as agent.json.rpmsave and removes agent.json: put it back so that "kept" is true
+	if [ "$OPT_PURGE" = 0 ] && [ ! -e "$CFG" ] && [ -f "$CFG.rpmsave" ] && [ ! -L "$CFG.rpmsave" ]; then
+		mv -- "$CFG.rpmsave" "$CFG" && log "restored $CFG from the rpm backup"
+	fi
 	if [ "$OPT_PURGE" = 1 ]; then
 		for d in "$STATE" "$ETC"; do
 			if [ -L "$d" ]; then fail 7 "$d is a symbolic link; not deleting through it"; fi
@@ -816,7 +944,7 @@ mode_uninstall() {
 		fi
 		log "purged: configuration, state, key and account of $USER_NAME deleted"
 	else
-		log "kept: $CFG, $STATE (identity and key) and the $USER_NAME account"
+		log "kept: $CFG, the CA copies, $STATE (identity and key) and the $USER_NAME account"
 	fi
 	log "this is LOCAL only. The host is still enrolled centrally: revoke or retire it in the panel (the certificate stays valid until then)"
 }

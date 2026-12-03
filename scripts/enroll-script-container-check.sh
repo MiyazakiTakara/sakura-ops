@@ -32,9 +32,12 @@ case "$fmt" in deb | rpm) ;; *) die "format must be deb or rpm" ;; esac
 info "image: $(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release); NOT RUN here: systemd, SELinux enforcing, a successful enrollment, a real VM"
 
 # Everything the script reads that must be root-owned is copied inside (the runner's mounts are owned by another uid).
-in=/root/in
+# /opt/sakuraops-in is root-owned 0755 (readable and traversable by nobody: --check runs the verifier as nobody) and so is every parent.
+in=/opt/sakuraops-in
 mkdir -p "$in/rel"
+chmod 0755 /opt "$in" "$in/rel"
 cp "$dist"/* "$in/rel/"
+chmod 0644 "$in"/rel/*
 cp "$pin/release.pub" "$in/release.pub"
 cp "$pin/other.pub" "$in/other.pub"
 cp "$pin/ca.crt" "$in/ca.crt"
@@ -44,6 +47,9 @@ chmod 0644 "$in/release.pub" "$in/other.pub" "$in/ca.crt"
 printf '%s\n' "$token" >"$in/token"
 chmod 0600 "$in/token"
 vsha=$(sha256sum "$in/verifier" | cut -d' ' -f1)
+# the key id the release is signed with, as the release owner would publish it (here: read from the verifier's own output)
+kid=$("$in/verifier" verify -dir "$in/rel" -public-key "$in/release.pub" -min-version "$ver" -arch amd64 | sed -n 's/^verified sakuraops-agent [^ ]* signed by //p')
+case "$kid" in rel-ed25519:*) ;; *) die "cannot read the release key id" ;; esac
 
 # systemd stand-in: only the calls and the unit's state; nothing runs.
 mkdir -p /run/systemd/system
@@ -65,7 +71,7 @@ installed() {
 }
 nothing_installed() { ! installed && [ ! -e "$agent" ] && [ ! -e "$etc" ] && ! getent passwd "$user" >/dev/null 2>&1; }
 as_agent() { runuser -s /bin/sh -c "$1" "$user"; }
-rel_args() { echo "--release-dir $in/rel --public-key $in/release.pub --min-version $ver --verifier $in/verifier --verifier-sha256 $vsha"; }
+rel_args() { echo "--release-dir $in/rel --public-key $in/release.pub --min-version $ver --verifier $in/verifier --verifier-sha256 $vsha --release-key-id $kid"; }
 # run_script ARGS...: stdout and stderr to /tmp/out, status in rc
 run_script() {
 	set +e
@@ -108,7 +114,7 @@ neg() { # neg DESCRIPTION ARGS...
 neg "wrong pinned key" --release-dir "$in/rel" --public-key "$in/other.pub" --min-version "$ver" --verifier "$in/verifier"
 neg "downgrade (minimum above the release)" --release-dir "$in/rel" --public-key "$in/release.pub" --min-version 99.0.0 --verifier "$in/verifier"
 neg "verifier not matching the pinned sha256" --release-dir "$in/rel" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/verifier" --verifier-sha256 0000000000000000000000000000000000000000000000000000000000000000
-bad=/root/in/bad
+bad=$in/bad
 for what in sig manifest package; do
 	rm -rf "$bad"
 	cp -r "$in/rel" "$bad"
@@ -124,6 +130,21 @@ for what in sig manifest package; do
 	neg "tampered $what" --release-dir "$bad" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/verifier"
 done
 rm -rf "$bad"
+neg "a different --release-key-id" --release-dir "$in/rel" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/verifier" --release-key-id rel-ed25519:ffffffffffffffffffffffffffffffff
+# F3/F4 of the review: the verifier is code. A writable verifier, or one in a writable directory, is refused, and --check applies the same rules.
+cp "$in/verifier" "$in/verifier-loose"
+chmod 0777 "$in/verifier-loose"
+run_script --check --release-dir "$in/rel" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/verifier-loose"
+expect_rc 3 "--check refuses a world-writable verifier"
+run_script --check --release-dir "$in/rel" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/verifier" --verifier-sha256 0000000000000000000000000000000000000000000000000000000000000000
+expect_rc 8 "--check applies the verifier pin"
+mkdir "$in/loose-dir"
+chmod 0777 "$in/loose-dir"
+cp "$in/verifier" "$in/loose-dir/verifier"
+run_script --yes --install-only --host-id "$host" --trust-key "$tk_id=$tk_pub" --release-dir "$in/rel" --public-key "$in/release.pub" --min-version "$ver" --verifier "$in/loose-dir/verifier"
+expect_rc 3 "a verifier in a world-writable directory is refused"
+nothing_installed || die "that refusal changed the system"
+rm -rf "$in/loose-dir" "$in/verifier-loose"
 printf '%s\n' "$token" >"$in/token-loose"
 chmod 0644 "$in/token-loose"
 # shellcheck disable=SC2046
@@ -189,11 +210,20 @@ chmod 0755 "$agent"
 # ------------------------------------------------------------------------------------------------------------------ the real agent's enroll through the script, up to the network
 rm -f /tmp/systemctl.log
 : >/tmp/systemctl.log
+# F1 of the review, with the REAL account and the REAL runuser: the account plants symbolic links where root used to write by name.
+echo precious >"$in/victim-token"
+echo precious >"$in/victim-config"
+chmod 0644 "$in/victim-token" "$in/victim-config"
+runuser -s /bin/sh -c "ln -s $in/victim-token $state/.enroll-token; ln -s $in/victim-config $state/.enroll-config.json" "$user"
+[ -L "$state/.enroll-token" ] || die "could not plant the test links"
 # shellcheck disable=SC2046
 run_script --yes --host-id "$host" --trust-key "$tk_id=$tk_pub" --controller https://127.0.0.1:9 --controller-ca "$in/ca.crt" --invite-id inv_1 \
 	--gateway-address 127.0.0.1:9 --gateway-server-name gw.example --gateway-ca "$in/ca.crt" --token-file "$in/token"
 expect_rc 4 "enrollment against a closed endpoint maps to exit 4 (the real agent read the staged 0600 token file and tried TLS)"
 no_token_in_output
+[ "$(cat "$in/victim-token")" = precious ] && [ "$(cat "$in/victim-config")" = precious ] || die "a file behind a planted link was modified"
+[ "$(stat -c %a "$in/victim-token") $(stat -c %U "$in/victim-token")" = "644 root" ] || die "a file behind a planted link was chmod/chown-ed"
+pass "symbolic links planted in the state directory by the account were not followed by root (files, contents, modes and owners unchanged)"
 if grep -q 'systemctl enable' /tmp/systemctl.log; then die "the unit was enabled although enrollment failed"; fi
 pass "the unit was not enabled after the failed enrollment"
 [ ! -e "$state/.enroll-token" ] || die "the staged token copy remains"
@@ -217,6 +247,10 @@ if installed || [ -e "$agent" ]; then die "the package remains after --uninstall
 [ "$(cat "$state/marker")" = marker ] || die "--uninstall deleted the state"
 getent passwd "$user" >/dev/null || die "--uninstall deleted the account"
 pass "--uninstall removed the package and kept state and account"
+[ -f "$etc/agent.json" ] || die "the configuration is gone after --uninstall (rpm moves an edited one to .rpmsave: the script must restore it)"
+[ ! -e "$etc/agent.json.rpmsave" ] || die "an .rpmsave remains"
+grep -q "$host" "$etc/agent.json" || die "the kept configuration lost the host id"
+pass "the configuration still exists after --uninstall (rpm: restored from .rpmsave)"
 grep -q 'revoke or retire it in the panel' /tmp/out || die "no reminder about the central revoke"
 if grep -v 'sakuraops-agent.service' /tmp/systemctl.log | grep -v 'systemctl daemon-reload' | grep -q .; then die "systemctl was used on another unit"; fi
 pass "systemctl was used only on sakuraops-agent.service"

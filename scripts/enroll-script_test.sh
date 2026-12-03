@@ -104,6 +104,7 @@ echo "runuser $5" >>"$T/ctl/calls"
 exec /bin/sh -c "$4"
 EOS
 	w getent <<'EOS'
+[ "$1 $2" != "passwd nobody" ] || { echo "nobody:x:65534:65534::/:/usr/sbin/nologin"; exit 0; }
 case "$1" in
 passwd) [ -s "$T/ctl/passwd" ] && { cat "$T/ctl/passwd"; exit 0; }; exit 2 ;;
 group) [ -e "$T/ctl/group" ] && { echo "sakuraops-agent:x:990:"; exit 0; }; exit 2 ;;
@@ -184,6 +185,8 @@ EOF
 	;;
 remove | purge)
 	echo "pkg-$1" >>"$T/ctl/calls"
+	# rpm saves an edited configuration as .rpmsave and removes it
+	[ "$2" != rpm ] || mv "$R/etc/sakuraops/agent.json" "$R/etc/sakuraops/agent.json.rpmsave" 2>/dev/null || true
 	rm -rf "$R/usr/lib/sakuraops" "$R/usr/lib/systemd/system/sakuraops-agent.service" "$T/ctl/pkgdb"
 	[ "$1" != purge ] || rm -f "$R/etc/sakuraops/agent.json"
 	;;
@@ -206,7 +209,7 @@ echo "dnf $*" >>"$T/ctl/calls"
 for a in "$@"; do last=$a; done
 case " $* " in
 *" install "*) exec "$T/bin/pkgimpl" install "$last" ;;
-*" remove "*) exec "$T/bin/pkgimpl" remove ;;
+*" remove "*) exec "$T/bin/pkgimpl" remove rpm ;;
 esac
 EOS
 	w dpkg-query <<'EOS'
@@ -235,10 +238,14 @@ shift
 [ "$cmd" != enroll ] || echo "enroll-args $*" >>"$T/ctl/agentcalls"
 cfg=''
 tokfile=''
+gwaddr='' gwname='' gwca=''
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-config) cfg=$2 ;;
 	-token-file) tokfile=$2 ;;
+	-gateway-address) gwaddr=$2 ;;
+	-gateway-server-name) gwname=$2 ;;
+	-gateway-ca) gwca=$2 ;;
 	esac
 	shift
 done
@@ -249,11 +256,12 @@ check)
 	grep -q INVALID "$cfg" && { echo "sakuraops-agent: config: broken" >&2; exit 3; }
 	echo "config: ok"
 	echo "host_id: $(sed -n 's/^  "host_id": "\([^"]*\)".*/\1/p' "$cfg")"
-	sed -n 's/^ *{ "key_id": "\([^"]*\)".*/trusted_key: \1/p' "$cfg"
+	sed -n -e 's/^ *{ "key_id": "\([^"]*\)".*/trusted_key: \1/p' -e 's/^ *"key_id": "\([^"]*\)".*/trusted_key: \1/p' "$cfg"
 	if grep -q '"agent_id": "[^"]' "$cfg"; then echo "enrolled: true"; else echo "enrolled: false"; fi
 	;;
 enroll)
 	echo "enroll-cfg $cfg tokenfile=$tokfile" >>"$T/ctl/agentcalls"
+	if [ -t 0 ]; then echo "stdin=tty" >>"$T/ctl/agentcalls"; else echo "stdin=notty" >>"$T/ctl/agentcalls"; fi
 	if [ -n "$tokfile" ]; then
 		m=$(stat -c %a "$tokfile")
 		[ "$m" = 600 ] || { echo "token file mode $m" >&2; exit 3; }
@@ -266,10 +274,58 @@ enroll)
 	case "$m" in
 	net) echo '{"attempt":"x"}' >"$S/enroll-attempt.json"; echo key >"$S/agent.key"; echo "sakuraops-agent: tls: x509: certificate signed by unknown authority" >&2; exit 4 ;;
 	closed) echo "sakuraops-agent: closed" >&2; exit 6 ;;
-	ok)
+	hang)
+		echo $$ >"$T/ctl/agentpid"
+		: >"$T/ctl/started"
+		while [ ! -e "$T/ctl/release" ]; do /usr/bin/sleep 0.1; done
+		exit 1
+		;;
+	ok | widen | sim | otherhost)
 		echo "Key fingerprint of this host (the administrator types it to approve; compare it only through this console):"
 		echo "  SHA256:abcd efgh"
-		sed -i 's/"agent_id": ""/"agent_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"/' "$cfg"
+		# exactly the shape of the real agent's rewriteConfig (a captured output of enroll.rewriteConfig)
+		cat >"$cfg" <<EOF
+{
+  "state_dir": "/var/lib/sakuraops-agent",
+  "host_id": "@HOST@",
+  "agent_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "trust_keys": [
+    {
+      "key_id": "@TKID@",
+      "public_key": "@TKPUB@"
+    }
+  ],
+  "allow": [
+    {
+      "action_id": "agent.ping",
+      "version": 1
+    },
+    {
+      "action_id": "agent.version",
+      "version": 1
+    },
+    {
+      "action_id": "linux.facts",
+      "version": 1
+    }
+  ],
+  "simulator": false,
+  "max_concurrent": 1,
+  "max_skew_seconds": 30,
+  "cert_file": "/var/lib/sakuraops-agent/agent.crt",
+  "ca_bundle": "/var/lib/sakuraops-agent/agent-ca.crt",
+  "gateway": {
+    "address": "$gwaddr",
+    "server_name": "$gwname",
+    "server_ca": "$gwca"
+  }
+}
+EOF
+		case "$m" in
+		widen) sed -i 's/"agent.ping"/"sakura.simulator.echo"/' "$cfg" ;;
+		sim) sed -i 's/"simulator": false/"simulator": true/' "$cfg" ;;
+		otherhost) sed -i 's/@HOST@/dddddddd-dddd-4ddd-8ddd-dddddddddddd/;s/"host_id": "[^"]*"/"host_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd"/' "$cfg" ;;
+		esac
 		rm -f "$S/enroll-attempt.json"
 		echo key >"$S/agent.key"
 		;;
@@ -277,7 +333,7 @@ enroll)
 	;;
 esac
 EOS
-	sed -i "s#^T=@T@#T='$T'#" "$T/ctl/agent.sh"
+	sed -i -e "s#^T=@T@#T='$T'#" -e "s#@HOST@#$HOST#" -e "s#@TKID@#$TK_ID#" -e "s#@TKPUB@#$TK_PUB#" "$T/ctl/agent.sh"
 }
 
 # run ARGS...: runs the patched script with stdin from /dev/null; sets rc, leaves the output in $T/out
@@ -598,7 +654,7 @@ mkenv rollback-restorecon
 touch "$T/ctl/restorecon-fail"
 full
 expect "a failure before enrollment (restorecon) exits 1" test "$rc" = 1
-if has "$T/ctl/calls" "pkg-purge"; then ok "...and rolls the package this run installed back"; else bad "...no rollback"; fi
+if has "$T/ctl/calls" "pkg-remove" && hasnt "$T/ctl/calls" "pkg-purge"; then ok "...and rolls the package this run installed back with remove, not purge"; else bad "...no rollback"; fi
 expect "...the unit was not enabled" test ! -e "$T/ctl/enabled"
 expect "...the agent was never run for enrollment" test ! -e "$T/ctl/agentcalls"
 
@@ -661,6 +717,279 @@ mkenv uninstall-unsafe
 echo 'sakuraops-agent:x:0:0::/root:/bin/bash' >"$T/ctl/passwd"
 run --uninstall --yes --purge --confirm-purge "purge-$NIL_UUID" 2>/dev/null || true
 expect "--purge never deletes an unsafe account (refused)" test "$rc" != 0
+
+# ------------------------------------------------------------------------------------------------------------------ review of #120: F1 root never follows links in the account's state directory
+
+mkenv f1-symlink
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB"
+mkdir "$T/outside"
+echo precious >"$T/outside/victim-token"
+echo precious >"$T/outside/victim-config"
+chmod 0644 "$T/outside/victim-token" "$T/outside/victim-config"
+ln -s "$T/outside/victim-token" "$T/root/var/lib/sakuraops-agent/.enroll-token"
+ln -s "$T/outside/victim-config" "$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+: >"$T/ctl/calls"
+full
+expect "F1: a run with symbolic links planted at the token and staged-config paths still succeeds" test "$rc" = 0
+expect "F1: the file behind the planted token link is unchanged" test "$(cat "$T/outside/victim-token")" = precious
+expect "F1: the file behind the planted config link is unchanged" test "$(cat "$T/outside/victim-config")" = precious
+expect "F1: ...and their modes are unchanged" test "$(stat -c %a "$T/outside/victim-token")$(stat -c %a "$T/outside/victim-config")" = 644644
+if grep '^chown' "$T/ctl/calls" | grep -q 'var/lib/sakuraops-agent'; then bad "F1: root chowned a path in the state directory by name"; else ok "F1: root chowned nothing in the state directory"; fi
+if has "$T/root/etc/sakuraops/agent.json" '"agent_id": "aaaaaaaa'; then ok "F1: the enrolled configuration was installed from the account's file"; else bad "F1: enrolled config"; fi
+# The same planted links, but the account's file is read back through a link to a root-only file: it must not end up in /etc/sakuraops/agent.json
+mkenv f1-readback
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB"
+echo 'root-only-secret' >"$T/outside-secret"
+echo hang >"$T/ctl/enroll"
+echo ok >"$T/ctl/enroll"
+ln -s "$T/outside-secret" "$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+full
+expect "F1: a link planted at the staged-config path never becomes the installed configuration" test "$rc" = 0
+if grep -q root-only-secret "$T/root/etc/sakuraops/agent.json"; then bad "F1: a root-only file was copied into agent.json"; else ok "F1: no root-only content reached agent.json"; fi
+expect "F1: the file behind that link is unchanged" test "$(cat "$T/outside-secret")" = root-only-secret
+
+# ------------------------------------------------------------------------------------------------------------------ F2 the configuration the agent wrote is compared before root installs it
+
+for mode in widen sim otherhost; do
+	mkenv "f2-$mode"
+	echo "$mode" >"$T/ctl/enroll"
+	full
+	expect "F2: an agent that wrote a changed configuration ($mode) is refused (1)" test "$rc" = 1
+	if has "$T/out" "differs from the provisioned one"; then ok "F2 ($mode): the refusal says why"; else bad "F2 ($mode): no reason given"; fi
+	if has "$T/root/etc/sakuraops/agent.json" '"agent_id": "aaaaaaaa'; then bad "F2 ($mode): the widened configuration was installed"; else ok "F2 ($mode): the old configuration is kept"; fi
+	expect "F2 ($mode): the unit was not enabled" test ! -e "$T/ctl/enabled"
+	expect "F2 ($mode): no half-installed candidate file remains" test ! -e "$T/root/etc/sakuraops/.agent.json.new"
+done
+mkenv f2-gateway
+full
+if has "$T/root/etc/sakuraops/agent.json" '"address": "gw.example:8443"'; then ok "F2: the normal result carries exactly the gateway that was asked for"; else bad "F2: gateway"; fi
+
+# ------------------------------------------------------------------------------------------------------------------ F3 --check treats the verifier as code
+
+mkenv f3-check
+chmod 0777 "$T/in/verifier"
+run --check --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier"
+expect "F3: --check refuses a world-writable verifier (3) and does not run it" test "$rc" = 3
+if hasnt "$T/ctl/calls" "verifier"; then ok "F3: the refused verifier was not executed"; else bad "F3: the verifier ran"; fi
+chmod 0755 "$T/in/verifier"
+run --check --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --verifier-sha256 0000000000000000000000000000000000000000000000000000000000000000
+expect "F3: --check applies --verifier-sha256 (8) and does not run a mismatching verifier" test "$rc" = 8
+if hasnt "$T/ctl/calls" "verifier"; then ok "F3: the mismatching verifier was not executed"; else bad "F3: mismatching verifier ran"; fi
+vs=$(sha256sum "$T/in/verifier" | cut -d' ' -f1)
+run --check --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --verifier-sha256 "$vs"
+expect "F3: --check with the right pin passes" test "$rc" = 0
+if has "$T/ctl/calls" "runuser nobody"; then ok "F3: as root, --check runs the verifier as nobody"; else bad "F3: verifier not run unprivileged"; fi
+# a regular file that its directory chain accepts but that is not owned by the script's idea of root (uid 0 is not ROOT_UID in this harness)
+other_owned=$(readlink -f /usr/bin/cat)
+if [ "$myuid" = 0 ]; then
+	cp "$(readlink -f /usr/bin/cat)" "$T/in/other-owned"
+	chown 65534 "$T/in/other-owned"
+	other_owned=$T/in/other-owned
+fi
+run --check --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$other_owned"
+expect "F3: a verifier not owned by root is refused in --check (3)" test "$rc" = 3
+if has "$T/out" "must be owned by root"; then ok "F3: ...by the owner check of the file itself"; else bad "F3: owner message"; fi
+run --check --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --release-key-id rel-ed25519:ffffffffffffffffffffffffffffffff
+expect "F3: --check with a different --release-key-id fails (3)" test "$rc" = 3
+
+# ------------------------------------------------------------------------------------------------------------------ F4 directory chain and --release-key-id
+
+mkenv f4-chain
+mkdir "$T/in/loose"
+cp "$T/in/verifier" "$T/in/loose/verifier"
+chmod 0777 "$T/in/loose"
+full --verifier "$T/in/loose/verifier"
+expect "F4: a verifier in a group/world-writable directory is refused (3)" test "$rc" = 3
+if has "$T/out" "writable by group or others"; then ok "F4: ...naming the directory rule"; else bad "F4: chain message"; fi
+expect "F4: ...nothing was installed" test "$(mutating)" = 0
+chmod 0755 "$T/in/loose"
+mkdir "$T/rel2"
+cp "$T/rel"/* "$T/rel2/"
+chmod 0775 "$T/rel2"
+full --release-dir "$T/rel2"
+expect "F4: a release directory that group may write is refused (3)" test "$rc" = 3
+mkdir "$T/in/ca"
+cp "$T/in/controller-ca.crt" "$T/in/ca/c.crt"
+chmod 0777 "$T/in/ca"
+full --controller-ca "$T/in/ca/c.crt"
+expect "F4: a CA file in a writable directory is refused (3)" test "$rc" = 3
+mkdir "$T/in/tok"
+cp "$T/in/token" "$T/in/tok/t"
+chmod 0600 "$T/in/tok/t"
+chmod 0777 "$T/in/tok"
+full --token-file "$T/in/tok/t"
+expect "F4: a token file in a writable directory is refused (3)" test "$rc" = 3
+expect "F4: ...nothing was installed in any of these" test "$(mutating)" = 0
+full --release-key-id rel-ed25519:ffffffffffffffffffffffffffffffff
+expect "F4: a release signed by another key than --release-key-id is refused (8)" test "$rc" = 8
+expect "F4: ...nothing was installed" test "$(mutating)" = 0
+full --release-key-id rel-ed25519:0123456789abcdef0123456789abcdef
+expect "F4: the matching --release-key-id lets the install go on" test "$rc" = 0
+if hasnt "$T/out" "pass --release-key-id"; then ok "F4: ...and no reminder is printed"; else bad "F4: reminder with a key id"; fi
+mkenv f4-nokeyid
+full
+if has "$T/out" "pass --release-key-id"; then ok "F4: without --release-key-id the output says the key id is only shown"; else bad "F4: no reminder"; fi
+
+# ------------------------------------------------------------------------------------------------------------------ F5 signals and stale staging files
+
+mkenv f5-hup
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB"
+echo hang >"$T/ctl/enroll"
+rm -f "$T/ctl/started" "$T/ctl/release"
+"$T/script.sh" --yes --controller https://ops.example --controller-ca "$T/in/controller-ca.crt" --invite-id inv_1 --gateway-address gw.example:8443 \
+	--gateway-server-name gw.example --gateway-ca "$T/in/gateway-ca.crt" --token-file "$T/in/token" </dev/null >"$T/out" 2>&1 &
+spid=$!
+n=0
+while [ ! -e "$T/ctl/started" ] && [ "$n" -lt 100 ]; do
+	/usr/bin/sleep 0.1
+	n=$((n + 1))
+done
+expect "F5: the enrollment reached the (hanging) agent" test -e "$T/ctl/started"
+expect "F5: mid-run the staged token and configuration exist" test -e "$T/root/var/lib/sakuraops-agent/.enroll-token" -a -e "$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+# a hangup reaches the whole foreground process group; deliver it to the script and to the agent
+agentpid=$(cat "$T/ctl/agentpid")
+kill -HUP "$spid"
+kill -HUP "$agentpid"
+n=0
+while kill -0 "$spid" 2>/dev/null && [ "$n" -lt 50 ]; do
+	/usr/bin/sleep 0.1
+	n=$((n + 1))
+done
+if kill -0 "$spid" 2>/dev/null; then
+	# the script ignored HUP: do not hang the harness
+	kill -9 "$spid" "$agentpid" 2>/dev/null || true
+	bad "F5: the script did not end after HUP"
+fi
+set +e
+wait "$spid"
+rc=$?
+set -e
+expect "F5: HUP ends the script with 129" test "$rc" = 129
+expect "F5: ...the staged token copy was removed on HUP" test ! -e "$T/root/var/lib/sakuraops-agent/.enroll-token"
+expect "F5: ...and the staged configuration" test ! -e "$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+echo ok >"$T/ctl/enroll"
+echo stale >"$T/root/var/lib/sakuraops-agent/.enroll-token"
+echo stale >"$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+full
+expect "F5: a rerun after a kill succeeds" test "$rc" = 0
+expect "F5: a stale staged token was removed at the start of the run" test ! -e "$T/root/var/lib/sakuraops-agent/.enroll-token"
+if has "$T/root/etc/sakuraops/agent.json" '"agent_id": "aaaaaaaa'; then ok "F5: ...and the stale staged configuration did not leak into the result"; else bad "F5: stale config used"; fi
+# a stale staged token must go even when this run stages no token (--resume): the start-of-run cleanup, not the staging, removes it
+mkenv f5-stale-resume
+echo "sakuraops-agent:x:990:990::/var/lib/sakuraops-agent:/usr/sbin/nologin" >"$T/ctl/passwd"
+echo net >"$T/ctl/enroll"
+full
+echo ok >"$T/ctl/enroll"
+echo stale >"$T/root/var/lib/sakuraops-agent/.enroll-token"
+echo stale >"$T/root/var/lib/sakuraops-agent/.enroll-config.json"
+full --resume
+expect "F5: --resume completes" test "$rc" = 0
+expect "F5: ...and the start-of-run cleanup removed a stale staged token that nothing re-staged" test ! -e "$T/root/var/lib/sakuraops-agent/.enroll-token"
+if grep -nE "^trap '(exit [0-9]+)' (HUP|QUIT|PIPE)" "$src" >/dev/null 2>&1; then ok "F5: HUP, QUIT and PIPE are trapped"; else bad "F5: traps missing"; fi
+n=$(grep -cE "^trap 'exit 1(29|31|41)' (HUP|QUIT|PIPE)" "$src")
+expect "F5: all three of HUP, QUIT and PIPE have a trap" test "$n" = 3
+
+# ------------------------------------------------------------------------------------------------------------------ F6 rollback, uninstall, purge
+
+mkenv f6-rpm ol 8.10
+echo Enforcing >"$T/ctl/selinux"
+full
+run --uninstall --yes
+expect "F6: --uninstall on rpm exits 0" test "$rc" = 0
+expect "F6: after --uninstall the configuration still exists on rpm (restored from .rpmsave)" test -f "$T/root/etc/sakuraops/agent.json"
+if has "$T/root/etc/sakuraops/agent.json" "\"host_id\": \"$HOST\""; then ok "F6: ...with the host id"; else bad "F6: config content"; fi
+expect "F6: ...and no .rpmsave is left behind" test ! -e "$T/root/etc/sakuraops/agent.json.rpmsave"
+mkenv f6-deb
+full
+run --uninstall --yes
+expect "F6: after --uninstall the configuration still exists on deb" test -f "$T/root/etc/sakuraops/agent.json"
+rm -f "$T/root/etc/sakuraops/agent.json"
+full --install-only --yes
+rm -f "$T/root/etc/sakuraops/agent.json"
+run --uninstall --yes --purge --confirm-purge "purge-$NIL_UUID"
+expect "F6: --purge refuses when the host id cannot be read (5), never falling back to the all-zero phrase" test "$rc" = 5
+mkenv f6-nohost
+run --uninstall --yes --purge --confirm-purge "purge-$HOST"
+expect "F6: --purge on a host with no configuration is refused (5)" test "$rc" = 5
+
+# ------------------------------------------------------------------------------------------------------------------ F7 SELinux mode unknown fails closed
+
+mkenv f7-unknown
+echo Weird >"$T/ctl/selinux"
+run --check
+expect "F7: an unreadable SELinux answer is a requirement failure (3)" test "$rc" = 3
+mkenv f7-sysfs
+rm -f "$T/bin/getenforce"
+mkdir -p "$T/root/sys/fs/selinux"
+echo 1 >"$T/root/sys/fs/selinux/enforce"
+run --check
+if has "$T/out" "SELinux                    Enforcing"; then ok "F7: without getenforce the kernel switch is read (1 = Enforcing)"; else bad "F7: sysfs fallback"; fi
+echo 0 >"$T/root/sys/fs/selinux/enforce"
+run --check
+if has "$T/out" "SELinux                    Permissive"; then ok "F7: ...0 = Permissive"; else bad "F7: sysfs 0"; fi
+echo x >"$T/root/sys/fs/selinux/enforce"
+run --check
+expect "F7: ...anything else is unknown, refused (3)" test "$rc" = 3
+mkenv f7-enforcing-norestorecon
+rm -f "$T/bin/getenforce" "$T/bin/restorecon"
+mkdir -p "$T/root/sys/fs/selinux"
+echo 1 >"$T/root/sys/fs/selinux/enforce"
+run --check
+expect "F7: Enforcing found only through sysfs still needs restorecon (3)" test "$rc" = 3
+
+# ------------------------------------------------------------------------------------------------------------------ F8 the agent never gets root's terminal
+
+c=$(grep -c 'runuser -s' "$top/code.txt")
+expect "F8: runuser appears in exactly two places (as_agent_in and run_unpriv)" test "$c" = 2
+callers=$(grep 'as_agent_in' "$top/code.txt" | grep -c -v -e '^as_agent_in()' -e 'as_agent() {' -e '<"[$]1"' -e '| as_agent_in' || true)
+expect "F8: as_agent_in is called only to stage a file from a file or a pipe" test "$callers" = 0
+mkenv f8-tty
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB"
+# a real pseudo-terminal: script(1) gives the script a tty on stdin; the answer to the plan question is y, then the token is typed
+{ printf 'y\n'; /usr/bin/sleep 1; printf '%s\n' "$TOKEN"; /usr/bin/sleep 1; } | script -qec "$T/script.sh --controller https://ops.example --controller-ca $T/in/controller-ca.crt --invite-id inv_1 --gateway-address gw.example:8443 --gateway-server-name gw.example --gateway-ca $T/in/gateway-ca.crt" /dev/null >"$T/out" 2>&1 || true
+if has "$T/root/etc/sakuraops/agent.json" '"agent_id": "aaaaaaaa'; then ok "F8: the token typed on a terminal was prompted by the script and enrollment completed"; else bad "F8: prompt flow did not complete"; cat "$T/out"; fi
+if has "$T/ctl/agentcalls" "stdin=notty" && hasnt "$T/ctl/agentcalls" "stdin=tty"; then ok "F8: the agent ran with no terminal on stdin (not root's tty)"; else bad "F8: the agent saw a tty"; fi
+if has "$T/ctl/agentcalls" "tokenfile-ok"; then ok "F8: the prompted token reached the agent as a 0600 file"; else bad "F8: token file from prompt"; fi
+if hasnt "$T/out" "$TOKEN"; then ok "F8: the typed token is not echoed"; else bad "F8: token echoed"; fi
+if hasnt "$T/ctl/calls" "$TOKEN"; then ok "F8: the typed token is on no command line"; else bad "F8: token in argv"; fi
+
+# ------------------------------------------------------------------------------------------------------------------ F9 trust keys are matched as pairs, F10 no echo of positional arguments
+
+PUB2=$(printf '%s' "$TK_PUB" | sed 's/.$/0/')
+ID2=ed25519:00000000000000000000000000000001
+mkenv f9-pairs
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB" --trust-key "$ID2=$PUB2"
+expect "F9: two trust keys provision" test "$rc" = 0
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$TK_PUB" --trust-key "$ID2=$PUB2"
+expect "F9: the same pairs are accepted (idempotent)" test "$rc" = 0
+run --install-only --yes --release-dir "$T/rel" --public-key "$T/in/release.pub" --min-version 1.0.0 --verifier "$T/in/verifier" --host-id "$HOST" --trust-key "$TK_ID=$PUB2" --trust-key "$ID2=$TK_PUB"
+expect "F9: the same ids and keys PAIRED DIFFERENTLY are a conflict (5)" test "$rc" = 5
+mkenv f10-echo
+run "$TOKEN"
+expect "F10: a positional argument is a usage error (2)" test "$rc" = 2
+if hasnt "$T/out" "$TOKEN"; then ok "F10: the positional token is not echoed"; else bad "F10: positional argument echoed"; fi
+run --nonsense-"$TOKEN"
+if hasnt "$T/out" "$TOKEN"; then ok "F10: an unknown option is not echoed either"; else bad "F10: unknown option echoed"; fi
+
+# ------------------------------------------------------------------------------------------------------------------ F11 guards the first review found unprotected
+
+mkenv f11-purge-link
+full
+mkdir "$T/outside-dir"
+echo keepme >"$T/outside-dir/file"
+mv "$T/root/var/lib/sakuraops-agent" "$T/state-real"
+ln -s "$T/outside-dir" "$T/root/var/lib/sakuraops-agent"
+run --uninstall --yes --purge --confirm-purge "purge-$HOST"
+expect "F11: --purge refuses to delete through a state directory that is a symbolic link (7)" test "$rc" = 7
+expect "F11: ...the directory behind the link is untouched" test "$(cat "$T/outside-dir/file")" = keepme
+mkenv f11-etc-link
+full
+mkdir "$T/outside-etc"
+echo keepme >"$T/outside-etc/file"
+mv "$T/root/etc/sakuraops" "$T/etc-real"
+ln -s "$T/outside-etc" "$T/root/etc/sakuraops"
+run --uninstall --yes --purge --confirm-purge "purge-$HOST"
+expect "F11: --purge refuses a configuration directory that is a symbolic link" test "$(cat "$T/outside-etc/file")" = keepme
 
 echo
 echo "enroll-script test: $passes passed, $fails failed"

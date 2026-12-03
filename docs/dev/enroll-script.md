@@ -1,6 +1,6 @@
 # The host installer script `sakuraops-enroll.sh` (NEXT-025)
 
-Code: `deployment/enroll/sakuraops-enroll.sh` (POSIX `sh`, ShellCheck clean, about 800 lines), tests `scripts/enroll-script_test.sh` (stubs),
+Code: `deployment/enroll/sakuraops-enroll.sh` (POSIX `sh`, ShellCheck clean, about 900 lines), tests `scripts/enroll-script_test.sh` (stubs),
 `scripts/enroll-script-container-check.sh` (disposable containers, started by `scripts/package-ci.sh`). Contract: docs/05-enrollment.md.
 Distribution: [ADR-0004](../adr/0004-agent-distribution.md); the signed release and the verifier: [release.md](release.md); the agent side:
 [enrollment.md](enrollment.md), [agent.md](agent.md).
@@ -29,6 +29,7 @@ Inputs, all obtained out of band and kept on the host as root-owned files (the s
 | pinned release public key | `--public-key` | PEM. The one from the independent channel (docs/dev/release.md, ADR-0004 section 3), never one from the release directory |
 | minimum version | `--min-version` | anti-downgrade; required |
 | verifier | `--verifier`, `--verifier-sha256` | the static `sakuraops-release` binary (`make release-tool`). Pin its SHA-256 from an independent channel; without the pin the script says the verifier is trusted as given |
+| release key id | `--release-key-id rel-ed25519:...` | from the independent channel; the verified release must be signed by exactly this key. **The standard procedure is `--verifier-sha256` together with `--release-key-id`**; without them the script only prints the values and asks you to compare |
 | host id and command-signing trust keys | `--host-id`, `--trust-key ID=HEX` (1 to 8) | from the invite; public values |
 | controller and CA | `--controller https://HOST[:PORT]`, `--controller-ca FILE`, `--invite-id ID` | |
 | gateway | `--gateway-address HOST:PORT`, `--gateway-server-name NAME`, `--gateway-ca FILE` | written by the agent into the enrolled configuration |
@@ -38,7 +39,7 @@ Inputs, all obtained out of band and kept on the host as root-owned files (the s
 # 1. Look first. Changes nothing (works as a normal user, with less information).
 sudo ./sakuraops-enroll.sh --check --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release \
      --controller https://ops.example --controller-ca /root/controller-ca.crt
-# 2. Enroll. It prints the plan and asks to confirm. The token is asked on the terminal (no echo, by the agent itself).
+# 2. Enroll. It prints the plan and asks to confirm. The token is asked on the terminal (no echo, by this script; the agent never gets the terminal).
 sudo ./sakuraops-enroll.sh --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release --verifier-sha256 HEX \
      --host-id UUID --trust-key ID=HEX --controller https://ops.example --controller-ca /root/controller-ca.crt --invite-id INVITE \
      --gateway-address gw.example:8443 --gateway-server-name gw.example --gateway-ca /root/gateway-ca.crt
@@ -54,8 +55,8 @@ process removes the token file; the script never deletes the original and only k
 ## Design decisions
 
 * **POSIX `sh`, not bash.** It runs under dash (Ubuntu) and Oracle Linux's `/bin/sh` and needs nothing but coreutils, util-linux (`runuser`, `flock`) and the package
-  manager. The token prompt is not done in shell at all (`read -s` is not POSIX): the **agent** asks on the terminal without echo, so the token never passes through
-  a shell variable. The script has no `eval`, no unquoted expansion, no `curl | sh`, no `set -x`; a test scans the code for these and for `setenforce`, `semanage`,
+  manager. The token prompt is done by the script with `stty -echo` and `read` (not by the agent, which would otherwise inherit root's terminal and could inject input into it with TIOCSTI): the token lives in one shell
+  variable, goes to the account's 0600 file through a pipe (`printf` is a builtin, so it is on no command line) and the variable is cleared; echo is restored on every exit path. The script has no `eval`, no unquoted expansion, no `curl | sh`, no `set -x`; a test scans the code for these and for `setenforce`, `semanage`,
   `semodule`, `chcon`. `PATH` and `LC_ALL` are fixed at the top; `ENV`, `BASH_ENV`, `LD_*` are unset. The only inputs are options (validated by pattern, paths must be
   absolute) and files; no environment variable influences it. The three test seams (`ROOT`, `SAFE_PATH`, `ROOT_UID`) are constants that the test harness rewrites in a copy
   (the harness proves the copy differs in exactly those three lines).
@@ -72,10 +73,26 @@ process removes the token file; the script never deletes the original and only k
 * **Supported matrix = tested matrix.** Ubuntu 24.04 (deb) and Oracle Linux 8.x (rpm), amd64. Anything else, and arm64 (`build-only-untested`), is refused with exit 3 and the reason; `/etc/os-release` is read as data
   (two keys, validated), never sourced.
 * **The agent never runs as root and cannot write `/etc/sakuraops`** (0750 root:sakuraops-agent). `sakuraops-agent enroll` rewrites the configuration it is given with a temp file and a rename, which needs a writable
-  directory. This was found while writing the script and is **a gap in the NEXT-023 design that the script works around**: it gives the agent a private 0600 copy in its own state directory
-  (`.enroll-config.json`), lets the agent enroll against that, runs the agent's `check` on the result and only then installs it root-owned (`root:sakuraops-agent 0640`, atomic rename). Certificate
-  and CA are in the state directory (absolute paths in the config), so nothing else moves. The same applies to the token: the agent demands its own file (owner = agent, 0600), so the script copies the root-owned
-  token file into the state directory for the duration of the call and removes it (also on error, signal and exit).
+  directory. This was found while writing the script and is **a gap in the NEXT-023 design that the script works around**: the agent enrolls against a private 0600 copy in its own state directory
+  (`.enroll-config.json`) and the script installs the result root-owned (`root:sakuraops-agent 0640`, atomic rename) **after comparing it** (see "Trust boundary with the service account"). Certificate
+  and CA are in the state directory (absolute paths in the config), so nothing else moves. The token is handled the same way: the agent demands its own file (owner = agent, 0600), so a copy is created for the duration of the call and removed (on error, on every handled signal and at the next run).
+
+## Trust boundary with the service account (review of #120)
+
+The service account owns `/var/lib/sakuraops-agent` and must be assumed compromisable; the script runs as root. Therefore:
+
+* **Root never opens, removes, copies into or chowns a path in the state directory by name.** Staging is done AS the account (`runuser -s /bin/sh -c`, clean environment, `/dev/null` as stdin): `rm -f` then
+  `set -C; umask 077; cat >FILE` for the token and the config copy; the result is read back with `cat` run as the account into a root-owned file. A symbolic link planted by the account is therefore
+  followed (if at all) with the account's own rights. Tests plant links at the token and config paths and show that no file outside the state directory changes in content or mode, that no `chown` names a path in it, and that a link to a root-only file never
+  reaches `agent.json`; the container check does it with the real account.
+* **The configuration the agent wrote is compared before root installs it.** Both files are compared whitespace-free, member by member in the agent's order: only `agent_id` (a lower-case UUID), `cert_file`
+  and `ca_bundle` (the two fixed paths in the state directory) and `gateway` (exactly the three values given on the command line) may differ from the provisioned file. Any other change (allow-list, trust keys, simulator,
+  state directory, host id, limits) refuses the install, keeps the old configuration and exits 1. The expected shape is a captured output of the agent's own `rewriteConfig`, so a format change in the agent fails the comparison closed.
+* **Inputs are code and data that root reads: owner, mode and parent directories.** The verifier, public key, CA files and token file must be regular files owned by root, not group/world-writable; the whole directory chain of each
+  (and the release directory) must be root-owned, real directories not writable by group or others (a sticky directory like `/tmp` is accepted), like ssh StrictModes. Then the files are copied before use.
+* **`--check` runs the verifier under the same rules** (owner, mode, directory chain, `--verifier-sha256`, `--release-key-id`) and, when root, as `nobody` with no stdin and a clean environment; inputs that `nobody` cannot read make the check fail.
+* **Signals.** HUP, QUIT, PIPE, INT and TERM run the cleanup (staged token and config removed as the account, echo restored, a rollback if one applies). A SIGKILL cannot be handled: the next run removes a stale `.enroll-token` and `.enroll-config.json` as the account before doing anything else.
+* **The run lock is not inherited** by the account's processes.
 * **Config content.** `host_id`, `trust_keys` (1 to 8), `agent_id` empty, `allow` exactly `agent.ping@1`, `agent.version@1`, `linux.facts@1`, `simulator: false`, `max_concurrent: 1`, `max_skew_seconds: 30`. Nothing
   else can be set from the command line: no arbitrary action, no systemd option, no URL payload. The controller must be a plain `https://host[:port]`; the agent pins TLS to the given CA with no system roots.
 * **Fingerprint.** The agent prints it on the script's console (the script does not capture or reformat it). The script additionally prints the release key id that verified the package
@@ -113,8 +130,8 @@ packages, it verifies the release against `--min-version` only when it installs.
 
 ## Rollback
 
-* Failure **before** the agent is run (package manager, configuration, CA copy, restorecon, agent check) and the package was installed **by this run**: the package is removed again (`apt-get purge`, which drops
-  only the configuration, or `dnf remove`); the account and the state directory stay (the package scripts keep them on purpose). If that removal fails the exit code is 7 and the message says what to remove by hand.
+* Failure **before** the agent is run (package manager, configuration, CA copy, restorecon, agent check) and the package was installed **by this run**: the package is removed again (`apt-get remove` or `dnf remove`, never purge: the configuration, which holds nothing secret, and the state stay;
+  the account stays too, the package scripts keep it on purpose). If that removal fails the exit code is 7 and the message says what to remove by hand.
 * Failure **during or after** the agent ran: **nothing is rolled back that a resume needs** (the invite may be consumed; the key and the attempt are in the state directory). The unit is not enabled; the message says to run
   again with `--resume`. The staged token copy and the staged configuration are always removed.
 * The unit failed to start: it is disabled again, enrollment is kept, and a rerun recovers it. On Enforcing hosts an AVC mentioning `sakuraops` found by `ausearch` is reported as a **policy decision**: no module is built,
@@ -122,7 +139,8 @@ packages, it verifies the release against `--min-version` only when it installs.
 * `--uninstall`: asks to confirm, `systemctl disable --now sakuraops-agent.service` (only that unit), removes the package, **keeps** the configuration, the state directory (key, certificate), the CA copies and the
   account, and states that the host is still enrolled centrally and must be revoked or retired in the panel.
 * `--uninstall --purge --confirm-purge purge-HOSTID`: additionally deletes `/etc/sakuraops`, `/var/lib/sakuraops-agent` and the account (and its group). The phrase contains the host id read from the configuration, so
-  a copied command cannot purge the wrong host; on a terminal it is typed. A root-equivalent account of that name is never deleted. Nothing else on the host is touched.
+  a copied command cannot purge the wrong host; on a terminal it is typed. A root-equivalent account of that name is never deleted. If the host id cannot be read from `agent.json` (or `agent.json.rpmsave`) the purge is refused rather than falling back to a fixed phrase. Nothing else on the host is touched.
+* On rpm an edited `agent.json` is moved to `agent.json.rpmsave` by `rpm -e`; `--uninstall` (without purge) moves it back, so "configuration kept" is true on both formats (asserted in the container check).
 
 ## SELinux
 
@@ -136,7 +154,7 @@ decision for the owner and is not made here.
 
 `0` done or nothing to do; `1` failed (rolled back or left recoverable, message says which); `2` usage (also: no terminal and no token file, an unconfirmed plan); `3` requirement missing (including a token file with the
 wrong mode, owner or shape, and an unsupported distribution); `4` TLS or API failure of the enrollment (agent exit 4); `5` conflict with an existing state; `6` invite rejected, expired or used (agent exit 6); `7` rollback incomplete;
-`8` release verification failed. Exit 1 is an addition to the list in docs/05 (a runtime failure that is none of the others).
+`8` release verification failed. Exit 1 is an addition to the list in docs/05 (a runtime failure that is none of the others). An unreadable SELinux mode (neither `getenforce` nor `/sys/fs/selinux/enforce` gives 0/1/Enforcing/Permissive/Disabled) is a requirement failure (3), not a pass; without `getenforce`, `/sys/fs/selinux/enforce` is read.
 
 ## Secrets
 
@@ -153,7 +171,8 @@ The token is read by the agent from the terminal, or from a private copy (0600, 
 | Successful enrollment through the script (claim, approval, certificate) | **NOT RUN.** The flow itself is covered by `make lab-test` (docs/dev/enrollment.md); the script's success path is covered with a stub agent |
 | `systemctl enable --now` on a running systemd, the unit under its sandbox, reboot | **NOT RUN** (containers have no systemd; `systemctl` is a recording stub there) |
 | SELinux Enforcing, `restorecon` on real labels, the service domain, AVC | **NOT RUN** (no VM) |
-| Token prompt on a real terminal through `runuser -s /bin/sh -c` | **NOT RUN** (no pty in the tests; the agent's prompt itself is unit-tested) |
+| Token prompt on a pseudo-terminal (`script(1)`), stub agent | run in the stub tests: the script prompts, the agent sees no tty on stdin, the typed token is not echoed |
+| Token prompt on a real console through the real `runuser` and the real agent | **NOT RUN** |
 | Oracle Linux 8 `runuser`, `dnf` behaviour on a host with repositories, Ubuntu 22.04 / 26.04 / Debian / OL9 / arm64 | **NOT RUN** / refused by the script |
 
 ## Deviations from the texts of ADR-0004 and docs/05 (for the owner to accept or reverse)
