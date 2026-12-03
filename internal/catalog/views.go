@@ -17,6 +17,8 @@ import (
 type Availability struct {
 	Runnable bool
 	Reason   string // empty when runnable
+	// BlockedBy is "simulator_disabled" when the simulator switch is off and the task has a simulator action (Reason is then adapter_not_accepted).
+	BlockedBy string
 }
 
 // Summary is one catalog entry: the task and its latest published version.
@@ -121,8 +123,12 @@ type canonDoc struct {
 	} `json:"steps"`
 }
 
-func availability(actions []string) Availability {
-	ok, reason := task.Availability(actions)
+func availability(m task.SimulatorMode, actions []string) Availability {
+	ok, reason := task.AvailabilityFor(m)(actions)
+	if reason == task.ReasonSimulatorDisabled {
+		// The API keeps its reason vocabulary (additive-only contract): the switch is a separate field.
+		return Availability{Runnable: ok, Reason: task.ReasonAdapterNotAccepted, BlockedBy: task.ReasonSimulatorDisabled}
+	}
 	return Availability{Runnable: ok, Reason: reason}
 }
 
@@ -135,7 +141,7 @@ func digestMatches(canonical []byte, digest string) bool {
 // viewOfCanonical builds the definition view from canonical bytes. It reads the stored
 // document and never consults the action registry, so a version published earlier stays
 // readable whatever a later release does to the registry.
-func viewOfCanonical(canonical []byte, digest, risk string, caps, actions []string) (DefinitionView, error) {
+func viewOfCanonical(m task.SimulatorMode, canonical []byte, digest, risk string, caps, actions []string) (DefinitionView, error) {
 	var doc canonDoc
 	if err := json.Unmarshal(canonical, &doc); err != nil {
 		return DefinitionView{}, fmt.Errorf("%w: %v", ErrIntegrity, err)
@@ -148,7 +154,7 @@ func viewOfCanonical(canonical []byte, digest, risk string, caps, actions []stri
 	}
 	v := DefinitionView{
 		Slug: doc.Metadata.ID, Version: doc.Metadata.Version, Name: doc.Metadata.Name, Description: doc.Metadata.Description,
-		Digest: digest, Risk: risk, Capabilities: append([]string{}, caps...), Availability: availability(actions),
+		Digest: digest, Risk: risk, Capabilities: append([]string{}, caps...), Availability: availability(m, actions),
 		Inputs: []InputView{}, Steps: make([]StepView, 0, len(doc.Steps)), Document: full,
 	}
 	names := make([]string, 0, len(doc.Inputs))
@@ -181,11 +187,11 @@ func viewOfCanonical(canonical []byte, digest, risk string, caps, actions []stri
 }
 
 // versionView verifies the row against its own digest and builds the view.
-func versionView(r VersionRow) (VersionView, error) {
+func versionView(m task.SimulatorMode, r VersionRow) (VersionView, error) {
 	if !digestMatches(r.Canonical, r.Digest) {
 		return VersionView{}, ErrIntegrity
 	}
-	d, err := viewOfCanonical(r.Canonical, r.Digest, r.Risk, r.Capabilities, r.Actions)
+	d, err := viewOfCanonical(m, r.Canonical, r.Digest, r.Risk, r.Capabilities, r.Actions)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -196,6 +202,6 @@ func versionView(r VersionRow) (VersionView, error) {
 }
 
 // previewOf is the definition view of a freshly compiled definition (validate, draft).
-func previewOf(def *task.Definition) (DefinitionView, error) {
-	return viewOfCanonical(def.Canonical, def.Digest, string(def.Risk), def.Capabilities, def.Task.Actions())
+func previewOf(m task.SimulatorMode, def *task.Definition) (DefinitionView, error) {
+	return viewOfCanonical(m, def.Canonical, def.Digest, string(def.Risk), def.Capabilities, def.Task.Actions())
 }

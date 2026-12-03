@@ -158,7 +158,7 @@ const ACTION_REF_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+(@[1-9][0-9]{0,8})?$/
 
 /**
  * The error envelope, plus what a 422 adds to it: the `issues` list of the task endpoints and, only for the plan
- * refusals (status 422 and 424), the `host_id` and `action` about one host. Extra members are validated and removed
+ * refusals (status 422, 423 simulator_disabled and 424), the `host_id` and `action` about one host. Extra members are validated and removed
  * before the strict envelope check, so a malformed one makes the whole answer a generic failure (never shown raw);
  * on any other status they stay unknown members and fail the strict check as before.
  */
@@ -175,7 +175,7 @@ async function readFailure(res: Response): Promise<{
 		return { err: null };
 	}
 	if (!isRecord(body)) return { err: parseApiError(body) };
-	const planRefusal = res.status === 422 || res.status === 424;
+	const planRefusal = res.status === 422 || res.status === 423 || res.status === 424;
 	const { issues, ...withExtra } = body;
 	const { host_id: hostId, action, ...plain } = withExtra;
 	const rest = planRefusal ? plain : withExtra;

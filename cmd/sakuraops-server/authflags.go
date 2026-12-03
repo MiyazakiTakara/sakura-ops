@@ -33,11 +33,18 @@ var (
 	argonThreads    = flag.Uint("argon2-threads", uint(passwd.DefaultParams().Threads), "Argon2id parallelism for new password hashes")
 	reauthWindow    = flag.Duration("reauth-window", admin.DefaultReauthWindow, "how long a password confirmation unlocks administrative mutations (1m to 15m)")
 	hashConcurrency = flag.Int("argon2-concurrency", 4, "maximum concurrent password hash operations (each uses -argon2-memory-kib)")
+	simulatorFlag   = flag.String("simulator", "off", "off or lab: whether the test simulator (sakura.simulator.* actions) may be planned and run. Default off (fail closed): a deployed hub must never enable it; the worker, signer and gateway have the same flag and must agree")
 )
 
 // validateAuthFlags runs before anything listens: an insecure cookie configuration on
 // a non-loopback listener, or a bad public origin, stops the server.
+// simulatorMode is the parsed -simulator flag. Anything but "off" or "lab" is an error, never a silent default.
+func simulatorMode() (task.SimulatorMode, error) { return task.ParseSimulatorMode(*simulatorFlag) }
+
 func validateAuthFlags(listen string) error {
+	if _, err := simulatorMode(); err != nil {
+		return fmt.Errorf("-simulator: %w", err)
+	}
 	if *publicOrigin == "" {
 		if *insecureCookies {
 			return fmt.Errorf("-insecure-dev-cookies needs -public-origin")
@@ -80,12 +87,16 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 	if err != nil {
 		return nil, err
 	}
+	simMode, err := simulatorMode()
+	if err != nil {
+		return nil, fmt.Errorf("-simulator: %w", err)
+	}
 	planComp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("task compiler: %w", err)
 	}
 	log.Info("local authentication enabled", "origin", *publicOrigin, "secure_cookies", !*insecureCookies,
-		"idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
+		"simulator", string(simMode), "idle_ttl", (*idleTTL).String(), "absolute_ttl", (*absoluteTTL).String())
 	return []httpserver.Option{
 		httpserver.WithAuth(svc, httpserver.AuthConfig{PublicOrigin: *publicOrigin, InsecureCookies: *insecureCookies}, log),
 		httpserver.WithAdmin(adm),
@@ -97,7 +108,7 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
 		httpserver.WithAudit(audit.New(st)),
-		httpserver.WithPlans(plans.New(st, planComp, plans.Config{}, log)),
-		httpserver.WithRuns(runs.New(st, planComp, runs.Config{}, log)),
+		httpserver.WithPlans(plans.New(st, planComp, plans.Config{Simulator: simMode}, log)),
+		httpserver.WithRuns(runs.New(st, planComp, runs.Config{Simulator: simMode}, log)),
 	}, nil
 }

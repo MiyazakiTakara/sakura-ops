@@ -35,6 +35,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 const (
@@ -132,12 +133,19 @@ func serve(args []string, stderr io.Writer) int {
 	socket := fs.String("socket", "", "absolute path of the Unix domain socket")
 	uids := fs.String("allowed-uid", "", "comma-separated peer uids allowed to connect (required)")
 	ttl := fs.Duration("ttl", signer.DefaultTTL, "validity of signed commands and cancels (1s..5m)")
+	simFlag := fs.String("simulator", "off", "off or lab: whether the test simulator may be signed (default off; the hub, worker and gateway must agree)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *keyPath == "" || *urlFile == "" || *socket == "" || *uids == "" {
 		usage(stderr)
 		return exitUsage
 	}
+	simMode, err := task.ParseSimulatorMode(*simFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, "serve: -simulator:", err)
+		return exitUsage
+	}
 	allowed, err := parseUIDs(*uids)
 	if err != nil {
+
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
@@ -176,7 +184,7 @@ func serve(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "serve: the database role must be %s (refusing to run as another role)\n", signerRole)
 		return exitConfig
 	}
-	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{TTL: *ttl})
+	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{TTL: *ttl, Simulator: simMode})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig

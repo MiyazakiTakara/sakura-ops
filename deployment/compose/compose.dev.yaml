@@ -119,7 +119,8 @@ services:
       target: hub
     image: sakuraops-dev-hub:local
     restart: unless-stopped
-    command: ["-listen", "0.0.0.0:8080", "-database-url-file", "/run/secrets/app_database_url"]
+    # Development only: the dev hub opts in to the test simulator explicitly (the default is off; issue #105). A deployed hub never does.
+    command: ["-listen", "0.0.0.0:8080", "-database-url-file", "/run/secrets/app_database_url", "-simulator", "lab"]
     user: "${SAKURAOPS_DEV_UID:?set by make dev-up}:${SAKURAOPS_DEV_GID:?set by make dev-up}"
     read_only: true
     secrets:

@@ -78,7 +78,12 @@ func TestLoadBuiltinsRejectsBrokenAndDuplicate(t *testing.T) {
 func TestValidateRules(t *testing.T) {
 	t.Parallel()
 	comp, defs := builtinDefs(t)
-	svc := New(nil, comp, Config{Builtins: defs}, nil)
+	svc := New(nil, comp, Config{Builtins: defs, Simulator: task.SimulatorLab}, nil) // customDoc uses the simulator: opt in (issue #105)
+	off := New(nil, comp, Config{Builtins: defs}, nil)
+	if ov, err := off.Validate(FormatJSON, customDoc); err != nil || !ov.OK || ov.Definition == nil || ov.Definition.Availability.Runnable ||
+		ov.Definition.Availability.Reason != task.ReasonAdapterNotAccepted || ov.Definition.Availability.BlockedBy != task.ReasonSimulatorDisabled {
+		t.Fatalf("simulator off by default: %+v %v", ov.Definition, err)
+	}
 
 	v, err := svc.Validate(FormatJSON, customDoc)
 	if err != nil || !v.OK || v.Definition == nil || v.Definition.Slug != "my-echo" || !v.Definition.Availability.Runnable {
@@ -117,7 +122,7 @@ func TestVersionViewVerifiesDigest(t *testing.T) {
 	}
 	row := VersionRow{Slug: "my-echo", Source: SourceCustom, Version: 1, Name: "Echo", Digest: def.Digest, Risk: string(def.Risk),
 		Capabilities: def.Capabilities, Actions: def.Task.Actions(), Canonical: def.Canonical}
-	v, err := versionView(row)
+	v, err := versionView(task.SimulatorOff, row)
 	if err != nil || v.Digest != def.Digest || len(v.Steps) != 1 {
 		t.Fatalf("view: %+v %v", v, err)
 	}
@@ -128,12 +133,12 @@ func TestVersionViewVerifiesDigest(t *testing.T) {
 	}
 	row.Canonical = append([]byte(nil), row.Canonical...)
 	row.Canonical[len(row.Canonical)-3] ^= 1
-	if _, err := versionView(row); !errors.Is(err, ErrIntegrity) {
+	if _, err := versionView(task.SimulatorOff, row); !errors.Is(err, ErrIntegrity) {
 		t.Errorf("tampered bytes served: %v", err)
 	}
 	row.Canonical = def.Canonical
 	row.Version = 2
-	if _, err := versionView(row); !errors.Is(err, ErrIntegrity) {
+	if _, err := versionView(task.SimulatorOff, row); !errors.Is(err, ErrIntegrity) {
 		t.Errorf("row/document mismatch served: %v", err)
 	}
 }

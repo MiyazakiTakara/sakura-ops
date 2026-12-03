@@ -146,8 +146,11 @@ type Config struct {
 	Grace        time.Duration
 	Now          func() time.Time
 	Availability plans.AvailabilityFunc
-	Logger       *slog.Logger
-	Hooks        Hooks
+	// Simulator is the hard simulator switch (default off); with Availability nil it decides the availability rule. The store must be
+	// built with the same value (sqlstore.WithSimulator).
+	Simulator task.SimulatorMode
+	Logger    *slog.Logger
+	Hooks     Hooks
 }
 
 // Stats are monotonically increasing counters (the process exposes them in its log; there is no metrics endpoint yet).
@@ -214,7 +217,7 @@ func New(st Store, sg Signer, cfg Config) (*Worker, error) {
 	}
 	av := cfg.Availability
 	if av == nil {
-		av = task.Availability
+		av = task.AvailabilityFor(cfg.Simulator)
 	}
 	log := cfg.Logger
 	if log == nil {

@@ -59,6 +59,9 @@ type Options struct {
 	Sources  Sources               // zero: os.DirFS("/") and RealUname
 	Protocol *Protocol             // nil: protocol_compatible is reported as unknown (absent, status partial)
 	Build    func() buildinfo.Info // nil: buildinfo.Get
+	// Simulator registers the test simulator (sakura.simulator.echo@1). Zero: NOT registered, so a command for it is refused (unknown
+	// action) even when the local allow-list names it, and Hello never reports it (issue #105).
+	Simulator bool
 }
 
 func (o Options) sources() Sources {

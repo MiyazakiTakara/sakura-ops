@@ -24,6 +24,7 @@ func TestCheckCapabilitiesExecutionRules(t *testing.T) {
 		"simulator, env unknown":       {sim, HostFacts{ID: "h"}, CodeCapabilityUnknown},
 		"mixed, lab, never":            {append(append([]string{}, sim...), real...), HostFacts{ID: "h", Env: EnvLab}, CodeCapabilityUnknown},
 	} {
+		tc.h.Simulator = true // the rules with the simulator ON (issue #105); simulator_off_test.go has the OFF ones
 		ref := CheckCapabilities(tc.refs, tc.h)
 		got := ""
 		if ref != nil {

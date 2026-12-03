@@ -5,7 +5,7 @@
 	import type { InputValue, TaskDefinition } from '../api/tasks';
 	import AvailabilityBadge from './AvailabilityBadge.svelte';
 	import InputFormPreview from './InputFormPreview.svelte';
-	import { NOT_RUNNABLE_WHY, prettyDocument, RISK_EXPLAIN, stepLabel, whenSummary } from './model';
+	import { notRunnableWhy, prettyDocument, RISK_EXPLAIN, stepLabel, whenSummary } from './model';
 	import RiskBadge from './RiskBadge.svelte';
 
 	let { def, idPrefix = 'dv' }: { def: TaskDefinition; idPrefix?: string } = $props();
@@ -37,7 +37,7 @@
 		<dd data-testid="definition-availability">
 			<AvailabilityBadge availability={def.availability} />
 			{#if !def.availability.runnable}
-				<span class="hs-none">{NOT_RUNNABLE_WHY}</span>
+				<span class="hs-none">{notRunnableWhy(def.availability)}</span>
 			{/if}
 		</dd>
 		<dt>Wymagane możliwości agenta</dt>

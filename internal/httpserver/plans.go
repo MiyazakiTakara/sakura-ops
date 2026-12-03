@@ -69,6 +69,8 @@ func (s *server) writePlanError(w http.ResponseWriter, err error) {
 	var ref *plans.RefusedError
 	var inv *plans.InvalidInputsError
 	switch {
+	case errors.As(err, &ref) && ref.Code == plans.CodeSimulatorDisabled:
+		writeSimulatorDisabled(w, ref)
 	case errors.As(err, &ref) && (ref.Code == plans.CodeCapabilityMissing || ref.Code == plans.CodeCapabilityUnknown):
 		// A separate status and body (424): widening the 422 vocabulary is a breaking change for the contract checks (issue #97).
 		writeJSON(w, http.StatusFailedDependency, apitypes.PlanCapabilityRefusedError{Code: apitypes.PlanCapabilityRefusedErrorCode(ref.Code), Message: ref.Message,
@@ -180,7 +182,7 @@ func (s *server) listPlans(w http.ResponseWriter, r *http.Request, p *principal)
 			last := rows[limit-1]
 			c := encodeCursor(admin.Cursor{Norm: strconv.FormatInt(last.CreatedAt.Unix(), 10), ID: last.ID})
 			out.NextCursor = &c
-			break
+
 		}
 		out.Items = append(out.Items, toAPIPlan(pl))
 	}
@@ -199,17 +201,18 @@ func (s *server) checkPlan(w http.ResponseWriter, r *http.Request, p *principal)
 	}
 	out := apitypes.PlanCheck{PlanId: res.PlanID, PlanDigest: res.PlanDigest, CheckedAt: res.CheckedAt, Ok: res.OK,
 		Reasons: make([]apitypes.PlanReason, 0, len(res.Reasons)), Targets: make([]apitypes.PlanCheckTarget, 0, len(res.Targets))}
+	out.BlockedBy = planCheckBlockedBy(res)
 	if res.Reason != "" {
-		rs := apitypes.PlanReason(res.Reason)
+		rs := apiPlanReason(res.Reason)
 		out.Reason = &rs
 	}
 	for _, x := range res.Reasons {
-		out.Reasons = append(out.Reasons, apitypes.PlanReason(x))
+		out.Reasons = append(out.Reasons, apiPlanReason(x))
 	}
 	for _, t := range res.Targets {
 		ct := apitypes.PlanCheckTarget{HostId: t.HostID, Ok: t.OK(), Reasons: make([]apitypes.PlanReason, 0, len(t.Reasons))}
 		for _, x := range t.Reasons {
-			ct.Reasons = append(ct.Reasons, apitypes.PlanReason(x))
+			ct.Reasons = append(ct.Reasons, apiPlanReason(x))
 		}
 		out.Targets = append(out.Targets, ct)
 	}

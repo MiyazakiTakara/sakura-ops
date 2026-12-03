@@ -70,6 +70,8 @@ export const PLAN_REASON_LABEL: Record<string, string> = {
 	task_retired: 'zadanie zostało wycofane',
 	task_digest_mismatch: 'zadanie nie zgadza się z sumą kontrolną z planu',
 	action_unavailable: 'akcja zadania nie jest już dostępna',
+	simulator_disabled:
+		'symulator jest wyłączony na serwerze (ustawienie administratora); polecenie nie zostało wysłane i nic nie zostało wykonane',
 	actor_lost_permission: 'autor planu utracił uprawnienie',
 	host_state_changed: 'stan serwera zmienił się od utworzenia planu',
 	host_policy_changed: 'zasady serwera zmieniły się od utworzenia planu',
@@ -251,6 +253,13 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 			return 'Wartości wejść nie pasują do zadania. Popraw pola zaznaczone poniżej.';
 		case 'host_not_active':
 			return 'Co najmniej jeden wybrany serwer nie jest aktywny.';
+		case 'simulator_disabled':
+			return (
+				'Symulator jest wyłączony na tym serwerze (ustawienie administratora). Zadania z symulatorem nie można planować ani uruchomić' +
+				(ctx === 'run_create'
+					? '; plan zostaje, ale nie zostanie uruchomiony. Nic nie zostało utworzone.'
+					: '. Nic nie zostało utworzone.')
+			);
 		case 'simulator_lab_only':
 			return 'Zadanie z symulatorem można planować tylko na serwerach w środowisku lab.';
 		case 'host_without_profile':

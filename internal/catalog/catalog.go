@@ -218,6 +218,9 @@ type Config struct {
 	// Builtins are the compiled embedded builtin tasks. Their slugs are reserved: no custom
 	// task may use one, with or without a database row.
 	Builtins []*task.Definition
+	// Simulator is the hard simulator switch (default off): with it off a task with a simulator action is listed as not runnable with
+	// the reason simulator_disabled.
+	Simulator task.SimulatorMode
 }
 
 // Service is the catalog use-case layer.

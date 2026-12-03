@@ -150,6 +150,16 @@ describe('runFailureMessage', () => {
 			expect(reasonLabel(c)).toContain('polecenie nie zostało wysłane');
 		}
 	});
+	it('simulator_disabled (423, issue #105) is its own message, for the plan form and the run start', () => {
+		const plan = runFailureMessage(f('simulator_disabled', 423), 'plan_create');
+		expect(plan).toContain('Symulator jest wyłączony');
+		expect(plan).toContain('Nic nie zostało utworzone');
+		const run = runFailureMessage(f('simulator_disabled', 423), 'run_create');
+		expect(run).toContain('Symulator jest wyłączony');
+		expect(run).toContain('plan zostaje');
+		expect(KNOWN_REASONS.has('simulator_disabled')).toBe(true);
+		expect(reasonLabel('simulator_disabled')).toContain('polecenie nie zostało wysłane');
+	});
 	it('falls back to the work of the context', () => {
 		expect(runFailureMessage(f('weird', 500), 'run_create')).toContain('uruchomić planu');
 		expect(runFailureMessage(f('x', 503), 'runs_list')).toContain('niedostępna');

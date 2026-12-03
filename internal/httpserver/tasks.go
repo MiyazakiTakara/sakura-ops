@@ -97,6 +97,10 @@ func toAPIAvailability(a catalog.Availability) apitypes.TaskAvailability {
 		r := apitypes.TaskAvailabilityReason(a.Reason)
 		out.Reason = &r
 	}
+	if a.BlockedBy != "" {
+		b := apitypes.TaskAvailabilityBlockedBy(a.BlockedBy)
+		out.BlockedBy = &b
+	}
 	return out
 }
 

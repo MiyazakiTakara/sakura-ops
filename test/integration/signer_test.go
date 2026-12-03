@@ -30,6 +30,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing/signkey"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 // --- helpers -----------------------------------------------------------------------------------
@@ -107,7 +108,7 @@ func newSignerEnv(t *testing.T, w *planWorld, o signerOpts) *signerEnv {
 		t.Fatal(err)
 	}
 	st := openSigner(t, w.e.c, w.e.db)
-	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{Now: w.e.clock.Now, Availability: o.avail, TTL: o.ttl})
+	svc, err := signer.New(sig, sqlstore.New(st), signer.Config{Now: w.e.clock.Now, Availability: o.avail, TTL: o.ttl, Simulator: task.SimulatorLab})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1018,7 +1019,7 @@ func TestSignerProcessEndToEnd(t *testing.T) {
 	}
 	sock := filepath.Join(dir, "s.sock")
 	cmd := exec.Command(signerBin, "serve", "-key", key, "-database-url-file", writeDSNFile(t, e.c.signerDSN(e.db)),
-		"-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()))
+		"-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()), "-simulator", "lab")
 	cmd.Env = []string{}
 	var logs syncBuffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
@@ -1268,7 +1269,7 @@ func startSignerProcessArgs(t *testing.T, e *authEnv, extra ...string) (signercl
 		t.Fatalf("public key from keygen: %q", out)
 	}
 	sock := filepath.Join(dir, "s.sock")
-	cmd := exec.Command(signerBin, "serve", "-key", key, "-database-url-file", writeDSNFile(t, e.c.signerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()))
+	cmd := exec.Command(signerBin, "serve", "-key", key, "-database-url-file", writeDSNFile(t, e.c.signerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()), "-simulator", "lab")
 	cmd.Args = append(cmd.Args, extra...)
 	cmd.Env = []string{}
 	logs := &syncBuffer{}

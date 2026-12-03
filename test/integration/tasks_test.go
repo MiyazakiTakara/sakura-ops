@@ -22,7 +22,7 @@ import (
 )
 
 // newCatalogSvc builds a catalog service over st. builtins nil means the embedded set.
-func newCatalogSvc(t testing.TB, st *store.Store, reauth time.Duration, now func() time.Time, log *slog.Logger, builtins []*task.Definition) *catalog.Service {
+func newCatalogSvc(t testing.TB, st *store.Store, reauth time.Duration, now func() time.Time, log *slog.Logger, builtins []*task.Definition, sim ...task.SimulatorMode) *catalog.Service {
 	t.Helper()
 	comp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
@@ -41,7 +41,7 @@ func newCatalogSvc(t testing.TB, st *store.Store, reauth time.Duration, now func
 			t.Fatal(err)
 		}
 	}
-	return catalog.New(st, comp, catalog.Config{ReauthWindow: reauth, Now: now, Builtins: builtins}, log)
+	return catalog.New(st, comp, catalog.Config{ReauthWindow: reauth, Now: now, Builtins: builtins, Simulator: simOrLab(sim)}, log)
 }
 
 func echoDoc(slug string, version int, msg string) string {

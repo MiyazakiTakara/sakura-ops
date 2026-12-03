@@ -63,7 +63,7 @@ const (
 
 // SimulatorPrefix is the action namespace of the test simulator (task.SimulatorEchoID). A task with such an
 // action may only be planned against lab hosts.
-const SimulatorPrefix = "sakura.simulator."
+const SimulatorPrefix = task.SimulatorPrefix
 
 // Environments and states mirrored from the host registry (this package does not import it).
 const (
@@ -94,6 +94,9 @@ const (
 	CodeActionUnavailable = "action_unavailable"
 	CodeHostNotActive     = "host_not_active"
 	CodeSimulatorLabOnly  = "simulator_lab_only"
+	// CodeSimulatorDisabled: this process runs with -simulator=off, the default (issue #105). Not a property of the host or the task but
+	// of the deployment, so it is refused before any host rule.
+	CodeSimulatorDisabled = task.ReasonSimulatorDisabled
 	CodeHostWithoutProf   = "host_without_profile"
 	// CodeCapabilityMissing: the host's agent reported its actions and the task needs one it did not report (issue #97).
 	CodeCapabilityMissing = "capability_missing"
@@ -438,11 +441,14 @@ type HostFacts struct {
 	// host has no active agent identity. Capabilities is the set ("<id>@<version>") when reported.
 	CapabilitiesReported bool
 	Capabilities         []string
+	// Simulator: this process runs with -simulator=lab. The zero value is OFF: a caller that forgets it fails closed.
+	Simulator bool
 }
 
 // CheckTarget applies the per-host rules of plan creation, after the actor was authorized on every target:
 //   - the host must be active (a pending, suspended or retired host is never planned against);
-//   - a task with a simulator action may only target a lab host;
+//   - a task with a simulator action is refused while the simulator is off (simulator_disabled, the default), and then may only
+//     target a lab host;
 //   - a task with a real (non-simulator) action needs the host's profile to pin exactly this task version
 //     (slug, version and digest); a host without a profile is refused.
 //
@@ -450,6 +456,9 @@ type HostFacts struct {
 func CheckTarget(r TaskRule, h HostFacts) *RefusedError {
 	if h.State != StateActive {
 		return &RefusedError{Code: CodeHostNotActive, Message: "The host is not active.", HostID: h.ID}
+	}
+	if r.HasSimulator() && !h.Simulator {
+		return &RefusedError{Code: CodeSimulatorDisabled, Message: "The simulator is disabled on this server.", HostID: h.ID}
 	}
 	if r.HasSimulator() && h.Env != EnvLab {
 		return &RefusedError{Code: CodeSimulatorLabOnly, Message: "A simulator task may only target lab hosts.", HostID: h.ID}
@@ -482,16 +491,22 @@ func CheckTarget(r TaskRule, h HostFacts) *RefusedError {
 //     hosts that run it have no agent identity. The exemption is the same condition as simulator_lab_only, evaluated here again
 //     from h.Env, so a caller that does not know the environment (h.Env == "") or a non-lab host never gets it. A reported set is
 //     enforced for simulator actions too, and a real action is never excused.
+//
+// With the simulator off (h.Simulator false, the zero value) a simulator action is refused first with simulator_disabled, whatever the
+// agent reported and whatever the host's environment: the exemption above does not exist then, and a reported set does not revive it.
 func CheckCapabilities(refs []string, h HostFacts) *RefusedError {
 	have := make(map[string]bool, len(h.Capabilities))
 	for _, c := range h.Capabilities {
 		have[c] = true
 	}
 	for _, ref := range refs {
+		id, _, _ := strings.Cut(ref, "@")
+		if IsSimulatorAction(id) && !h.Simulator {
+			return &RefusedError{Code: CodeSimulatorDisabled, HostID: h.ID, Action: ref, Message: "The simulator is disabled on this server."}
+		}
 		if have[ref] {
 			continue
 		}
-		id, _, _ := strings.Cut(ref, "@")
 		switch {
 		case h.CapabilitiesReported:
 			return &RefusedError{Code: CodeCapabilityMissing, HostID: h.ID, Action: ref,
@@ -513,12 +528,14 @@ type Reason string
 
 // Recheck reasons, in priority order (the first present one is Result.Reason).
 const (
-	ReasonIntegrity           Reason = "plan_integrity_failed"
-	ReasonCancelled           Reason = "cancelled"
-	ReasonExpired             Reason = "expired"
-	ReasonTaskRetired         Reason = "task_retired"
-	ReasonTaskDigestMismatch  Reason = "task_digest_mismatch"
-	ReasonActionUnavailable   Reason = "action_unavailable"
+	ReasonIntegrity          Reason = "plan_integrity_failed"
+	ReasonCancelled          Reason = "cancelled"
+	ReasonExpired            Reason = "expired"
+	ReasonTaskRetired        Reason = "task_retired"
+	ReasonTaskDigestMismatch Reason = "task_digest_mismatch"
+	ReasonActionUnavailable  Reason = "action_unavailable"
+	// ReasonSimulatorDisabled: the task has a simulator action and this process runs with the simulator off (issue #105).
+	ReasonSimulatorDisabled   Reason = task.ReasonSimulatorDisabled
 	ReasonActorLostPermission Reason = "actor_lost_permission"
 	ReasonHostStateChanged    Reason = "host_state_changed"
 	ReasonHostPolicyChanged   Reason = "host_policy_changed"
@@ -527,7 +544,7 @@ const (
 )
 
 var reasonOrder = []Reason{ReasonIntegrity, ReasonCancelled, ReasonExpired, ReasonTaskRetired, ReasonTaskDigestMismatch,
-	ReasonActionUnavailable, ReasonActorLostPermission, ReasonHostStateChanged, ReasonHostPolicyChanged, ReasonProfileChanged,
+	ReasonActionUnavailable, ReasonSimulatorDisabled, ReasonActorLostPermission, ReasonHostStateChanged, ReasonHostPolicyChanged, ReasonProfileChanged,
 	ReasonMembershipChanged}
 
 // AllReasons lists the vocabulary in priority order.
@@ -620,8 +637,12 @@ func Evaluate(p Plan, l Live, now time.Time, avail AvailabilityFunc) Result {
 	if !l.TaskIntact || l.TaskDigest != p.TaskDigest {
 		planReasons = append(planReasons, ReasonTaskDigestMismatch)
 	}
-	if ok, _ := avail(l.Actions); !ok {
-		planReasons = append(planReasons, ReasonActionUnavailable)
+	if ok, why := avail(l.Actions); !ok {
+		if why == task.ReasonSimulatorDisabled {
+			planReasons = append(planReasons, ReasonSimulatorDisabled)
+		} else {
+			planReasons = append(planReasons, ReasonActionUnavailable)
+		}
 	}
 	if !l.ActorActive {
 		planReasons = append(planReasons, ReasonActorLostPermission)

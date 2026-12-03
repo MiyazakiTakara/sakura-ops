@@ -27,6 +27,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker/sqlstore"
 )
@@ -73,11 +74,17 @@ func serve(args []string, stderr io.Writer) int {
 	conc := fs.Int("concurrency", worker.DefaultConcurrency, "host runs processed at the same time")
 	lease := fs.Duration("lease", worker.DefaultLease, "claim lease (5s..10m)")
 	poll := fs.Duration("poll", worker.DefaultPoll, "polling interval; LISTEN/NOTIFY only shortens it")
+	simFlag := fs.String("simulator", "off", "off or lab: whether the test simulator may be signed (default off; the hub, signer and gateway must agree)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *urlFile == "" || *socket == "" || *instance == "" {
 		usage(stderr)
 		return exitUsage
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
+	simMode, err := task.ParseSimulatorMode(*simFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, "run: -simulator:", err)
+		return exitUsage
+	}
 	if os.Geteuid() == 0 {
 		fmt.Fprintln(stderr, "run: refusing to run as root")
 		return exitConfig
@@ -109,7 +116,7 @@ func serve(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "run: the database role must be %s (refusing to run as another role)\n", workerRole)
 		return exitConfig
 	}
-	w, err := worker.New(sqlstore.New(st), signerclient.Client{Socket: *socket}, worker.Config{InstanceID: *instance, Concurrency: *conc, Lease: *lease, Poll: *poll, Logger: log})
+	w, err := worker.New(sqlstore.New(st, sqlstore.WithSimulator(simMode)), signerclient.Client{Socket: *socket}, worker.Config{Simulator: simMode, InstanceID: *instance, Concurrency: *conc, Lease: *lease, Poll: *poll, Logger: log})
 	if err != nil {
 		fmt.Fprintln(stderr, "run:", err)
 		return exitConfig
@@ -117,7 +124,7 @@ func serve(args []string, stderr io.Writer) int {
 	go func() {
 		_ = st.Listen(ctx, channel, w.Wake, func(err error) { log.Warn("listen failed, polling continues", "err", store.Describe(err)) })
 	}()
-	log.Info("worker started", "instance", *instance, "concurrency", *conc, "lease", lease.String(), "poll", poll.String())
+	log.Info("worker started", "instance", *instance, "concurrency", *conc, "lease", lease.String(), "poll", poll.String(), "simulator", string(simMode))
 	err = w.Run(ctx)
 	s := w.Stats()
 	log.Info("worker stopped", "runs_started", s.RunsStarted, "claimed", s.Claimed, "signed", s.Signed, "stale", s.Stale, "refused", s.Refused,

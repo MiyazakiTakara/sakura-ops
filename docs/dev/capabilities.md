@@ -125,6 +125,8 @@ the guard triggers) and in a structured log line (`host run blocked: the agent d
 
 ### Simulator exemption at execution time
 
+**Since issue #105 the exemption exists only when the process runs with `-simulator=lab` (default off).** With the switch off, `CheckCapabilities` refuses every simulator action first with `simulator_disabled`, whatever the agent reported and whatever the host's environment (docs/dev/simulator.md). The text below is the rule with the switch on.
+
 At plan time and at run start the simulator (`sakura.simulator.*`) is excused from `capability_unknown` **only**, and only when the host's
 environment is `lab` (`CheckCapabilities` repeats the condition of `simulator_lab_only` from `HostFacts.Env`; an empty or other
 environment gets no exemption). The worker passes the host's **live** environment. A reported set is enforced for the simulator too, and

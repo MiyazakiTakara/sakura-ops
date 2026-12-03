@@ -87,6 +87,24 @@ describe('parsers', () => {
 		).toBeNull();
 		expect(toDefinition({ ...definition, document: [] })).toBeNull();
 	});
+	it('keeps blocked_by simulator_disabled on a task that is not runnable, and refuses it anywhere else (issue #105)', () => {
+		const off = {
+			runnable: false,
+			reason: 'adapter_not_accepted',
+			blocked_by: 'simulator_disabled'
+		};
+		expect(toDefinition({ ...definition, availability: off })?.availability).toEqual(off);
+		// runnable and blocked at once, or another blocker: a malformed answer, never shown
+		expect(
+			toDefinition({
+				...definition,
+				availability: { runnable: true, blocked_by: 'simulator_disabled' }
+			})
+		).toBeNull();
+		expect(
+			toDefinition({ ...definition, availability: { ...off, blocked_by: 'other' } })
+		).toBeNull();
+	});
 	it('rejects a draft whose validation does not match the contract', () => {
 		expect(toDraft(draft)?.revision).toBe(3);
 		expect(toDraft({ ...draft, validation: { ok: true } })).toBeNull();

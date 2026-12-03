@@ -40,6 +40,8 @@ type NewPlan struct {
 	InputsDigest  string
 	HostIDs       []string // sorted, distinct, lower-case
 	TTL           time.Duration
+	// Simulator: the hub runs with -simulator=lab (zero value: off). CheckTarget and CheckCapabilities read it.
+	Simulator bool
 }
 
 // Store is the persistence of plans; internal/store implements it. CreatePlan and CancelPlan run in one
@@ -69,6 +71,8 @@ type Config struct {
 	// Availability decides whether every action of a task has an accepted adapter. Default task.Availability.
 	// It is a construction-time dependency (tests), never configurable from outside the process.
 	Availability AvailabilityFunc
+	// Simulator is the hard simulator switch (default off). With Availability nil it decides the availability rule.
+	Simulator task.SimulatorMode
 }
 
 // Service is the plan use-case layer.
@@ -90,7 +94,7 @@ func New(st Store, comp *task.Compiler, cfg Config, log *slog.Logger) *Service {
 	}
 	avail := cfg.Availability
 	if avail == nil {
-		avail = task.Availability
+		avail = task.AvailabilityFor(cfg.Simulator)
 	}
 	return &Service{st: st, comp: comp, cfg: cfg, log: log, avail: avail}
 }
@@ -194,7 +198,10 @@ func (s *Service) Create(ctx context.Context, a admin.Actor, req CreateRequest) 
 		return fail(&RefusedError{Code: CodeRiskNotAllowed, Message: "Only D0 tasks can be planned."})
 	}
 	for _, act := range row.Actions {
-		if ok, _ := s.avail([]string{act}); !ok {
+		if ok, why := s.avail([]string{act}); !ok {
+			if why == task.ReasonSimulatorDisabled {
+				return fail(&RefusedError{Code: CodeSimulatorDisabled, Message: "The simulator is disabled on this server.", Action: act})
+			}
 			return fail(&RefusedError{Code: CodeActionUnavailable, Message: "An action of the task has no accepted adapter yet.", Action: act})
 		}
 	}
@@ -210,7 +217,7 @@ func (s *Service) Create(ctx context.Context, a admin.Actor, req CreateRequest) 
 	}
 
 	np := NewPlan{Rule: TaskRule{Slug: req.TaskSlug, Version: req.TaskVersion, Digest: row.Digest, Actions: row.Actions, ActionRefs: ActionRefsOf(def.Task.Steps)},
-		TaskVersionID: row.ID, Risk: row.Risk, Inputs: bound.Canonical, InputsDigest: bound.Digest, HostIDs: hostIDs, TTL: ttl}
+		TaskVersionID: row.ID, Risk: row.Risk, Inputs: bound.Canonical, InputsDigest: bound.Digest, HostIDs: hostIDs, TTL: ttl, Simulator: s.cfg.Simulator.Enabled()}
 	if np.ID, err = NewID(); err != nil {
 		return Plan{}, err
 	}

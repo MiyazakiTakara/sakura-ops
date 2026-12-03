@@ -278,7 +278,10 @@ child = spawn(
 		appUrl,
 		'-public-origin',
 		origin,
-		'-insecure-dev-cookies'
+		'-insecure-dev-cookies',
+		// The specs publish and run a simulator task: the test hub opts in explicitly. The hub default is OFF (issue #105).
+		'-simulator',
+		'lab'
 	],
 	{ stdio: ['ignore', 'ignore', 'inherit'] }
 );

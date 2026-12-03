@@ -66,6 +66,9 @@ type authOpts struct {
 	reauth   time.Duration
 	// planAvail replaces task.Availability in the plan service (construction-time test seam).
 	planAvail plans.AvailabilityFunc
+	// simOff turns the simulator switch OFF for the hub under test. The harness opts in (-simulator=lab) explicitly by default because
+	// nearly every test uses a simulator task; the tests of the switch itself set this (issue #105).
+	simOff bool
 	// streams bounds the run event streams (zero: the defaults).
 	streams httpserver.RunStreamConfig
 	// shutdown, when set, ends every open run stream with closed:shutdown once closed.
@@ -144,11 +147,11 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat := newCatalogSvc(t, st, o.reauth, clock.Now, log, nil)
+	cat := newCatalogSvc(t, st, o.reauth, clock.Now, log, nil, o.sim())
 	if _, err := cat.SyncBuiltins(context.Background()); err != nil {
 		t.Fatalf("sync builtin tasks: %v", err)
 	}
-	prof := newProfilesSvc(t, st, nil)
+	prof := newProfilesSvc(t, st, nil, o.sim())
 	if _, err := prof.SyncBuiltins(context.Background()); err != nil {
 		t.Fatalf("sync builtin profiles: %v", err)
 	}
@@ -156,7 +159,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 	if err != nil {
 		t.Fatal(err)
 	}
-	plansSvc := plans.New(st, planComp, plans.Config{Now: clock.Now, Availability: o.planAvail}, log)
+	plansSvc := plans.New(st, planComp, plans.Config{Now: clock.Now, Availability: o.planAvail, Simulator: o.sim()}, log)
 	handler := httpserver.New(web,
 		httpserver.WithAdmin(adm),
 		httpserver.WithAudit(audit.New(st)),
@@ -164,7 +167,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithRunStreams(o.streams),
 		httpserver.WithShutdownSignal(o.shutdown),
 		httpserver.WithStreamSessionFault(o.streamFault),
-		httpserver.WithRuns(runs.New(st, planComp, runs.Config{Now: clock.Now, Availability: o.planAvail}, log)),
+		httpserver.WithRuns(runs.New(st, planComp, runs.Config{Now: clock.Now, Availability: o.planAvail, Simulator: o.sim()}, log)),
 		httpserver.WithProfiles(prof),
 		httpserver.WithTasks(cat),
 		httpserver.WithHosts(hostsSvc),

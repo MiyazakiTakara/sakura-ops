@@ -71,9 +71,26 @@ func TestVersionProtocolAndBuild(t *testing.T) {
 	}
 }
 
+// Issue #105: Default() and DefaultWith without Simulator do not contain the simulator at all.
+func TestSimulatorIsNotRegisteredByDefault(t *testing.T) {
+	for name, r := range map[string]Registry{"Default": Default(), "DefaultWith zero": DefaultWith(Options{}), "DefaultWith false": DefaultWith(Options{Simulator: false})} {
+		if _, ok := r.Lookup("sakura.simulator.echo", 1); ok || r.Len() != 3 {
+			t.Errorf("%s registers the simulator (len %d)", name, r.Len())
+		}
+		for _, id := range []string{"agent.ping", "agent.version", "linux.facts"} {
+			if _, ok := r.Lookup(id, 1); !ok {
+				t.Errorf("%s lacks %s", name, id)
+			}
+		}
+	}
+	if _, ok := DefaultWith(Options{Simulator: true}).Lookup("sakura.simulator.echo", 1); !ok {
+		t.Error("the opt-in does not register the simulator")
+	}
+}
+
 func TestDefaultRegistersExactlyTheShippedActions(t *testing.T) {
-	r := Default()
-	if r.Len() != 4 {
+	r := DefaultWith(Options{Simulator: true}) // the simulator is opt-in (issue #105); Default() is checked below
+	if r.Len() != 4 || Default().Len() != 3 {
 		t.Fatalf("len = %d", r.Len())
 	}
 	for _, id := range []string{"sakura.simulator.echo", "agent.ping", "agent.version", "linux.facts"} {

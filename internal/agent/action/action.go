@@ -1,7 +1,8 @@
 // Package action is the agent's compiled-in action registry. An action is a typed Go implementation bound to the
 // shared task.ActionContract (the same contract table the hub compiles tasks against). Nothing here runs a shell,
-// starts a process or writes a file. Besides the simulator the registry holds the D0 adapters shipped so far (agent.ping, agent.version,
-// linux.facts: NEXT-022); each further adapter is added here by the change that ships and tests it.
+// starts a process or writes a file. The registry holds the D0 adapters shipped so far (agent.ping, agent.version,
+// linux.facts: NEXT-022) and, only when the agent is configured with "simulator": true, the test simulator; each further adapter is added
+// here by the change that ships and tests it.
 package action
 
 import (
@@ -81,9 +82,10 @@ func (r Registry) Lookup(id string, version int64) (Entry, bool) {
 	return e, ok
 }
 
-// Default is the registry of this release with production inputs: the simulator and the three D0 adapters agent.ping@1, agent.version@1
-// (agent-native) and linux.facts@1 (linux-common). The protocol check is unknown in this registry; the agent binary uses DefaultWith to
-// connect it to the transport. Contracts come from the hub's builtin table (task.BuiltinRegistry), so the agent and the hub cannot disagree.
+// Default is the registry of this release with production inputs: the three D0 adapters agent.ping@1, agent.version@1 (agent-native)
+// and linux.facts@1 (linux-common). The simulator is NOT registered (issue #105); DefaultWith(Options{Simulator: true}) adds it. The
+// protocol check is unknown in this registry; the agent binary uses DefaultWith to connect it to the transport. Contracts come from
+// the hub's builtin table (task.BuiltinRegistry), so the agent and the hub cannot disagree.
 func Default() Registry { return DefaultWith(Options{}) }
 
 // DefaultWith builds the registry of Default with injected inputs (fixtures in tests, the transport's protocol state in the agent).
@@ -96,12 +98,16 @@ func DefaultWith(o Options) Registry {
 		}
 		return c
 	}
-	r, err := New(
-		Entry{Contract: get(task.SimulatorEchoID), AdapterID: "simulator", AdapterVersion: "1", Impl: ImplFunc(simulatorEcho)},
-		Entry{Contract: get("agent.ping"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.ping)},
-		Entry{Contract: get("agent.version"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.version)},
-		Entry{Contract: get("linux.facts"), AdapterID: linuxFactsAdapter, AdapterVersion: linuxFactsAdapterVer, Impl: ImplFunc(o.sources().Facts)},
-	)
+	entries := []Entry{
+		{Contract: get("agent.ping"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.ping)},
+		{Contract: get("agent.version"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.version)},
+		{Contract: get("linux.facts"), AdapterID: linuxFactsAdapter, AdapterVersion: linuxFactsAdapterVer, Impl: ImplFunc(o.sources().Facts)},
+	}
+	if o.Simulator {
+		// Opt-in only (agent.json "simulator": true): without it the adapter does not exist in this process.
+		entries = append(entries, Entry{Contract: get(task.SimulatorEchoID), AdapterID: "simulator", AdapterVersion: "1", Impl: ImplFunc(simulatorEcho)})
+	}
+	r, err := New(entries...)
 	if err != nil {
 		panic(err)
 	}

@@ -22,7 +22,7 @@ import (
 )
 
 // newProfilesSvc builds a profile service over st. builtins nil means the embedded set.
-func newProfilesSvc(t testing.TB, st *store.Store, builtins []*profiles.Definition) *profiles.Service {
+func newProfilesSvc(t testing.TB, st *store.Store, builtins []*profiles.Definition, sim ...task.SimulatorMode) *profiles.Service {
 	t.Helper()
 	if builtins == nil {
 		comp, err := task.NewCompiler(task.BuiltinRegistry())
@@ -53,7 +53,7 @@ func newProfilesSvc(t testing.TB, st *store.Store, builtins []*profiles.Definiti
 			t.Fatal(err)
 		}
 	}
-	return profiles.New(st, profiles.Config{Builtins: builtins}, slog.New(slog.DiscardHandler))
+	return profiles.New(st, profiles.Config{Builtins: builtins, Simulator: simOrLab(sim)}, slog.New(slog.DiscardHandler))
 }
 
 func (e *authEnv) assign(s session, host, tag, versionID string) resp {

@@ -152,6 +152,8 @@ type Store interface {
 type Config struct {
 	// Builtins are the compiled embedded builtin profiles; their slugs are reserved.
 	Builtins []*Definition
+	// Simulator is the hard simulator switch (default off); it decides the runnable flag of a pinned task.
+	Simulator task.SimulatorMode
 }
 
 // Service is the profile use-case layer.
@@ -447,6 +449,8 @@ type EffectiveTask struct {
 	Risk     string
 	Runnable bool
 	Reason   string // empty when runnable
+	// BlockedBy is "simulator_disabled" when the simulator switch is off and the task has a simulator action.
+	BlockedBy string
 }
 
 // Settings of the effective configuration.
@@ -516,12 +520,17 @@ func (s *Service) Effective(ctx context.Context, vis authz.Visibility, hostID st
 			}
 			return Effective{}, err
 		}
-		runnable, reason := task.Availability(ti.Actions)
+		runnable, reason := task.AvailabilityFor(s.cfg.Simulator)(ti.Actions)
+		blockedBy := ""
+		if reason == task.ReasonSimulatorDisabled {
+			// The API keeps its reason vocabulary (additive-only contract): the switch is a separate field.
+			reason, blockedBy = task.ReasonAdapterNotAccepted, task.ReasonSimulatorDisabled
+		}
 		if runnable && in.State != "active" {
 			runnable, reason = false, ReasonHostNotActive
 		}
 		out.Tasks = append(out.Tasks, EffectiveTask{Slug: ref.Slug, Version: ref.Version, Digest: ref.Digest, Name: ti.Name, Risk: ti.Risk,
-			Runnable: runnable, Reason: reason})
+			Runnable: runnable, Reason: reason, BlockedBy: blockedBy})
 	}
 	return out, nil
 }

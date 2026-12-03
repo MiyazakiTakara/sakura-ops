@@ -123,7 +123,9 @@ type Config struct {
 	Now          func() time.Time
 	TTL          time.Duration // 1 s .. signing.MaxTTL
 	Availability plans.AvailabilityFunc
-	Registry     *task.Registry
+	// Simulator is the hard simulator switch (default off); with Availability nil it decides the availability rule.
+	Simulator task.SimulatorMode
+	Registry  *task.Registry
 }
 
 // Service signs commands and cancels. Safe for concurrent use.
@@ -159,7 +161,7 @@ func New(sig *signkey.Signer, st Store, cfg Config) (*Service, error) {
 	if cfg.TTL < time.Second || cfg.TTL > signing.MaxTTL*time.Second {
 		return nil, errors.New("signer: ttl must be between 1 s and 300 s")
 	}
-	av := plans.AvailabilityFunc(task.Availability)
+	av := plans.AvailabilityFunc(task.AvailabilityFor(cfg.Simulator))
 	if cfg.Availability != nil {
 		av = cfg.Availability
 	}

@@ -178,6 +178,7 @@ func TestCheckTarget(t *testing.T) {
 		{"mixed on lab host without profile", mixed, HostFacts{ID: "h", Env: "lab", State: "active"}, CodeHostWithoutProf},
 	}
 	for _, c := range cases {
+		c.h.Simulator = true // these cases are the rules with the simulator ON (issue #105); simulator_off_test.go has the OFF ones
 		got := CheckTarget(c.rule, c.h)
 		switch {
 		case c.want == "" && got != nil:
@@ -244,7 +245,8 @@ func goodLive(p Plan) Live {
 	return l
 }
 
-func accept(a []string) (bool, string) { return task.Availability(a) }
+// accept is the availability rule of a process with the simulator ON; the OFF rule is task.Availability (simulator_off_test.go).
+func accept(a []string) (bool, string) { return task.AvailabilityFor(task.SimulatorLab)(a) }
 
 func TestEvaluateReasons(t *testing.T) {
 	t.Parallel()

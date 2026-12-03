@@ -15,6 +15,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
 	gwsql "github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signerclient"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 	"github.com/MiyazakiTakara/sakura-ops/internal/worker"
 	wsql "github.com/MiyazakiTakara/sakura-ops/internal/worker/sqlstore"
 )
@@ -43,7 +44,7 @@ func (s *capSigner) SignCancel(ctx context.Context, cmd, reason string) (signerc
 func (d *delWorld) capWorker(t *testing.T) (*worker.Worker, *capSigner) {
 	t.Helper()
 	sg := &capSigner{c: d.sg}
-	w, err := worker.New(wsql.New(d.wst), sg, worker.Config{InstanceID: "w-cap", Concurrency: 1, Lease: 30 * time.Second, Poll: 50 * time.Millisecond, Grace: time.Second})
+	w, err := worker.New(wsql.New(d.wst, wsql.WithSimulator(task.SimulatorLab)), sg, worker.Config{Simulator: task.SimulatorLab, InstanceID: "w-cap", Concurrency: 1, Lease: 30 * time.Second, Poll: 50 * time.Millisecond, Grace: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +328,7 @@ func (d *delWorld) cmdRow(cmd string) string {
 }
 
 func (d *delWorld) markOffered(agent, cmd string, epoch uint64) (bool, error) {
-	return gwsql.NewCommands(d.gst).MarkOffered(context.Background(), agent, "gw-cap", epoch, cmd, time.Second)
+	return gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab)).MarkOffered(context.Background(), agent, "gw-cap", epoch, cmd, time.Second)
 }
 
 func refusedErr(t *testing.T, err error) *server.OfferRefusedError {

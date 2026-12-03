@@ -126,6 +126,7 @@ func (w *gwWorld) agentDir(t *testing.T, copyFrom *agentFiles) (*agentFiles, str
 	}
 	cfg := filepath.Join(root, "agent.json")
 	doc := fmt.Sprintf(`{"state_dir":%q,"host_id":%q,"agent_id":%q,"trust_keys":[{"key_id":%q,"public_key":%q}],"cert_file":%q,"ca_bundle":%q,`+
+		`"simulator":true,"allow":[{"action_id":"sakura.simulator.echo","version":1}],`+
 		`"gateway":{"address":"127.0.0.1:%s","server_name":"gateway.lab.test","server_ca":%q}}`,
 		state, w.host.Id, w.id.AgentId, signing.KeyID(pub), hex.EncodeToString(pub), f.cert, w.caFile, w.port, filepath.Join(w.tlsDir, "server-ca.crt"))
 	if err := os.WriteFile(cfg, []byte(doc), 0o600); err != nil {
@@ -177,7 +178,7 @@ func (p *proc) kill() { _ = p.cmd.Process.Kill(); <-p.done; p.done <- nil }
 
 func (w *gwWorld) gatewayArgs(extra ...string) []string {
 	return append([]string{"serve", "-listen", "127.0.0.1:" + w.port, "-tls-cert", filepath.Join(w.tlsDir, "server.crt"), "-tls-key", filepath.Join(w.tlsDir, "server.key"),
-		"-client-ca", w.caFile, "-database-url-file", writeDSNFile(w.e.t, w.e.c.gatewayDSN(w.e.db)), "-instance-id", "gw-it", "-heartbeat-interval", "1s", "-recheck-interval", "1s"}, extra...)
+		"-client-ca", w.caFile, "-database-url-file", writeDSNFile(w.e.t, w.e.c.gatewayDSN(w.e.db)), "-instance-id", "gw-it", "-heartbeat-interval", "1s", "-recheck-interval", "1s", "-simulator", "lab"}, extra...)
 }
 
 func (w *gwWorld) startGateway(t *testing.T, extra ...string) *proc {

@@ -2699,6 +2699,8 @@ paths:
           $ref: "#/components/responses/PlanRefused"
         "424":
           $ref: "#/components/responses/PlanCapabilityRefused"
+        "423":
+          $ref: "#/components/responses/SimulatorDisabled"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/plans/{plan_id}:
@@ -2861,6 +2863,8 @@ paths:
           $ref: "#/components/responses/RunRefused"
         "424":
           $ref: "#/components/responses/RunCapabilityRefused"
+        "423":
+          $ref: "#/components/responses/SimulatorDisabled"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/runs:
@@ -3356,6 +3360,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/PlanCapabilityRefusedError"
+    SimulatorDisabled:
+      description: |
+        The task has a `sakura.simulator.*` action and the hub runs with `-simulator=off`, the default (issue #105, owner decision of
+        2026-12-02: no simulator in a deployed homelab). Applies to plan creation and to run start, also for a plan that was created
+        while the simulator was on. Nothing was stored. A separate status and body so that the 422 and 424 vocabularies stay as they were.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SimulatorDisabledError"
     RunCapabilityRefused:
       description: |
         At run start the agent of a target host does not support an action of the task (`capability_missing`: its active identity
@@ -3903,6 +3916,13 @@ components:
           type: string
           enum: [adapter_not_accepted]
           description: Present when `runnable` is false.
+        blocked_by:
+          type: string
+          enum: [simulator_disabled]
+          description: |
+            Present, with `reason` `adapter_not_accepted`, when the task has a `sakura.simulator.*` action and the hub runs with
+            `-simulator=off` (the default, issue #105): the operator disabled the simulator, it is not a missing adapter. A separate
+            field so that the `reason` vocabulary stays as it was.
     TaskInput:
       type: object
       additionalProperties: false
@@ -4980,6 +5000,10 @@ components:
           type: string
           enum: [adapter_not_accepted, host_not_active]
           description: Present when `runnable` is false.
+        blocked_by:
+          type: string
+          enum: [simulator_disabled]
+          description: Same meaning as `TaskAvailability.blocked_by` (issue #105).
     EffectiveConfig:
       type: object
       additionalProperties: false
@@ -5218,6 +5242,12 @@ components:
           items:
             $ref: "#/components/schemas/PlanReason"
           description: Every reason of the plan and of all targets, in priority order; `reason` is the first.
+        blocked_by:
+          type: string
+          enum: [simulator_disabled]
+          description: |
+            Present when the plan has a simulator action and the hub runs with `-simulator=off` (issue #105). The `reasons` then
+            contain `action_unavailable` (the vocabulary is unchanged); `blocked_by` says it is the operator's switch.
         targets:
           type: array
           items:
@@ -5264,6 +5294,23 @@ components:
         action:
           type: string
           description: The action as `<id>@<version>`.
+    SimulatorDisabledError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum: [simulator_disabled]
+        message:
+          type: string
+        request_id:
+          type: string
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        action:
+          type: string
+          description: The simulator action id, with `@<version>` when found per host. `host_id` is present only when found on one host.
     RunState:
       type: string
       enum: [queued, running, succeeded, failed, partial, cancelled]

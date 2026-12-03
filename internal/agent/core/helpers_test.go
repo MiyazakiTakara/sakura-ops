@@ -96,7 +96,7 @@ func newFixture(t *testing.T, mod func(*Config)) *fixture {
 		t.Fatal(err)
 	}
 	clk := &clock{t: t0}
-	sim, _ := action.Default().Lookup(echoID, 1)
+	sim, _ := action.DefaultWith(action.Options{Simulator: true}).Lookup(echoID, 1)
 	cnt := &counting{inner: sim.Impl}
 	cfg := Config{Trust: ts, HostID: hostID, AgentID: agentID, Allow: []AllowedAction{{echoID, 1}},
 		Actions: registry(t, cnt), Clock: clk.Now}

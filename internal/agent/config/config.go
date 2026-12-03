@@ -23,6 +23,7 @@ import (
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/agent/core"
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 // Defaults.
@@ -51,13 +52,16 @@ type Allowed struct {
 
 // File is the JSON document.
 type File struct {
-	StateDir      string     `json:"state_dir"`
-	HostID        string     `json:"host_id"`
-	AgentID       string     `json:"agent_id"` // empty until enrollment: the agent then refuses every command
-	TrustKeys     []TrustKey `json:"trust_keys"`
-	Allow         *[]Allowed `json:"allow"` // absent: only sakura.simulator.echo@1; present and empty: nothing
-	MaxConcurrent int        `json:"max_concurrent"`
-	MaxSkewSecs   int        `json:"max_skew_seconds"`
+	StateDir  string     `json:"state_dir"`
+	HostID    string     `json:"host_id"`
+	AgentID   string     `json:"agent_id"` // empty until enrollment: the agent then refuses every command
+	TrustKeys []TrustKey `json:"trust_keys"`
+	Allow     *[]Allowed `json:"allow"` // absent: exactly agent.ping@1, agent.version@1 and linux.facts@1 (the D0 actions, as the installer writes them); present and empty: nothing
+	// Simulator registers the test simulator adapter (sakura.simulator.echo@1). Default false (issue #105): the adapter is then not
+	// compiled into the registry, is never reported in Hello and cannot be allow-listed (the configuration is refused).
+	Simulator     bool `json:"simulator"`
+	MaxConcurrent int  `json:"max_concurrent"`
+	MaxSkewSecs   int  `json:"max_skew_seconds"`
 	// CertFile and CABundle (both absolute paths, both optional until enrollment) name the agent's client certificate and the
 	// pinned CA bundle that must have issued it (NEXT-017a). When CertFile is set, CABundle and AgentID are required and
 	// LoadIdentity cross-checks the certificate with agent_id, host_id and the private key in the state directory.
@@ -203,7 +207,7 @@ func Parse(b []byte) (*Loaded, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	allowed := []Allowed{{ActionID: "sakura.simulator.echo", Version: 1}}
+	allowed := []Allowed{{ActionID: "agent.ping", Version: 1}, {ActionID: "agent.version", Version: 1}, {ActionID: "linux.facts", Version: 1}}
 	if fl.Allow != nil {
 		allowed = *fl.Allow
 	}
@@ -213,6 +217,9 @@ func Parse(b []byte) (*Loaded, error) {
 	out := &Loaded{File: fl, Trust: ts}
 	seen := map[Allowed]bool{}
 	for _, a := range allowed {
+		if strings.HasPrefix(a.ActionID, task.SimulatorPrefix) && !fl.Simulator {
+			return nil, errors.New(`config: allow names a simulator action but "simulator" is not true (the simulator is disabled by default; it is for dev and lab only)`)
+		}
 		if a.ActionID == "" || a.Version < 1 || seen[a] {
 			return nil, errors.New("config: invalid or duplicate allow entry")
 		}

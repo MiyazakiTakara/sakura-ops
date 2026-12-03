@@ -29,7 +29,7 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.StateDir != DefaultStateDir || l.AgentID != "" || len(l.Allow) != 1 || l.Allow[0].ID != "sakura.simulator.echo" || l.MaxConcurrent != 1 || l.MaxSkewSecs != 30 {
+	if l.StateDir != DefaultStateDir || l.AgentID != "" || len(l.Allow) != 3 || l.Allow[0].ID != "agent.ping" || l.Allow[1].ID != "agent.version" || l.Allow[2].ID != "linux.facts" || l.Simulator || l.MaxConcurrent != 1 || l.MaxSkewSecs != 30 {
 		t.Fatalf("%+v", l)
 	}
 	l, err = Parse([]byte(doc(`,"allow":[],"agent_id":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"`)))

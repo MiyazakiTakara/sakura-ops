@@ -77,7 +77,7 @@ func (s *Service) Validate(format, source string) (Validation, error) {
 	if s.slugReserved(def.Task.Metadata.ID) {
 		return Validation{Reserved: true, Issues: []task.Issue{{Code: CodeReservedSlug, Path: "/metadata/id", Message: "this id belongs to a builtin task; builtin ids are reserved"}}}, nil
 	}
-	view, err := previewOf(def)
+	view, err := previewOf(s.cfg.Simulator, def)
 	if err != nil {
 		return Validation{}, err
 	}
@@ -280,7 +280,7 @@ func (s *Service) Publish(ctx context.Context, a admin.Actor, id string, revisio
 	if err != nil {
 		return VersionView{}, false, s.fail(ctx, a, ActionPublish, details, err)
 	}
-	view, err := versionView(row)
+	view, err := versionView(s.cfg.Simulator, row)
 	return view, created, err
 }
 
@@ -421,7 +421,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]Summary, string, err
 	out := make([]Summary, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Summary{Slug: r.Slug, Source: r.Source, Name: r.Name, LatestVersion: r.Version, Digest: r.Digest, Risk: r.Risk,
-			Availability: availability(r.Actions), Retired: r.Retired, PublishedAt: r.PublishedAt})
+			Availability: availability(s.cfg.Simulator, r.Actions), Retired: r.Retired, PublishedAt: r.PublishedAt})
 	}
 	return out, next, nil
 }
@@ -436,7 +436,7 @@ func (s *Service) GetTask(ctx context.Context, slug string) (TaskView, error) {
 		Versions: make([]VersionSummary, 0, len(rows))}
 	for _, r := range rows {
 		v.Versions = append(v.Versions, VersionSummary{Version: r.Version, Name: r.Name, Digest: r.Digest, Risk: r.Risk,
-			Capabilities: append([]string{}, r.Capabilities...), Availability: availability(r.Actions), PublishedAt: r.PublishedAt, PublishedBy: r.PublishedBy})
+			Capabilities: append([]string{}, r.Capabilities...), Availability: availability(s.cfg.Simulator, r.Actions), PublishedAt: r.PublishedAt, PublishedBy: r.PublishedBy})
 	}
 	return v, nil
 }
@@ -448,5 +448,5 @@ func (s *Service) GetVersion(ctx context.Context, slug string, version int) (Ver
 	if err != nil {
 		return VersionView{}, err
 	}
-	return versionView(r)
+	return versionView(s.cfg.Simulator, r)
 }

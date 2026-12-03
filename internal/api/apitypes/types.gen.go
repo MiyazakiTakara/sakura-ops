@@ -274,6 +274,21 @@ func (e EffectiveSourceKind) Valid() bool {
 	}
 }
 
+// Defines values for EffectiveTaskBlockedBy.
+const (
+	EffectiveTaskBlockedBySimulatorDisabled EffectiveTaskBlockedBy = "simulator_disabled"
+)
+
+// Valid indicates whether the value is a known member of the EffectiveTaskBlockedBy enum.
+func (e EffectiveTaskBlockedBy) Valid() bool {
+	switch e {
+	case EffectiveTaskBlockedBySimulatorDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EffectiveTaskReason.
 const (
 	EffectiveTaskReasonAdapterNotAccepted EffectiveTaskReason = "adapter_not_accepted"
@@ -583,6 +598,21 @@ func (e PlanCapabilityRefusedErrorCode) Valid() bool {
 	case CapabilityMissing:
 		return true
 	case CapabilityUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlanCheckBlockedBy.
+const (
+	PlanCheckBlockedBySimulatorDisabled PlanCheckBlockedBy = "simulator_disabled"
+)
+
+// Valid indicates whether the value is a known member of the PlanCheckBlockedBy enum.
+func (e PlanCheckBlockedBy) Valid() bool {
+	switch e {
+	case PlanCheckBlockedBySimulatorDisabled:
 		return true
 	default:
 		return false
@@ -955,6 +985,21 @@ func (e ServiceStatusDatabaseStatus) Valid() bool {
 	}
 }
 
+// Defines values for SimulatorDisabledErrorCode.
+const (
+	SimulatorDisabledErrorCodeSimulatorDisabled SimulatorDisabledErrorCode = "simulator_disabled"
+)
+
+// Valid indicates whether the value is a known member of the SimulatorDisabledErrorCode enum.
+func (e SimulatorDisabledErrorCode) Valid() bool {
+	switch e {
+	case SimulatorDisabledErrorCodeSimulatorDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StepRunState.
 const (
 	StepRunStateBlocked   StepRunState = "blocked"
@@ -1009,6 +1054,21 @@ func (e TaskSource) Valid() bool {
 	case TaskSourceBuiltin:
 		return true
 	case TaskSourceCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskAvailabilityBlockedBy.
+const (
+	TaskAvailabilityBlockedBySimulatorDisabled TaskAvailabilityBlockedBy = "simulator_disabled"
+)
+
+// Valid indicates whether the value is a known member of the TaskAvailabilityBlockedBy enum.
+func (e TaskAvailabilityBlockedBy) Valid() bool {
+	switch e {
+	case TaskAvailabilityBlockedBySimulatorDisabled:
 		return true
 	default:
 		return false
@@ -1611,8 +1671,10 @@ type EffectiveSourceKind string
 
 // EffectiveTask defines model for EffectiveTask.
 type EffectiveTask struct {
-	Digest string `json:"digest"`
-	Name   string `json:"name"`
+	// BlockedBy Same meaning as `TaskAvailability.blocked_by` (issue
+	BlockedBy *EffectiveTaskBlockedBy `json:"blocked_by,omitempty"`
+	Digest    string                  `json:"digest"`
+	Name      string                  `json:"name"`
 
 	// Reason Present when `runnable` is false.
 	Reason   *EffectiveTaskReason `json:"reason,omitempty"`
@@ -1621,6 +1683,9 @@ type EffectiveTask struct {
 	Slug     string               `json:"slug"`
 	Version  int                  `json:"version"`
 }
+
+// EffectiveTaskBlockedBy Same meaning as `TaskAvailability.blocked_by` (issue
+type EffectiveTaskBlockedBy string
 
 // EffectiveTaskReason Present when `runnable` is false.
 type EffectiveTaskReason string
@@ -2032,9 +2097,12 @@ type PlanCapabilityRefusedErrorCode string
 
 // PlanCheck defines model for PlanCheck.
 type PlanCheck struct {
-	CheckedAt  time.Time `json:"checked_at"`
-	Ok         bool      `json:"ok"`
-	PlanDigest string    `json:"plan_digest"`
+	// BlockedBy Present when the plan has a simulator action and the hub runs with `-simulator=off` (issue #105). The `reasons` then
+	// contain `action_unavailable` (the vocabulary is unchanged); `blocked_by` says it is the operator's switch.
+	BlockedBy  *PlanCheckBlockedBy `json:"blocked_by,omitempty"`
+	CheckedAt  time.Time           `json:"checked_at"`
+	Ok         bool                `json:"ok"`
+	PlanDigest string              `json:"plan_digest"`
 
 	// PlanId UUID, lower-case canonical form.
 	PlanId UUID        `json:"plan_id"`
@@ -2044,6 +2112,10 @@ type PlanCheck struct {
 	Reasons []PlanReason      `json:"reasons"`
 	Targets []PlanCheckTarget `json:"targets"`
 }
+
+// PlanCheckBlockedBy Present when the plan has a simulator action and the hub runs with `-simulator=off` (issue #105). The `reasons` then
+// contain `action_unavailable` (the vocabulary is unchanged); `blocked_by` says it is the operator's switch.
+type PlanCheckBlockedBy string
 
 // PlanCheckTarget defines model for PlanCheckTarget.
 type PlanCheckTarget struct {
@@ -2525,6 +2597,21 @@ type SetHostEnvRequest struct {
 	Env HostEnv `json:"env"`
 }
 
+// SimulatorDisabledError defines model for SimulatorDisabledError.
+type SimulatorDisabledError struct {
+	// Action The simulator action id, with `@<version>` when found per host. `host_id` is present only when found on one host.
+	Action *string                    `json:"action,omitempty"`
+	Code   SimulatorDisabledErrorCode `json:"code"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId    *UUID  `json:"host_id,omitempty"`
+	Message   string `json:"message"`
+	RequestId string `json:"request_id"`
+}
+
+// SimulatorDisabledErrorCode defines model for SimulatorDisabledError.Code.
+type SimulatorDisabledErrorCode string
+
 // StepRunState defines model for StepRunState.
 type StepRunState string
 
@@ -2543,12 +2630,22 @@ type TaskSource string
 
 // TaskAvailability defines model for TaskAvailability.
 type TaskAvailability struct {
+	// BlockedBy Present, with `reason` `adapter_not_accepted`, when the task has a `sakura.simulator.*` action and the hub runs with
+	// `-simulator=off` (the default, issue #105): the operator disabled the simulator, it is not a missing adapter. A separate
+	// field so that the `reason` vocabulary stays as it was.
+	BlockedBy *TaskAvailabilityBlockedBy `json:"blocked_by,omitempty"`
+
 	// Reason Present when `runnable` is false.
 	Reason *TaskAvailabilityReason `json:"reason,omitempty"`
 
 	// Runnable Every action of the version has an accepted adapter. A catalog fact, not a promise of execution.
 	Runnable bool `json:"runnable"`
 }
+
+// TaskAvailabilityBlockedBy Present, with `reason` `adapter_not_accepted`, when the task has a `sakura.simulator.*` action and the hub runs with
+// `-simulator=off` (the default, issue #105): the operator disabled the simulator, it is not a missing adapter. A separate
+// field so that the `reason` vocabulary stays as it was.
+type TaskAvailabilityBlockedBy string
 
 // TaskAvailabilityReason Present when `runnable` is false.
 type TaskAvailabilityReason string
@@ -2933,6 +3030,9 @@ type RunConflict = RunConflictError
 
 // RunRefused defines model for RunRefused.
 type RunRefused = RunRefusedError
+
+// SimulatorDisabled defines model for SimulatorDisabled.
+type SimulatorDisabled = SimulatorDisabledError
 
 // Unauthenticated Error envelope (docs/23-api-contract.md). Carries no traceback and no
 // cross-scope data. `field_errors` is omitted when no field-level error exists.

@@ -92,6 +92,29 @@ describe('plan refusals about one host and action (issue #97)', () => {
 		}
 	});
 
+	it('simulator_disabled (423) keeps its action and shows a real reason, not a generic failure (issue #105)', async () => {
+		const res = await createPlan(
+			answer(
+				423,
+				refusal({
+					code: 'simulator_disabled',
+					message: 'The simulator is disabled on this server.',
+					action: 'sakura.simulator.echo'
+				})
+			),
+			body
+		);
+		if (res.ok) throw new Error('refusal expected');
+		expect(res).toMatchObject({
+			status: 423,
+			code: 'simulator_disabled',
+			action: 'sakura.simulator.echo'
+		});
+		const text = runFailureMessage(res, 'plan_create');
+		expect(text).toContain('Symulator jest wyłączony');
+		expect(text).toContain('Nic nie zostało utworzone');
+	});
+
 	it('without a host or action the message still reads', () => {
 		const text = runFailureMessage(
 			{ ok: false, status: 424, code: 'capability_missing', fieldErrors: [] },

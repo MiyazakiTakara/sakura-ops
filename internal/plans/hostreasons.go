@@ -5,7 +5,7 @@ import "sort"
 // hostPlanLevel are the recheck reasons that are about the plan, not one host.
 var hostPlanLevel = map[Reason]bool{
 	ReasonIntegrity: true, ReasonCancelled: true, ReasonExpired: true, ReasonTaskRetired: true,
-	ReasonTaskDigestMismatch: true, ReasonActionUnavailable: true,
+	ReasonTaskDigestMismatch: true, ReasonActionUnavailable: true, ReasonSimulatorDisabled: true,
 }
 
 // HostReasons returns the recheck reasons that stop a command for one host: plan-level ones and that host's own.

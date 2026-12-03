@@ -26,15 +26,20 @@ const (
 	agent = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 )
 
-func setup(t *testing.T, agentID string) (cfgPath, state string) {
+func setup(t *testing.T, agentID string) (cfgPath, state string) { return setupWith(t, agentID, "") }
+
+// simOptIn is the explicit opt-in of the simulator (issue #105): the switch AND the allow-list entry.
+const simOptIn = `,"simulator":true,"allow":[{"action_id":"sakura.simulator.echo","version":1}]`
+
+func setupWith(t *testing.T, agentID, extra string) (cfgPath, state string) {
 	d := t.TempDir()
 	state = filepath.Join(d, "state")
 	if err := os.Mkdir(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	p := key().Public().(ed25519.PublicKey)
-	doc := fmt.Sprintf(`{"state_dir":%q,"host_id":%q,"agent_id":%q,"trust_keys":[{"key_id":%q,"public_key":%q}]}`,
-		state, host, agentID, signing.KeyID(p), hex.EncodeToString(p))
+	doc := fmt.Sprintf(`{"state_dir":%q,"host_id":%q,"agent_id":%q,"trust_keys":[{"key_id":%q,"public_key":%q}]%s}`,
+		state, host, agentID, signing.KeyID(p), hex.EncodeToString(p), extra)
 	cfgPath = filepath.Join(d, "agent.json")
 	if err := os.WriteFile(cfgPath, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
@@ -67,7 +72,7 @@ func TestCheckSummary(t *testing.T) {
 		t.Fatal(code, errb.String())
 	}
 	s := out.String()
-	for _, want := range []string{"config: ok", "enrolled: false", "allow: sakura.simulator.echo@1", "trusted_key: ed25519:", "not_enrolled"} {
+	for _, want := range []string{"config: ok", "enrolled: false", "simulator: false", "allow: agent.ping@1", "allow: agent.version@1", "allow: linux.facts@1", "trusted_key: ed25519:", "not_enrolled"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in %q", want, s)
 		}
@@ -119,7 +124,7 @@ func signedFiles(t *testing.T, agentID string) (envPath, sigPath string) {
 }
 
 func TestOfferFileEndToEnd(t *testing.T) {
-	cfg, state := setup(t, agent)
+	cfg, state := setupWith(t, agent, simOptIn) // the simulator is opt-in (issue #105)
 	envPath, sigPath := signedFiles(t, agent)
 	e, out, errb := testEnv(os.Geteuid())
 	if code := run([]string{"offer-file", "-config", cfg, "-envelope", envPath, "-signature", sigPath}, e); code != exitOK {

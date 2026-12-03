@@ -202,7 +202,7 @@ func row(t *testing.T, src []byte) VersionRow {
 func TestEffectiveSourcesAndRunnable(t *testing.T) {
 	t.Parallel()
 	f := &fakeStore{tasks: map[string]TaskInfo{pingDigest: {Slug: "agent-ping", Version: 1, Name: "Ping", Digest: pingDigest, Risk: "D0", Actions: []string{task.SimulatorEchoID}}}}
-	svc := New(f, Config{}, nil)
+	svc := New(f, Config{Simulator: task.SimulatorLab}, nil) // the fixture task uses the simulator action: opt in (issue #105)
 
 	// No profile: global defaults only.
 	f.in = HostInput{HostID: "h", State: "pending", PolicyRev: 1}
@@ -230,6 +230,12 @@ func TestEffectiveSourcesAndRunnable(t *testing.T) {
 	f.in.State = "suspended"
 	if e, _ = svc.Effective(context.Background(), authz.Visibility{}, "h"); e.Tasks[0].Runnable || e.Tasks[0].Reason != ReasonHostNotActive {
 		t.Fatalf("suspended host: %+v", e.Tasks)
+	}
+	// With the simulator off (the default) the same simulator task is not runnable: adapter_not_accepted plus blocked_by simulator_disabled.
+	f.in.State = "active"
+	off := New(f, Config{}, nil)
+	if e, _ = off.Effective(context.Background(), authz.Visibility{}, "h"); e.Tasks[0].Runnable || e.Tasks[0].Reason != task.ReasonAdapterNotAccepted || e.Tasks[0].BlockedBy != task.ReasonSimulatorDisabled {
+		t.Fatalf("simulator off: %+v", e.Tasks)
 	}
 	// An action without an accepted adapter stays blocked on an active host.
 	f.in.State = "active"

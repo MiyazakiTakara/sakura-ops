@@ -184,7 +184,7 @@ func TestOpenRefusesUnimplementedAllow(t *testing.T) {
 	d := t.TempDir()
 	os.Chmod(d, 0o700)
 	ts, _ := signing.NewTrustSet(pub(keyA))
-	_, err := Open(d, Config{Trust: ts, HostID: hostID, Actions: action.Default(), Allow: []AllowedAction{{"linux.resources", 1}}})
+	_, err := Open(d, Config{Trust: ts, HostID: hostID, Actions: action.DefaultWith(action.Options{Simulator: true}), Allow: []AllowedAction{{"linux.resources", 1}}})
 	if err == nil {
 		t.Fatal("must refuse")
 	}
@@ -703,7 +703,7 @@ func FuzzOffer(f *testing.F) {
 	ts, _ := signing.NewTrustSet(pub(keyA))
 	clk := &clock{t: t0}
 	cnt := &counting{}
-	sim, _ := action.Default().Lookup(echoID, 1)
+	sim, _ := action.DefaultWith(action.Options{Simulator: true}).Lookup(echoID, 1)
 	cnt.inner = sim.Impl
 	cfg := Config{Trust: ts, HostID: hostID, AgentID: agentID, Allow: []AllowedAction{{echoID, 1}}, Actions: registry(f, cnt), Clock: clk.Now}
 	c, err := Open(dir, cfg)

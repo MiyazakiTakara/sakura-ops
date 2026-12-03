@@ -1954,6 +1954,13 @@ export interface components {
              * @enum {string}
              */
             reason?: "adapter_not_accepted";
+            /**
+             * @description Present, with `reason` `adapter_not_accepted`, when the task has a `sakura.simulator.*` action and the hub runs with
+             *     `-simulator=off` (the default, issue #105): the operator disabled the simulator, it is not a missing adapter. A separate
+             *     field so that the `reason` vocabulary stays as it was.
+             * @enum {string}
+             */
+            blocked_by?: "simulator_disabled";
         };
         TaskInput: {
             name: string;
@@ -2533,6 +2540,11 @@ export interface components {
              * @enum {string}
              */
             reason?: "adapter_not_accepted" | "host_not_active";
+            /**
+             * @description Same meaning as `TaskAvailability.blocked_by` (issue
+             * @enum {string}
+             */
+            blocked_by?: "simulator_disabled";
         };
         EffectiveConfig: {
             host_id: components["schemas"]["UUID"];
@@ -2657,6 +2669,12 @@ export interface components {
             reason?: components["schemas"]["PlanReason"];
             /** @description Every reason of the plan and of all targets, in priority order; `reason` is the first. */
             reasons: components["schemas"]["PlanReason"][];
+            /**
+             * @description Present when the plan has a simulator action and the hub runs with `-simulator=off` (issue #105). The `reasons` then
+             *     contain `action_unavailable` (the vocabulary is unchanged); `blocked_by` says it is the operator's switch.
+             * @enum {string}
+             */
+            blocked_by?: "simulator_disabled";
             targets: components["schemas"]["PlanCheckTarget"][];
         };
         PlanRefusedError: {
@@ -2681,6 +2699,15 @@ export interface components {
             host_id: components["schemas"]["UUID"];
             /** @description The action as `<id>@<version>`. */
             action: string;
+        };
+        SimulatorDisabledError: {
+            /** @enum {string} */
+            code: "simulator_disabled";
+            message: string;
+            request_id: string;
+            host_id?: components["schemas"]["UUID"];
+            /** @description The simulator action id, with `@<version>` when found per host. `host_id` is present only when found on one host. */
+            action?: string;
         };
         /**
          * @description `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
@@ -3090,6 +3117,19 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["PlanCapabilityRefusedError"];
+            };
+        };
+        /**
+         * @description The task has a `sakura.simulator.*` action and the hub runs with `-simulator=off`, the default (issue #105, owner decision of
+         *     2026-12-02: no simulator in a deployed homelab). Applies to plan creation and to run start, also for a plan that was created
+         *     while the simulator was on. Nothing was stored. A separate status and body so that the 422 and 424 vocabularies stay as they were.
+         */
+        SimulatorDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["SimulatorDisabledError"];
             };
         };
         /**
@@ -5419,6 +5459,7 @@ export interface operations {
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["PlanRefused"];
+            423: components["responses"]["SimulatorDisabled"];
             424: components["responses"]["PlanCapabilityRefused"];
             503: components["responses"]["Unavailable"];
         };
@@ -5550,6 +5591,7 @@ export interface operations {
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["RunConflict"];
             422: components["responses"]["RunRefused"];
+            423: components["responses"]["SimulatorDisabled"];
             424: components["responses"]["RunCapabilityRefused"];
             503: components["responses"]["Unavailable"];
         };

@@ -5,6 +5,7 @@ import {
 	checkSlug,
 	NO_FILTERS,
 	NOT_RUNNABLE,
+	notRunnableWhy,
 	availabilityLabel,
 	parseFilters,
 	parseVersion,
@@ -75,6 +76,19 @@ describe('labels', () => {
 			NOT_RUNNABLE
 		);
 		expect(NOT_RUNNABLE).toBe('niedostępne: adapter nieodebrany');
+	});
+	it('labels the simulator switch as its own state, not as a missing adapter (issue #105)', () => {
+		const off = {
+			runnable: false,
+			reason: 'adapter_not_accepted',
+			blocked_by: 'simulator_disabled'
+		} as const;
+		expect(availabilityLabel(off)).toBe('niedostępne: symulator wyłączony na serwerze');
+		expect(availabilityLabel(off)).not.toBe(NOT_RUNNABLE);
+		expect(notRunnableWhy(off)).toContain('symulator jest wyłączony');
+		expect(notRunnableWhy({ runnable: false, reason: 'adapter_not_accepted' })).toContain(
+			'adaptera'
+		);
 	});
 });
 

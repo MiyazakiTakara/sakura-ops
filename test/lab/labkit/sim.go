@@ -87,7 +87,7 @@ func (l *Lab) StartFleet(ctx context.Context, admin *Client, n int, log *slog.Lo
 			f.Stop()
 			return nil, err
 		}
-		c, err := core.Open(cfg.StateDir, core.Config{Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.Default(),
+		c, err := core.Open(cfg.StateDir, core.Config{Trust: cfg.Trust, HostID: cfg.HostID, AgentID: cfg.AgentID, Allow: cfg.Allow, Actions: action.DefaultWith(action.Options{Simulator: true}),
 			MaxConcurrent: cfg.MaxConcurrent, MaxSkew: time.Duration(cfg.MaxSkewSecs) * time.Second})
 		if err != nil {
 			f.Stop()
