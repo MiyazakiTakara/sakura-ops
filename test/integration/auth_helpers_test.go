@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,9 @@ type authOpts struct {
 	// simOff turns the simulator switch OFF for the hub under test. The harness opts in (-simulator=lab) explicitly by default because
 	// nearly every test uses a simulator task; the tests of the switch itself set this (issue #105).
 	simOff bool
+	// trustedProxy is the one peer address whose X-SakuraOps-Client-IP the hub honours (zero: none, the default). The test server's peer is
+	// 127.0.0.1, which the flag refuses on purpose, so the tests set the option directly.
+	trustedProxy netip.Addr
 	// streams bounds the run event streams (zero: the defaults).
 	streams httpserver.RunStreamConfig
 	// shutdown, when set, ends every open run stream with closed:shutdown once closed.
@@ -176,6 +180,7 @@ func startAuthEnv(t *testing.T, c *cluster, db string, clock *fakeClock, o authO
 		httpserver.WithTokens(apitoken.New(st, clock.Now, log)),
 		httpserver.WithSettings(settings.New(st, settings.Config{ReauthWindow: o.reauth, Now: clock.Now}, log)),
 		httpserver.WithReadiness(httpserver.DBReadiness{Store: st, Required: migrations.LatestVersion(), Log: log}),
+		httpserver.WithTrustedProxy(o.trustedProxy, log),
 		httpserver.WithAuth(svc, cfg, log))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

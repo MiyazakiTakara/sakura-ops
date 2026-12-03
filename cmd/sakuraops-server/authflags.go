@@ -32,6 +32,7 @@ var (
 	argonTime       = flag.Uint("argon2-time", uint(passwd.DefaultParams().Time), "Argon2id passes for new password hashes")
 	argonThreads    = flag.Uint("argon2-threads", uint(passwd.DefaultParams().Threads), "Argon2id parallelism for new password hashes")
 	reauthWindow    = flag.Duration("reauth-window", admin.DefaultReauthWindow, "how long a password confirmation unlocks administrative mutations (1m to 15m)")
+	trustedProxy    = flag.String("trusted-proxy", "", "ONE IP address of a reverse proxy whose "+httpserver.ClientIPHeader+" header names the client (the TLS front on its private network); empty = none (default). No CIDR, list, host name, 0.0.0.0, ::, loopback or multicast")
 	hashConcurrency = flag.Int("argon2-concurrency", 4, "maximum concurrent password hash operations (each uses -argon2-memory-kib)")
 	simulatorFlag   = flag.String("simulator", "off", "off or lab: whether the test simulator (sakura.simulator.* actions) may be planned and run. Default off (fail closed): a deployed hub must never enable it; the worker, signer and gateway have the same flag and must agree")
 )

@@ -164,7 +164,7 @@ func newServer(addr string, h http.Handler, cfg *tls.Config) *http.Server {
 // non-standard client-address headers and the request-rewriting overrides some stacks honour.
 var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded",
 	"X-Real-Ip", "Via", "True-Client-Ip", "Cf-Connecting-Ip", "X-Client-Ip", "Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip",
-	"X-Original-Url", "X-Rewrite-Url", "X-Http-Method-Override", "X-Method-Override", "X-Http-Method"}
+	"X-Sakuraops-Client-Ip", "X-Original-Url", "X-Rewrite-Url", "X-Http-Method-Override", "X-Method-Override", "X-Http-Method"}
 
 // limitedPaths are the endpoints that check a password; they are limited per client address.
 var limitedPaths = map[string]bool{"/api/v1/auth/login": true, "/api/v1/auth/reauth": true, "/api/v1/auth/password": true}
