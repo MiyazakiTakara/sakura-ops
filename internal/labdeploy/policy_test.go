@@ -140,6 +140,13 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"secret from environment", "  signer_key: # Ed25519 command-signing key: signer only\n    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/signer_key", "  signer_key:\n    environment: SIGNER_KEY", "exactly {file"},
 		{"secret path with default", "${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/worker_password", "../../.dev-secrets/worker_password", "required variable"},
 		{"simulator flag", `      - "lab-worker-1"`, `      - "lab-worker-1"` + "\n      - \"-simulator\"", "simulator"},
+		// Issue #105: every simulator-capable service says `-simulator off`; nothing else may mention the simulator.
+		{"simulator lab on the worker", "      - \"lab-worker-1\"\n      - \"-simulator\"\n      - \"off\"", "      - \"lab-worker-1\"\n      - \"-simulator\"\n      - \"lab\"", "must be followed by exactly"},
+		{"simulator switch missing on the worker", "      - \"lab-worker-1\"\n      - \"-simulator\"\n      - \"off\"", "      - \"lab-worker-1\"", "`-simulator`, `off` exactly once"},
+		{"simulator switch missing on the gateway", "      - \"lab-gateway-1\"\n      - \"-simulator\"\n      - \"off\"", "      - \"lab-gateway-1\"", "`-simulator`, `off` exactly once"},
+		{"simulator switch missing on the signer", "      - \"10003\"\n      - \"-simulator\"\n      - \"off\"", "      - \"10003\"", "`-simulator`, `off` exactly once"},
+		{"simulator switch twice on the hub", "      - \"-simulator\"\n      - \"off\"\n    secrets:\n      - app_database_url", "      - \"-simulator\"\n      - \"off\"\n      - \"-simulator\"\n      - \"off\"\n    secrets:\n      - app_database_url", "found 2"},
+		{"simulator equals form", "      - \"lab-worker-1\"\n      - \"-simulator\"\n      - \"off\"", "      - \"lab-worker-1\"\n      - \"-simulator=off\"", "enables a lab or simulator feature"},
 		{"dev cookies", `      - "-public-origin"`, `      - "-insecure-dev-cookies"` + "\n      - \"-public-origin\"", "insecure-dev-cookies"},
 		{"listen on all interfaces", `      - "0.0.0.0:8443"`, `      - "0.0.0.0:9999"`, "all interfaces"},
 		{"network not internal", "  db_signer:\n    internal: true", "  db_signer:\n    internal: false", "must be internal"},

@@ -298,6 +298,13 @@ images_clean() {
   done
   for img in hub signer issuer gateway worker; do
     v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}{{json .Args}}' "$(cid "${img}")")"
+    # Issue #105: hub, signer, gateway and worker run with the explicit pair `-simulator off` (the only allowed mention); the
+    # issuer has no such flag. Anything else that mentions the simulator, or any lab flag, fails.
+    case "${img}" in
+      hub | signer | gateway | worker)
+        if grep -q '"-simulator","off"' <<<"${v}"; then ok "the ${img} container runs with -simulator off"; else bad "the ${img} container does not run with an explicit -simulator off"; fi ;;
+    esac
+    v="${v//\"-simulator\",\"off\"/}"
     if grep -Eqi 'simulator|gatewaylab|insecure-dev|lab-seam' <<<"${v}"; then bad "the ${img} container runs with a simulator or lab flag"; else ok "the ${img} container runs without a simulator or lab flag"; fi
   done
 }
