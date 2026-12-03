@@ -27,7 +27,8 @@ var spec = map[string]serviceSpec{
 	"postgres":     {secrets: []string{"postgres_password"}, networks: []string{"db_setup", "db_hub", "db_worker", "db_signer", "db_issuer", "db_gateway"}},
 	"db-bootstrap": {secrets: []string{"postgres_pgpass", "migrator_password", "app_password", "signer_password", "issuer_password", "gateway_password", "worker_password"}, networks: []string{"db_setup"}, oneShot: true},
 	"migrate":      {secrets: []string{"migrator_database_url"}, networks: []string{"db_setup"}, oneShot: true},
-	"hub":          {secrets: []string{"app_database_url"}, networks: []string{"db_hub", "hub_edge"}, ports: []string{"8080"}},
+	"hub":          {secrets: []string{"app_database_url"}, networks: []string{"db_hub", "front_hub"}},
+	"front":        {secrets: []string{"front_tls_crt", "front_tls_key"}, networks: []string{"front_hub", "front_edge"}, ports: []string{"9443"}},
 	"signer":       {secrets: []string{"signer_key", "signer_database_url"}, networks: []string{"db_signer"}},
 	"issuer":       {secrets: []string{"issuer_database_url", "issuer_ca_key", "issuer_ca_crt"}, networks: []string{"db_issuer"}},
 	"gateway":      {secrets: []string{"gateway_database_url", "gateway_tls_crt", "gateway_tls_key", "gateway_client_ca"}, networks: []string{"db_gateway", "gw_edge"}, ports: []string{"8443"}},
@@ -35,7 +36,18 @@ var spec = map[string]serviceSpec{
 }
 
 // Networks that carry a published loopback port: not internal, but without IP masquerading.
-var edgeNetworks = map[string]bool{"hub_edge": true, "gw_edge": true}
+var edgeNetworks = map[string]bool{"front_edge": true, "gw_edge": true}
+
+// portEnv names the one variable family that may move the bind address of a published port (an explicit LAN opt-in, always HTTPS or mTLS,
+// never plain HTTP: the hub publishes nothing). The default of every one of them is 127.0.0.1.
+var portEnv = map[string]string{"front": "FRONT", "gateway": "GATEWAY"}
+
+func portAllowed(service, p string) bool {
+	cp := firstOr(spec[service].ports)
+	host := regexp.MustCompile(`^127\.0\.0\.1:(\$\{SAKURAOPS_LAB_` + portEnv[service] + `_PORT:-[0-9]+\}|[0-9]+):` + cp + `$`)
+	lan := regexp.MustCompile(`^\$\{SAKURAOPS_LAB_` + portEnv[service] + `_BIND:-127\.0\.0\.1\}:(\$\{SAKURAOPS_LAB_` + portEnv[service] + `_PORT:-[0-9]+\}|[0-9]+):` + cp + `$`)
+	return host.MatchString(p) || lan.MatchString(p)
+}
 
 var namedVolumes = map[string]bool{"pgdata": true, "signer_run": true, "issuer_run": true}
 
@@ -108,7 +120,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			if m["internal"] == true || opts["com.docker.network.bridge.enable_ip_masquerade"] != "false" {
 				bad("network %s: an edge network must have enable_ip_masquerade \"false\" (no route to the internet)", n)
 			}
-		case strings.HasPrefix(n, "db_"):
+		case strings.HasPrefix(n, "db_") || n == "front_hub":
 			if m["internal"] != true {
 				bad("network %s: a database network must be internal: true", n)
 			}
@@ -235,9 +247,12 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 				break
 			}
 			ps, ok := p.(string)
-			if !ok || !strings.HasPrefix(ps, "127.0.0.1:") || !strings.HasSuffix(ps, ":"+sp.ports[0]) {
-				bad("service %s: published port %v must be 127.0.0.1:<host port>:%s", name, p, firstOr(sp.ports))
+			if !ok || !portAllowed(name, ps) {
+				bad("service %s: published port %v must be 127.0.0.1:<host port>:%s (or the documented ${SAKURAOPS_LAB_%s_BIND:-127.0.0.1} form)", name, p, firstOr(sp.ports), portEnv[name])
 			}
+		}
+		if len(sp.ports) > 0 && len(ports) != 1 {
+			bad("service %s: must publish exactly one port, found %d", name, len(ports))
 		}
 
 		// Networks: exactly the allowed ones, all internal or edge.
@@ -297,6 +312,9 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			}
 		}
 		checkNoSimulator(name, s, bad)
+		if name == "front" {
+			checkFrontArgs(strList(s["command"]), bad)
+		}
 
 		// Volumes: named volumes of the design, the roles.sql bind, nothing else. Never the docker socket or a host path.
 		for _, vol := range anyList(s["volumes"]) {
@@ -317,7 +335,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 
 		// Image: built here, tagged locally; never a registry image, never latest.
 		img, _ := s["image"].(string)
-		if !strings.HasPrefix(img, "sakuraops-lab-") || !strings.HasSuffix(img, ":local") {
+		if !strings.HasPrefix(img, "sakuraops-lab-") || !(strings.HasSuffix(img, ":local") || strings.HasSuffix(img, ":${SAKURAOPS_LAB_TAG:-local}")) {
 			bad("service %s: image %q must be a locally built sakuraops-lab-*:local image", name, img)
 		}
 		if b, ok := s["build"].(map[string]any); ok {
@@ -335,7 +353,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 	}
 	// A database network connects PostgreSQL and the service(s) it is named for, and no other.
 	for n := range networks {
-		if !strings.HasPrefix(n, "db_") {
+		if !strings.HasPrefix(n, "db_") && n != "front_hub" {
 			continue
 		}
 		var members []string
@@ -347,7 +365,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		}
 		sort.Strings(members)
 		want := map[string][]string{
-			"db_setup": {"db-bootstrap", "migrate", "postgres"}, "db_hub": {"hub", "postgres"}, "db_worker": {"postgres", "worker"},
+			"db_setup": {"db-bootstrap", "migrate", "postgres"}, "db_hub": {"hub", "postgres"}, "front_hub": {"front", "hub"}, "db_worker": {"postgres", "worker"},
 			"db_signer": {"postgres", "signer"}, "db_issuer": {"issuer", "postgres"}, "db_gateway": {"gateway", "postgres"},
 		}[n]
 		if !sameSet(members, want) {
@@ -437,7 +455,7 @@ func checkNoSimulator(name string, s map[string]any, bad func(string, ...any)) {
 				bad("service %s: %q enables a lab or simulator feature (%s)", name, a, w)
 			}
 		}
-		if strings.Contains(a, "0.0.0.0") && !(name == "hub" && a == "0.0.0.0:8080") && !(name == "gateway" && a == "0.0.0.0:8443") {
+		if strings.Contains(a, "0.0.0.0") && !(name == "hub" && a == "0.0.0.0:8080") && !(name == "gateway" && a == "0.0.0.0:8443") && !(name == "front" && a == "0.0.0.0:9443") {
 			bad("service %s: %q listens on all interfaces", name, a)
 		}
 	}
@@ -603,7 +621,7 @@ func SecretOwners(script string) (map[string]int, error) {
 	}
 	// printf ... | put_text NAME "${UID_X}"   /   place SRC NAME "${UID_X}" ["${GID_Y}"]
 	put := regexp.MustCompile(`put_text\s+(\S+)\s+("\$\{UID_[A-Z]+\}")`)
-	place := regexp.MustCompile(`(?m)^place\s+\S+\s+(\S+)\s+("\$\{UID_[A-Z]+\}")`)
+	place := regexp.MustCompile(`(?m)^\s*place\s+\S+\s+(\S+)\s+("\$\{UID_[A-Z]+\}")`)
 	for _, re := range []*regexp.Regexp{put, place} {
 		for _, m := range re.FindAllStringSubmatch(script, -1) {
 			n, err := uid(m[2])

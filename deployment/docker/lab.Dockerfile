@@ -9,7 +9,7 @@
 #
 # uid/gid plan (docs/dev/lab-deploy.md, "Identities"): signer 10004:10010 (group 10010 = the signer socket group, shared with
 # the worker), issuer 10006:10011 (group 10011 = the issuer socket group, reserved for the enrollment process of part C),
-# worker 10003, gateway 10005. Keep these numbers in step with compose.lab.yaml (TestLabComposePolicy checks the pairing).
+# worker 10003, gateway 10005, front 10009 (the TLS front; 10008 stays reserved for the enrollment process). Keep these numbers in step with compose.lab.yaml (TestLabComposePolicy checks the pairing).
 
 # --- Build: one static binary per service, built WITHOUT build tags ---
 # golang:1.27.4-trixie
@@ -26,7 +26,7 @@ COPY builtin/ ./builtin/
 # No -tags: the gatewaylab seam (internal/gateway/server/labseam.go) and every other lab seam stay out of the binaries.
 # The loop fails the build if a binary reports any build tag at all, and if the seam's symbols (LabPushRaw, "gateway lab seam") are in one.
 RUN set -eu; \
-    for b in sakuraops-worker sakuraops-signer sakuraops-gateway sakuraops-issuer sakuraops-probe; do \
+    for b in sakuraops-worker sakuraops-signer sakuraops-gateway sakuraops-issuer sakuraops-front sakuraops-probe; do \
       go build -trimpath -ldflags='-s -w' -o "/out/${b}" "./cmd/${b}"; \
       if go version -m "/out/${b}" | grep -Eq 'build[[:space:]]+-tags'; then echo "${b}: built with build tags" >&2; exit 1; fi; \
       if grep -aqE 'LabPushRaw|gateway lab seam' "/out/${b}"; then echo "${b}: contains the gatewaylab seam" >&2; exit 1; fi; \
@@ -65,3 +65,10 @@ COPY --from=build /out/sakuraops-probe /sakuraops-probe
 USER 10005:10005
 EXPOSE 8443
 ENTRYPOINT ["/sakuraops-gateway"]
+
+FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS front
+COPY --from=build /out/sakuraops-front /sakuraops-front
+COPY --from=build /out/sakuraops-probe /sakuraops-probe
+USER 10009:10009
+EXPOSE 9443
+ENTRYPOINT ["/sakuraops-front"]

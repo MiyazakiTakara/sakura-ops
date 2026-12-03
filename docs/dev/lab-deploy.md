@@ -8,9 +8,12 @@ This is the design of the whole of #105 and the status of each part. It is a sub
 
 | Part | Content | Status |
 | --- | --- | --- |
-| **A** | Isolated topology (hub, PostgreSQL, one-shot role bootstrap, one-shot migrate, worker, signer, gateway, issuer), per-service identities, secrets and networks, health and start order, lab secret and key generator, CI job `Lab Compose` | **This PR.** Implemented; CI result in the PR. |
-| **B** | TLS for the UI with owner-provided certificate files, L4 mTLS passthrough for the gateway, secure first-admin bootstrap, install, update, backup, rollback | Designed here (section "Part B"), **not implemented** |
+| **A** | Isolated topology (hub, PostgreSQL, one-shot role bootstrap, one-shot migrate, worker, signer, gateway, issuer), per-service identities, secrets and networks, health and start order, lab secret and key generator, CI job `Lab Compose` | Merged (#112). |
+| **B** | TLS front for the UI with owner-provided certificate files, gateway mTLS reachable by plain L4 publishing, scripted first-admin bootstrap, install, update, backup, restore and rollback scripts | **This PR.** Implemented; CI result in the PR. |
 | **C** | Separate enrollment process (#99) | Designed here (section "Part C"), **not implemented**, blocked on #99 |
+
+Files of part B: `cmd/sakuraops-front` (the TLS front), `scripts/lab-install.sh`, `scripts/lab-bootstrap-admin.sh`, and the changes to
+`compose.lab.yaml`, `lab.Dockerfile`, `scripts/lab-secrets.sh`, `scripts/lab-compose-check.sh`, `internal/labdeploy`, `test/labdeploy/labapi` and the workflow.
 
 Files of part A: `deployment/compose/compose.lab.yaml`, `deployment/docker/lab.Dockerfile` (plus the existing `hub.Dockerfile` targets `hub` and
 `migrator` and `postgres.Dockerfile`), `cmd/sakuraops-probe` (the health probe), `scripts/lab-secrets.sh`, `scripts/lab-compose-check.sh`,
@@ -21,24 +24,29 @@ Files of part A: `deployment/compose/compose.lab.yaml`, `deployment/docker/lab.D
 It is a way to run the real SakuraOps processes on ONE VM as separate, unprivileged, read-only containers with their own database roles,
 secrets and networks, so that the owner can look at the product on a dedicated lab VM. It is not:
 
-- a production profile (no TLS in front of the UI yet, no backups yet, no signed release, no pinned image digests of our own images yet);
+- a production profile (no signed release, no registry and no digest of our own images: they are built from the checkout on the VM from base
+  images pinned by digest; no monitoring, no log shipping, no TLS to PostgreSQL);
 - a statement that the VM matrix (P09) or the owner's real install was done: that is **NOT RUN**;
-- exposure to a network: everything is loopback by default and the file offers no LAN switch.
+- exposure to a network: everything is loopback by default; the only LAN switch is the explicit, documented opt-in below, HTTPS and mTLS only.
 
 ## Topology
 
 ```
                          host (Ubuntu 24.04 lab VM)             nothing listens on 0.0.0.0 of the host
                          ----------------------------------------------------------------------------
-   127.0.0.1:8080  --->  [hub_edge: no masquerade]                  127.0.0.1:8443  --->  [gw_edge: no masquerade]
-                              |                                                                |
-                           +--+--+                                                         +---+---+
-                           | hub |  10002                                                  |gateway|  10005
-                           +--+--+  plain HTTP :8080 in the container                      +---+---+  mTLS 1.3 :8443, terminated here
-                              |                                                                |
-                        [db_hub, internal]                                              [db_gateway, internal]
-                              |                                                                |
-   [db_worker, internal] --- +----------------------- postgres (10001) ------------------------+--- [db_signer, internal]
+   127.0.0.1:9443 (HTTPS) [front_edge: no masquerade]               127.0.0.1:8443 (mTLS)  [gw_edge: no masquerade]
+          |                                                                |
+       +--+---+  10009                                                +---+---+
+       | front|  HTTPS only, owner-provided certificate               |gateway|  10005
+       +--+---+                                                       +---+---+  mTLS 1.3 :8443, terminated HERE (Docker only publishes the port)
+          |  [front_hub, internal]: plain HTTP :8080                       |
+       +--+--+  10002                                              [db_gateway, internal]
+       | hub |  publishes NO port                                         |
+       +--+--+                                                            |
+          |                                                               |
+    [db_hub, internal]                                                    |
+          |                                                               |
+   [db_worker, internal] --- +----------------------- postgres (10001) ---+--- [db_signer, internal]
         |                                      pgdata (named volume)                                         |
      +--+---+            [db_issuer, internal] -----+       [db_setup, internal]: db-bootstrap, migrate  +--+---+
      |worker|  10003                              +--+---+                                              |signer|  10004:10010
@@ -46,7 +54,7 @@ secrets and networks, so that the owner can look at the product on a dedicated l
         |                                         +--+---+                                                 |
         |   Unix socket, volume signer_run (0660, group 10010)                                             |
         +---------------------------------------------------------------------------------------------------+
-                                  issuer_run volume: socket reserved for the enrollment process of part C (nobody connects in part A)
+                                  issuer_run volume: socket reserved for the enrollment process of part C (nobody connects yet)
 ```
 
 Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
@@ -54,10 +62,11 @@ Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
 - Every database client has its OWN internal network with PostgreSQL. A service therefore reaches PostgreSQL and nothing else: the signer
   cannot resolve or reach the hub, the gateway, the worker or the issuer, and has no route to the internet. (`internal: true` networks have no
   gateway.)
-- Only two networks are not internal, `hub_edge` and `gw_edge`, because Docker cannot publish a port from an internal network. IP masquerading is
+- `front_hub` is internal too and holds only the front and the hub (plain HTTP between them); the hub is not on any network with a published port.
+- Only two networks are not internal, `front_edge` and `gw_edge`, because Docker cannot publish a port from an internal network. IP masquerading is
   off on both (`com.docker.network.bridge.enable_ip_masquerade: "false"`). That removes NAT only, **not routing**: replies from the internet cannot
   come back, so a connection to 1.1.1.1 times out (CI checks exactly that with a throwaway container), but the host and the LAN remain reachable at
-  the IP level from these two networks, and nothing here blocks egress by policy. Only the hub and the gateway are on them. A real egress block is a
+  the IP level from these two networks, and nothing here blocks egress by policy. Only the front and the gateway are on them. A real egress block is a
   host firewall rule in the `DOCKER-USER` chain; that is an owner decision, this repository adds no firewall rule and the scripts never touch one.
 - The signer and the issuer have no network listener at all: they serve a Unix socket. The worker reaches the signer through a named volume that holds
   only that socket.
@@ -66,15 +75,22 @@ Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
 
 | Port | Where | Bound to | Why |
 | --- | --- | --- | --- |
-| `8080` | hub (plain HTTP in the container) | `127.0.0.1:${SAKURAOPS_LAB_HUB_PORT:-8080}` only | UI and API. Plain HTTP stays on loopback; TLS in front of it is part B. |
-| `8443` | gateway (mTLS 1.3, terminated by the gateway) | `127.0.0.1:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}` only | Agent endpoint. LAN exposure is an explicit opt-in, see below. |
+| `9443` | front (HTTPS only) | `${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}:${SAKURAOPS_LAB_FRONT_PORT:-9443}` | UI and API. The only way to the hub. |
+| `8443` | gateway (mTLS 1.3, terminated by the gateway) | `${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}` | Agent endpoint. |
+| `8080` | hub (plain HTTP) | **not published** | Reachable only by the front over `front_hub`. |
 | `5432` | PostgreSQL | none (no `ports:`) | Reachable only on the internal `db_*` networks. |
 | none | worker, signer, issuer | none | Sockets and outbound database connections only. |
 
-The bind address `127.0.0.1` is written into the file and cannot be changed by an environment variable; that is deliberate. Making a port reachable
-from the LAN is **not part of this PR**: it will be a separate override file in part B that (a) requires the TLS front for the UI, (b) refuses plain HTTP
-for anything that carries a password or token, and (c) is never applied by the installer unasked. The compose file changes no firewall; the host
-firewall is the owner's and is not touched by anything here.
+### LAN opt-in (explicit, owner decision)
+
+Both published ports are bound to `127.0.0.1` unless the owner sets **one** of two variables to **one IPv4 address of this machine**:
+`SAKURAOPS_LAB_FRONT_BIND` and `SAKURAOPS_LAB_GATEWAY_BIND`. There is no wildcard (`scripts/lab-install.sh preflight` refuses `0.0.0.0` and anything that
+is not a single IPv4 address), the front accepts only HTTPS and the gateway only mTLS, and plain HTTP is never published at all, so a LAN client can
+never send a password or token in clear text to this stack. For a non-loopback front address the owner must also set `SAKURAOPS_LAB_PUBLIC_ORIGIN`
+(for example `https://lab-hub.example.test:9443`, lower case, the origin the browser shows) and `SAKURAOPS_LAB_PUBLIC_HOST` (the same host[:port] the
+browser sends in `Host`), and the front certificate must cover that name (`lab-secrets.sh --front-name`, or your own certificate files); the front
+answers 421 to any other Host, the hub answers 403 to any other Origin, and `preflight` checks that origin and host agree. Nothing here changes a
+firewall: letting the LAN reach the port, or not, is the owner's firewall decision. Before opting in, read the Trust model below.
 
 ## Identities: user, uid, filesystem, network, secrets
 
@@ -87,11 +103,15 @@ Every container runs with a numeric non-root `user:` that no other service share
 | `postgres` | 10001:10001 | volume `pgdata` at `/var/lib/postgresql`; tmpfs `/tmp` and `/var/run/postgresql` (noexec, nosuid) | all six `db_*` | `postgres_password` | derived from the pinned official image, `gosu` removed (`postgres.Dockerfile`) |
 | `db-bootstrap` (one-shot) | 10001:10001 | tmpfs `/tmp` | `db_setup` | `postgres_pgpass` (admin password as a `.pgpass` file), the six `*_password` files | same image as `postgres` (it ships `psql`) |
 | `migrate` (one-shot) | 10007:10007 | none | `db_setup` | `migrator_database_url` | `hub.Dockerfile` target `migrator` (distroless, one binary) |
-| `hub` | 10002:10002 | none | `db_hub`, `hub_edge` | `app_database_url` | `hub.Dockerfile` target `hub` (distroless, embedded UI) |
+| `hub` | 10002:10002 | none | `db_hub`, `front_hub` | `app_database_url` | `hub.Dockerfile` target `hub` (distroless, embedded UI) |
+| `front` | 10009:10009 | none | `front_hub`, `front_edge` | `front_tls_crt`, `front_tls_key` | `lab.Dockerfile` target `front` (distroless, `cmd/sakuraops-front`); no capability: it listens on 9443 |
 | `signer` | 10004:10010 | volume `signer_run` (the socket) | `db_signer` | `signer_key`, `signer_database_url` | `lab.Dockerfile` target `signer` (distroless) |
 | `issuer` | 10006:10011 | volume `issuer_run` (the socket) | `db_issuer` | `issuer_database_url`, `issuer_ca_key`, `issuer_ca_crt` | `lab.Dockerfile` target `issuer` |
 | `gateway` | 10005:10005 | none | `db_gateway`, `gw_edge` | `gateway_database_url`, `gateway_tls_key`, `gateway_tls_crt`, `gateway_client_ca` | `lab.Dockerfile` target `gateway` |
 | `worker` | 10003:10003 | none (signer volume mounted read-only) | `db_worker` | `worker_database_url` | `lab.Dockerfile` target `worker` |
+
+The `image:` of every service is `sakuraops-lab-<service>:${SAKURAOPS_LAB_TAG:-local}`; `lab-install.sh update` also tags the running images `:previous`, which is
+what a rollback starts (`SAKURAOPS_LAB_TAG=previous`).
 
 uid 10008 is reserved for the enrollment process of part C (it is the one peer uid the issuer accepts, `-allowed-uid 10008`). gid 10010 is the
 signer socket group (the signer's primary group, the worker's supplementary group); gid 10011 the issuer socket group (for part C).
@@ -102,7 +122,7 @@ build if `go version -m` reports any tag or the string `gatewaylab` is in a bina
 pinned by digest, the same digests as `hub.Dockerfile` (a test fails if the two files drift apart).
 
 `restart: unless-stopped` plus Compose `depends_on` conditions give the start order: `postgres` (healthy) -> `db-bootstrap` (completed successfully) ->
-`migrate` (completed successfully) -> `hub`, `signer`, `issuer`, `gateway` -> `worker` (also needs the signer healthy). A failed bootstrap or migration
+`migrate` (completed successfully) -> `hub`, `signer`, `issuer`, `gateway` -> `front` (needs the hub healthy), `worker` (needs the signer healthy). A failed bootstrap or migration
 therefore leaves every service in `created`.
 
 ### Health and readiness
@@ -110,7 +130,8 @@ therefore leaves every service in `created`.
 | Service | Check | Meaning |
 | --- | --- | --- |
 | `postgres` | `pg_isready` | accepts connections |
-| `hub` | `sakuraops-server -healthcheck` (`/healthz`) | process serving. **Readiness** (`/readyz`: database reachable, schema current) is asserted by the CI job from outside; the container check is liveness only. |
+| `hub` | `sakuraops-server -healthcheck` (`/healthz`) | process serving. **Readiness** (`/readyz`: database reachable, schema current) is asserted by the CI job through the front; the container check is liveness only. |
+| `front` | `sakuraops-probe tcp 127.0.0.1:9443` | the HTTPS listener accepts connections (certificate and key were validated at start) |
 | `signer`, `issuer` | `sakuraops-probe socket PATH` | the Unix socket exists (the process created it only after loading its key, role and configuration) |
 | `gateway` | `sakuraops-probe tcp 127.0.0.1:8443` | the TLS listener accepts connections (the process had already verified its certificate, CA bundle, role and schema) |
 | `worker` | `sakuraops-probe signer-info SOCKET` | end to end: the worker's own uid and group can reach the signer and get an answer |
@@ -154,7 +175,13 @@ export SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
 | `issuer_ca_key`, `issuer_ca_crt` | lab agent CA key and certificate | 10006 | `issuer` only |
 | `gateway_tls_key`, `gateway_tls_crt` | gateway server key and certificate | 10005 | `gateway` only |
 | `gateway_client_ca` | a copy of the issuer's CA **certificate** (public), the pinned agent CA bundle | 10005 | `gateway` only |
-| `public/` (not a secret, not mounted) | `issuer-ca.crt`, `gateway-server-ca.crt` (to pin in `agent.json` `gateway.server_ca`), `signer-key-id.txt`, `LAB-ONLY.txt` | the invoking user | nobody |
+| `front_tls_crt`, `front_tls_key` | UI certificate chain and key: **owner-provided** (`--front-cert`/`--front-key`) or a lab self-signed pair | 10009 | `front` only |
+| `public/` (not a secret, not mounted) | `issuer-ca.crt`, `gateway-server-ca.crt` (to pin in `agent.json` `gateway.server_ca`), `gateway-server.crt`, `front-ca.crt` (only for the generated UI certificate: import it into the browser), `signer-key-id.txt`, `LAB-ONLY.txt` | the invoking user | nobody |
+
+The UI certificate is **the owner's**: `sudo scripts/lab-secrets.sh --front-cert chain.pem --front-key key.pem DIR` installs the files as given (the front
+refuses to start with a pair that does not match, is expired or is not a serverAuth leaf; it holds no copy anywhere else). Without them the script makes a
+lab self-signed pair for `localhost,127.0.0.1` (`--front-name` changes the names), valid 90 days, its CA key discarded. A rotation is: new files in a new
+secrets directory (or replace the 0400 files as root and keep their owner 10009), then `docker compose restart front`; the front does not reload on its own.
 
 ### Who holds which key
 
@@ -188,11 +215,39 @@ What the design relies on, and what it does not claim:
   its role.
 - **Database traffic is not encrypted** (`sslmode=disable` on private internal networks, as in the dev stack). It never leaves the VM's bridge
   networks. TLS to PostgreSQL is a later hardening item, not done.
-- The UI is **plain HTTP on loopback** in part A. Use an SSH tunnel (`ssh -L`) from your workstation; do not forward it with a plain proxy. The hub
-  is configured with an `https` public origin (`SAKURAOPS_LAB_PUBLIC_ORIGIN`, default `https://127.0.0.1:9443`, the origin of the part B TLS front),
-  so its session cookie is `Secure` and `__Host-`: a browser **cannot log in until part B** exists. This is intentional (no password over
-  plain HTTP, no `-insecure-dev-cookies`); the CI job logs in with a test client that dials the loopback listener.
-- The **gateway is the only agent-facing listener** and terminates TLS 1.3 itself with mutual TLS (docs/dev/gateway.md). Loopback only here.
+- The UI is served by the **TLS front over HTTPS only**; the hub publishes nothing and plain HTTP never leaves the private `front_hub` network.
+  The hub is configured with the https public origin (`SAKURAOPS_LAB_PUBLIC_ORIGIN`, default `https://127.0.0.1:9443`), so its session cookie is
+  `Secure`, `HttpOnly`, `SameSite=Strict` and `__Host-` (no `-insecure-dev-cookies`); a browser logs in over the front (CI asserts the cookie
+  attributes). The front is TLS 1.2 minimum (1.3 preferred; in 1.2 only ECDHE with AES-GCM or ChaCha20-Poly1305: no CBC, no SHA-1, no static RSA, tested), sends HSTS (`max-age=31536000`) on every response, answers
+  421 to a Host other than the public one, refuses Upgrade, limits bodies to 8 MiB, and passes the hub's own security headers (CSP, nosniff,
+  frame-ancestors) through untouched.
+- **The hub sees one address; without the front limiter a global login lockout would be possible; the audit records the front's address.** Every
+  request reaches the hub from the front, and the hub's login throttle keeps a per-address bucket (20 failures, then a lock of 30 s doubling to
+  15 min, counts forgotten after an hour without attempts). Left alone, 20 failed logins from any one client would lock everybody out. The front
+  therefore limits `POST` to `/api/v1/auth/login`, `/auth/reauth` and `/auth/password` **per client address** (the TCP peer as the front sees it;
+  IPv4 per address, IPv6 per /64) with a token bucket: 5 attempts, then one more every 5 minutes, the wait doubling (up to 8x) while the client keeps
+  trying; a 2xx answer from the hub gives the token back, so successful logins cost nothing. A refused request gets `429` with `Retry-After` and is
+  not forwarded to the hub, so one client can feed the hub's shared bucket with at most about 17 failures per hour (below its threshold of 20).
+  The table has 4096 entries and evicts the least recently used. Limits of this: several client addresses together can still reach the threshold;
+  clients behind one NAT or one Docker-published loopback port share one bucket (all clients of `127.0.0.1` look like one address to the front, and
+  all of LAN's through Docker's userland proxy may too); the audit and the hub's throttle still record the front's address, never the browser's.
+  **Recovery from a lockout:** the throttle is persisted in the database (`sakuraops.login_throttle`), not in memory, so restarting the hub does not
+  clear it. A lock ends by itself (at most 15 minutes after the last failure, counts are forgotten after an hour), sessions that already exist keep
+  working, and the break-glass `sakuraops-server admin restore-admin` (docs/dev/auth.md) does not depend on the throttle. The owner may also delete
+  the rows as the database administrator (`docker compose exec postgres psql -U sakuraops_admin -d sakuraops -c "delete from
+  sakuraops.login_throttle"`); no script does that. Not done: making the hub trust a header (the owner decides that, recorded on #105).
+  Connection cap: the front serves at most 512 connections at once (`-max-conns`); a slow-read client can hold one for up to the 30 s read timeout
+  (60 s idle), so a flood of slow connections can still exhaust the cap: this is a lab front, not a hardened one.
+- **Forwarded headers are not trusted and not sent.** The hub trusts no forwarding header (docs/dev/auth.md: `clientAddr` is the TCP peer; the login
+  throttle and audit see the peer address). So the front deletes `Forwarded`, `X-Forwarded*`, `X-Real-IP`, `Via`, `X-Client-IP`, `Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `True-Client-IP`, `X-Original-URL`, `X-Rewrite-URL` and the method-override headers from the client and adds none: the
+  hub sees the front's address for every request. Fixing the single address properly needs a hub change to trust the front (a trusted-proxy
+  setting, #36); it is not done here and no spoofable header is relied on.
+- A TLS front is a place where TLS ends: its key sits in one container (uid 10009), a compromise of it sees UI traffic and cookies but holds no
+  database credential, no signer key and no CA key, and reaches only the hub (`front_hub`).
+- The **gateway is the only agent-facing listener** and terminates TLS 1.3 itself with mutual TLS (docs/dev/gateway.md). It is NOT behind the front or
+  any proxy: Docker's port publishing is plain L4, the agent's handshake reaches the gateway untouched, and the client certificate is verified by
+  the gateway against its pinned CA and the registry. Putting a stream proxy in front would add a hop without adding anything; it stays out. CI
+  proves what a client sees: the gateway's own certificate (not the front's), a rogue or missing client certificate ends in a TLS alert.
 - **Lab seams are off; the simulator is off, by a hard switch.** No build tags (no `gatewaylab` seam in any binary), no `-insecure-dev-cookies`. Since
   issue #105 the hub, signer, gateway and worker have `-simulator off|lab` (default off) and the compose file states `-simulator off` on all four
   (policy test `internal/labdeploy`, `scripts/lab-compose-check.sh` on the running containers). With it off a simulator plan is refused before
@@ -212,45 +267,116 @@ What the design relies on, and what it does not claim:
   files on the host). `chmod` on a secret file widens access only to containers that already mount it; the directory owner (the user who ran
   `sudo scripts/lab-secrets.sh`) and members of the `docker` group are trusted (docker group = root).
 
-## What is NOT done (part A)
+## What is NOT done (parts A and B)
 
-- No TLS for the UI, no LAN access, no reverse proxy, no L4 passthrough in front of the gateway (part B).
-- No admin bootstrap procedure (part B); CI creates its administrator with a one-shot container, which is test tooling.
-- No install, update, backup, restore or rollback procedure and no pinned digests of the SakuraOps images (part B). `docker compose build` builds from
-  the checkout; nothing is published or signed.
+- No trusted-proxy handling in the hub (see Trust model), no TLS to PostgreSQL, no hub-side client address behind the front.
+- No registry, no signed images, no digest pinning of the SakuraOps images themselves: `docker compose build` builds from the checkout on the VM from base
+  images pinned by digest. `update` keeps one previous generation as `:previous` and a backup; it does not make a build reproducible across machines.
+- No automatic rollback: rollback is a documented, owner-run restore into a new project. Nothing deletes data, volumes, backups or secrets.
 - No enrollment process (part C, #99). No agent can enroll against this stack yet; the issuer runs but nobody is allowed to call it.
 - No image vulnerability scan of the lab images (the existing scan covers `compose.dev.yaml`); no SBOM for them.
-- Not run: a real Ubuntu 24.04 VM install, a browser, a real agent, an L4 proxy, any LAN client, a restore from backup, an upgrade between two
-  releases.
+- Not run (NOT RUN): a real Ubuntu 24.04 VM install, a real browser (CI uses a Go client with the same cookie rules), a real agent through the
+  gateway with a valid client certificate (the existing gateway tests cover that path, not this deployment), any LAN client or opt-in address, a
+  real L4 proxy and its idle timeouts, an upgrade between two different releases (CI updates to a rebuild of the same source: a real image
+  rebuild and a real backup, but no schema change), a restore from a backup older than the images (the migrations run forward on start).
 
-## Part B (design, not implemented)
+## Runbook (part B)
 
-1. **TLS for the UI/API.** Terminate TLS in front of the hub with certificate and key files the owner provides (files, 0400, a new secret owned by the
-   TLS front's uid; the lab never generates the UI certificate). The simplest option that keeps the hub image unchanged is one more container, a
-   pinned unprivileged reverse proxy (candidate: `nginx-unprivileged`) on a `hub_edge`-like network, published on `127.0.0.1:9443` by default and
-   on a LAN address only through the explicit override file (section Ports). It sets HSTS only after the owner confirms HTTPS, forwards only
-   Host/proto it controls, strips client-supplied forwarding headers, and has body and timeout limits compatible with SSE. The hub's `-public-origin`
-   already names that origin.
-2. **Gateway as L4 mTLS passthrough.** Never terminate agent mTLS in a proxy (docs/dev/gateway.md: L7 termination is unsupported and insecure). If the
-   gateway must be reachable from the LAN, the same proxy image can carry a `stream {}` TCP passthrough on a dedicated port, or the override file
-   publishes the gateway's own port on the chosen address. The gateway keeps seeing the agent's handshake. Idle and keepalive timeouts of the
-   passthrough must exceed the heartbeat interval and `-max-connection-age`; this is a real-VM QA item (NOT RUN).
-3. **Secure admin bootstrap.** One-shot, from a file, no password in logs or environment: a 0600 file owned by the hub uid (the owner creates it, or
-   the installer from `/dev/urandom` with a displayed-once path and no value), consumed by `sakuraops-server admin bootstrap -password-file`, then
-   shredded. Interactive TTY alternative: `docker compose run --rm hub admin bootstrap` without `-password-file` (needs a TTY, no echo). Exit code 4 when
-   users exist makes it safe to re-run.
-4. **Install and update.** Pinned image digests (`image: ...@sha256:`) instead of local tags, written by a `lab-install` script from a reviewed manifest;
-   migrations are forward-only (no `down`), so update = (1) backup (2) pull/build pinned images (3) `up` (the `migrate` one-shot runs first) (4)
-   readiness check. No firewall, package or system change is ever made by the scripts; they check prerequisites and tell the owner what to do.
-5. **Backup and rollback.** Backup: `pg_dump --format=custom` of the `sakuraops` database as the admin role from the `postgres` container into a 0600 file
-   outside the volume, plus the secrets directory copied by the owner (it is not in the dump, and the signer and CA keys are irreplaceable for agents
-   that trust them). Rollback is non-destructive: stop the stack, **keep** the current volume, restore the dump into a NEW volume/project, start the
-   previous images against it; nothing is deleted, and the old volume is removed only by an explicit owner command. CI will run update-with-backup and
-   restore-from-backup on the runner; a real VM run stays NOT RUN until the owner provides evidence.
+All commands are run from the checkout on the VM by the user who runs Docker, never as root unless a step says `sudo`. Nothing here changes a firewall,
+installs a package or deletes data.
+
+### Install
+
+```
+# 0. prerequisites you do yourself: Docker Engine >= 28.0 with the Compose plugin (rootless Docker and userns-remap are not supported), no host user
+#    or group with an id in 10001-10011.
+# 1. images first (the key tools run from them), then the secrets, once:
+docker compose -f deployment/compose/compose.lab.yaml build        # needs SAKURAOPS_LAB_SECRETS_DIR set to anything for interpolation; see below
+sudo scripts/lab-secrets.sh /srv/sakuraops-lab/secrets             # or add --front-cert chain.pem --front-key key.pem --front-name NAMES
+export SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
+# 2. checks and start (preflight, build, up, wait until healthy). This is the only supported way to start the stack: do not run `docker compose up`
+#    by hand, it skips the checks of the bind addresses, ports, public origin and secret files.
+scripts/lab-install.sh install
+# 3. the first administrator (once):
+scripts/lab-bootstrap-admin.sh --username alice                    # typed twice on the terminal, no echo
+# 4. import /srv/sakuraops-lab/secrets/public/front-ca.crt into the browser (only if the UI certificate was generated), open https://127.0.0.1:9443/
+```
+
+Copy the secrets directory to somewhere safe yourself: it is not part of any backup the scripts make, and the signer key and the CAs cannot be recreated for
+agents that trust them. (For step 1, `export SAKURAOPS_LAB_SECRETS_DIR=$(mktemp -d)` is enough for the `build`; the CI job does the same with empty
+placeholder files.)
+
+`scripts/lab-install.sh preflight` (also run by `install`, `update` and `restore`) refuses to continue, changing nothing, when: the Engine is older than
+28.0 or Compose older than 2.24; Docker is rootless or uses userns-remap; a host user or group has an id in 10001-10011; the secrets directory is not
+0700 or is inside the repository; a secret file is missing, empty, not 0400 or not owned by its service uid; an unexpected file is in the directory; a
+bind variable is not a single IPv4 address (or is `0.0.0.0`); a port variable is not an integer from 1024 to 65535; the public origin is not
+`https://host[:port]`, does not agree with `SAKURAOPS_LAB_PUBLIC_HOST`, or its port is not `SAKURAOPS_LAB_FRONT_PORT`.
+
+### First administrator (one time)
+
+`sakuraops-server admin bootstrap` is the hub's own mechanism (docs/dev/auth.md): it creates a user only when the users table is empty, in one transaction
+under an advisory lock, writes one `auth.bootstrap` audit event, never takes the password through argv or the environment, and exits 4 when a user exists.
+`scripts/lab-bootstrap-admin.sh` runs it as a one-shot container of the hub image (the hub's uid, read-only root, its own secret only):
+
+- **Terminal (preferred):** `scripts/lab-bootstrap-admin.sh --username alice`; the password is read twice without echo, checked against the policy (12+
+  characters, not equal to the name) and hashed (Argon2id). Without a terminal the hub refuses (exit 3).
+- **From a file (scripted):** `sudo scripts/lab-bootstrap-admin.sh --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --username alice --password-file ./pw` with a regular file you own, mode 0600 or
+  tighter; root is needed only to hand a private copy to the hub's uid in a 0700 temporary directory that is deleted when the script ends. Delete your
+  file afterwards. A world-readable file, a symlink or a missing file is refused (exit 3).
+- A second attempt, with any name or password, is refused with exit 4 and changes nothing. The password never appears in a log, an argument, the
+  environment or the script output (CI greps all of them).
+
+### Update
+
+```
+scripts/lab-install.sh update --backup-dir /srv/sakuraops-lab/backups
+```
+
+It runs the preflight, refuses to start unless the stack is healthy, takes the **backup first** (below), tags the running images `:previous`, rebuilds, then
+runs the role bootstrap and the **forward-only migrations** as one-shots BEFORE touching any service (a failure stops there, the old services still run),
+brings the stack up and waits until every long-running service is healthy. It prints the schema version (`sakuraops.goose_db_version`) before and after
+the migrations, the backup and the rollback command. `:previous` is made from the image ids of the **running containers**, never from `:local`.
+**A failed migration can leave the schema partly migrated** (each migration is transactional, a multi-step update is not): the message says so and
+shows the versions before and now, the services were not touched and still run the old images, and **restore is the rollback** (below); there is no
+`down` migration.
+
+### Backup
+
+```
+scripts/lab-install.sh backup --backup-dir /srv/sakuraops-lab/backups     # also done by every update
+```
+
+`BACKUP_DIR` must be outside the repository (created 0700). Each run makes `BACKUP_DIR/<UTC timestamp>/` (0700) with `db.dump` (`pg_dump --format=custom
+--schema=sakuraops` as the admin role, 0600, verified with `pg_restore --list`), `signer_run.tar` and `issuer_run.tar` (the two runtime volumes; they hold
+only sockets, so the archives are empty of data and are copied so that the procedure covers them), and `manifest.txt` (schema version, the ids of the images the running containers use, sha256 of
+every file; the sha256 of the manifest itself is printed so you can store it elsewhere). The secrets directory is not included.
+**The manifest is a corruption check, not a tamper check**: it sits next to the files, so someone who can replace the dump can replace the manifest too;
+keep its printed hash elsewhere if you need that. **`pg_restore` runs as the database superuser, so a backup must be protected like a secret** (0700
+directory, 0600 files, never shared, never restored from an untrusted source): a crafted dump can run SQL as the superuser.
+
+### Restore and rollback (non-destructive)
+
+```
+docker compose -f deployment/compose/compose.lab.yaml down                  # optional; NEVER add -v: the old data volume stays
+scripts/lab-install.sh restore --from /srv/sakuraops-lab/backups/20261203T101500Z --project sakuraops-lab-rb1 --tag previous
+```
+
+Before restoring, set for the NEW stack `SAKURAOPS_LAB_PUBLIC_ORIGIN`, `SAKURAOPS_LAB_PUBLIC_HOST` and `SAKURAOPS_LAB_FRONT_PORT` (and
+`SAKURAOPS_LAB_GATEWAY_PORT`) so that the origin, the host and the published port agree (preflight checks it), for example
+`https://127.0.0.1:19443`, `127.0.0.1:19443`, `19443`. `restore` checks the sha256 of the dump **and of both volume tars** against the manifest (corruption
+check), **warns when an image tagged for the restore is not the image that wrote the backup, refuses to start images whose migrations are older than the
+backup's schema version**, **refuses a project that already has a database volume**, starts a NEW project (new
+volume `<project>_pgdata`), runs the role bootstrap, `pg_restore --clean --if-exists --exit-on-error` into it, and starts the services with the chosen
+image tag (`previous` = the generation before the last update, `local` = the current build; no image is built or pulled). Rollback of a bad update is
+exactly this: the backup taken by the update, the `previous` images, a new project. If the old stack is still running, give the new one other ports
+(`SAKURAOPS_LAB_FRONT_PORT`, `SAKURAOPS_LAB_GATEWAY_PORT`) or stop the old one first. The old stack and its volume are never touched; you remove them
+yourself, deliberately, when you are satisfied (`docker compose -p NAME down -v` is the only command that deletes data, and no script runs it).
+Restored data is the state at the time of the backup: anything created after it is not there. Creating the administrator again is not needed (the users are in
+the dump).
 
 ## Part C (design, not implemented)
 
-Blocked on #99 (a separate enrollment process; today `sakuraops-server -enroll-listen ... -issuer-socket ...` runs inside the hub, which is why part A
+The front and the gateway publication stay as they are; part C adds one more service. Blocked on #99 (a separate enrollment process; today `sakuraops-server -enroll-listen ... -issuer-socket ...` runs inside the hub, which is why part A
 leaves it unconfigured). The plan: one more container `enroll` (uid 10008, its own database role if #99 defines one, networks `db_enroll` +
 `enroll_edge`), the only peer allowed on the issuer socket (`issuer_run` mounted, group 10011), its own TLS key as a secret, its own port on
 loopback by default. The hub keeps no path to the issuer. The agent-facing HTTPS enrollment listener is separate from the UI TLS front and from the
@@ -264,16 +390,17 @@ gateway. Until then agents cannot be enrolled against this stack.
 | `docker compose config` of the lab file, and that it does not render without `SAKURAOPS_LAB_SECRETS_DIR` | same package | yes (skipped path logs that docker is absent) | CI only |
 | `lab-secrets.sh`: files, modes, no overwrite, outside the repo, nothing printed, no fixture values, fresh randomness, no partial directory on failure | same package (builds the three tools) | no | locally and in CI |
 | Health probe | `cmd/sakuraops-probe` | no | locally and in CI |
-| Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2), simulator off and no lab seam, restart and down/up keep data, missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
+| TLS front: forwards, strips every forwarding and client-address header and adds none, per-client login limiter (429, bounded table, refund, path variants), AEAD-only TLS 1.2 suites, connection cap, 413, HSTS once, 421 for a wrong Host, refuses Upgrade, TLS 1.2/1.3 only, no plain HTTP, SSE flushing, body limit, plain 502, refusals at start (root, loose key, bad upstream) | `cmd/sakuraops-front` | no | locally and in CI |
+| Install and bootstrap scripts: usage and refusals without docker (relative or in-repo backup directory, bad project name or tag, restore from a non-backup, bad user name, loose password file), no firewall/package/data-deleting commands in them, the owner table equals `lab-secrets.sh`, owner-provided UI certificate | `internal/labdeploy` | no | locally and in CI |
+| Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with the previous images (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, `:previous` equals the manifest's running image, original stack untouched**, the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
 
 The job is not a required check; the coordinator decides. `make lab-deploy-test` runs the docker-free tests and ShellCheck.
 
 ## Open questions for the owner
 
 1. **Simulator switch.** Done (issue #105, docs/dev/simulator.md): off by default in every component and written out in the compose file.
-2. **UI TLS front.** `nginx-unprivileged` (one image for UI TLS and the optional gateway TCP passthrough) or two components? Who provides the
-   certificate files for the UI (the owner's own CA, mkcert-style, or a public name)?
-3. **Browser login before part B.** Accept that the lab UI cannot be used in a browser until part B, or allow `-insecure-dev-cookies` over an SSH tunnel
-   (needs a loopback listener inside the container and a hub change)? This PR chooses neither.
-4. **Image tags and digests.** Part B proposes digests written by an installer from a manifest; where is that manifest published for a lab (no
-   registry is used today)?
+2. **Client address behind the front.** The hub trusts no forwarded header, so the front hides the browser's address from the hub (throttle and audit see
+   the front). A trusted-proxy setting in the hub (trust exactly the front's address on `front_hub`) is a security decision for the owner; not done here.
+3. **UI TLS front is in-repo Go**, not nginx/Caddy: one static binary on the same distroless base, no new third-party image to pin or scan, about 200
+   lines, unit-tested locally. Is an in-repo proxy acceptable for the lab, or should it be replaced by a pinned third-party proxy later?
+4. **Image tags and digests.** Our own images have no registry digest; the manifest of a published lab release is still open.

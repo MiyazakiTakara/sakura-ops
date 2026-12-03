@@ -3,10 +3,14 @@
 #
 #   sudo scripts/lab-secrets.sh /path/outside/the/repo/lab-secrets     (once; refuses to overwrite; prints no secret)
 #   export SAKURAOPS_LAB_SECRETS_DIR=/path/outside/the/repo/lab-secrets
-#   docker compose -f deployment/compose/compose.lab.yaml up -d --build --wait
+#   scripts/lab-install.sh install                                     (the ONLY supported way to start, update or restore the stack)
+#
+# Do not run `docker compose up` by hand: the checks of the bind addresses, the ports, the public origin and the secret files live in
+# `scripts/lab-install.sh preflight`, and a hand-made start skips all of them.
 #
 # Rules this file keeps (internal/labdeploy/policy_test.go enforces them on every change):
-#   - every published port is bound to 127.0.0.1; nothing listens on 0.0.0.0 of the host;
+#   - every published port is bound to 127.0.0.1 unless the owner sets the one documented SAKURAOPS_LAB_*_BIND variable of the front or
+#     the gateway (never plain HTTP: the hub publishes nothing); nothing listens on 0.0.0.0 of the host;
 #   - no privileged mode, no host network, no docker socket, no cap_add, cap_drop ALL, no-new-privileges, read-only root filesystem;
 #   - a numeric non-root uid per service; no service runs as root and no two services share a uid;
 #   - every secret is a file (never an environment value) and each service lists only its own secrets;
@@ -25,7 +29,7 @@ services:
       args:
         POSTGRES_UID: "10001"
         POSTGRES_GID: "10001"
-    image: sakuraops-lab-postgres:local
+    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:-local}
     user: "10001:10001"
     restart: unless-stopped
     read_only: true
@@ -71,7 +75,7 @@ services:
       args:
         POSTGRES_UID: "10001"
         POSTGRES_GID: "10001"
-    image: sakuraops-lab-postgres:local
+    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:-local}
     user: "10001:10001"
     restart: "no"
     read_only: true
@@ -114,7 +118,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/hub.Dockerfile
       target: migrator
-    image: sakuraops-lab-migrate:local
+    image: sakuraops-lab-migrate:${SAKURAOPS_LAB_TAG:-local}
     user: "10007:10007"
     restart: "no"
     read_only: true
@@ -137,12 +141,12 @@ services:
       context: ../..
       dockerfile: deployment/docker/hub.Dockerfile
       target: hub
-    image: sakuraops-lab-hub:local
+    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:-local}
     user: "10002:10002"
     restart: unless-stopped
     read_only: true
-    # Plain HTTP inside the container; the only host publication is loopback. The public origin is the https origin of the TLS
-    # front of part B (nothing serves it yet, so a browser cannot log in until part B lands; see docs/dev/lab-deploy.md).
+    # Plain HTTP on the private front_hub network only: the hub publishes NO port. Browsers reach it through the TLS front (service
+    # "front"), whose public https origin is the hub's -public-origin (so the session cookie is Secure and __Host-).
     # Enrollment (-enroll-*, -issuer-socket) is deliberately not configured: it moves to its own process in part C (#99).
     command:
       - "-listen"
@@ -158,9 +162,7 @@ services:
       - app_database_url
     networks:
       - db_hub
-      - hub_edge
-    ports:
-      - "127.0.0.1:${SAKURAOPS_LAB_HUB_PORT:-8080}:8080"
+      - front_hub
     cap_drop:
       - ALL
     security_opt:
@@ -176,13 +178,60 @@ services:
       retries: 12
       start_period: 5s
 
+  # The TLS front for the browser UI and API (cmd/sakuraops-front): HTTPS only, owner-provided certificate, forwards nothing about the
+  # client (the hub trusts no forwarding header), refuses other Host values. Not used for the gateway (agent mTLS is never terminated
+  # by a proxy). Needs no capability: it listens on an unprivileged port.
+  front:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/lab.Dockerfile
+      target: front
+    image: sakuraops-lab-front:${SAKURAOPS_LAB_TAG:-local}
+    user: "10009:10009"
+    restart: unless-stopped
+    read_only: true
+    command:
+      - "-listen"
+      - "0.0.0.0:9443"
+      - "-upstream"
+      - "http://hub:8080"
+      - "-public-host"
+      - "${SAKURAOPS_LAB_PUBLIC_HOST:-127.0.0.1:9443}"
+      - "-tls-cert"
+      - "/run/secrets/front_tls_crt"
+      - "-tls-key"
+      - "/run/secrets/front_tls_key"
+    secrets:
+      - front_tls_crt
+      - front_tls_key
+    networks:
+      - front_hub
+      - front_edge
+    ports:
+      # Loopback unless the owner sets SAKURAOPS_LAB_FRONT_BIND to ONE address of this machine; HTTPS only, there is no plain HTTP port.
+      - "${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}:${SAKURAOPS_LAB_FRONT_PORT:-9443}:9443"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      hub:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/sakuraops-probe", "tcp", "127.0.0.1:9443"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
   # The only holder of the Ed25519 command-signing key. Unix socket only, no network listener. The journal is a table (pgdata).
   signer:
     build:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: signer
-    image: sakuraops-lab-signer:local
+    image: sakuraops-lab-signer:${SAKURAOPS_LAB_TAG:-local}
     # Primary group 10010 owns the socket (0660); the worker joins it with group_add. Peer uid 10003 (the worker) is the only
     # uid the signer accepts (-allowed-uid).
     user: "10004:10010"
@@ -229,7 +278,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: issuer
-    image: sakuraops-lab-issuer:local
+    image: sakuraops-lab-issuer:${SAKURAOPS_LAB_TAG:-local}
     user: "10006:10011"
     restart: unless-stopped
     read_only: true
@@ -276,7 +325,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: gateway
-    image: sakuraops-lab-gateway:local
+    image: sakuraops-lab-gateway:${SAKURAOPS_LAB_TAG:-local}
     user: "10005:10005"
     restart: unless-stopped
     read_only: true
@@ -305,7 +354,9 @@ services:
       - db_gateway
       - gw_edge
     ports:
-      - "127.0.0.1:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}:8443"
+      # Loopback unless the owner sets SAKURAOPS_LAB_GATEWAY_BIND to ONE address of this machine (docs/dev/lab-deploy.md, "LAN opt-in").
+      # Docker's port publishing is plain L4: the TLS handshake of the agent reaches the gateway untouched, nothing terminates it.
+      - "${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}:8443"
     cap_drop:
       - ALL
     security_opt:
@@ -327,7 +378,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: worker
-    image: sakuraops-lab-worker:local
+    image: sakuraops-lab-worker:${SAKURAOPS_LAB_TAG:-local}
     user: "10003:10003"
     group_add:
       - "10010"
@@ -381,12 +432,15 @@ networks:
     internal: true
   db_gateway:
     internal: true
-  # The two networks that carry a published loopback port. Docker cannot publish a port from an internal network, so these are not
-  # internal. IP masquerading is off, which removes NAT: replies to the internet cannot come back, so the containers cannot usefully
-  # reach it. It is NOT a firewall: routing is unchanged, so the host and the LAN stay reachable at the IP level from these two
-  # networks (the hub and the gateway are the only containers on them). A real egress block is a host firewall rule (DOCKER-USER)
-  # and is the owner's decision; this file changes no firewall.
-  hub_edge:
+  # The hub and the front only: plain HTTP between them, no route out.
+  front_hub:
+    internal: true
+  # The two networks that carry a published port (front and gateway). Docker cannot publish a port from an internal network, so these
+  # are not internal. IP masquerading is off, which removes NAT: replies to the internet cannot come back, so the containers cannot
+  # usefully reach it. It is NOT a firewall: routing is unchanged, so the host and the LAN stay reachable at the IP level from these
+  # two networks (the front and the gateway are the only containers on them). A real egress block is a host firewall rule
+  # (DOCKER-USER) and is the owner's decision; this file changes no firewall.
+  front_edge:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"
   gw_edge:
@@ -442,5 +496,9 @@ secrets:
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_key
   gateway_tls_crt: # gateway server certificate (public): gateway only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_tls_crt
+  front_tls_crt: # UI certificate chain (owner-provided, or a lab self-signed one): front only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/front_tls_crt
+  front_tls_key: # UI private key: front only
+    file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/front_tls_key
   gateway_client_ca: # the issuer's CA certificate (public), pinned as the agent CA: gateway only
     file: ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/gateway_client_ca
