@@ -438,7 +438,7 @@ step_front() {
   check "a direct request to the hub with a forged client header is answered normally (401)" grep -q ' 401 ' "${work}/direct.out"
   expect "the forged header of a direct request is ignored: the audit holds the real peer address" "$(pgq "select count(*) from sakuraops.audit_events where action = 'auth.login' and client_addr = '${ip_f}'")" 1
   expect "the forged address of the direct request never reached the audit trail" "$(pgq "select count(*) from sakuraops.audit_events where client_addr = '203.0.113.50'")" 0
-  check_not "the hub logged no refusal of a trusted-proxy request (the front always names the client)" bash -c 'docker compose -f "$1" logs --no-color hub | grep -q "client address header"' _ "${compose_file}"
+  check_not "the hub logged no refusal of a trusted-proxy request (the front always names the client)" bash -c 'docker compose -f "$1" logs --no-color hub | grep -q "request from the trusted proxy refused"' _ "${compose_file}"
   # The hub refuses a trusted-proxy value that is a CIDR, a list, a name, a wildcard or loopback, at start (flag parsing, before anything listens).
   for v in 10.250.99.0/28 "10.250.99.2,10.250.99.3" front 0.0.0.0 127.0.0.1 ::; do
     out="$(compose run --rm --no-deps hub -trusted-proxy "${v}" -listen 0.0.0.0:8080 2>&1 || true)"
@@ -566,7 +566,7 @@ step_negative() {
   local -a negc=(docker compose -f "${compose_file}")
   local dsn_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U "$1" -d sakuraops -c "select 1"'
   local sql_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U sakuraops_app -d sakuraops -c "$1"'
-  export SAKURAOPS_LAB_FRONT_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443
+  export SAKURAOPS_LAB_FRONT_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.96
 
   # 1. A missing secret file stops the start: 'up' fails, names the file, and the hub never runs.
   neg_secrets neg1
@@ -605,6 +605,7 @@ step_negative() {
   wait "${up_pid}" 2>/dev/null || true
   SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" down -v --remove-orphans >/dev/null 2>&1 || true
   export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
+  unset SAKURAOPS_LAB_FRONT_HUB_PREFIX
 
   # 4. Wrong database passwords are refused (PostgreSQL authenticates every network client with scram-sha-256).
   check_not "a wrong password is refused for sakuraops_app" bash -c "echo definitely-not-the-password | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${dsn_probe}' _ sakuraops_app"
