@@ -221,7 +221,7 @@ run_script --yes --host-id "$host" --trust-key "$tk_id=$tk_pub" --controller htt
 	--gateway-address 127.0.0.1:9 --gateway-server-name gw.example --gateway-ca "$in/ca.crt" --token-file "$in/token"
 expect_rc 4 "enrollment against a closed endpoint maps to exit 4 (the real agent read the staged 0600 token file and tried TLS)"
 no_token_in_output
-[ "$(cat "$in/victim-token")" = precious ] && [ "$(cat "$in/victim-config")" = precious ] || die "a file behind a planted link was modified"
+{ [ "$(cat "$in/victim-token")" = precious ] && [ "$(cat "$in/victim-config")" = precious ]; } || die "a file behind a planted link was modified"
 [ "$(stat -c %a "$in/victim-token") $(stat -c %U "$in/victim-token")" = "644 root" ] || die "a file behind a planted link was chmod/chown-ed"
 pass "symbolic links planted in the state directory by the account were not followed by root (files, contents, modes and owners unchanged)"
 if grep -q 'systemctl enable' /tmp/systemctl.log; then die "the unit was enabled although enrollment failed"; fi

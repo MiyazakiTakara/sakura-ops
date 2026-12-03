@@ -902,7 +902,7 @@ mode_uninstall() {
 		if [ -z "$cfg_host" ] && [ -f "$cf" ] && [ ! -L "$cf" ]; then cfg_host=$(sed -n 's/^  "host_id": "\([0-9a-f-]\{36\}\)".*/\1/p' "$cf" | head -n 1); fi
 	done
 	if [ "$OPT_PURGE" = 1 ]; then
-		[ -n "$cfg_host" ] && [ "$cfg_host" != "$NIL_UUID" ] || fail 5 "cannot read this host's id from $CFG (or $CFG.rpmsave); refusing to purge without it. Remove the files by hand if you are sure"
+		{ [ -n "$cfg_host" ] && [ "$cfg_host" != "$NIL_UUID" ]; } || fail 5 "cannot read this host's id from $CFG (or $CFG.rpmsave); refusing to purge without it. Remove the files by hand if you are sure"
 		want="purge-$cfg_host"
 		if [ -n "$OPT_CONFIRM_PURGE" ]; then
 			[ "$OPT_CONFIRM_PURGE" = "$want" ] || fail 5 "--confirm-purge does not match this host (expected purge-HOSTID of $CFG)"
