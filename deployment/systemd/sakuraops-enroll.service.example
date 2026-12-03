@@ -1,0 +1,68 @@
+# EXAMPLE ONLY (issue #99). Nothing in this repository installs it.
+#
+# The separate agent-facing enrollment process (cmd/sakuraops-enroll): the unauthenticated enrollment listener (claim, status and certificate
+# routes) with its own TLS certificate and its own database role. It holds no CA key and no signing key, and runs none of the hub's code paths.
+# Account: a system user without login, created by the administrator, e.g.
+#   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sakuraops-enroll
+# The issuer admits only the uids on its own -allowed-uid list: put THIS user's uid there (and only this one for the enrollment path), and
+# give this user access to the issuer's socket directory (a shared group), e.g. SupplementaryGroups=sakuraops-issuer-sock below.
+# Files (owner sakuraops-enroll): /etc/sakuraops/enroll/server.key mode 0600; server.crt mode 0644;
+# /etc/sakuraops/enroll/database_url mode 0600 with the DSN of the sakuraops_enroll role (and no other role: the process refuses to run as
+# any other role and refuses to run as root).
+[Unit]
+Description=SakuraOps enrollment process (example)
+Documentation=https://github.com/MiyazakiTakara/sakura-ops/blob/v2/native-agent-blueprint/docs/dev/enrollment.md
+After=network-online.target postgresql.service sakuraops-issuer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sakuraops-enroll
+Group=sakuraops-enroll
+SupplementaryGroups=sakuraops-issuer-sock
+ExecStart=/usr/lib/sakuraops/enroll/sakuraops-enroll serve \
+  -listen 0.0.0.0:8444 \
+  -tls-cert-file /etc/sakuraops/enroll/server.crt \
+  -tls-key-file /etc/sakuraops/enroll/server.key \
+  -database-url-file /etc/sakuraops/enroll/database_url \
+  -issuer-socket /run/sakuraops/issuer/issuer.sock
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=15
+
+# No writable paths: the process keeps no state on disk (the state is in PostgreSQL).
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+ReadOnlyPaths=/run/sakuraops/issuer
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Port 8444 is unprivileged; no CAP_NET_BIND_SERVICE is granted.
+
+LimitNOFILE=8192
+MemoryMax=512M
+TasksMax=1024
+
+[Install]
+WantedBy=multi-user.target

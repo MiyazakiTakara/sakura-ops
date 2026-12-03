@@ -40,14 +40,15 @@ func TestSecretOwnersParsedFromTheScript(t *testing.T) {
 		"migrator_database_url": 10007, "app_database_url": 10002, "signer_database_url": 10004, "issuer_database_url": 10006,
 		"gateway_database_url": 10005, "worker_database_url": 10003, "signer_key": 10004, "issuer_ca_key": 10006, "issuer_ca_crt": 10006,
 		"gateway_tls_key": 10005, "gateway_tls_crt": 10005, "gateway_client_ca": 10005, "front_tls_crt": 10009, "front_tls_key": 10009,
+		"enroll_password": 10001, "enroll_database_url": 10008, "enroll_tls_crt": 10008, "enroll_tls_key": 10008,
 	}
 	for k, v := range want {
 		if o[k] != v {
 			t.Errorf("owner of %s = %d, want %d", k, o[k], v)
 		}
 	}
-	if len(o) != 22 {
-		t.Errorf("%d secret files parsed from the script, want 22: %v", len(o), o)
+	if len(o) != 26 {
+		t.Errorf("%d secret files parsed from the script, want 26: %v", len(o), o)
 	}
 }
 
@@ -59,7 +60,7 @@ func TestComposeLabPolicy(t *testing.T) {
 
 // The Dockerfile stages, their USER and the uid:gid compose.lab.yaml runs them with are the same.
 func TestDockerfileLabPolicy(t *testing.T) {
-	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "front": "10009:10009"}
+	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "enroll": "10008:10008", "front": "10009:10009"}
 	if v := CheckDockerfile(read(t, dockerfilePath), users); len(v) > 0 {
 		t.Fatalf("lab.Dockerfile violates the policy:\n%s", strings.Join(v, "\n"))
 	}
@@ -88,8 +89,8 @@ func TestComposeConfigValidates(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, n := range []string{"postgres_password", "postgres_pgpass", "migrator_password", "app_password", "signer_password", "issuer_password", "gateway_password",
-		"worker_password", "migrator_database_url", "app_database_url", "signer_database_url", "issuer_database_url", "gateway_database_url", "worker_database_url",
-		"signer_key", "issuer_ca_key", "issuer_ca_crt", "gateway_tls_key", "gateway_tls_crt", "gateway_client_ca", "front_tls_crt", "front_tls_key"} {
+		"worker_password", "enroll_password", "migrator_database_url", "app_database_url", "signer_database_url", "issuer_database_url", "gateway_database_url", "worker_database_url", "enroll_database_url",
+		"signer_key", "issuer_ca_key", "issuer_ca_crt", "gateway_tls_key", "gateway_tls_crt", "gateway_client_ca", "enroll_tls_key", "enroll_tls_crt", "front_tls_crt", "front_tls_key"} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x\n"), 0o400); err != nil {
 			t.Fatal(err)
 		}
@@ -228,6 +229,41 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"issuer volume on the signer", "      - signer_run:/run/sakuraops/signer\n    networks:\n      - db_signer", "      - signer_run:/run/sakuraops/signer\n      - issuer_run:/run/sakuraops/issuer\n    networks:\n      - db_signer", "not allowed"},
 		{"signer volume on the issuer", "      - issuer_run:/run/sakuraops/issuer", "      - signer_run:/run/sakuraops/signer", "not allowed"},
 		{"env_file", "  worker:\n", "  worker:\n    env_file: .env\n", "env_file"},
+		// Issue #99: the separate enrollment process.
+		{"issuer with a direct uid", "      - \"-allowed-uid\"\n      - \"10008\"\n", "      - \"-allowed-uid\"\n      - \"10008\"\n      - \"-direct-uid\"\n      - \"10008\"\n", "-direct-uid"},
+		{"enroll on all interfaces", `"${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}:8444"`, `"0.0.0.0:8444:8444"`, "must be 127.0.0.1"},
+		{"enroll bind default is not loopback", `${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_ENROLL_BIND:-0.0.0.0}`, "must be 127.0.0.1"},
+		{"enroll with the gateway bind variable", `${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}`, "must be 127.0.0.1"},
+		{"enroll publishes a second port", "      - \"${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}:8444\"\n", "      - \"${SAKURAOPS_LAB_ENROLL_BIND:-127.0.0.1}:${SAKURAOPS_LAB_ENROLL_PORT:-8444}:8444\"\n      - \"127.0.0.1:8080:8080\"\n", "exactly one port"},
+		{"enroll reads the hub's database secret", "      - enroll_database_url\n      - enroll_tls_crt\n", "      - app_database_url\n      - enroll_tls_crt\n", "want exactly"},
+		{"enroll reads the issuer's database secret", "      - enroll_tls_crt\n      - enroll_tls_key\n    volumes:", "      - enroll_tls_crt\n      - enroll_tls_key\n      - issuer_database_url\n    volumes:", "want exactly"},
+		{"enroll is given the CA key", "      - enroll_tls_crt\n      - enroll_tls_key\n    volumes:", "      - enroll_tls_crt\n      - enroll_tls_key\n      - issuer_ca_key\n    volumes:", "want exactly"},
+		{"enroll on the hub's database network", "      - db_enroll\n      - enroll_edge\n", "      - db_enroll\n      - enroll_edge\n      - db_hub\n", "want exactly"},
+		{"enroll on the issuer's database network", "      - db_enroll\n      - enroll_edge\n", "      - db_enroll\n      - enroll_edge\n      - db_issuer\n", "want exactly"},
+		{"enroll without its own database network", "      - db_enroll\n      - enroll_edge\n", "      - enroll_edge\n", "want exactly"},
+		{"another service on the enroll database network", "      - db_gateway\n      - gw_edge\n", "      - db_gateway\n      - db_enroll\n      - gw_edge\n", "want exactly"},
+		{"enroll network not internal", "  db_enroll:\n    internal: true", "  db_enroll:\n    internal: false", "must be internal"},
+		{"enroll edge with masquerade", "  enroll_edge:\n    driver_opts:\n      com.docker.network.bridge.enable_ip_masquerade: \"false\"", "  enroll_edge: {}", "enable_ip_masquerade"},
+		{"enroll writable issuer socket directory", "      - issuer_run:/run/sakuraops/issuer:ro", "      - issuer_run:/run/sakuraops/issuer", "not allowed"},
+		{"enroll mounts the signer socket", "      - issuer_run:/run/sakuraops/issuer:ro", "      - signer_run:/run/sakuraops/signer:ro", "not allowed"},
+		{"enroll joins the signer group", "      - \"10011\"\n    restart: unless-stopped\n    read_only: true\n    command:\n      - \"serve\"\n      - \"-listen\"\n      - \"0.0.0.0:8444\"", "      - \"10010\"\n    restart: unless-stopped\n    read_only: true\n    command:\n      - \"serve\"\n      - \"-listen\"\n      - \"0.0.0.0:8444\"", "group_add"},
+		{"the gateway joins the issuer group", "  gateway:\n", "  gateway:\n    group_add: [\"10011\"]\n", "group_add"},
+		{"enroll runs as the issuer's uid", `user: "10008:10008"`, `user: "10006:10006"`, "also used by"},
+		{"enroll reaches another socket", "      - \"-issuer-socket\"\n      - \"/run/sakuraops/issuer/issuer.sock\"", "      - \"-issuer-socket\"\n      - \"/run/sakuraops/signer/signer.sock\"", "-issuer-socket must be"},
+		// Review of #117: every spelling of a pinned flag counts (Go's flag package takes -f, --f, -f=v, --f=v and the last one wins), and so does the entrypoint.
+		{"enroll double-dash flag", "      - \"-listen\"\n      - \"0.0.0.0:8444\"", "      - \"--listen\"\n      - \"0.0.0.0:8444\"", "must appear exactly once as a separate argument"},
+		{"enroll equals form", "      - \"-listen\"\n      - \"0.0.0.0:8444\"", "      - \"-Listen=0.0.0.0:8444\"", "service enroll"},
+		{"enroll repeated flag in another spelling", "      - \"-listen\"\n      - \"0.0.0.0:8444\"", "      - \"-listen\"\n      - \"0.0.0.0:8444\"\n      - \"--LISTEN=0.0.0.0:1\"", "mentioned exactly once"},
+		{"enroll another socket in another spelling", "      - \"-issuer-socket\"\n      - \"/run/sakuraops/issuer/issuer.sock\"", "      - \"-issuer-socket\"\n      - \"/run/sakuraops/issuer/issuer.sock\"\n      - \"-Issuer-Socket=/x\"", "mentioned exactly once"},
+		{"enroll entrypoint override", "  enroll:\n", "  enroll:\n    entrypoint: [\"/sakuraops-enroll\", \"serve\", \"-listen\", \"0.0.0.0:1\"]\n", "entrypoint"},
+		{"enroll extra flag", `      - "-issuer-socket"`, `      - "-simulator-x"` + "\n      - \"y\"\n      - \"-issuer-socket\"", "is not allowed"},
+		{"enroll loads another TLS key", `"/run/secrets/enroll_tls_key"`, `"/run/secrets/gateway_tls_key"`, "-tls-key-file must be"},
+		{"enroll uses another database URL", `"/run/secrets/enroll_database_url"`, `"/run/secrets/app_database_url"`, "-database-url-file must be"},
+		{"enroll listens elsewhere", `"0.0.0.0:8444"`, `"0.0.0.0:8443"`, "-listen must be"},
+		{"enroll without a start order", "      issuer:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-probe\", \"tcp\", \"127.0.0.1:8444\"]", "      issuer:\n        condition: service_started\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-probe\", \"tcp\", \"127.0.0.1:8444\"]", "condition service_healthy"},
+		{"enroll capability", "  enroll:\n", "  enroll:\n    cap_add: [NET_BIND_SERVICE]\n", "cap_add"},
+		{"enroll writable root", "    user: \"10008:10008\"\n    group_add:\n      - \"10011\"\n    restart: unless-stopped\n    read_only: true", "    user: \"10008:10008\"\n    group_add:\n      - \"10011\"\n    restart: unless-stopped\n    read_only: false", "read_only"},
+		{"enroll password in the bootstrap missing", "      - worker_password\n      - enroll_password\n", "      - worker_password\n", "want exactly"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -260,7 +296,7 @@ func TestSecretOwnerMismatchIsCaught(t *testing.T) {
 
 func TestDockerfilePolicyCatchesViolations(t *testing.T) {
 	base := read(t, dockerfilePath)
-	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "front": "10009:10009"}
+	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "enroll": "10008:10008", "front": "10009:10009"}
 	cases := []struct{ name, from, to, want string }{
 		{"unpinned base", "FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS worker", "FROM gcr.io/distroless/static-debian13:nonroot AS worker", "not pinned"},
 		{"root", "USER 10003:10003", "USER root", "runs as root"},

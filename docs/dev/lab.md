@@ -110,12 +110,12 @@ Implemented in `labkit.CheckProcesses` / `CheckFiles` from `/proc` and the lab d
 
 ## `TestLabEnrollment` (NEXT-023)
 
-The lab's hub also runs the separate enrollment listener (`-enroll-port`, HTTPS 127.0.0.1, its own certificate `enroll-tls/`, pinned by the agent through `enroll-tls/server-ca.crt`) and talks to the issuer
-socket. `go test -tags lab -run TestLabEnrollment ./test/lab/` (part of `make lab-test`, after `TestLab`) runs the REAL `sakuraops-agent enroll` process with an empty environment:
+The lab runs the enrollment listener as its own process, `sakuraops-enroll` (component `enroll`, `-enroll-port`, HTTPS 127.0.0.1, its own certificate `enroll-tls/`, pinned by the agent through `enroll-tls/server-ca.crt`, its own
+database role `sakuraops_enroll` and DSN file `secrets/enroll_database_url`); it talks to the issuer socket, whose `-allowed-uid` is the invoking user (everything in the lab runs as it). The hub serves the browser API only (issue #99). `go test -tags lab -run TestLabEnrollment ./test/lab/` (part of `make lab-test`, after `TestLab`) runs the REAL `sakuraops-agent enroll` process with an empty environment:
 `full_path_real_agent` (invite through the public API, token in a 0600 file, claim, the fingerprint is read from the AGENT'S OWN OUTPUT and typed into `approve`, certificate from the real issuer, key 0600 and
 certificate/config modes checked, then `sakuraops-agent run`: mTLS stream online, enrollment and host `active`, the token absent from every log, the audit trail and the agent output, a second enroll refused),
 `wrong_fingerprint_blocks` (422, no identity, no certificate, the waiting agent exits 6 after a revoke) and `expired_invite_is_refused` (a 60 s invite, real wait of 62 s, exit 6 and `invite_expired`).
-The network-boundary check now expects the hub to listen on exactly two loopback TCP ports: the browser API and the enrollment listener.
+The network-boundary check expects the hub to listen on exactly one loopback TCP port (the browser API) and `enroll` on exactly one (the enrollment listener).
 
 ## Reaching the hub UI for manual QA
 

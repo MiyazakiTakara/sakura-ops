@@ -84,6 +84,15 @@ func TestSignerInfoFailsClosed(t *testing.T) {
 	}
 }
 
+func TestIssuerInfoFailsClosed(t *testing.T) {
+	if c, _ := runProbe("issuer-info", filepath.Join(t.TempDir(), "none.sock")); c != 1 {
+		t.Fatal("missing issuer reported healthy")
+	}
+	if c, _ := runProbe("issuer-info", "relative.sock"); c != 1 {
+		t.Fatal("relative path accepted")
+	}
+}
+
 func TestProcess(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {

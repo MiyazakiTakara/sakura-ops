@@ -1,7 +1,7 @@
 # The certificate issuer, agent identity and persistent revocation (NEXT-017a)
 
 Code: `cmd/sakuraops-issuer` (the process), `internal/issuer` (policy, service, socket server), `internal/issuer/cakey` (the CA key and its files: issuer
-process only), `internal/issuer/sqlstore` (the issuer's PostgreSQL adapter), `internal/issuerwire` (wire protocol and client: no key, the hub may link it),
+process only), `internal/issuer/sqlstore` (the issuer's PostgreSQL adapter), `internal/issuerwire` (wire protocol and client: no key; since issue #99 only the enrollment process `cmd/sakuraops-enroll` and the health probe link it, the hub does not),
 `internal/agentident` (**verification only**: profile, strict parser, pinned roots, the `RevocationChecker` contract; the agent and the gateway link it),
 `internal/agentident/agentkey` + `secretfile` (the agent's own key and CSR, key and certificate files), `internal/agents` (hub-side identity use cases),
 `internal/gateway/revocation` (the gateway's database lookup), migration `00012_agent_identity.sql`. Design: ADR 0001/0002, docs/05-enrollment.md,
@@ -88,7 +88,7 @@ sakuraops-issuer info -socket PATH                                             #
 ```
 
 No TCP listener at all. The socket is created with mode `0660`; on every accepted connection the issuer reads `SO_PEERCRED` and closes the connection **without a reply** when the
-uid is not in `-allowed-uid` (required: not even the issuer's own uid is implicit). 16 concurrent connections, 10 s per request.
+uid is not in `-allowed-uid` (required: not even the issuer's own uid is implicit). The caller is the enrollment process (`cmd/sakuraops-enroll`, uid 10008 in the lab Compose stack): list its uid and no other (not the hub's, the worker's or the gateway's); `TestEnrollProcessIsRefusedByTheIssuerForAnotherUID` shows that with another uid the certificate fetch is refused with no detail to the host. 16 concurrent connections, 10 s per request.
 
 **Protocol.** One request and one reply per connection; each a 4-byte big-endian length (1..65536) plus JSON; strict request decoding (duplicate keys, unknown members and wrong
 types are `invalid_request`):
@@ -211,7 +211,7 @@ bundles at once and every identity re-certified from the new CA; the incident pr
 | Threat | Control | Residual |
 | --- | --- | --- |
 | CA key theft | separate process and DB role, 0600 + owner check, no TCP, allow-listed uid, hub/agent/gateway link no CA code (guards); the gateway refuses certificates absent from the registry | a thief of the key can sign but not register; a thief of the key **and** database write access (migrator or superuser) can do both; rotate the CA and re-certify |
-| Issuance oracle | caller supplies only agent id + CSR; everything else derived from the database; existing active identity, eligible host, lab env, P-256, PoP; peer uid; strict protocol | a compromised allowed uid (the hub) can certify **a key of its choosing for an existing active identity**: bounded by the number of identities the operator created and by one-key-one-certificate |
+| Issuance oracle | caller supplies only agent id + CSR; everything else derived from the database; existing active identity, eligible host, lab env, P-256, PoP; peer uid; strict protocol | a compromised **direct** uid (`-direct-uid`, the lab helper only; the Compose stack has none) can certify **a key of its choosing for an existing active identity**: bounded by the number of identities and by one-key-one-certificate. Every other allowed uid, the enrollment process `sakuraops-enroll` in particular, is **bound** (issue #99 review F1, migration 00028): in the same transaction as the signature an `approved` invite must have `agent_id` = the identity, its attempt's `key_fingerprint` must equal the key of the request and the attempt must have no certificate recorded yet; refusals are `no_approved_enrollment`, `enrollment_key_mismatch`, `enrollment_already_issued`. A compromised enrollment process therefore cannot get a certificate for an enrolled agent, for an identity nobody approved, or for another key than the one the operator approved by fingerprint; it can ask for the approved key's certificate once (which it would deliver anyway). Residual: the check reads committed state without a lock (an invite revoked a millisecond earlier is still seen as approved; the database guards on the identity and host still hold) |
 | CSR forgery | subject/names/extensions ignored; signature verified; certificate self-checked against the profile before storage | none known |
 | Key reuse / clone | unique key fingerprint across all agents; the key is generated on the host | a cloned VM carries the key and the certificate: the operator revokes (docs/05) |
 | Revocation latency | database is the source; no cache by default; bounded optional cache; fail closed; unknown certificate refused | open streams are closed by the gateway's recheck (017b), until then not enforced on an established connection |

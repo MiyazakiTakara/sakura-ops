@@ -30,16 +30,21 @@ const (
 
 // Refusal codes. internal_error never carries a database message.
 const (
-	CodeInvalidRequest   = "invalid_request"
-	CodeAgentNotFound    = "agent_not_found"
-	CodeIdentityRevoked  = "identity_revoked"
-	CodeHostNotEligible  = "host_not_eligible"
-	CodeEnvNotAllowed    = "env_not_allowed"
-	CodeInvalidCSR       = "invalid_csr"
-	CodeKeyTypeNotAllow  = "key_type_not_allowed"
-	CodeKeyReused        = "key_reused"
-	CodeInternal         = "internal_error"
-	maxRefusalCodeLength = 64
+	CodeInvalidRequest  = "invalid_request"
+	CodeAgentNotFound   = "agent_not_found"
+	CodeIdentityRevoked = "identity_revoked"
+	CodeHostNotEligible = "host_not_eligible"
+	CodeEnvNotAllowed   = "env_not_allowed"
+	CodeInvalidCSR      = "invalid_csr"
+	CodeKeyTypeNotAllow = "key_type_not_allowed"
+	CodeKeyReused       = "key_reused"
+	// Enrollment binding (issue #99, review F1): a caller that is not a direct uid may only have a certificate issued for the key of the
+	// approved enrollment attempt of that identity, once.
+	CodeNoApprovedEnrollment  = "no_approved_enrollment"
+	CodeEnrollmentKeyMismatch = "enrollment_key_mismatch"
+	CodeEnrollmentIssued      = "enrollment_already_issued"
+	CodeInternal              = "internal_error"
+	maxRefusalCodeLength      = 64
 )
 
 // ErrFrame is a frame the protocol refuses (too large, empty, truncated).

@@ -28,9 +28,10 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/enrollhttp"
 	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 	"github.com/MiyazakiTakara/sakura-ops/internal/issuerwire"
+	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 )
 
-// issuerAdapter is the hub's adapter (cmd/sakuraops-server) over the real issuer socket client.
+// issuerAdapter is the enrollment process's adapter (cmd/sakuraops-enroll) over the real issuer socket client.
 type issuerAdapter struct{ c issuerwire.Client }
 
 func (a issuerAdapter) Issue(ctx context.Context, agentID, csrPEM string) (enrollment.IssuedCert, error) {
@@ -46,6 +47,16 @@ func (a issuerAdapter) Issue(ctx context.Context, agentID, csrPEM string) (enrol
 }
 func (a issuerAdapter) Info(ctx context.Context) (string, string, error) { return a.c.Info(ctx) }
 
+func openEnroll(t testing.TB, c *cluster, db string) *store.Store {
+	t.Helper()
+	st, _, err := store.OpenFromFile(context.Background(), writeDSNFile(t, c.enrollDSN(db)), store.Options{ApplicationName: "sakuraops-it-enroll"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	return st
+}
+
 // enrollWorld: one hub (administrator API), one real issuer on its socket and the separate enrollment listener, on one database.
 type enrollWorld struct {
 	e     *authEnv
@@ -59,7 +70,7 @@ type enrollWorld struct {
 func newEnrollWorld(t *testing.T, rate enrollment.RateConfig) *enrollWorld {
 	t.Helper()
 	e := newRBACEnv(t, authOpts{idle: 48 * time.Hour, abs: 72 * time.Hour, reauth: 15 * time.Minute})
-	ie := newIssuerEnv(t, e, issuerOpts{})
+	ie := newIssuerEnv(t, e, issuerOpts{bound: true}) // like the lab Compose issuer: the enrollment peer is bound to approved attempts
 	if rate.PerSource == 0 {
 		rate.PerSource = 100000
 	}
@@ -69,7 +80,9 @@ func newEnrollWorld(t *testing.T, rate enrollment.RateConfig) *enrollWorld {
 	if rate.PerAttempt == 0 {
 		rate.PerAttempt = 100000
 	}
-	svc, err := enrollment.NewAgent(e.st, enrollment.AgentConfig{Now: e.clock.Now, Issuer: issuerAdapter{ie.client}, Rate: rate}, nil)
+	// The agent-facing service runs on the REAL enrollment role (sakuraops_enroll), as sakuraops-enroll does: every enrollment test is also a
+	// proof that the role's grants suffice (migration 00027). Only the administrator side (e.st) uses the hub's role.
+	svc, err := enrollment.NewAgent(openEnroll(t, e.c, e.db), enrollment.AgentConfig{Now: e.clock.Now, Issuer: issuerAdapter{ie.client}, Rate: rate}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 # Enrollment: invite, claim, approval, certificate (NEXT-023)
 
 Code: `internal/enrollment` (use cases, rate limiter), `internal/store/enrollment*.go` and `db/queries/enrollment.sql`, migration
-`db/migrations/00021_enrollment.sql`, `internal/httpserver/enrollments.go` (the administrator API), `internal/enrollhttp` (the agent-facing
+`db/migrations/00021_enrollment.sql`, `internal/httpserver/enrollments.go` (the administrator API), `internal/enrollhttp` + `cmd/sakuraops-enroll` (the agent-facing
 listener), `internal/agentident/enroll.go` (CSR check, fingerprint, proof-of-possession message: shared by hub, agent and tests),
 `internal/agent/enroll` + `internal/agent/enrolltoken` + `cmd/sakuraops-agent/enroll.go` (the agent side), `frontend/src/lib/skr/enrollCommands.ts`.
 Spec: docs/05-enrollment.md, contract: `api/openapi/sakuraops.v1.yaml` (tags `enrollments`, `enroll-agent`), threats: docs/20.
@@ -14,7 +14,7 @@ configuration file (the installer's job), not from the controller.
 ## Flow
 
 ```
-administrator (session, enrollment.manage, password confirmed)      hub, browser listener            hub, ENROLLMENT listener (HTTPS)        host (agent CLI)
+administrator (session, enrollment.manage, password confirmed)      hub, browser listener            sakuraops-enroll (HTTPS)        host (agent CLI)
  POST /api/v1/enrollments {host_id, ttl_seconds}  ------------->  invite + SHA-256(token), audit
  <-- token (once)  -- delivered to the host by a 0600 file --------------------------------------------------------------------------------> token file
                                                                                                            <--- sakuraops-agent enroll ----  key generated HERE
@@ -82,19 +82,66 @@ A claim that fails any check (bad CSR, key already used by another enrollment) r
   unused key when a claim fails). The old token is never accepted again.
 * Certificate: after the first successful fetch, a new challenge returns the same certificate (looked up by agent and key); the issuer is not asked twice.
 
-## Why the hub (and a separate listener)
+## The enrollment process (`sakuraops-enroll`) and its database role (issue #99)
 
-The enrollment endpoints run in the hub process on their own listener (`-enroll-listen`, HTTPS with its own certificate and key), not in the gateway. Reasons: the claim,
-the approval and the certificate fetch are one transaction family over the same tables; the certificate comes from the issuer socket the hub already may call; the gateway's
-database role is deliberately narrow and would need grants on the enrollment tables and access to the issuer. The price is that this unauthenticated surface shares a process and
-a database role with the administrator API. Mitigations, each tested: the listener's handler serves exactly three routes (`TestEnrollListenerRouteMatrix`), shares no route
-with the browser handler in either direction and ignores sessions (`TestEnrollmentListenersAreSeparate`), has no static files, no `/api`, no cookies, no CORS; bounded bodies (16 KiB
-claim, 1 KiB others), headers (8 KiB), time (5 s header, 10 s read), in-flight requests (64) and rate limits; no redirects (`TestNeverRedirectsAndNoSecretInTheURL`); the hub still links
-no issuer code and no other binary links the listener (`TestEnrollmentListenerOnlyInTheHub`, `TestHubLinksNoIssuerCode`). Open question for the owner: a separate process or the gateway
-would shrink the blast radius further at the cost of grants and a second issuer client.
+The agent-facing, unauthenticated listener is **its own process**, `cmd/sakuraops-enroll`, with its own database role, `sakuraops_enroll` (migration `00027`). The hub does not serve it any
+more (the flags `-enroll-listen`, `-enroll-tls-cert-file`, `-enroll-tls-key-file` and `-issuer-socket` are gone; the hub links no `internal/enrollhttp` and no issuer client). Invites, approval,
+revocation and the audit views are the administrator side and stay in the hub (browser API, `internal/enrollment`).
 
-Flags of `sakuraops-server` (all four together or none): `-enroll-listen ADDR`, `-enroll-tls-cert-file`, `-enroll-tls-key-file` (0600, owned by the hub user), `-issuer-socket PATH`
-(the hub's uid must be in the issuer's `-allowed-uid`). The listener's TLS floor is 1.2, no client certificate, no session tickets.
+**Why.** Code execution in a process that listens to the internet reaches PostgreSQL with that process's role. In the hub that role (`sakuraops_app`) can read sessions, users and grants. A separate role is
+useless while the listener stays in the hub process, so both moved. The enrollment process reaches the database as `sakuraops_enroll` only (it refuses to run as any other role and as root), and the
+issuer only through its Unix socket, where the issuer checks the peer uid.
+
+**What the process is.** `sakuraops-enroll serve -listen ADDR -tls-cert-file F -tls-key-file F -database-url-file F -issuer-socket PATH`: the same three routes, TLS (floor 1.2, no client certificate, no session
+tickets), body, header, time, in-flight and per-source limits as before (`internal/enrollhttp`, `internal/enrollment`; the slot pin of #98 is unchanged) and nothing else: no browser API, no session, no cookie, no
+static files, no administrator function, no CA key, no signing key. It links the shared `internal/store` (like the gateway and the worker) and the issuer socket **client**; `internal/boundary`
+(`TestEnrollmentListenerOnlyInTheEnrollProcess`) fails when the hub links the listener or the issuer client, when another binary links the listener, or when the enrollment binary links the hub's HTTP
+server or UI, signer, issuer, gateway or worker code, `os/exec` or gRPC. The route table and the separation from the browser handler are still tested
+(`TestEnrollListenerRouteMatrix`, `TestEnrollmentListenersAreSeparate`, `TestNeverRedirectsAndNoSecretInTheURL`). The process answers a hub-style probe with 404: `TestEnrollProcessFullFlow`.
+
+**Issuer peer uid.** The issuer serves only the uids on its own `-allowed-uid`. Put the enrollment process's uid there and no other uid of the hub, worker or gateway (lab Compose: uid 10008, with the socket group
+10011 added to the container; `scripts/lab.sh`: the invoking user, everything in the lab runs as it). With another uid the claim still works (it needs no issuer), approval works, and the certificate
+fetch answers 503 with no detail (`TestEnrollProcessIsRefusedByTheIssuerForAnotherUID`).
+
+**Moving an existing deployment.** Re-run `db/bootstrap/roles.sql` with the new `enroll_password` (idempotent, UPGRADE STEP; `00027` refuses to run without the role), migrate, create the
+`sakuraops_enroll` DSN file (0600, readable by the enrollment process only), start `sakuraops-enroll`, then restart the hub without the old flags (an old flag is an error, not a silent no-op). Agents keep
+the same URL and CA pin when the new process takes over the old address and certificate; during the gap an agent's claim or fetch retries (the invite and the attempt are in the database).
+
+### The role `sakuraops_enroll` (migration `00027`, `role_grants.golden`)
+
+| Object | Privilege | Why (the route that needs it) |
+| --- | --- | --- |
+| `enrollment_invites` | SELECT (all columns); UPDATE (`state`, `claimed_at`, `pending_at`, `closed_at`, `closed_reason`, `updated_at`) | claim (`issued -> claimed -> pending_verification`), expiry of an unclaimed invite, token check and the effective state; the attempts guard reads the row type |
+| `enrollment_attempts` | SELECT (all columns); INSERT (`invite_id`, `host_id`, `credential_hash`, `created_at`, `credential_expires_at`, `csr_pem`, `key_fingerprint`, `source_addr`); UPDATE (`nonce_hash`, `nonce_expires_at`, `cert_issuer_key_id`, `cert_serial`, `cert_issued_at`) | claim stores the attempt; status stores the single challenge; the certificate route records the delivery once |
+| `agent_certificates` | SELECT (`agent_id`, `key_fingerprint`, `issuer_key_id`, `serial`, `not_before`, `not_after`, `cert_der`, `revoked_at`) | delivery and re-delivery of the public certificate; never a write |
+| `audit_events` | INSERT (`occurred_at`, `action`, `result`, `code`, `client_addr`, `request_id`, `details`) | `enrollment.claim`, `agent.cert_issue`, `enrollment.cert_fetch`, `enrollment.expire`; no `actor_user_id`, no `target_user_id`, no read |
+| schema `sakuraops`, database | USAGE, CONNECT | |
+
+Nothing else: no `hosts`, `agent_identities`, `agent_connections`, `users`, `sessions`, `api_tokens`, `commands`, signer or issuer tables, no sequence, no function, no DDL. The design asked for read access to host and
+identity state "as needed"; the routes need none (`GetAttempt` joins only the invite and the attempt, the issuer re-checks identity and host), so none is granted. Two things a column grant cannot say are enforced by
+two `SECURITY INVOKER` triggers that apply to this role only: `audit_events_enroll_guard` (only the four actions above; 42501 otherwise) and `enrollment_invites_enroll_guard` (only `issued -> claimed`,
+`claimed -> pending_verification` and `issued -> expired`; it cannot approve, reject, revoke or activate even though it may write `state`). Every transition still passes `enrollment_invites_guard` (00021).
+
+**Triggers it fires.** `enrollment_invites_guard` and `enrollment_attempts_guard` (INVOKER since 00024; they read `enrollment_attempts` and `enrollment_invites` as the row type: covered by the two SELECTs; the branches
+that read `agent_identities` and `agent_connections` are the approve and activate transitions, which this role cannot make) and the two guards of 00027. It never fires `enrollment_on_connection` (the one
+remaining DEFINER function, on `agent_connections`) nor the host and identity cascades. No `SECURITY DEFINER` was added or restored (`TestEnrollRoleFiresNoDefinerFunction`, `TestMigration00027Text`).
+
+**Proof.** `TestEnrollRoleHoldsExactlyWhatTheFlowNeeds` revokes each privilege above alone (about 40 of them) and shows its stage of the flow fails and changes nothing, then restores it and shows the stage works, and
+checks the table is the whole catalogue of the role's table privileges. `TestEnrollRoleIsRefusedEverywhereElse` shows 42501 on every other table, on every column outside the grants, on other audit actions and on
+other transitions. The whole enrollment suite (`enroll_test.go`, `enroll_web_test.go`, ...) runs the agent-facing service on the real role, and `TestEnrollProcessFullFlow` runs the real binary: invite, claim, status,
+approval, challenge, certificate, activation by the gateway's stream, audit rows without an actor, no secret in its log.
+
+**Residual risk, stated honestly (review of #117).**
+
+* The token check is **application-side**. The role reads every `token_hash` and may run `issued -> claimed -> pending_verification`, so a compromised enrollment process can claim ANY issued invite **without its token**, with a key of its own choosing. The token does not stop a compromised process; it stops a stranger who talks to an honest one.
+* What stops a wrong host from getting a certificate is the **operator's comparison of the fingerprint at approval**: the administrator reads the key fingerprint on the host's own console (never from the UI, which hides it before approval) and types it, a mismatch is refused and **three mismatches reject** the enrollment. **Never copy the fingerprint from the UI or from a message the attacker could have changed: read it from the host console only.** An approval of an unverified fingerprint is the only way a hijacked claim becomes a certificate.
+* Practical effect of a compromised process: it can **hijack or deny** issued invites (claim them with its own key so the real host's claim is refused, and the operator then sees a fingerprint that is not the host's), read the enrollment tables and public certificates, flood the audit trail with the four enrollment actions (see below), spend its rate budget and refuse service. It cannot approve, activate, read users, sessions, commands or signer data, write hosts, revoke or expire anything but an unclaimed invite, or write another audit action.
+* A certificate needs more than the claim: the issuer (migration 00028, docs/dev/issuer.md) certifies only the key of the approved attempt, once, for that identity. So the process cannot mint certificates for other enrolled agents or for identities nobody approved.
+* **Audit rows** of the role are bound to their action (review F4): the four actions only, result `success`, code `ok`, the exact `details` key set of the action, `occurred_at` stamped by the database (the writer's time is discarded). They can still be **flooded** and carry wrong ids (a compromised process can write any number of them); retention and a volume alarm are the mitigation, not the database.
+* **Resources** (review F5): `sakuraops_enroll` has `CONNECTION LIMIT 16`, a 15 s `statement_timeout` and a 30 s idle-in-transaction timeout as role defaults, and large-object creation (`lo_create`, `lo_creat`, `lo_from_bytea`) is withdrawn from PUBLIC in the bootstrapped database (nothing in SakuraOps uses large objects). Rows it may insert (attempts) are still bounded only by the invites an administrator issued (one attempt per invite).
+* **Role check** (review F7): every binary that checks its database role (enrollment, worker, signer, issuer, gateway, audit prune) uses `store.CurrentUser`, which now also requires `session_user = current_user`; a login role that switched to the right role with `SET ROLE` is refused (`TestEnrollProcessRefusesASwitchedRole`).
+
+Source address binding of the certificate re-delivery and cluster-wide limits are NOT part of this change (issue #99, #93).
 
 ## Limits and rate limits
 

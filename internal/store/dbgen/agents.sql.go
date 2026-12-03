@@ -153,6 +153,26 @@ func (q *Queries) InsertIssuerJournal(ctx context.Context, arg InsertIssuerJourn
 	return err
 }
 
+const issuerGetEnrollmentBinding = `-- name: IssuerGetEnrollmentBinding :one
+SELECT a.key_fingerprint, (a.cert_serial IS NOT NULL)::bool AS issued
+FROM sakuraops.enrollment_invites i JOIN sakuraops.enrollment_attempts a ON a.invite_id = i.id
+WHERE i.agent_id = $1::uuid AND i.state = 'approved'
+`
+
+type IssuerGetEnrollmentBindingRow struct {
+	KeyFingerprint string
+	Issued         bool
+}
+
+// The enrollment an identity was created for (issue #99 review F1): the APPROVED invite whose agent_id it is, and its attempt's claimed key and
+// whether a certificate was already recorded. Exactly the five columns migration 00028 grants the issuer.
+func (q *Queries) IssuerGetEnrollmentBinding(ctx context.Context, agentID pgtype.UUID) (IssuerGetEnrollmentBindingRow, error) {
+	row := q.db.QueryRow(ctx, issuerGetEnrollmentBinding, agentID)
+	var i IssuerGetEnrollmentBindingRow
+	err := row.Scan(&i.KeyFingerprint, &i.Issued)
+	return i, err
+}
+
 const issuerGetIdentity = `-- name: IssuerGetIdentity :one
 SELECT i.id, i.host_id, i.state, h.state AS host_state, h.env AS host_env
 FROM sakuraops.agent_identities i JOIN sakuraops.hosts h ON h.id = i.host_id

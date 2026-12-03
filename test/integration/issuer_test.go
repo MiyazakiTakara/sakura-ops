@@ -52,6 +52,8 @@ type issuerOpts struct {
 	allowed  []uint32
 	envs     []string
 	validity time.Duration
+	// bound: the allowed uids are NOT direct uids, so every issuance needs an approved enrollment attempt (what the enrollment process gets).
+	bound bool
 }
 
 func openIssuer(t testing.TB, c *cluster, db string) *store.Store {
@@ -77,13 +79,17 @@ func newIssuerEnv(t *testing.T, e *authEnv, o issuerOpts) *issuerEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := issuer.New(ca, issuersql.New(openIssuer(t, e.c, e.db)), issuer.Config{Validity: o.validity, AllowedEnvs: o.envs})
-	if err != nil {
-		t.Fatal(err)
-	}
 	allowed := o.allowed
 	if allowed == nil {
 		allowed = []uint32{uint32(os.Getuid())}
+	}
+	var direct []uint32
+	if !o.bound {
+		direct = allowed
+	}
+	svc, err := issuer.New(ca, issuersql.New(openIssuer(t, e.c, e.db)), issuer.Config{Validity: o.validity, AllowedEnvs: o.envs, DirectUIDs: direct})
+	if err != nil {
+		t.Fatal(err)
 	}
 	sock := filepath.Join(dir, "i.sock")
 	srv, err := issuer.NewServer(svc, issuer.ServerConfig{Socket: sock, AllowedUIDs: allowed, Logger: slog.New(slog.NewTextHandler(e.logs, nil))})
@@ -1011,7 +1017,7 @@ func TestLabIssuanceFlowWithTheRealBinaries(t *testing.T) {
 		t.Fatal(out)
 	}
 	sock := filepath.Join(dir, "i.sock")
-	cmd := exec.Command(issuerBin, "serve", "-ca-dir", ca, "-database-url-file", writeDSNFile(t, e.c.issuerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()))
+	cmd := exec.Command(issuerBin, "serve", "-ca-dir", ca, "-database-url-file", writeDSNFile(t, e.c.issuerDSN(e.db)), "-socket", sock, "-allowed-uid", fmt.Sprint(os.Getuid()), "-direct-uid", fmt.Sprint(os.Getuid()))
 	cmd.Env = []string{}
 	var logs syncBuffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs

@@ -1,9 +1,9 @@
 name: Lab Compose
 
 # Pull requests only: no push, schedule or manual trigger, no secrets, no deploy. Brings the LAB central deployment
-# (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md, part A of #105) up from scratch on the runner, with secrets and keys
+# (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md, parts A to C of #105) up from scratch on the runner, with secrets and keys
 # generated for this run only, and checks it: health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway
-# certificate, the simulator being off, restart without data loss and the negative cases. LAB ONLY; a real homelab VM is NOT RUN here.
+# certificate, the separate enrollment process, the simulator being off, restart without data loss and the negative cases. LAB ONLY; a real homelab VM is NOT RUN here.
 # Not a required check (the coordinator decides).
 on:
   pull_request:
@@ -72,6 +72,9 @@ jobs:
       - name: Gateway certificate and TLS
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh gateway-tls
+      - name: Enrollment process (own TLS certificate, three routes only, enrollment role, issuer socket open to its uid only)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh enroll
       - name: Images carry no lab seam; simulator plan refused on a fresh host (not proof the simulator is off)
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh simulator

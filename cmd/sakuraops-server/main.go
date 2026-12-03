@@ -56,9 +56,8 @@ func run(addr string, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	errc := make(chan error, 3)
-	var x extras
-	dbOpts, closeDB, err := databaseOptions(ctx, *databaseURLFile, addr, log, errc, &x)
+	errc := make(chan error, 2)
+	dbOpts, closeDB, err := databaseOptions(ctx, *databaseURLFile, addr, log, errc)
 	if err != nil {
 		return err
 	}
@@ -69,10 +68,6 @@ func run(addr string, log *slog.Logger) error {
 		log.Info("trusted proxy configured: its client address header is honoured from this peer only", "peer", proxy.String(), "header", httpserver.ClientIPHeader)
 	}
 	srv := newHTTPServer(addr, dbOpts)
-	if x.enroll != nil {
-		serveEnroll(x.enroll, log, errc)
-		defer shutdownEnroll(x.enroll)
-	}
 
 	go func() {
 		log.Info("listening", "addr", addr)

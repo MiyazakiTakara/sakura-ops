@@ -35,6 +35,12 @@ type Identity struct {
 	ID, HostID, State, HostState, HostEnv string
 }
 
+// Binding is the enrollment an identity was created for: the approved invite whose agent_id is the identity, and the attempt it holds.
+type Binding struct {
+	KeyFingerprint string // the claimed (and operator-approved) key
+	Issued         bool   // the attempt already has a certificate recorded
+}
+
 // Record is the certificate row and its journal row (written in one transaction).
 type Record struct {
 	IssuerKeyID, Serial, AgentID, HostID, KeyFingerprint, CertSHA256 string
@@ -61,6 +67,8 @@ type Store interface {
 type Tx interface {
 	Identity(ctx context.Context, agentID string) (Identity, bool, error)
 	Insert(ctx context.Context, r Record) error
+	// Binding returns the approved enrollment of the identity (state approved, agent_id = agentID) and its attempt, if any.
+	Binding(ctx context.Context, agentID string) (Binding, bool, error)
 }
 
 // Config of the service.
@@ -72,6 +80,11 @@ type Config struct {
 	// owner decision (docs/dev/issuer.md).
 	AllowedEnvs []string
 	Now         func() time.Time
+	// DirectUIDs are the peer uids that may have a certificate issued WITHOUT an approved enrollment (the lab helper `sakuraops-issuer
+	// request`). Every other allowed uid, the enrollment process in particular, is bound: the certificate is issued only for the key of
+	// the approved enrollment attempt of that identity and only once (issue #99 review F1: code execution in the internet-facing
+	// enrollment process must not mint certificates for arbitrary enrolled agents). Empty (the default) binds every caller.
+	DirectUIDs []uint32
 }
 
 // Service issues certificates.
@@ -240,6 +253,19 @@ func (s *Service) issueOnce(ctx context.Context, peerUID uint32, agentID string,
 			return refuse(issuerwire.CodeHostNotEligible)
 		case !slices.Contains(s.cfg.AllowedEnvs, id.HostEnv):
 			return refuse(issuerwire.CodeEnvNotAllowed)
+		}
+		if !slices.Contains(s.cfg.DirectUIDs, peerUID) {
+			b, ok, err := tx.Binding(ctx, agentID)
+			switch {
+			case err != nil:
+				return err
+			case !ok:
+				return refuse(issuerwire.CodeNoApprovedEnrollment)
+			case b.KeyFingerprint != fp:
+				return refuse(issuerwire.CodeEnrollmentKeyMismatch)
+			case b.Issued:
+				return refuse(issuerwire.CodeEnrollmentIssued)
+			}
 		}
 		tmpl, err := Template(agentID, id.HostID, serialBytes, notBefore, notAfter)
 		if err != nil {

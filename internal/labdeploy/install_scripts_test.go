@@ -68,6 +68,27 @@ func TestInstallScriptOwnerTableMatchesTheSecretsScript(t *testing.T) {
 	}
 }
 
+// Review F3: the first update to part C has no enroll container, hence no ':previous' image for it and no image_enroll in the backup's
+// manifest. `restore --tag previous` of that backup must leave the service out (and not need or fake an image), start only the other services
+// and not wait for it. A static check of the script (the restore itself needs docker; the Lab Compose job covers the normal restore drill).
+func TestRestoreSkipsTheEnrollServiceOfAnOlderBackup(t *testing.T) {
+	s := read(t, installPath)
+	for _, want := range []string{
+		"s/^image_enroll=//p",
+		`skip_enroll=1`,
+		`if [[ "${b}" == enroll && "${skip_enroll}" == 1 ]]; then continue; fi`,
+		"up -d --no-build --wait --wait-timeout 300 postgres hub front signer issuer gateway worker",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("lab-install.sh lacks %q", want)
+		}
+	}
+	// Only the enrollment service may be skipped: the loops over the images keep every core service mandatory.
+	if strings.Count(s, "== enroll && \"${skip_enroll}\" == 1") < 3 {
+		t.Error("the skip is not applied to the image checks, the warning loop and the health wait")
+	}
+}
+
 func TestInstallScriptRefusalsWithoutDocker(t *testing.T) {
 	env := []string{"PATH=" + pathWithoutDocker(t), "HOME=" + t.TempDir()}
 	repo, _ := filepath.Abs("../..")

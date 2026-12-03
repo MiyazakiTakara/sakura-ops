@@ -78,7 +78,7 @@ func (s *Store) ClaimInvite(ctx context.Context, p enrollment.ClaimParams, ev au
 		ev.Details["host_id"] = row.HostID.String()
 		ev.Details["attempt_id"] = aid.String()
 		ev.Details["key_fingerprint"] = p.Fingerprint
-		if err := audit(ctx, q, ev); err != nil {
+		if err := auditSystem(ctx, q, ev); err != nil {
 			return err
 		}
 		out = enrollment.Claimed{AttemptID: aid.String(), ExpiresAt: p.CredentialExpiresAt.UTC()}
@@ -194,12 +194,12 @@ func (s *Store) RecordCertificate(ctx context.Context, now time.Time, attemptID 
 		delivery := "repeat"
 		if n > 0 { // the first delivery: the certificate is noted on the attempt and issuance is audited once
 			delivery = "first"
-			if err := audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "agent.cert_issue", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID, Details: d}); err != nil {
+			if err := auditSystem(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "agent.cert_issue", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID, Details: d}); err != nil {
 				return err
 			}
 		}
 		// Every delivery is on record, with who asked (the address) and for which attempt: a repeat is exactly what a cloned host would produce.
-		return audit(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "enrollment.cert_fetch", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID,
+		return auditSystem(ctx, q, auth.AuditEvent{OccurredAt: now, Action: "enrollment.cert_fetch", Result: auth.ResultSuccess, Code: "ok", ClientAddr: truncate(source, 64), RequestID: requestID,
 			Details: map[string]string{"enrollment_id": r.InviteID.String(), "attempt_id": r.AttemptID.String(), "host_id": r.HostID.String(), "agent_id": r.AgentID.String(), "serial": c.Serial, "delivery": delivery}})
 	})
 }

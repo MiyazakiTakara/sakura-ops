@@ -17,7 +17,7 @@ var knownFixtureValues = []string{
 }
 
 var expectedFiles = []string{
-	"app_database_url", "app_password", "front_tls_crt", "front_tls_key", "gateway_client_ca", "gateway_database_url", "gateway_password", "gateway_tls_crt", "gateway_tls_key",
+	"app_database_url", "app_password", "enroll_database_url", "enroll_password", "enroll_tls_crt", "enroll_tls_key", "front_tls_crt", "front_tls_key", "gateway_client_ca", "gateway_database_url", "gateway_password", "gateway_tls_crt", "gateway_tls_key",
 	"issuer_ca_crt", "issuer_ca_key", "issuer_database_url", "issuer_password", "migrator_database_url", "migrator_password", "postgres_password",
 	"postgres_pgpass", "signer_database_url", "signer_key", "signer_password", "worker_database_url", "worker_password",
 }
@@ -136,7 +136,7 @@ func TestLabSecretsScript(t *testing.T) {
 		}
 	}
 
-	// Fresh random values: all 7 plain passwords differ from each other, and no known fixture value is anywhere (files or output).
+	// Fresh random values: all 8 plain passwords differ from each other, and no known fixture value is anywhere (files or output).
 	seen := map[string]string{}
 	for _, n := range names {
 		if strings.HasSuffix(n, "_password") {
@@ -164,7 +164,7 @@ func TestLabSecretsScript(t *testing.T) {
 	}
 
 	// Each DSN names its own role, and its password is the one in that role's password file.
-	for _, role := range []string{"migrator", "app", "signer", "issuer", "gateway", "worker"} {
+	for _, role := range []string{"migrator", "app", "signer", "issuer", "gateway", "worker", "enroll"} {
 		dsn := strings.TrimSpace(string(files[role+"_database_url"]))
 		pw := strings.TrimSpace(string(files[role+"_password"]))
 		want := "postgres://sakuraops_" + role + ":" + pw + "@postgres:5432/sakuraops?sslmode=disable"
@@ -180,7 +180,7 @@ func TestLabSecretsScript(t *testing.T) {
 	if !bytes.Contains(files["signer_key"], []byte("PRIVATE KEY")) || !bytes.Contains(files["issuer_ca_key"], []byte("PRIVATE KEY")) {
 		t.Error("signer_key or issuer_ca_key is not a private key")
 	}
-	for _, n := range []string{"gateway_client_ca", "gateway_tls_crt", "issuer_ca_crt"} {
+	for _, n := range []string{"gateway_client_ca", "gateway_tls_crt", "enroll_tls_crt", "issuer_ca_crt"} {
 		if bytes.Contains(files[n], []byte("PRIVATE KEY")) {
 			t.Errorf("%s contains a private key", n)
 		}
@@ -201,7 +201,7 @@ func TestLabSecretsScript(t *testing.T) {
 		}
 	}
 	pub := readAll(t, filepath.Join(dir, "public"))
-	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "gateway-server.crt", "front-ca.crt", "signer-key-id.txt", "LAB-ONLY.txt"} {
+	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "enroll-server-ca.crt", "gateway-server.crt", "front-ca.crt", "signer-key-id.txt", "LAB-ONLY.txt"} {
 		if len(pub[n]) == 0 {
 			t.Errorf("public/%s is missing", n)
 		}
@@ -212,7 +212,7 @@ func TestLabSecretsScript(t *testing.T) {
 		}
 	}
 	for n, b := range pub {
-		for _, k := range []string{"signer_key", "issuer_ca_key", "gateway_tls_key"} {
+		for _, k := range []string{"signer_key", "issuer_ca_key", "gateway_tls_key", "enroll_tls_key"} {
 			if bytes.Contains(b, keyBody(files[k])) {
 				t.Errorf("public/%s holds the material of %s", n, k)
 			}

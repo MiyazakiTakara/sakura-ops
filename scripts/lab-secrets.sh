@@ -2,7 +2,7 @@
 # Generates the secrets and the LAB keys of the lab Compose deployment (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md)
 # into a NEW directory outside the repository. LAB ONLY: nothing here is a production or a release key.
 #
-#   sudo scripts/lab-secrets.sh [--gateway-name NAME[,NAME...]] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR
+#   sudo scripts/lab-secrets.sh [--gateway-name NAME[,NAME...]] [--enroll-name NAME[,NAME...]] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR
 #
 # - ABSOLUTE_DIR must not exist yet (the script never overwrites or reuses anything) and must be outside the repository.
 # - It is created 0700; every secret is a file, mode 0400, owned by the uid of the ONE service that reads it (the compose file
@@ -17,26 +17,27 @@
 #   filesystem) or from --bin-dir (a directory with sakuraops-signer, sakuraops-issuer and sakuraops-gateway; used by the tests).
 # - --no-chown is for tests only: files then belong to the invoking user and the stack cannot start with them.
 #
-# Layout (uid = owner): postgres_password, postgres_pgpass 10001; migrator/app/signer/issuer/gateway/worker _password 10001
+# Layout (uid = owner): postgres_password, postgres_pgpass 10001; migrator/app/signer/issuer/gateway/worker/enroll _password 10001
 # (db-bootstrap, which runs as the postgres uid, sets the role passwords); <role>_database_url for migrator 10007, app 10002,
-# signer 10004, issuer 10006, gateway 10005, worker 10003; signer_key 10004; issuer_ca_key and issuer_ca_crt 10006;
-# gateway_tls_key, gateway_tls_crt and gateway_client_ca 10005; front_tls_key and front_tls_crt 10009 (the TLS front). public/ (0755, owned by the invoking user) holds public material
-# only: issuer-ca.crt and gateway-server-ca.crt (to pin in agents), signer-key-id.txt.
+# signer 10004, issuer 10006, gateway 10005, worker 10003, enroll 10008 (the separate enrollment process); signer_key 10004; issuer_ca_key and issuer_ca_crt 10006;
+# gateway_tls_key, gateway_tls_crt and gateway_client_ca 10005; enroll_tls_key and enroll_tls_crt 10008 (its own listener certificate, never the gateway's); front_tls_key and front_tls_crt 10009 (the TLS front). public/ (0755, owned by the invoking user) holds public material
+# only: issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt (to pin in agents), signer-key-id.txt.
 set -euo pipefail
 set +x
 umask 077
 set -o noclobber
 
-readonly UID_POSTGRES=10001 UID_APP=10002 UID_WORKER=10003 UID_SIGNER=10004 UID_GATEWAY=10005 UID_ISSUER=10006 UID_MIGRATOR=10007 UID_FRONT=10009
+readonly UID_POSTGRES=10001 UID_APP=10002 UID_WORKER=10003 UID_SIGNER=10004 UID_GATEWAY=10005 UID_ISSUER=10006 UID_MIGRATOR=10007 UID_ENROLL=10008 UID_FRONT=10009
 readonly GID_SIGNER=10010 GID_ISSUER=10011
 readonly DB_NAME=sakuraops
 
 usage() {
-  echo "usage: lab-secrets.sh [--gateway-name NAMES] [--front-name NAMES] [--front-cert FILE --front-key FILE] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR" >&2
+  echo "usage: lab-secrets.sh [--gateway-name NAMES] [--enroll-name NAMES] [--front-name NAMES] [--front-cert FILE --front-key FILE] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR" >&2
   exit 2
 }
 
 gateway_names="gateway.lab.invalid,127.0.0.1"
+enroll_names="enroll.lab.invalid,127.0.0.1"
 front_names="localhost,127.0.0.1"
 front_cert=""
 front_key=""
@@ -46,6 +47,7 @@ dir=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --gateway-name) [[ $# -ge 2 ]] || usage; gateway_names="$2"; shift 2 ;;
+    --enroll-name) [[ $# -ge 2 ]] || usage; enroll_names="$2"; shift 2 ;;
     --front-name) [[ $# -ge 2 ]] || usage; front_names="$2"; shift 2 ;;
     --front-cert) [[ $# -ge 2 ]] || usage; front_cert="$2"; shift 2 ;;
     --front-key) [[ $# -ge 2 ]] || usage; front_key="$2"; shift 2 ;;
@@ -60,6 +62,10 @@ done
 [[ "${dir}" == /* ]] || { echo "lab-secrets: the directory must be an absolute path" >&2; exit 2; }
 if [[ ! "${gateway_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
   echo "lab-secrets: --gateway-name takes DNS names or IP addresses separated by commas" >&2
+  exit 2
+fi
+if [[ ! "${enroll_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+  echo "lab-secrets: --enroll-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
 if [[ ! "${front_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
@@ -155,7 +161,7 @@ put_text() {
 random_hex() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 declare -A pw
-for role in migrator app signer issuer gateway worker; do
+for role in migrator app signer issuer gateway worker enroll; do
   pw[${role}]="$(random_hex)"
   printf '%s' "${pw[${role}]}" | put_text "${role}_password" "${UID_POSTGRES}"
 done
@@ -173,6 +179,7 @@ dsn signer | put_text signer_database_url "${UID_SIGNER}"
 dsn issuer | put_text issuer_database_url "${UID_ISSUER}"
 dsn gateway | put_text gateway_database_url "${UID_GATEWAY}"
 dsn worker | put_text worker_database_url "${UID_WORKER}"
+dsn enroll | put_text enroll_database_url "${UID_ENROLL}"
 unset pw
 
 # Lab keys. Each tool writes into ${stage} (private, removed at the end); the output of the tools is public information only.
@@ -188,6 +195,11 @@ place "${stage}/issuer-ca/ca.crt" gateway_client_ca "${UID_GATEWAY}"
 tool gateway init-tls -out-dir "${stage}/gateway-tls" -name "${gateway_names}" -valid-days 90 >/dev/null
 place "${stage}/gateway-tls/server.key" gateway_tls_key "${UID_GATEWAY}"
 place "${stage}/gateway-tls/server.crt" gateway_tls_crt "${UID_GATEWAY}"
+
+# The enrollment listener's own certificate (a lab CA whose key is discarded, like the gateway's): the agent pins enroll-server-ca.crt.
+tool gateway init-tls -out-dir "${stage}/enroll-tls" -name "${enroll_names}" -valid-days 90 >/dev/null
+place "${stage}/enroll-tls/server.key" enroll_tls_key "${UID_ENROLL}"
+place "${stage}/enroll-tls/server.crt" enroll_tls_crt "${UID_ENROLL}"
 
 # The UI certificate: owner-provided files are copied as they are (the front refuses to start with an invalid pair); otherwise a lab
 # self-signed pair (its CA key is discarded) that browsers must be told to trust by hand (public/front-ca.crt).
@@ -206,11 +218,13 @@ fi
 cat -- "${stage}/gateway-tls/server.crt" >"${dir}/public/gateway-server.crt"
 cat -- "${stage}/issuer-ca/ca.crt" >"${dir}/public/issuer-ca.crt"
 cat -- "${stage}/gateway-tls/server-ca.crt" >"${dir}/public/gateway-server-ca.crt"
+cat -- "${stage}/enroll-tls/server-ca.crt" >"${dir}/public/enroll-server-ca.crt"
 cat >"${dir}/public/LAB-ONLY.txt" <<'EOF'
 LAB ONLY. Generated by scripts/lab-secrets.sh for the SakuraOps lab deployment (docs/dev/lab-deploy.md).
 Every key and certificate here is a lab key: random, local to this deployment, short-lived (gateway certificate 90 days,
 issuer CA 365 days), never a production or release key. Do not copy them to another system and never commit them.
-issuer-ca.crt and gateway-server-ca.crt are public: pin the latter in agent.json (gateway.server_ca).
+issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt are public: pin the second in agent.json (gateway.server_ca) and give the third to
+`sakuraops-agent enroll` as the CA of the enrollment listener.
 front-ca.crt (only when the UI certificate was generated here) is the lab CA of the UI certificate: import it into the browser by hand.
 gateway-server.crt is the gateway's public leaf certificate.
 EOF

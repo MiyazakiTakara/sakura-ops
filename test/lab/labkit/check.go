@@ -356,15 +356,17 @@ func (l *Lab) CheckProcesses(extra map[string]int) (*Report, error) {
 		}
 		switch {
 		case p.Name == "hub":
+			// Since issue #99 the hub serves the browser API only; the agent-facing enrollment listener is its own process.
+			if len(listen) != 1 || listen[0].Local != hub {
+				rep.bad("hub: listening sockets %v, want exactly TCP %s (browser API) and nothing else", listen, hub)
+			}
+			rep.fact("hub listens on exactly TCP %s (browser API); it no longer serves the enrollment listener", hub)
+		case p.Name == "enroll":
 			enr := "127.0.0.1:" + strconv.Itoa(l.EnrollPort)
-			got := map[string]bool{}
-			for _, s := range listen {
-				got[s.Local] = true
+			if len(listen) != 1 || listen[0].Local != enr {
+				rep.bad("enroll: listening sockets %v, want exactly TCP %s (enrollment, HTTPS)", listen, enr)
 			}
-			if len(listen) != 2 || !got[hub] || !got[enr] {
-				rep.bad("hub: listening sockets %v, want exactly TCP %s (browser API) and %s (enrollment, HTTPS)", listen, hub, enr)
-			}
-			rep.fact("hub listens on exactly TCP %s (browser API) and %s (agent enrollment)", hub, enr)
+			rep.fact("enroll (the separate enrollment process) listens on exactly TCP %s", enr)
 		case p.Name == "gateway":
 			if len(listen) != 1 || listen[0].Local != gw {
 				rep.bad("gateway: listening sockets %v, want exactly TCP %s", listen, gw)

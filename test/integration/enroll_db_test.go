@@ -67,7 +67,7 @@ func TestEnrollmentRoleGrants(t *testing.T) {
 	w := newEnrollWorld(t, enrollment.RateConfig{})
 	e := w.e
 	_, inv, _, att, _ := w.fullEnroll("lab-enr-grants")
-	for name, dsn := range map[string]string{"signer": e.c.signerDSN(e.db), "issuer": e.c.issuerDSN(e.db), "gateway": e.c.gatewayDSN(e.db), "worker": e.c.workerDSN(e.db)} {
+	for name, dsn := range map[string]string{"signer": e.c.signerDSN(e.db), "gateway": e.c.gatewayDSN(e.db), "worker": e.c.workerDSN(e.db)} {
 		conn := mustConnect(t, dsn)
 		for _, tbl := range []string{"enrollment_invites", "enrollment_attempts"} {
 			if _, err := conn.Exec(context.Background(), `SELECT 1 FROM sakuraops.`+tbl+` LIMIT 1`); err == nil {

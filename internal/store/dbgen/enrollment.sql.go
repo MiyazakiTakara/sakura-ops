@@ -52,6 +52,27 @@ func (q *Queries) CloseEnrollment(ctx context.Context, arg CloseEnrollmentParams
 	return result.RowsAffected(), nil
 }
 
+const closeEnrollmentExpired = `-- name: CloseEnrollmentExpired :execrows
+UPDATE sakuraops.enrollment_invites
+SET state = 'expired', closed_at = $1, closed_reason = 'expired', updated_at = $1
+WHERE id = $2 AND state IN ('issued', 'claimed', 'pending_verification', 'approved')
+`
+
+type CloseEnrollmentExpiredParams struct {
+	At pgtype.Timestamptz
+	ID pgtype.UUID
+}
+
+// The expiry of an open enrollment by its deadline. Not CloseEnrollment: it does not touch closed_by (a deadline has no actor), so the
+// separate enrollment process, which holds no grant on that column, may run it (migration 00027).
+func (q *Queries) CloseEnrollmentExpired(ctx context.Context, arg CloseEnrollmentExpiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeEnrollmentExpired, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countEnrollmentMismatch = `-- name: CountEnrollmentMismatch :one
 UPDATE sakuraops.enrollment_invites SET mismatches = mismatches + 1, updated_at = $1
 WHERE id = $2 AND state = 'pending_verification'
@@ -358,6 +379,36 @@ func (q *Queries) InsertEnrollmentInvite(ctx context.Context, arg InsertEnrollme
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertSystemAuditEvent = `-- name: InsertSystemAuditEvent :exec
+INSERT INTO sakuraops.audit_events (occurred_at, action, result, code, client_addr, request_id, details)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertSystemAuditEventParams struct {
+	OccurredAt pgtype.Timestamptz
+	Action     string
+	Result     string
+	Code       string
+	ClientAddr string
+	RequestID  string
+	Details    []byte
+}
+
+// An audit row without an actor or a target user (a host holding a token, a deadline). Seven columns, exactly the INSERT grant of
+// sakuraops_enroll (migration 00027), which cannot name actor_user_id or target_user_id.
+func (q *Queries) InsertSystemAuditEvent(ctx context.Context, arg InsertSystemAuditEventParams) error {
+	_, err := q.db.Exec(ctx, insertSystemAuditEvent,
+		arg.OccurredAt,
+		arg.Action,
+		arg.Result,
+		arg.Code,
+		arg.ClientAddr,
+		arg.RequestID,
+		arg.Details,
+	)
+	return err
 }
 
 const listDueEnrollmentsOfHost = `-- name: ListDueEnrollmentsOfHost :many

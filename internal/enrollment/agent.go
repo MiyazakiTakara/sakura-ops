@@ -92,7 +92,7 @@ type AgentStore interface {
 	RecordCertificate(ctx context.Context, now time.Time, attemptID string, c CertRecord, source, requestID string) error
 }
 
-// Issuer asks the issuer process for a certificate (the hub's adapter over internal/issuerwire.Client lives in cmd/sakuraops-server, so
+// Issuer asks the issuer process for a certificate (the adapter over internal/issuerwire.Client lives in cmd/sakuraops-enroll, so
 // this package, which the gateway links through internal/store, links no issuer client). A refusal of the issuer is an *IssuerRefusal.
 type Issuer interface {
 	Issue(ctx context.Context, agentID, csrPEM string) (IssuedCert, error)

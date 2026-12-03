@@ -8,12 +8,15 @@
 #   issuer_password          sakuraops_issuer password: db-bootstrap
 #   gateway_password         sakuraops_gateway password: db-bootstrap
 #   worker_password          sakuraops_worker password: db-bootstrap
+#   enroll_password          sakuraops_enroll password: db-bootstrap (the separate enrollment process; issue #99)
 #   migrator_database_url    DSN of sakuraops_migrator: the migrate job only
 #   app_database_url         DSN of sakuraops_app: the hub only
 #   signer_database_url      DSN of sakuraops_signer: the signer only (no container uses it yet; P06)
 #   issuer_database_url      DSN of sakuraops_issuer: the issuer only (no container uses it yet; NEXT-017a)
 #   gateway_database_url     DSN of sakuraops_gateway: the gateway only (no container uses it yet; NEXT-017b)
 #   worker_database_url      DSN of sakuraops_worker: the run worker only (no container uses it yet; NEXT-018a)
+#   enroll_database_url      DSN of sakuraops_enroll: the enrollment process only (no dev container runs it: the dev stack has no issuer; the lab
+#                            stack and scripts/lab.sh do)
 # The DSN files are rewritten from the password files on every run, so they cannot
 # drift from them. Passwords are hex: no characters that need URL quoting.
 set -euo pipefail
@@ -51,10 +54,12 @@ ensure_password signer_password
 ensure_password issuer_password
 ensure_password gateway_password
 ensure_password worker_password
+ensure_password enroll_password
 write_dsn migrator_database_url sakuraops_migrator migrator_password
 write_dsn app_database_url sakuraops_app app_password
 write_dsn signer_database_url sakuraops_signer signer_password
 write_dsn issuer_database_url sakuraops_issuer issuer_password
 write_dsn gateway_database_url sakuraops_gateway gateway_password
 write_dsn worker_database_url sakuraops_worker worker_password
+write_dsn enroll_database_url sakuraops_enroll enroll_password
 echo "dev-secrets: database URL files written (values not shown)"

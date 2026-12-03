@@ -1,4 +1,5 @@
 acl database (the migrated one) sakuraops_app: CONNECT
+acl database (the migrated one) sakuraops_enroll: CONNECT
 acl database (the migrated one) sakuraops_gateway: CONNECT
 acl database (the migrated one) sakuraops_issuer: CONNECT
 acl database (the migrated one) sakuraops_migrator: CONNECT
@@ -19,7 +20,9 @@ acl relation sakuraops.command_events [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.command_results [v] sakuraops_app: SELECT
 acl relation sakuraops.commands [r] sakuraops_worker: INSERT SELECT
 acl relation sakuraops.enrollment_attempts [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.enrollment_attempts [r] sakuraops_enroll: SELECT
 acl relation sakuraops.enrollment_invites [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.enrollment_invites [r] sakuraops_enroll: SELECT
 acl relation sakuraops.host_facts [r] sakuraops_app: SELECT
 acl relation sakuraops.host_facts [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_group_members [r] sakuraops_app: DELETE INSERT SELECT
@@ -59,11 +62,13 @@ acl relation sakuraops.user_role_grants [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.users [r] sakuraops_app: INSERT SELECT
 acl schema public PUBLIC: USAGE
 acl schema sakuraops sakuraops_app: USAGE
+acl schema sakuraops sakuraops_enroll: USAGE
 acl schema sakuraops sakuraops_gateway: USAGE
 acl schema sakuraops sakuraops_issuer: USAGE
 acl schema sakuraops sakuraops_signer: USAGE
 acl schema sakuraops sakuraops_worker: USAGE
 database sakuraops_app: CONNECT
+database sakuraops_enroll: CONNECT
 database sakuraops_gateway: CONNECT
 database sakuraops_issuer: CONNECT
 database sakuraops_migrator: CONNECT
@@ -75,34 +80,36 @@ function sakuraops.agent_connections_guard() owner=sakuraops_migrator security_d
 function sakuraops.agent_identities_guard() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.append_only_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.audit_denied_buckets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.audit_events_enroll_guard() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.audit_events_retention_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.commands_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_attempts_guard() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.enrollment_invites_enroll_guard() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_invites_guard() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_on_connection() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_on_host_change() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_on_identity_revoked() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_facts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
-function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.outbox_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
-function sakuraops.plan_targets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.plans_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.plans_targets_complete() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.profile_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.profile_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.profiles_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.plan_targets_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.plans_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.plans_targets_complete() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profile_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profile_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.profiles_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.run_aggregate(uuid) owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator,sakuraops_worker]
 function sakuraops.run_cancels_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.runs_complete() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.schema_version() owner=sakuraops_migrator security_definer=true config=[search_path=pg_catalog, pg_temp] public_execute=false execute=[sakuraops_app,sakuraops_migrator]
-function sakuraops.signer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.signer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.step_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
-function sakuraops.task_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.task_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
-function sakuraops.tasks_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.task_versions_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.task_versions_no_truncate() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
+function sakuraops.tasks_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 owner agent_certificates: sakuraops_migrator
 owner agent_connections: sakuraops_migrator
 owner agent_identities: sakuraops_migrator
@@ -142,6 +149,7 @@ owner tasks: sakuraops_migrator
 owner user_role_grants: sakuraops_migrator
 owner users: sakuraops_migrator
 relation agent_certificates [r] sakuraops_app: SELECT UPDATE(revoked_at,revoked_reason)
+relation agent_certificates [r] sakuraops_enroll: SELECT(agent_id,cert_der,issuer_key_id,key_fingerprint,not_after,not_before,revoked_at,serial)
 relation agent_certificates [r] sakuraops_gateway: SELECT(agent_id,host_id,issuer_key_id,key_fingerprint,not_after,revoked_at,revoked_reason,serial)
 relation agent_certificates [r] sakuraops_issuer: SELECT INSERT
 relation agent_certificates [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
@@ -160,6 +168,7 @@ relation api_tokens [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE
 relation audit_denied_buckets [r] sakuraops_app: SELECT INSERT UPDATE(client_net,count,last_at,last_request_id)
 relation audit_denied_buckets [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation audit_events [r] sakuraops_app: SELECT INSERT
+relation audit_events [r] sakuraops_enroll: INSERT(action,client_addr,code,details,occurred_at,request_id,result)
 relation audit_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation command_events [r] sakuraops_gateway: SELECT INSERT
 relation command_events [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
@@ -170,8 +179,12 @@ relation commands [r] sakuraops_gateway: SELECT(acked_at,agent_id,cancel_envelop
 relation commands [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation commands [r] sakuraops_worker: SELECT INSERT UPDATE(cancel_envelope,cancel_expires_at,cancel_key_id,cancel_requested_at,cancel_signature,finished_at,reason,status)
 relation enrollment_attempts [r] sakuraops_app: SELECT INSERT UPDATE(cert_issued_at,cert_issuer_key_id,cert_serial,nonce_expires_at,nonce_hash)
+relation enrollment_attempts [r] sakuraops_enroll: SELECT INSERT(created_at,credential_expires_at,credential_hash,csr_pem,host_id,invite_id,key_fingerprint,source_addr) UPDATE(cert_issued_at,cert_issuer_key_id,cert_serial,nonce_expires_at,nonce_hash)
+relation enrollment_attempts [r] sakuraops_issuer: SELECT(cert_serial,invite_id,key_fingerprint)
 relation enrollment_attempts [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation enrollment_invites [r] sakuraops_app: SELECT INSERT UPDATE(agent_id,approved_at,approved_by,claimed_at,closed_at,closed_by,closed_reason,mismatches,pending_at,state,updated_at)
+relation enrollment_invites [r] sakuraops_enroll: SELECT UPDATE(claimed_at,closed_at,closed_reason,pending_at,state,updated_at)
+relation enrollment_invites [r] sakuraops_issuer: SELECT(agent_id,id,state)
 relation enrollment_invites [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation goose_db_version [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_facts [r] sakuraops_app: SELECT
@@ -256,18 +269,21 @@ relation users [r] sakuraops_signer: SELECT(disabled,id,revision)
 relation users [r] sakuraops_worker: SELECT(disabled,id,revision)
 role postgres: super=true login=true createdb=true createrole=true replication=true bypassrls=true inherit=true connlimit=-1
 role sakuraops_app: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
+role sakuraops_enroll: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=16
 role sakuraops_gateway: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_issuer: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_migrator: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_signer: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 role sakuraops_worker: super=false login=true createdb=false createrole=false replication=false bypassrls=false inherit=true connlimit=-1
 schema public sakuraops_app: USAGE
+schema public sakuraops_enroll: USAGE
 schema public sakuraops_gateway: USAGE
 schema public sakuraops_issuer: USAGE
 schema public sakuraops_migrator: USAGE
 schema public sakuraops_signer: USAGE
 schema public sakuraops_worker: USAGE
 schema sakuraops sakuraops_app: USAGE
+schema sakuraops sakuraops_enroll: USAGE
 schema sakuraops sakuraops_gateway: USAGE
 schema sakuraops sakuraops_issuer: USAGE
 schema sakuraops sakuraops_migrator: CREATE USAGE

@@ -42,7 +42,7 @@ services:
       retries: 24
       start_period: 10s
 
-  # One-shot: creates the three login roles and the schema with the admin credential.
+  # One-shot: creates the seven login roles and the schema with the admin credential.
   # Same derived image as postgres (it ships psql). Idempotent; resets role passwords.
   db-bootstrap:
     build:
@@ -69,6 +69,7 @@ services:
       SAKURAOPS_ISSUER_PASSWORD_FILE: /run/secrets/issuer_password
       SAKURAOPS_GATEWAY_PASSWORD_FILE: /run/secrets/gateway_password
       SAKURAOPS_WORKER_PASSWORD_FILE: /run/secrets/worker_password
+      SAKURAOPS_ENROLL_PASSWORD_FILE: /run/secrets/enroll_password
     volumes:
       - ../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro
     secrets:
@@ -79,6 +80,7 @@ services:
       - issuer_password
       - gateway_password
       - worker_password
+      - enroll_password
     networks:
       - backend
     cap_drop:
@@ -176,6 +178,8 @@ secrets:
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/gateway_password
   worker_password: # plain password, db-bootstrap only (the worker container itself is deferred)
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/worker_password
+  enroll_password: # plain password, db-bootstrap only (the dev stack has no issuer, so no enrollment container; the lab stack has one)
+    file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/enroll_password
   migrator_database_url: # migrate only
     file: ${SAKURAOPS_DEV_SECRETS_DIR:-../../.dev-secrets}/migrator_database_url
   app_database_url: # hub only

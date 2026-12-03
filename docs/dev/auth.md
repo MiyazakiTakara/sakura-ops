@@ -144,6 +144,7 @@ separate listener and does **not** use it: it keeps the TCP peer and trusts noth
   front's own address is the client for everybody. That is the safe state and the behaviour before the setting existed (one shared address bucket,
   the front's address in the audit trail). The lab deployment pins the front's address and the flag to the same value (policy-tested).
 - The front sets the header from the actual TCP peer, after deleting every inbound copy and every other forwarding header (docs/dev/lab-deploy.md).
+- **The enrollment listener is not part of this.** Since issue #99 the agent-facing enrollment listener is a separate process (`sakuraops-enroll`, docs/dev/enrollment.md), not the hub: it has no trusted-proxy setting, never reads `X-SakuraOps-Client-IP` (nor any forwarding header), and uses the TCP peer address as the source for its per-source limits and audit rows (behind Docker's published port that is Docker's address, as before). Binding the certificate re-delivery to a source address is deferred until the trusted-proxy semantics of that listener are reviewed.
 
 ## Throttle
 

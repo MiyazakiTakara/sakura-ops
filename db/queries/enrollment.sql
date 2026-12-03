@@ -118,3 +118,16 @@ FROM sakuraops.agent_certificates WHERE agent_id = @agent_id AND key_fingerprint
 -- name: RecordEnrollmentCertificate :execrows
 UPDATE sakuraops.enrollment_attempts SET cert_issuer_key_id = @issuer_key_id, cert_serial = @serial, cert_issued_at = @at
 WHERE id = @id AND cert_serial IS NULL;
+
+-- name: CloseEnrollmentExpired :execrows
+-- The expiry of an open enrollment by its deadline. Not CloseEnrollment: it does not touch closed_by (a deadline has no actor), so the
+-- separate enrollment process, which holds no grant on that column, may run it (migration 00027).
+UPDATE sakuraops.enrollment_invites
+SET state = 'expired', closed_at = @at, closed_reason = 'expired', updated_at = @at
+WHERE id = @id AND state IN ('issued', 'claimed', 'pending_verification', 'approved');
+
+-- name: InsertSystemAuditEvent :exec
+-- An audit row without an actor or a target user (a host holding a token, a deadline). Seven columns, exactly the INSERT grant of
+-- sakuraops_enroll (migration 00027), which cannot name actor_user_id or target_user_id.
+INSERT INTO sakuraops.audit_events (occurred_at, action, result, code, client_addr, request_id, details)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
