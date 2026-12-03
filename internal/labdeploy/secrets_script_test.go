@@ -17,7 +17,7 @@ var knownFixtureValues = []string{
 }
 
 var expectedFiles = []string{
-	"app_database_url", "app_password", "gateway_client_ca", "gateway_database_url", "gateway_password", "gateway_tls_crt", "gateway_tls_key",
+	"app_database_url", "app_password", "front_tls_crt", "front_tls_key", "gateway_client_ca", "gateway_database_url", "gateway_password", "gateway_tls_crt", "gateway_tls_key",
 	"issuer_ca_crt", "issuer_ca_key", "issuer_database_url", "issuer_password", "migrator_database_url", "migrator_password", "postgres_password",
 	"postgres_pgpass", "signer_database_url", "signer_key", "signer_password", "worker_database_url", "worker_password",
 }
@@ -201,7 +201,7 @@ func TestLabSecretsScript(t *testing.T) {
 		}
 	}
 	pub := readAll(t, filepath.Join(dir, "public"))
-	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "signer-key-id.txt", "LAB-ONLY.txt"} {
+	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "gateway-server.crt", "front-ca.crt", "signer-key-id.txt", "LAB-ONLY.txt"} {
 		if len(pub[n]) == 0 {
 			t.Errorf("public/%s is missing", n)
 		}

@@ -39,15 +39,15 @@ func TestSecretOwnersParsedFromTheScript(t *testing.T) {
 		"postgres_password": 10001, "postgres_pgpass": 10001, "migrator_password": 10001, "worker_password": 10001,
 		"migrator_database_url": 10007, "app_database_url": 10002, "signer_database_url": 10004, "issuer_database_url": 10006,
 		"gateway_database_url": 10005, "worker_database_url": 10003, "signer_key": 10004, "issuer_ca_key": 10006, "issuer_ca_crt": 10006,
-		"gateway_tls_key": 10005, "gateway_tls_crt": 10005, "gateway_client_ca": 10005,
+		"gateway_tls_key": 10005, "gateway_tls_crt": 10005, "gateway_client_ca": 10005, "front_tls_crt": 10009, "front_tls_key": 10009,
 	}
 	for k, v := range want {
 		if o[k] != v {
 			t.Errorf("owner of %s = %d, want %d", k, o[k], v)
 		}
 	}
-	if len(o) != 20 {
-		t.Errorf("%d secret files parsed from the script, want 20: %v", len(o), o)
+	if len(o) != 22 {
+		t.Errorf("%d secret files parsed from the script, want 22: %v", len(o), o)
 	}
 }
 
@@ -59,7 +59,7 @@ func TestComposeLabPolicy(t *testing.T) {
 
 // The Dockerfile stages, their USER and the uid:gid compose.lab.yaml runs them with are the same.
 func TestDockerfileLabPolicy(t *testing.T) {
-	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005"}
+	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "front": "10009:10009"}
 	if v := CheckDockerfile(read(t, dockerfilePath), users); len(v) > 0 {
 		t.Fatalf("lab.Dockerfile violates the policy:\n%s", strings.Join(v, "\n"))
 	}
@@ -89,7 +89,7 @@ func TestComposeConfigValidates(t *testing.T) {
 	dir := t.TempDir()
 	for _, n := range []string{"postgres_password", "postgres_pgpass", "migrator_password", "app_password", "signer_password", "issuer_password", "gateway_password",
 		"worker_password", "migrator_database_url", "app_database_url", "signer_database_url", "issuer_database_url", "gateway_database_url", "worker_database_url",
-		"signer_key", "issuer_ca_key", "issuer_ca_crt", "gateway_tls_key", "gateway_tls_crt", "gateway_client_ca"} {
+		"signer_key", "issuer_ca_key", "issuer_ca_crt", "gateway_tls_key", "gateway_tls_crt", "gateway_client_ca", "front_tls_crt", "front_tls_key"} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x\n"), 0o400); err != nil {
 			t.Fatal(err)
 		}
@@ -124,8 +124,17 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 	cases := []struct {
 		name, from, to, want string
 	}{
-		{"all interfaces", `"127.0.0.1:${SAKURAOPS_LAB_HUB_PORT:-8080}:8080"`, `"0.0.0.0:8080:8080"`, "must be 127.0.0.1"},
-		{"port without host ip", `"127.0.0.1:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}:8443"`, `"8443:8443"`, "must be 127.0.0.1"},
+		{"all interfaces", `"${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}:${SAKURAOPS_LAB_FRONT_PORT:-9443}:9443"`, `"0.0.0.0:9443:9443"`, "must be 127.0.0.1"},
+		{"bind default is not loopback", `${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_FRONT_BIND:-0.0.0.0}`, "must be 127.0.0.1"},
+		{"other bind variable", `${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}`, `${SAKURAOPS_LAB_ANY_BIND:-127.0.0.1}`, "must be 127.0.0.1"},
+		{"hub publishes plain HTTP", "    networks:\n      - db_hub\n      - front_hub\n", "    networks:\n      - db_hub\n      - front_hub\n    ports:\n      - \"127.0.0.1:8080:8080\"\n", "must not publish a port"},
+		{"front publishes plain HTTP too", "    ports:\n      # Loopback unless the owner sets SAKURAOPS_LAB_FRONT_BIND", "    ports:\n      - \"127.0.0.1:8080:8080\"\n      # Loopback unless the owner sets SAKURAOPS_LAB_FRONT_BIND", "exactly one port"},
+		{"front plain port instead of TLS", `:9443"` + "\n    cap_drop", `:8080"` + "\n    cap_drop", "must be 127.0.0.1"},
+		{"front capability", "  front:\n", "  front:\n    cap_add: [NET_BIND_SERVICE]\n", "cap_add"},
+		{"front on the database network", "      - front_hub\n      - front_edge\n", "      - front_hub\n      - front_edge\n      - db_hub\n", "want exactly"},
+		{"front reads the hub secret", "      - front_tls_crt\n      - front_tls_key\n", "      - front_tls_crt\n      - front_tls_key\n      - app_database_url\n", "want exactly"},
+		{"front_hub not internal", "  front_hub:\n    internal: true", "  front_hub:\n    internal: false", "must be internal"},
+		{"port without host ip", `"${SAKURAOPS_LAB_GATEWAY_BIND:-127.0.0.1}:${SAKURAOPS_LAB_GATEWAY_PORT:-8443}:8443"`, `"8443:8443"`, "must be 127.0.0.1"},
 		{"database published", "    # Deliberately no \"ports:\"", "    ports:\n      - \"127.0.0.1:5432:5432\"\n    # Deliberately no \"ports:\"", "must not publish a port"},
 		{"privileged", "  signer:\n", "  signer:\n    privileged: true\n", "privileged"},
 		{"cap_add", "  worker:\n", "  worker:\n    cap_add: [NET_ADMIN]\n", "cap_add"},
@@ -150,14 +159,14 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"dev cookies", `      - "-public-origin"`, `      - "-insecure-dev-cookies"` + "\n      - \"-public-origin\"", "insecure-dev-cookies"},
 		{"listen on all interfaces", `      - "0.0.0.0:8443"`, `      - "0.0.0.0:9999"`, "all interfaces"},
 		{"network not internal", "  db_signer:\n    internal: true", "  db_signer:\n    internal: false", "must be internal"},
-		{"edge with masquerade", "  hub_edge:\n    driver_opts:\n      com.docker.network.bridge.enable_ip_masquerade: \"false\"", "  hub_edge: {}", "enable_ip_masquerade"},
+		{"edge with masquerade", "  front_edge:\n    driver_opts:\n      com.docker.network.bridge.enable_ip_masquerade: \"false\"", "  front_edge: {}", "enable_ip_masquerade"},
 		{"signer on the edge", "    networks:\n      - db_signer\n", "    networks:\n      - db_signer\n      - hub_edge\n", "want exactly"},
 		{"no healthcheck", "    healthcheck:\n      test: [\"CMD\", \"/sakuraops-probe\", \"socket\", \"/run/sakuraops/issuer/issuer.sock\"]\n      interval: 5s\n      timeout: 5s\n      retries: 12\n      start_period: 5s\n", "", "healthcheck is required"},
 		{"weak dependency", "      signer:\n        condition: service_healthy", "      signer:\n        condition: service_started", "condition service_healthy"},
 		{"migrate not awaited", "      migrate:\n        condition: service_completed_successfully\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-server\"", "      migrate:\n        condition: service_started\n    healthcheck:\n      test: [\"CMD\", \"/sakuraops-server\"", "service_completed_successfully"},
 		{"docker socket", "      - signer_run:/run/sakuraops/signer:ro", "      - /var/run/docker.sock:/var/run/docker.sock", "not allowed"},
 		{"writable signer socket for the worker", "      - signer_run:/run/sakuraops/signer:ro", "      - signer_run:/run/sakuraops/signer", "not allowed"},
-		{"registry image", "    image: sakuraops-lab-hub:local", "    image: nginx:latest", "locally built"},
+		{"registry image", "    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:-local}", "    image: nginx:latest", "locally built"},
 		{"extra build arg", `        POSTGRES_UID: "10001"`, `        POSTGRES_UID: "10001"` + "\n        GOFLAGS: \"-tags=gatewaylab\"", "build arg"},
 		{"unknown service", "networks:\n  # One private", "  evil:\n    image: sakuraops-lab-x:local\nnetworks:\n  # One private", "not in the allowed set"},
 		{"include", "name: sakuraops-lab\n", "include:\n  - other.yaml\nname: sakuraops-lab\n", "top-level key \"include\""},
@@ -166,7 +175,7 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"extends", "  worker:\n", "  worker:\n    extends:\n      file: other.yaml\n      service: x\n", "key \"extends\""},
 		{"use_api_socket", "  worker:\n", "  worker:\n    use_api_socket: true\n", "key \"use_api_socket\""},
 		{"runtime", "  worker:\n", "  worker:\n    runtime: sysbox-runc\n", "key \"runtime\""},
-		{"enable_ipv6", "  hub_edge:\n    driver_opts:", "  hub_edge:\n    enable_ipv6: true\n    driver_opts:", "key \"enable_ipv6\""},
+		{"enable_ipv6", "  front_edge:\n    driver_opts:", "  front_edge:\n    enable_ipv6: true\n    driver_opts:", "key \"enable_ipv6\""},
 		{"unlimited pids", "    pids_limit: 128\n    depends_on:\n      migrate:\n        condition: service_completed_successfully\n      signer:", "    pids_limit: -1\n    depends_on:\n      migrate:\n        condition: service_completed_successfully\n      signer:", "pids_limit"},
 		{"huge pids", "    pids_limit: 512\n", "    pids_limit: 99999\n", "pids_limit"},
 		{"pgdata on the worker", "      - signer_run:/run/sakuraops/signer:ro", "      - pgdata:/pg:ro", "not allowed"},
@@ -205,7 +214,7 @@ func TestSecretOwnerMismatchIsCaught(t *testing.T) {
 
 func TestDockerfilePolicyCatchesViolations(t *testing.T) {
 	base := read(t, dockerfilePath)
-	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005"}
+	users := map[string]string{"signer": "10004:10010", "issuer": "10006:10011", "worker": "10003:10003", "gateway": "10005:10005", "front": "10009:10009"}
 	cases := []struct{ name, from, to, want string }{
 		{"unpinned base", "FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS worker", "FROM gcr.io/distroless/static-debian13:nonroot AS worker", "not pinned"},
 		{"root", "USER 10003:10003", "USER root", "runs as root"},

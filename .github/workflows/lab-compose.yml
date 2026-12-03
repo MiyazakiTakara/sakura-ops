@@ -34,9 +34,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Static policy of the deployment files (no docker) and the probe
-        run: go test -race -count=1 ./internal/labdeploy/... ./cmd/sakuraops-probe/...
+        run: go test -race -count=1 ./internal/labdeploy/... ./cmd/sakuraops-probe/... ./cmd/sakuraops-front/...
       - name: ShellCheck
-        run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh
+        run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh scripts/lab-install.sh scripts/lab-bootstrap-admin.sh
       - name: Docker Engine version (at least 28.0, printed in the log)
         run: scripts/lab-compose-check.sh preflight
       - name: Build the lab images
@@ -75,9 +75,15 @@ jobs:
       - name: Images carry no lab seam; simulator plan refused on a fresh host (not proof the simulator is off)
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh simulator
+      - name: TLS front serves the UI over HTTPS (secure cookie, wrong host and origin refused, no plain HTTP)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh front
       - name: Restart keeps data
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh persistence
+      - name: Install script - backup, update, restore drill into a fresh stack, rollback path
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh lifecycle
       - name: Negative cases (missing secret, wrong DB password, role limits)
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh negative
@@ -89,5 +95,6 @@ jobs:
       - name: Tear down and remove the volumes (ephemeral CI runner only)
         if: always()
         run: |
+          docker compose -f deployment/compose/compose.lab.yaml -p sakuraops-labrestore down -v --remove-orphans || true
           docker compose -f deployment/compose/compose.lab.yaml down -v --remove-orphans
           sudo rm -rf "${SAKURAOPS_LAB_SECRETS_DIR}" "${LAB_WORK}"

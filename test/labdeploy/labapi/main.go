@@ -2,12 +2,14 @@
 // of the product and linked by no product binary. It talks to a running lab hub like a browser does: session cookie, CSRF token and the
 // Origin of the configured public origin.
 //
-// The hub is configured with an https public origin (the TLS front arrives in part B) but listens on plain HTTP on loopback. A browser
-// cannot log in over that, this tool can: it dials the plain listener whatever the URL scheme says. That shortcut exists only here, in a
-// test client; the hub's own checks (https origin, Secure cookie, CSRF) are not touched.
+// It reaches the hub through the lab's TLS front over real HTTPS: -addr is where the front is published (127.0.0.1:PORT), -origin the hub's
+// public https origin (the browser's view; its host is the TLS server name and the Host header), -ca the public certificate of the lab
+// UI CA. Cookies are kept by a normal cookie jar, so a Secure cookie is only sent back over TLS, as in a browser.
 //
-//	labapi seed   -addr HOST:PORT -origin URL -user NAME -password-file F -state F    log in, create a host and a task, plan the simulator task
-//	labapi verify -addr HOST:PORT -origin URL -user NAME -password-file F -state F    log in again, find the host created by seed
+//	labapi seed   -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   log in, create a host and a task, plan the simulator task
+//	labapi verify -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   log in again, find the host created by seed
+//	labapi cookie -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   log in and assert the session cookie attributes
+//	labapi origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   a login with a foreign Origin must be refused
 //
 // It never prints the password, the session cookie or the CSRF token.
 package main
@@ -15,6 +17,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -37,18 +41,20 @@ const (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify") {
-		fmt.Fprintln(stderr, "usage: labapi seed|verify -addr HOST:PORT -origin URL -user NAME -password-file F -state F")
+	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost") {
+		fmt.Fprintln(stderr, "usage: labapi seed|verify|cookie|origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F")
 		return 2
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	addr := fs.String("addr", "127.0.0.1:8080", "plain HTTP address of the hub")
+	addr := fs.String("addr", "127.0.0.1:9443", "address where the TLS front is published")
+	caFile := fs.String("ca", "", "PEM file with the CA certificate of the UI certificate")
 	origin := fs.String("origin", "", "the hub's configured public origin")
 	user := fs.String("user", "", "administrator name")
 	pwFile := fs.String("password-file", "", "file with the administrator password")
+	alias := fs.String("alias", hostAlias, "host alias used by verify and addhost")
 	state := fs.String("state", "", "file where seed records the id of the host it created and verify reads it")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *origin == "" || *user == "" || *pwFile == "" || *state == "" {
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *origin == "" || *caFile == "" || *user == "" || *pwFile == "" || *state == "" {
 		return 2
 	}
 	raw, err := os.ReadFile(*pwFile)
@@ -58,12 +64,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	c, err := newClient(*addr, *origin)
+	ca, err := os.ReadFile(*caFile)
+	if err != nil {
+		fmt.Fprintln(stderr, "labapi: CA file:", err)
+		return 2
+	}
+	c, err := newClient(*addr, *origin, ca)
 	if err != nil {
 		fmt.Fprintln(stderr, "labapi:", err)
 		return 2
 	}
 	pw := strings.TrimSpace(string(raw))
+	if args[0] == "origin" {
+		if err := foreignOrigin(ctx, c, *user, pw, stdout); err != nil {
+			fmt.Fprintln(stderr, "labapi: origin:", err)
+			return 1
+		}
+		return 0
+	}
 	if err := c.login(ctx, *user, pw); err != nil {
 		fmt.Fprintln(stderr, "labapi: login:", err)
 		return 1
@@ -71,8 +89,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "seed":
 		err = seed(ctx, c, pw, *state, stdout)
+	case "cookie":
+		err = cookieFlags(c, stdout)
+	case "addhost":
+		err = addHost(ctx, c, pw, *alias, *state, stdout)
 	default:
-		err = verify(ctx, c, *state, stdout)
+		err = verify(ctx, c, *alias, *state, stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "labapi:", args[0]+":", err)
@@ -83,31 +105,35 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 type client struct {
 	addr   string
+	ca     []byte
 	base   string
 	origin string
 	hc     *http.Client
 	csrf   string
+
+	setCookies []string // Set-Cookie lines of the login answer
 }
 
-func newClient(addr, origin string) (*client, error) {
+func newClient(addr, origin string, caPEM []byte) (*client, error) {
 	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
-		return nil, errors.New("invalid -origin")
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("invalid -origin (https required)")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("-ca holds no certificate")
 	}
 	jar, _ := cookiejar.New(nil)
 	tr := &http.Transport{
-		// Plain TCP to the loopback listener, presented to net/http as an already established TLS connection (HTTP/1.1).
-		DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
-		},
+		// Where the front listens may differ from the origin's port (a published port); TLS still verifies the origin's host name.
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, network, addr)
 		},
+		TLSClientConfig:   &tls.Config{RootCAs: pool, ServerName: u.Hostname(), MinVersion: tls.VersionTLS12},
 		DisableKeepAlives: true,
 	}
-	return &client{addr: addr, base: origin, origin: origin, hc: &http.Client{Jar: jar, Transport: tr, Timeout: 30 * time.Second,
+	return &client{addr: addr, base: origin, origin: origin, ca: caPEM, hc: &http.Client{Jar: jar, Transport: tr, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -172,6 +198,7 @@ func (c *client) login(ctx context.Context, user, pw string) error {
 		return errors.New("no CSRF token in the answer")
 	}
 	c.csrf = s.CSRF
+	c.setCookies = r.hdr.Values("Set-Cookie")
 	return nil
 }
 
@@ -256,7 +283,7 @@ func seed(ctx context.Context, c *client, pw, statePath string, out io.Writer) e
 	if r.code != http.StatusCreated {
 		return fmt.Errorf("grant operator: status %d %s", r.code, r.errCode())
 	}
-	oc, err := newClient(c.addr, c.origin)
+	oc, err := newClient(c.addr, c.origin, c.ca)
 	if err != nil {
 		return err
 	}
@@ -278,7 +305,29 @@ func seed(ctx context.Context, c *client, pw, statePath string, out io.Writer) e
 	}
 }
 
-func verify(ctx context.Context, c *client, statePath string, out io.Writer) error {
+// addHost creates one more (prod, inactive) host and records its id in the state file.
+func addHost(ctx context.Context, c *client, pw, alias, statePath string, out io.Writer) error {
+	if err := c.reauth(ctx, pw); err != nil {
+		return err
+	}
+	r, err := c.do(ctx, http.MethodPost, "/api/v1/hosts", map[string]any{"alias": alias, "env": "prod", "tags": []string{"lab-ci"}})
+	if err != nil {
+		return err
+	}
+	var h struct {
+		ID string `json:"id"`
+	}
+	if r.code != http.StatusCreated || json.Unmarshal(r.body, &h) != nil || h.ID == "" {
+		return fmt.Errorf("create host: status %d %s", r.code, r.errCode())
+	}
+	if err := os.WriteFile(statePath, []byte(h.ID+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "host created")
+	return nil
+}
+
+func verify(ctx context.Context, c *client, alias, statePath string, out io.Writer) error {
 	b, err := os.ReadFile(statePath)
 	if err != nil {
 		return err
@@ -295,9 +344,49 @@ func verify(ctx context.Context, c *client, statePath string, out io.Writer) err
 		Alias string `json:"alias"`
 		Env   string `json:"env"`
 	}
-	if err := json.Unmarshal(r.body, &h); err != nil || h.Alias != hostAlias || h.Env != "prod" {
+	if err := json.Unmarshal(r.body, &h); err != nil || h.Alias != alias || h.Env != "prod" {
 		return errors.New("the host created before the restart is not what was stored")
 	}
 	fmt.Fprintln(out, "host created before the restart is present")
+	return nil
+}
+
+// cookieFlags: the Set-Cookie header of the login answer must carry the __Host- session cookie with Secure, HttpOnly, SameSite=Strict, Path=/ and
+// no Domain (what makes a browser keep it only for this origin and only over TLS).
+func cookieFlags(c *client, out io.Writer) error {
+	for _, line := range c.setCookies {
+		parts := strings.Split(line, ";")
+		if !strings.HasPrefix(strings.TrimSpace(parts[0]), "__Host-sakuraops_session=") {
+			continue
+		}
+		attrs := map[string]bool{}
+		for _, p := range parts[1:] {
+			p = strings.ToLower(strings.TrimSpace(p))
+			attrs[p] = true
+			if strings.HasPrefix(p, "domain=") {
+				return errors.New("the session cookie has a Domain attribute")
+			}
+		}
+		for _, want := range []string{"secure", "httponly", "samesite=strict", "path=/"} {
+			if !attrs[want] {
+				return fmt.Errorf("the session cookie lacks %s", want)
+			}
+		}
+		fmt.Fprintln(out, "session cookie: __Host- prefix, Secure, HttpOnly, SameSite=Strict, Path=/, no Domain")
+		return nil
+	}
+	return errors.New("the login answer set no __Host-sakuraops_session cookie")
+}
+
+// foreignOrigin: a login whose Origin is not the configured public origin is refused by the hub before any credential check.
+func foreignOrigin(ctx context.Context, c *client, user, pw string, out io.Writer) error {
+	r, err := c.do(ctx, http.MethodPost, "/api/v1/auth/login", map[string]string{"username": user, "password": pw}, "Origin", "https://evil.example")
+	if err != nil {
+		return err
+	}
+	if r.code != http.StatusForbidden || r.errCode() != "origin_forbidden" {
+		return fmt.Errorf("a foreign Origin was answered %d %q, want 403 origin_forbidden", r.code, r.errCode())
+	}
+	fmt.Fprintln(out, "a foreign Origin is refused: 403 origin_forbidden")
 	return nil
 }

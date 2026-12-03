@@ -3,26 +3,28 @@
 # CI job on a disposable runner; it needs docker, sudo (passwordless), jq, curl, openssl and go. It prints no secret value.
 #
 #   scripts/lab-compose-check.sh STEP
-#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | simulator | persistence | negative
+#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | simulator | front | persistence | lifecycle | negative
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (the directory made by scripts/lab-secrets.sh; the stack is up), LAB_WORK (an existing
-# scratch directory the script may write to; default: a new mktemp directory), SAKURAOPS_LAB_HUB_PORT / SAKURAOPS_LAB_GATEWAY_PORT as
+# scratch directory the script may write to; default: a new mktemp directory), SAKURAOPS_LAB_FRONT_PORT / SAKURAOPS_LAB_GATEWAY_PORT as
 # in the stack. "persistence" needs what "simulator" leaves in LAB_WORK (the administrator and the host it created). Nothing here is a
 # production check and nothing touches anything but the lab project (sakuraops-lab) and two throwaway ones (sakuraops-labneg and
 # sakuraops-labneg2) that "negative" removes again.
 # SC2016: the single-quoted programs are deliberate (they are run by bash -c, a container shell or docker --format, not by this shell).
-# shellcheck disable=SC2016
+# SC2024: the redirects of the sudo commands are deliberately done by this (unprivileged) shell, so the logs belong to the runner user.
+# shellcheck disable=SC2016,SC2024
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose_file="${root}/deployment/compose/compose.lab.yaml"
 proj="sakuraops-lab"
-hub_port="${SAKURAOPS_LAB_HUB_PORT:-8080}"
+front_port="${SAKURAOPS_LAB_FRONT_PORT:-9443}"
 gw_port="${SAKURAOPS_LAB_GATEWAY_PORT:-8443}"
 secdir="${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR}"
 work="${LAB_WORK:-$(mktemp -d)}"
 pg_image="sakuraops-lab-postgres:local"
 public_origin="${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
+public_hp="${public_origin#https://}"
 fail=0
 cd "${root}"
 
@@ -42,6 +44,13 @@ expect() { # description, got, want
   if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi
 }
 compose() { docker compose -f "${compose_file}" "$@"; }
+# curl to the TLS front like a browser: the URL carries the public host (certificate name and Host header), the connection goes to
+# wherever the front is published (it may be another port, e.g. a restored stack). The lab CA is pinned.
+fcurl() { # curl options..., PATH last
+  local path="${*: -1}"
+  curl -sS --max-time 10 --cacert "${secdir}/public/front-ca.crt" --connect-to "${public_hp%%:*}:${public_hp##*:}:127.0.0.1:${front_port}" "${@:1:$#-1}" "${public_origin}${path}"
+}
+labapi() { "${work}/labapi" "$1" -addr "127.0.0.1:${front_port}" -origin "${public_origin}" -ca "${secdir}/public/front-ca.crt" -user lab-admin -password-file "${work}/admin_pw" "${@:2}"; }
 cid() { compose ps -a -q "$1"; }
 insp() { docker inspect --format "$1" "$2"; }
 finish() {
@@ -53,21 +62,22 @@ finish() {
 }
 
 # service -> uid:gid it must run as, and the secrets (path under /run/secrets) it must see: exactly these.
-declare -A svc_user=([postgres]=10001:10001 [db-bootstrap]=10001:10001 [migrate]=10007:10007 [hub]=10002:10002 [signer]=10004:10010
+declare -A svc_user=([postgres]=10001:10001 [db-bootstrap]=10001:10001 [migrate]=10007:10007 [hub]=10002:10002 [front]=10009:10009 [signer]=10004:10010
   [issuer]=10006:10011 [gateway]=10005:10005 [worker]=10003:10003)
 declare -A svc_secrets=(
   [postgres]="postgres_password"
   [db-bootstrap]="postgres_pgpass migrator_password app_password signer_password issuer_password gateway_password worker_password"
   [migrate]="migrator_database_url"
   [hub]="app_database_url"
+  [front]="front_tls_crt front_tls_key"
   [signer]="signer_key signer_database_url"
   [issuer]="issuer_database_url issuer-ca/ca.key issuer-ca/ca.crt"
   [gateway]="gateway_database_url gateway_tls_crt gateway_tls_key gateway_client_ca"
   [worker]="worker_database_url")
 all_secret_files="postgres_password postgres_pgpass migrator_password app_password signer_password issuer_password gateway_password worker_password
  migrator_database_url app_database_url signer_database_url issuer_database_url gateway_database_url worker_database_url signer_key issuer_ca_key
- issuer_ca_crt gateway_tls_key gateway_tls_crt gateway_client_ca"
-long_running="postgres hub signer issuer gateway worker"
+ issuer_ca_crt gateway_tls_key gateway_tls_crt gateway_client_ca front_tls_crt front_tls_key"
+long_running="postgres hub front signer issuer gateway worker"
 one_shots="db-bootstrap migrate"
 
 # Docker Engine >= 28.0 is required: below it an L2 neighbour of the host can reach ports published on 127.0.0.1 (moby/moby#45610), which
@@ -94,9 +104,9 @@ step_health() {
     state="$(insp '{{.State.Status}} {{.State.ExitCode}}' "$(cid "${s}")")"
     expect "${s} completed successfully" "${state}" "exited 0"
   done
-  check "hub /healthz answers 200 on 127.0.0.1:${hub_port}" curl -fsS --max-time 5 "http://127.0.0.1:${hub_port}/healthz"
-  ready="$(curl -sS --max-time 5 -o "${work}/readyz.json" -w '%{http_code}' "http://127.0.0.1:${hub_port}/readyz" || true)"
-  expect "hub /readyz answers 200 (database reachable, schema current)" "${ready}" 200
+  check "hub /healthz answers 200 through the TLS front (${public_origin})" fcurl -f /healthz
+  ready="$(fcurl -o "${work}/readyz.json" -w '%{http_code}' /readyz || true)"
+  expect "hub /readyz answers 200 through the TLS front (database reachable, schema current)" "${ready}" 200
   check "hub /readyz reports the schema version" grep -q schema_version "${work}/readyz.json"
   check "gateway accepts TCP on 127.0.0.1:${gw_port}" timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${gw_port}"
 }
@@ -106,13 +116,14 @@ step_ports() {
   local listeners c ports ip any=0
   listeners="$(sudo ss -H -ltnp)"
   awk '{print $4}' <<<"${listeners}" | sort >"${work}/listeners.txt"
-  check_not "no wildcard listener on the stack's ports (8080, 8443, 9443, 5432)" grep -E '^(0\.0\.0\.0|\*|\[::\]):(8080|8443|9443|5432)$' "${work}/listeners.txt"
+  check_not "no wildcard listener on the stack's ports (8080, 8443, 9443, 5432)" grep -E '^(0\.0\.0\.0|\*|\[::\]):(8080|8443|9443|5432|'"${front_port}|${gw_port}"')$' "${work}/listeners.txt"
+  check_not "nothing listens on 8080 (the hub publishes no plain HTTP port at all)" grep -E ':8080$' "${work}/listeners.txt"
   check_not "no docker-proxy listens on a non-loopback address" bash -c 'grep docker-proxy <<<"$1" | awk "{print \$4}" | grep -Ev "^(127\.0\.0\.1|\[::1\]):"' _ "${listeners}"
   check_not "nothing listens on 5432 (the database is not published)" grep -E ':5432$' "${work}/listeners.txt"
   for c in ${long_running} ${one_shots}; do
     ports="$(insp '{{range $p,$b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}}:{{.HostPort}}->{{$p}} {{end}}{{end}}' "$(cid "${c}")")"
     case "${c}" in
-      hub) expect "docker port hub" "${ports}" "127.0.0.1:${hub_port}->8080/tcp " ;;
+      front) expect "docker port front" "${ports}" "127.0.0.1:${front_port}->9443/tcp " ;;
       gateway) expect "docker port gateway" "${ports}" "127.0.0.1:${gw_port}->8443/tcp " ;;
       *) expect "docker port ${c}: nothing published" "${ports}" "" ;;
     esac
@@ -120,7 +131,8 @@ step_ports() {
   # The real test: the same ports on every non-loopback address of the runner must be closed.
   for ip in $(hostname -I); do
     any=1
-    check_not "hub port is closed on ${ip} (not loopback)" timeout 5 bash -c "exec 3<>/dev/tcp/${ip}/${hub_port}"
+    check_not "front port is closed on ${ip} (not loopback)" timeout 5 bash -c "exec 3<>/dev/tcp/${ip}/${front_port}"
+    check_not "plain HTTP port 8080 is closed on ${ip}" timeout 5 bash -c "exec 3<>/dev/tcp/${ip}/8080"
     check_not "gateway port is closed on ${ip} (not loopback)" timeout 5 bash -c "exec 3<>/dev/tcp/${ip}/${gw_port}"
   done
   if [[ "${any}" == 0 ]]; then bad "no non-loopback address found on the runner to test against"; fi
@@ -157,7 +169,7 @@ step_hardening() {
   check_not "postgres cannot write to its root filesystem" compose exec -T postgres bash -c 'touch /lab-write-test'
   check_not "postgres has no gosu" compose exec -T postgres bash -c 'test -e /usr/local/bin/gosu'
   # Distroless images: no shell to exec.
-  for img in hub migrate signer issuer gateway worker; do
+  for img in hub front migrate signer issuer gateway worker; do
     check_not "image ${img} has no shell" docker run --rm --entrypoint /bin/sh "sakuraops-lab-${img}:local" -c true
   done
 }
@@ -215,7 +227,7 @@ step_secrets() {
 
 step_networks() {
   local n members want c
-  declare -A db_members=([db_setup]="postgres" [db_hub]="hub postgres" [db_worker]="postgres worker" [db_signer]="postgres signer"
+  declare -A db_members=([db_setup]="postgres" [db_hub]="hub postgres" [front_hub]="front hub" [db_worker]="postgres worker" [db_signer]="postgres signer"
     [db_issuer]="issuer postgres" [db_gateway]="gateway postgres")
   for n in "${!db_members[@]}"; do
     expect "network ${n} is internal" "$(docker network inspect --format '{{.Internal}}' "${proj}_${n}")" true
@@ -223,7 +235,7 @@ step_networks() {
     want="$(tr ' ' '\n' <<<"${db_members[${n}]}" | sort | tr '\n' ' ')"
     expect "network ${n} connects only its own service and postgres (running members)" "${members}" "${want}"
   done
-  for n in hub_edge gw_edge; do
+  for n in front_edge gw_edge; do
     expect "network ${n} has IP masquerading off (no route to the internet)" "$(docker network inspect --format '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' "${proj}_${n}")" false
   done
   # Reachability, with controls. The postgres container has bash; throwaway containers of the same image sit on the network under test.
@@ -237,8 +249,13 @@ step_networks() {
   check_not "a container on db_signer cannot resolve the worker or the issuer" probe db_signer 'getent hosts worker || getent hosts issuer'
   check_not "a container on db_hub cannot resolve the signer, the gateway or the issuer" probe db_hub 'getent hosts signer || getent hosts gateway || getent hosts issuer'
   check_not "a container on db_gateway cannot resolve the hub" probe db_gateway 'getent hosts hub'
-  check "control: a container on hub_edge reaches the hub" probe hub_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/hub/8080"'
-  check_not "a container on hub_edge has no route to the internet" probe hub_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"'
+  check "control: a container on front_hub reaches the hub's plain HTTP port" probe front_hub 'timeout 3 bash -c "exec 3<>/dev/tcp/hub/8080"'
+  check_not "a container on front_hub has no route to the internet" probe front_hub 'timeout 3 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"'
+  check_not "a container on front_hub cannot resolve postgres, the signer or the gateway" probe front_hub 'getent hosts postgres || getent hosts signer || getent hosts gateway'
+  check_not "a container on db_hub cannot resolve the front" probe db_hub 'getent hosts front'
+  check "control: a container on front_edge reaches the front" probe front_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/front/9443"'
+  check_not "a container on front_edge cannot resolve the hub" probe front_edge 'getent hosts hub'
+  check_not "a container on front_edge has no route to the internet" probe front_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"'
   check "control: a container on gw_edge reaches the gateway" probe gw_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/gateway/8443"'
   check_not "a container on gw_edge has no route to the internet" probe gw_edge 'timeout 3 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"'
 }
@@ -268,25 +285,36 @@ step_gateway_tls() {
     ok "TLS 1.2 is refused (TLS 1.3 only)"
     grep -Ei 'alert|New, ' <<<"${out}" | head -3 || true
   fi
+  # L4 passthrough: Docker only publishes the port, nothing terminates TLS. The certificate the client sees is the gateway's own leaf
+  # (never the front's), the pinned CA verifies it, and a client certificate that is not from the agent CA is refused BY THE GATEWAY.
+  local seen want front_seen
+  seen="$(timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)"
+  want="$(openssl x509 -in "${secdir}/public/gateway-server.crt" -noout -fingerprint -sha256)"
+  front_seen="$(timeout 20 openssl s_client -connect "127.0.0.1:${front_port}" -servername "${public_hp%%:*}" -tls1_3 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)"
+  if [[ -n "${seen}" && "${seen}" == "${want}" ]]; then ok "the gateway port presents the gateway's own certificate (no TLS termination in front of it)"; else bad "the gateway port presented '${seen}', want '${want}'"; fi
+  if [[ -n "${front_seen}" && "${front_seen}" != "${want}" ]]; then ok "the front's UI certificate is a different certificate from the gateway's"; else bad "front and gateway present the same certificate"; fi
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "${work}/rogue.key" -out "${work}/rogue.crt" -subj "/CN=not-an-agent" -days 1 >/dev/null 2>&1
+  out="$(printf 'x' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -cert "${work}/rogue.crt" -key "${work}/rogue.key" -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
+  if grep -qi 'alert' <<<"${out}" && ! grep -qi 'HTTP/' <<<"${out}"; then ok "a client certificate from another CA is refused by the gateway (TLS alert)"; else bad "a rogue client certificate was not refused with an alert"; grep -Ei 'alert|error|Verif' <<<"${out}" | head -5 >&2 || true; fi
+  out="$(printf 'x' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
+  if grep -qi 'alert' <<<"${out}" && ! grep -qi 'HTTP/' <<<"${out}"; then ok "no client certificate: the gateway ends the connection with a TLS alert"; else bad "no client certificate: no TLS alert from the gateway"; grep -Ei 'alert|error|Verif' <<<"${out}" | head -5 >&2 || true; fi
   # No client certificate: no application data is ever served.
   out="$(printf 'GET / HTTP/1.1\r\nHost: x\r\n\r\n' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" -quiet 2>&1 || true)"
   if grep -qi 'HTTP/1\.' <<<"${out}"; then bad "the gateway answered plain HTTP without a client certificate"; else ok "no client certificate: no application data"; fi
 }
 
-# Creates the first administrator once: password in ${work}/admin_pw (runner, 0600), a copy owned by the hub uid for the one-shot.
+# Creates the first administrator once with the scripted procedure (scripts/lab-bootstrap-admin.sh): password in ${work}/admin_pw (runner,
+# 0600, never printed), read from a file, never in argv or env. A second attempt must be refused (exit 4).
 bootstrap_admin() {
   if [[ -s "${work}/admin_pw" ]]; then return 0; fi
   (umask 077; openssl rand -hex 24 >"${work}/admin_pw")
-  # admin bootstrap refuses a password file owned by someone else or looser than 0600.
-  sudo install -m 0600 -o 10002 -g 10002 "${work}/admin_pw" "${work}/admin_pw.hub"
-  compose run --rm --no-deps -T -v "${work}/admin_pw.hub:/pw:ro" --entrypoint /sakuraops-server hub \
-    admin bootstrap -database-url-file /run/secrets/app_database_url -username lab-admin -password-file /pw >"${work}/bootstrap.out" 2>&1
+  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username lab-admin --password-file "${work}/admin_pw" >"${work}/bootstrap.out" 2>&1
 }
 
 images_clean() {
   local entry name path cx img v
   mkdir -p "${work}/bin"
-  for entry in "hub /sakuraops-server" "migrate /sakuraops-migrate" "signer /sakuraops-signer" "issuer /sakuraops-issuer" "gateway /sakuraops-gateway" "worker /sakuraops-worker"; do
+  for entry in "hub /sakuraops-server" "front /sakuraops-front" "migrate /sakuraops-migrate" "signer /sakuraops-signer" "issuer /sakuraops-issuer" "gateway /sakuraops-gateway" "worker /sakuraops-worker"; do
     read -r name path <<<"${entry}"
     cx="$(docker create "sakuraops-lab-${name}:local")"
     docker cp "${cx}:${path}" "${work}/bin/${name}" >/dev/null
@@ -296,7 +324,7 @@ images_clean() {
     v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}' "sakuraops-lab-${name}:local")"
     if grep -Eqi 'simulator|gatewaylab|insecure-dev|lab-seam' <<<"${v}"; then bad "${name} image carries a simulator or lab flag"; else ok "${name} image carries no simulator or lab flag"; fi
   done
-  for img in hub signer issuer gateway worker; do
+  for img in hub front signer issuer gateway worker; do
     v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}{{json .Args}}' "$(cid "${img}")")"
     # Issue #105: hub, signer, gateway and worker run with the explicit pair `-simulator off` (the only allowed mention); the
     # issuer has no such flag. Anything else that mentions the simulator, or any lab flag, fails.
@@ -310,12 +338,23 @@ images_clean() {
 }
 
 step_simulator() {
-  local out
+  local out rc=0
   images_clean
   bootstrap_admin
   check_not "the bootstrap output holds no password" grep -qF -- "$(cat "${work}/admin_pw")" "${work}/bootstrap.out"
+  # One-time: a second administrator is refused with exit 4, with the same password file and with another name.
+  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username second-admin --password-file "${work}/admin_pw" >"${work}/bootstrap2.out" 2>&1 || rc=$?
+  expect "a second bootstrap is refused because an administrator exists (exit code)" "${rc}" 4
+  check_not "the refused bootstrap output holds no password" grep -qF -- "$(cat "${work}/admin_pw")" "${work}/bootstrap2.out"
+  rc=0
+  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username third-admin --password-file /nonexistent >/dev/null 2>&1 || rc=$?
+  expect "a missing password file is refused (exit code)" "${rc}" 3
+  (umask 022; openssl rand -hex 24 >"${work}/loose_pw"; chmod 0644 "${work}/loose_pw")
+  rc=0
+  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username third-admin --password-file "${work}/loose_pw" >/dev/null 2>&1 || rc=$?
+  expect "a world-readable password file is refused (exit code)" "${rc}" 3
   go build -o "${work}/labapi" ./test/labdeploy/labapi
-  if out="$("${work}/labapi" seed -addr "127.0.0.1:${hub_port}" -origin "${public_origin}" -user lab-admin -password-file "${work}/admin_pw" -state "${work}/state" 2>&1)"; then
+  if out="$(labapi seed -state "${work}/state" 2>&1)"; then
     ok "${out}"
   else
     bad "simulator probe: ${out}"
@@ -324,13 +363,37 @@ step_simulator() {
   check_not "hub logs hold no password" bash -c 'docker compose -f "$1" logs --no-color hub | grep -qF -- "$(cat "$2")"' _ "${compose_file}" "${work}/admin_pw"
 }
 
+# The TLS front: HTTPS only, secure cookie, wrong host and origin refused, no plain HTTP.
+step_front() {
+  local out code hdr
+  bootstrap_admin
+  [[ -x "${work}/labapi" ]] || go build -o "${work}/labapi" ./test/labdeploy/labapi
+  hdr="$(fcurl -D - -o /dev/null /healthz)"
+  if grep -qi '^strict-transport-security: max-age=' <<<"${hdr}"; then ok "the front sends Strict-Transport-Security"; else bad "no HSTS header from the front"; fi
+  if grep -qi '^content-security-policy:' <<<"${hdr}"; then ok "the hub's own security headers pass through the front"; else bad "no Content-Security-Policy through the front"; fi
+  out="$(fcurl / || true)"
+  if grep -qi '<html' <<<"${out}"; then ok "the UI is served over HTTPS (HTML)"; else bad "the front did not serve the UI"; fi
+  check "TLS 1.2 is accepted" fcurl --tlsv1.2 --tls-max 1.2 -f /healthz
+  check "TLS 1.3 is accepted" fcurl --tlsv1.3 -f /healthz
+  check_not "TLS 1.1 is refused" fcurl --tlsv1.0 --tls-max 1.1 /healthz
+  code="$(fcurl -o /dev/null -w '%{http_code}' -H 'Host: evil.example' /healthz || true)"
+  expect "a wrong Host header is refused by the front (421)" "${code}" 421
+  check_not "the front certificate does not verify for another name" curl -sS --max-time 10 --cacert "${secdir}/public/front-ca.crt" --resolve "other.example:${front_port}:127.0.0.1" "https://other.example:${front_port}/healthz"
+  check_not "plain HTTP is not served on the front port" curl -sS --max-time 5 "http://127.0.0.1:${front_port}/healthz"
+  check_not "plain HTTP is not served on 8080 (the hub publishes nothing)" curl -sS --max-time 5 "http://127.0.0.1:8080/healthz"
+  if out="$(labapi cookie -state "${work}/state" 2>&1)"; then ok "login over the TLS front: ${out}"; else bad "login over the TLS front: ${out}"; fi
+  if out="$(labapi origin -state "${work}/state" 2>&1)"; then ok "${out}"; else bad "foreign origin: ${out}"; fi
+  # The hub sees no forwarded identity: an X-Forwarded-For from the client changes nothing (the hub ignores it; the front deletes it).
+  code="$(fcurl -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Forwarded-Proto: http' /healthz || true)"
+  expect "forwarding headers from the client do not break or change the request" "${code}" 200
+}
+
 step_persistence() {
-  local rc=0
   if [[ ! -s "${work}/state" ]]; then
     bad "no state file: run the simulator step first"
     return 0
   fi
-  local api=("${work}/labapi" verify -addr "127.0.0.1:${hub_port}" -origin "${public_origin}" -user lab-admin -password-file "${work}/admin_pw" -state "${work}/state")
+  local api=(labapi verify -state "${work}/state")
   check "before the restart: the host and the login exist" "${api[@]}"
   compose restart
   compose up -d --wait --wait-timeout 300
@@ -338,10 +401,66 @@ step_persistence() {
   compose down --remove-orphans
   compose up -d --wait --wait-timeout 300
   check "after down and up (volumes kept; bootstrap and migrations re-run): the object survived" "${api[@]}"
-  compose run --rm --no-deps -T -v "${work}/admin_pw.hub:/pw:ro" --entrypoint /sakuraops-server hub \
-    admin bootstrap -database-url-file /run/secrets/app_database_url -username second-admin -password-file /pw >/dev/null 2>&1 || rc=$?
-  expect "a second bootstrap is refused because users exist (exit code)" "${rc}" 4
+  local rc=0
+  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username fourth-admin --password-file "${work}/admin_pw" >/dev/null 2>&1 || rc=$?
+  expect "after the restart a bootstrap is still refused (exit code)" "${rc}" 4
   step_health
+}
+
+# Backup, update, restore drill, rollback path, with the repository's own script. The restored stack is a second project beside the first.
+step_lifecycle() {
+  local rc b backups="${work}/backups" rproj="sakuraops-labrestore" rb mode orig_front_port="${front_port}"
+  if [[ ! -s "${work}/state" ]]; then bad "no state file: run the simulator step first"; return 0; fi
+  check "preflight passes on this runner" "${root}/scripts/lab-install.sh" preflight
+  rc=0
+  SAKURAOPS_LAB_FRONT_BIND=0.0.0.0 "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a wildcard front bind address"; else bad "preflight accepted SAKURAOPS_LAB_FRONT_BIND=0.0.0.0"; fi
+  rc=0
+  SAKURAOPS_LAB_PUBLIC_HOST=evil.example "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a public host that differs from the public origin"; else bad "preflight accepted a mismatching public host"; fi
+  rc=0
+  SAKURAOPS_LAB_SECRETS_DIR="${work}/no-such-dir" "${root}/scripts/lab-install.sh" preflight >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]]; then ok "preflight refuses a missing secrets directory"; else bad "preflight accepted a missing secrets directory"; fi
+  rc=0
+  "${root}/scripts/lab-install.sh" backup --backup-dir "${root}/inside-repo-backups" >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 && ! -e "${root}/inside-repo-backups" ]]; then ok "a backup directory inside the repository is refused"; else bad "a backup directory inside the repository was accepted"; fi
+
+  # An object that exists BEFORE the backup; another is created AFTER the update.
+  check "the object exists before the update" labapi verify -state "${work}/state"
+  b="$("${root}/scripts/lab-install.sh" update --backup-dir "${backups}" | tee "${work}/update.out" | sed -n 's/^lab-install: backup before the update: //p' || true)"
+  if [[ -n "${b}" && -s "${b}/db.dump" ]]; then ok "update made a backup first: ${b##*/}"; else bad "update printed no backup directory"; return 0; fi
+  expect "the backup directory is mode 0700" "$(stat -c %a "${backups}")" 700
+  for mode in db.dump manifest.txt signer_run.tar issuer_run.tar; do expect "backup file ${mode} is mode 0600" "$(stat -c %a "${b}/${mode}")" 600; done
+  check "the manifest records the schema version and the image ids" grep -Eq '^schema_version=[0-9]+$' "${b}/manifest.txt"
+  check "the updated stack is healthy and readiness answers" fcurl -f /readyz
+  check "the object survived the update" labapi verify -state "${work}/state"
+  check "previous-generation images are tagged for rollback" docker image inspect sakuraops-lab-hub:previous sakuraops-lab-front:previous
+  check "a host is created after the update" labapi addhost -alias lab-ci-after-update -state "${work}/state_after"
+
+  # Restore drill into a fresh second project (other ports), with the PREVIOUS images (the rollback path).
+  export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444
+  front_port=19443
+  rc=0
+  "${root}/scripts/lab-install.sh" restore --from "${b}" --project "${rproj}" --tag previous >"${work}/restore.out" 2>&1 || rc=$?
+  if [[ "${rc}" == 0 ]]; then ok "restore into a fresh project succeeded (previous images)"; else bad "restore failed (exit ${rc})"; tail -20 "${work}/restore.out" >&2; fi
+  check "restored stack: the object from before the backup and the login are present" labapi verify -state "${work}/state"
+  check_not "restored stack: the object created after the backup is NOT present (point in time)" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
+  check "restored stack answers readiness through its own front" fcurl -f /readyz
+  rc=0
+  "${root}/scripts/lab-install.sh" restore --from "${b}" --project "${rproj}" >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]]; then ok "restore refuses a project that already has a database volume (never overwrites)"; else bad "restore overwrote an existing project"; fi
+  rb="${work}/tampered"
+  cp -r "${b}" "${rb}"
+  printf 'x' >>"${rb}/db.dump"
+  rc=0
+  "${root}/scripts/lab-install.sh" restore --from "${rb}" --project sakuraops-labtamper --tag previous >/dev/null 2>&1 || rc=$?
+  if [[ "${rc}" != 0 ]] && ! docker volume inspect sakuraops-labtamper_pgdata >/dev/null 2>&1; then ok "a tampered backup is refused before anything is created"; else bad "a tampered backup was restored"; fi
+  front_port="${orig_front_port}"
+  export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
+  # The original stack and its data are untouched and still serve the object created after the update.
+  check "the original stack still has its database volume" docker volume inspect "${proj}_pgdata"
+  check "the original stack still serves both objects" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
+  docker compose -f "${compose_file}" -p "${rproj}" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 
 neg_secrets() { # name -> a fresh secrets directory under ${work}
@@ -353,7 +472,7 @@ step_negative() {
   local -a negc=(docker compose -f "${compose_file}")
   local dsn_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U "$1" -d sakuraops -c "select 1"'
   local sql_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U sakuraops_app -d sakuraops -c "$1"'
-  export SAKURAOPS_LAB_HUB_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443
+  export SAKURAOPS_LAB_FRONT_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443
 
   # 1. A missing secret file stops the start: 'up' fails, names the file, and the hub never runs.
   neg_secrets neg1
@@ -391,7 +510,7 @@ step_negative() {
   kill "${up_pid}" 2>/dev/null || true
   wait "${up_pid}" 2>/dev/null || true
   SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" down -v --remove-orphans >/dev/null 2>&1 || true
-  export SAKURAOPS_LAB_HUB_PORT="${hub_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
+  export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
 
   # 4. Wrong database passwords are refused (PostgreSQL authenticates every network client with scram-sha-256).
   check_not "a wrong password is refused for sakuraops_app" bash -c "echo definitely-not-the-password | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${dsn_probe}' _ sakuraops_app"
@@ -414,8 +533,10 @@ case "${step}" in
   networks) step_networks ;;
   gateway-tls) step_gateway_tls ;;
   simulator) step_simulator ;;
+  front) step_front ;;
   persistence) step_persistence ;;
+  lifecycle) step_lifecycle ;;
   negative) step_negative ;;
-  *) echo "usage: lab-compose-check.sh preflight|health|ports|hardening|secrets|networks|gateway-tls|simulator|persistence|negative" >&2; exit 2 ;;
+  *) echo "usage: lab-compose-check.sh preflight|health|ports|hardening|secrets|networks|gateway-tls|simulator|front|persistence|lifecycle|negative" >&2; exit 2 ;;
 esac
 finish
