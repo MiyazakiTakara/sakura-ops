@@ -61,7 +61,7 @@ GRANT INSERT (occurred_at, action, result, code, client_addr, request_id, detail
 CREATE FUNCTION sakuraops.audit_events_enroll_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = sakuraops, pg_catalog AS $$
 BEGIN
     IF current_user = 'sakuraops_enroll' AND NEW.action NOT IN ('enrollment.claim', 'agent.cert_issue', 'enrollment.cert_fetch', 'enrollment.expire') THEN
-        RAISE EXCEPTION 'the enrollment role may only write enrollment audit actions' USING ERRCODE = 'insufficient_privilege';
+        RAISE EXCEPTION 'permission denied: the enrollment role may only write enrollment audit actions' USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN NEW;
 END $$;
@@ -81,7 +81,7 @@ BEGIN
     IF current_user = 'sakuraops_enroll' AND NOT (
            (OLD.state = 'issued' AND NEW.state IN ('claimed', 'expired'))
         OR (OLD.state = 'claimed' AND NEW.state = 'pending_verification')) THEN
-        RAISE EXCEPTION 'the enrollment role may only claim an invite or expire an unclaimed one' USING ERRCODE = 'insufficient_privilege';
+        RAISE EXCEPTION 'permission denied: the enrollment role may only claim an invite or expire an unclaimed one' USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN NEW;
 END $$;

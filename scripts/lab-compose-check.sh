@@ -345,7 +345,9 @@ step_enroll() {
   expect "the hub's /healthz is not served on the enrollment port (404)" "${code}" 404
   code="$(ecurl -o /dev/null -w '%{http_code}' "${url}/enroll/v1/enrollments/${id}/claim" || true)"
   expect "a GET of a claim route is refused (405)" "${code}" 405
-  check_not "plain HTTP is not served on the enrollment port" curl -sS --max-time 5 "http://127.0.0.1:${enroll_port}/healthz"
+  # A Go TLS server answers a plain-HTTP request with its own "400 ... HTTP request to an HTTPS server" (or resets the connection): never a service answer.
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${enroll_port}/healthz" || true)"
+  if [[ "${code}" == 400 || "${code}" == 000 ]]; then ok "plain HTTP is not served on the enrollment port (${code})"; else bad "plain HTTP on the enrollment port answered ${code}"; fi
 
   # The hub no longer listens on any enrollment port: only its own 8080 (checked on its network namespace).
   check "the hub's container listens on 8080 only" bash -c 'pid="$1"; sudo nsenter -t "$pid" -n ss -H -ltn | awk "{print \$4}" | sort -u | grep -Ev "^(0\.0\.0\.0|\*|\[::\]):8080$|^127\.0\.0\.11:" | { ! grep -q .; }' _ "$(insp '{{.State.Pid}}' "$(cid hub)")"
