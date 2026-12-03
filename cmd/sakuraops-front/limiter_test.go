@@ -300,7 +300,7 @@ func TestEveryClientAddressAndOverrideHeaderIsStripped(t *testing.T) {
 	f.get(t, f.client(tls.VersionTLS12, 0), goodHost, "/", hdr)
 	seen := <-f.seen
 	for _, h := range forwardingHeaders {
-		if seen.Get(h) != "" {
+		if http.CanonicalHeaderKey(h) != http.CanonicalHeaderKey(clientIPHeader) && seen.Get(h) != "" {
 			t.Errorf("%s reached the hub", h)
 		}
 	}

@@ -221,27 +221,44 @@ What the design relies on, and what it does not claim:
   attributes). The front is TLS 1.2 minimum (1.3 preferred; in 1.2 only ECDHE with AES-GCM or ChaCha20-Poly1305: no CBC, no SHA-1, no static RSA, tested), sends HSTS (`max-age=31536000`) on every response, answers
   421 to a Host other than the public one, refuses Upgrade, limits bodies to 8 MiB, and passes the hub's own security headers (CSP, nosniff,
   frame-ancestors) through untouched.
-- **The hub sees one address; without the front limiter a global login lockout would be possible; the audit records the front's address.** Every
-  request reaches the hub from the front, and the hub's login throttle keeps a per-address bucket (20 failures, then a lock of 30 s doubling to
-  15 min, counts forgotten after an hour without attempts). Left alone, 20 failed logins from any one client would lock everybody out. The front
-  therefore limits `POST` to `/api/v1/auth/login`, `/auth/reauth` and `/auth/password` **per client address** (the TCP peer as the front sees it;
-  IPv4 per address, IPv6 per /64) with a token bucket: 5 attempts, then one more every 5 minutes, the wait doubling (up to 8x) while the client keeps
-  trying; a 2xx answer from the hub gives the token back, so successful logins cost nothing. A refused request gets `429` with `Retry-After` and is
-  not forwarded to the hub, so one client can feed the hub's shared bucket with at most about 17 failures per hour (below its threshold of 20).
-  The table has 4096 entries and evicts the least recently used. Limits of this: several client addresses together can still reach the threshold;
-  clients behind one NAT or one Docker-published loopback port share one bucket (all clients of `127.0.0.1` look like one address to the front, and
-  all of LAN's through Docker's userland proxy may too); the audit and the hub's throttle still record the front's address, never the browser's.
-  **Recovery from a lockout:** the throttle is persisted in the database (`sakuraops.login_throttle`), not in memory, so restarting the hub does not
-  clear it. A lock ends by itself (at most 15 minutes after the last failure, counts are forgotten after an hour), sessions that already exist keep
-  working, and the break-glass `sakuraops-server admin restore-admin` (docs/dev/auth.md) does not depend on the throttle. The owner may also delete
-  the rows as the database administrator (`docker compose exec postgres psql -U sakuraops_admin -d sakuraops -c "delete from
-  sakuraops.login_throttle"`); no script does that. Not done: making the hub trust a header (the owner decides that, recorded on #105).
+- **The hub trusts exactly one proxy address: the front.** (Owner decision 2026-12-03; docs/dev/auth.md "Client address resolution".) The front has a
+  **fixed address on `front_hub`** (`ipv4_address` `<prefix>.2` in the fixed subnet `<prefix>.0/28`, default prefix `10.250.99`, dynamic addresses only from
+  `<prefix>.8/29`), and the hub is started with `-trusted-proxy <prefix>.2`: that one address, nothing else (the labdeploy policy pins both and
+  asserts they are equal; the hub itself refuses a CIDR, list, name, wildcard, loopback or multicast value at start). The front deletes **every**
+  inbound forwarding or client-address header (including any inbound `X-SakuraOps-Client-IP`) and sets that one header itself, once, from the actual
+  TCP peer. The hub honours it only from the front's address; a missing, malformed, repeated or decorated value from the front is a 400 and no
+  fallback; a direct request to the hub from any other container with a forged header is ignored and attributed to its own address. The default of the
+  hub without the flag is no trusted proxy.
+  Effects: the throttle buckets, the audit trail and the session metadata see the **real client address** (CI shows two clients, one limited, the other
+  logging in, and the audit rows carrying their addresses). What the address is, depends on how the client reaches the front: a client on another
+  address of a LAN opt-in is seen as that address; all clients that arrive through Docker's userland proxy on `127.0.0.1` (the default loopback
+  publication) are seen as the proxy's address, one bucket.
+  **Misconfiguration:** if `-trusted-proxy` names an address that is not the front's, the hub ignores the front's header and attributes everything to the
+  front's address: one shared throttle bucket and the front's address in the audit trail (the pre-existing safe behaviour), plus the front's own limiter
+  below. Nothing is ever trusted by accident.
+  **Residual risk:** the address is fixed in the compose file, so anyone who can use the Docker API can attach a container with `--ip <prefix>.2` to
+  `front_hub` while the front is stopped and send the header as the trusted peer. That is host-root-equivalent access (the same "everyone who can use
+  `docker` is trusted" assumption as for the secrets) and gains nothing beyond what that user already has; the static address is not a defence
+  against the Docker administrator.
+  A second stack beside the first (a restore drill) needs its own front-hub subnet: set `SAKURAOPS_LAB_FRONT_HUB_PREFIX` (preflight checks it is a
+  private three-octet prefix; the compose file derives the subnet, the front's address and the hub's flag from it).
+- **The front's own per-client limiter stays as defence in depth**, and it is what protects a hub whose `-trusted-proxy` is misconfigured (where every client
+  would share the front's address). The hub's
+  throttle keeps a per-address bucket (20 failures, then a lock of 30 s doubling to 15 min, counts forgotten after an hour without attempts), persisted
+  in the database. The front limits `POST` to `/api/v1/auth/login`, `/auth/reauth` and `/auth/password` **per client address** (the TCP peer as the front
+  sees it; IPv4 per address, IPv6 per /64) with a token bucket: 5 attempts, then one more every 5 minutes, the wait doubling (up to 8x) while the client
+  keeps trying; a 2xx answer from the hub gives the token back. A refused request gets `429` with `Retry-After` and is not forwarded. The table has 4096
+  entries and evicts the least recently used. Clients behind one NAT address, or arriving through one Docker-published loopback port, still share one
+  bucket (at the front and at the hub).
+  **Recovery from a lockout:** the throttle is in the database (`sakuraops.login_throttle`), not in memory, so restarting the hub does not clear it. A
+  lock ends by itself (at most 15 minutes after the last failure, counts are forgotten after an hour), sessions that already exist keep working, and the
+  break-glass `sakuraops-server admin restore-admin` does not depend on the throttle. The owner may also delete the rows as the database administrator
+  (`docker compose exec postgres psql -U sakuraops_admin -d sakuraops -c "delete from sakuraops.login_throttle"`); no script does that.
   Connection cap: the front serves at most 512 connections at once (`-max-conns`); a slow-read client can hold one for up to the 30 s read timeout
   (60 s idle), so a flood of slow connections can still exhaust the cap: this is a lab front, not a hardened one.
-- **Forwarded headers are not trusted and not sent.** The hub trusts no forwarding header (docs/dev/auth.md: `clientAddr` is the TCP peer; the login
-  throttle and audit see the peer address). So the front deletes `Forwarded`, `X-Forwarded*`, `X-Real-IP`, `Via`, `X-Client-IP`, `Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `True-Client-IP`, `X-Original-URL`, `X-Rewrite-URL` and the method-override headers from the client and adds none: the
-  hub sees the front's address for every request. Fixing the single address properly needs a hub change to trust the front (a trusted-proxy
-  setting, #36); it is not done here and no spoofable header is relied on.
+- **Other forwarding headers are not trusted and not sent.** The front deletes `Forwarded`, `X-Forwarded*`, `X-Real-IP`, `Via`, `X-Client-IP`,
+  `Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `True-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, the method-override headers and any inbound
+  `X-SakuraOps-Client-IP`, and adds only its own `X-SakuraOps-Client-IP`. No header from the browser reaches the hub's address logic.
 - A TLS front is a place where TLS ends: its key sits in one container (uid 10009), a compromise of it sees UI traffic and cookies but holds no
   database credential, no signer key and no CA key, and reaches only the hub (`front_hub`).
 - The **gateway is the only agent-facing listener** and terminates TLS 1.3 itself with mutual TLS (docs/dev/gateway.md). It is NOT behind the front or
@@ -399,8 +416,7 @@ The job is not a required check; the coordinator decides. `make lab-deploy-test`
 ## Open questions for the owner
 
 1. **Simulator switch.** Done (issue #105, docs/dev/simulator.md): off by default in every component and written out in the compose file.
-2. **Client address behind the front.** The hub trusts no forwarded header, so the front hides the browser's address from the hub (throttle and audit see
-   the front). A trusted-proxy setting in the hub (trust exactly the front's address on `front_hub`) is a security decision for the owner; not done here.
+2. **Client address behind the front.** Done (owner decision 2026-12-03): the hub trusts exactly the front's fixed address, see the trust model.
 3. **UI TLS front is in-repo Go**, not nginx/Caddy: one static binary on the same distroless base, no new third-party image to pin or scan, about 200
    lines, unit-tested locally. Is an in-repo proxy acceptable for the lab, or should it be replaced by a pinned third-party proxy later?
 4. **Image tags and digests.** Our own images have no registry digest; the manifest of a published lab release is still open.

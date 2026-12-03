@@ -56,7 +56,7 @@ var topLevelKeys = map[string]bool{"name": true, "services": true, "networks": t
 var serviceKeys = map[string]bool{"build": true, "image": true, "user": true, "restart": true, "read_only": true, "entrypoint": true, "command": true,
 	"environment": true, "secrets": true, "volumes": true, "tmpfs": true, "networks": true, "ports": true, "cap_drop": true, "security_opt": true,
 	"pids_limit": true, "depends_on": true, "healthcheck": true, "group_add": true}
-var networkKeys = map[string]bool{"internal": true, "driver_opts": true}
+var networkKeys = map[string]bool{"internal": true, "driver_opts": true, "ipam": true}
 
 const maxPids = 1024
 
@@ -372,6 +372,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			bad("network %s: members %v, want %v", n, members, want)
 		}
 	}
+	checkTrustedProxy(services, networks, bad)
 	sort.Strings(v)
 	return v
 }

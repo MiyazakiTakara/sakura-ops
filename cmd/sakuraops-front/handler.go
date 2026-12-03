@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -23,6 +24,11 @@ func newHandler(up *url.URL, publicHost string, log *slog.Logger, lim *limiter) 
 			r.Out.Host = r.In.Host
 			for _, h := range forwardingHeaders {
 				r.Out.Header.Del(h)
+			}
+			// The hub's trusted-proxy contract: ONE header, one value, the actual TCP peer as an IP literal. Any inbound copy was removed
+			// above (clientIPHeader is in forwardingHeaders), so the hub only ever sees this value.
+			if ip, ok := peerIP(r.In.RemoteAddr); ok {
+				r.Out.Header.Set(clientIPHeader, ip)
 			}
 		},
 		FlushInterval: -1, // stream as the hub writes (SSE)
@@ -60,6 +66,10 @@ func newHandler(up *url.URL, publicHost string, log *slog.Logger, lim *limiter) 
 			http.Error(w, "upgrade is not supported", http.StatusNotImplemented)
 			return
 		}
+		if _, ok := peerIP(r.RemoteAddr); !ok {
+			http.Error(w, "bad request", http.StatusBadRequest) // cannot name the client: never forward without the header
+			return
+		}
 		if r.ContentLength > maxBodySize {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
@@ -86,6 +96,22 @@ func newHandler(up *url.URL, publicHost string, log *slog.Logger, lim *limiter) 
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// clientIPHeader is the header the hub reads from its trusted proxy (internal/httpserver.ClientIPHeader; a test keeps the two equal).
+const clientIPHeader = "X-SakuraOps-Client-IP"
+
+// peerIP is the TCP peer of the connection as an IP literal (IPv4-mapped IPv6 becomes IPv4), never a port or a name.
+func peerIP(remoteAddr string) (string, bool) {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return "", false
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return "", false
+	}
+	return a.Unmap().WithZone("").String(), true
 }
 
 // statusRecorder remembers the status the hub answered; Unwrap keeps Flush and the other optional interfaces reachable.

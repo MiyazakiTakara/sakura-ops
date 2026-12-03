@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -104,7 +105,7 @@ func WithBuildInfo(b buildinfo.Info) Option {
 
 // New returns the hub handler serving webFS (index.html at its root).
 func New(webFS fs.FS, opts ...Option) http.Handler {
-	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), build: buildinfo.Get(), streamCfg: RunStreamConfig{}.withDefaults()}
+	s := &server{web: webFS, csp: contentSecurityPolicy(webFS), log: slog.New(slog.DiscardHandler), proxyLog: slog.New(slog.DiscardHandler), build: buildinfo.Get(), streamCfg: RunStreamConfig{}.withDefaults()}
 	for _, o := range opts {
 		o(s)
 	}
@@ -148,9 +149,12 @@ type server struct {
 	agents      *agents.Service
 	enrollments *enrollment.Service
 	build       buildinfo.Info
-	routes      []RouteInfo
-	authCfg     AuthConfig
-	log         *slog.Logger
+
+	trustedProxy netip.Addr // zero: no trusted proxy (default); see clientaddr.go
+	proxyLog     *slog.Logger
+	routes       []RouteInfo
+	authCfg      AuthConfig
+	log          *slog.Logger
 
 	streamCfg RunStreamConfig
 	streams   streamSlots
@@ -167,6 +171,16 @@ func (s *server) middleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
+		// The client address is resolved ONCE, here; every consumer reads it through clientAddr(r). A request from the trusted proxy
+		// whose header is missing or malformed is refused with 400 (the request is malformed: a trusted proxy that does not say who the
+		// client is must not make the hub fall back to the proxy's own address, which would merge every client into one throttle bucket).
+		addr, bad := s.resolveClient(r)
+		if bad != "" {
+			s.proxyLog.Warn("request from the trusted proxy refused: client address header "+bad, "header", ClientIPHeader, "values", len(r.Header.Values(ClientIPHeader)))
+			writeError(w, http.StatusBadRequest, "bad_client_address", "The proxy did not identify the client correctly.")
+			return
+		}
+		r = withClientAddr(r, addr)
 		if !s.guard(w, r) {
 			return
 		}

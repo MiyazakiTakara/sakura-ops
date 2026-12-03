@@ -110,7 +110,7 @@ func TestForwardsAndAddsHSTSWithoutVouchingForTheClient(t *testing.T) {
 	}
 	h := <-f.seen
 	for _, name := range forwardingHeaders {
-		if h.Get(name) != "" {
+		if http.CanonicalHeaderKey(name) != http.CanonicalHeaderKey(clientIPHeader) && h.Get(name) != "" {
 			t.Errorf("%s reached the hub: %q", name, h.Get(name))
 		}
 	}

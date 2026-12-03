@@ -197,16 +197,6 @@ func (s *server) clearCookie(w http.ResponseWriter) {
 	})
 }
 
-func clientAddr(r *http.Request) string {
-	// Only the TCP peer: forwarding headers are client-controlled and are not trusted
-	// until a trusted-proxy setting exists (docs/dev/auth.md).
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 func toSession(sess auth.Session, csrf string, reauthWindow time.Duration, now time.Time) apitypes.AuthSession {
 	out := apitypes.AuthSession{
 		User:              toAuthUser(sess),

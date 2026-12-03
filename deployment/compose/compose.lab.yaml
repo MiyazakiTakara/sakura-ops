@@ -158,6 +158,10 @@ services:
       # The test simulator is off in a deployment (issue #105, owner decision of 2026-12-02): stated explicitly; the default is off too.
       - "-simulator"
       - "off"
+      # The hub trusts the client-address header of exactly ONE peer: the TLS front, at its fixed address on front_hub (the same address
+      # as the front's ipv4_address below; the labdeploy policy pins the two to be equal). Nobody else's copy of the header is read.
+      - "-trusted-proxy"
+      - "${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.2"
     secrets:
       - app_database_url
     networks:
@@ -205,8 +209,9 @@ services:
       - front_tls_crt
       - front_tls_key
     networks:
-      - front_hub
-      - front_edge
+      front_hub:
+        ipv4_address: "${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.2" # the hub's -trusted-proxy; outside the dynamic ip_range of the network
+      front_edge: {}
     ports:
       # Loopback unless the owner sets SAKURAOPS_LAB_FRONT_BIND to ONE address of this machine; HTTPS only, there is no plain HTTP port.
       - "${SAKURAOPS_LAB_FRONT_BIND:-127.0.0.1}:${SAKURAOPS_LAB_FRONT_PORT:-9443}:9443"
@@ -435,6 +440,13 @@ networks:
   # The hub and the front only: plain HTTP between them, no route out.
   front_hub:
     internal: true
+    # A fixed subnet (the first three octets are SAKURAOPS_LAB_FRONT_HUB_PREFIX, so that a restored second stack can use another one) so that the
+    # front has a fixed address for the hub to trust. Dynamic addresses (the hub) come from the upper half only, so
+    # nothing else can ever take 10.250.99.2.
+    ipam:
+      config:
+        - subnet: "${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.0/28"
+          ip_range: "${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.8/29"
   # The two networks that carry a published port (front and gateway). Docker cannot publish a port from an internal network, so these
   # are not internal. IP masquerading is off, which removes NAT: replies to the internet cannot come back, so the containers cannot
   # usefully reach it. It is NOT a firewall: routing is unchanged, so the host and the LAN stay reachable at the IP level from these

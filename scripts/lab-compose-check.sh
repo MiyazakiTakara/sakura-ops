@@ -380,7 +380,7 @@ step_simulator() {
 
 # The TLS front: HTTPS only, secure cookie, wrong host and origin refused, no plain HTTP.
 step_front() {
-  local out code hdr c
+  local out code hdr c ip_a ip_b ip_f
   bootstrap_admin
   [[ -x "${work}/labapi" ]] || go build -o "${work}/labapi" ./test/labdeploy/labapi
   hdr="$(fcurl -D - -o /dev/null /healthz)"
@@ -413,7 +413,37 @@ step_front() {
   expect "client A: 5 wrong logins reach the hub, the rest are answered 429 by the front" "${out}" "200=0 401=5 403=0 429=3"
   if cl "${b}" cookie lab-admin >/dev/null 2>&1; then ok "client B (another address) still logs in while client A is limited"; else bad "client B could not log in while only client A misbehaved"; fi
   if cl "${a}" cookie lab-admin >/dev/null 2>&1; then bad "limited client A logged in"; else ok "client A stays limited even with the right password (429 from the front)"; fi
+  ip_a="$(docker inspect --format "{{(index .NetworkSettings.Networks \"${proj}_front_edge\").IPAddress}}" "${a}")"
+  ip_b="$(docker inspect --format "{{(index .NetworkSettings.Networks \"${proj}_front_edge\").IPAddress}}" "${b}")"
   docker rm -f "${a}" "${b}" >/dev/null 2>&1 || true
+
+  # Trusted proxy (owner decision 2026-12-03): the hub attributes requests to the REAL client. The audit trail must carry the addresses of
+  # clients A and B (their addresses on the front's network), never the front's own address on front_hub.
+  pgq() { compose exec -T postgres psql -X -A -t -U sakuraops_admin -d sakuraops -c "$1" | tr -d '[:space:]'; }
+  expect "the audit records client A's real address for its failed logins" "$(pgq "select count(*) from sakuraops.audit_events where action = 'auth.login' and client_addr = '${ip_a}'")" 5
+  check "the audit records client B's real address for its successful login" test "$(pgq "select count(*) from sakuraops.audit_events where action = 'auth.login' and client_addr = '${ip_b}'")" -ge 1
+  expect "no audit row carries the front's own address on front_hub" "$(pgq "select count(*) from sakuraops.audit_events where client_addr = '${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.2'")" 0
+  # A forged client address sent THROUGH the front is stripped and replaced by the real peer.
+  code="$(fcurl -o /dev/null -w '%{http_code}' -X POST -H "Origin: ${public_origin}" -H 'Content-Type: application/json' -H 'X-SakuraOps-Client-IP: 203.0.113.51' -H 'X-Forwarded-For: 203.0.113.52' \
+    --data '{"username":"forge-via-front","password":"wrong wrong wrong"}' /api/v1/auth/login || true)"
+  expect "a login with forged client-address headers through the front reaches the hub" "${code}" 401
+  expect "the forged addresses never reached the audit trail through the front" "$(pgq "select count(*) from sakuraops.audit_events where client_addr in ('203.0.113.51', '203.0.113.52')")" 0
+  # DIRECT access to the hub from a container that is not the front, with a forged header: ignored, the peer is the client.
+  ip_f="$(docker run --rm --network "${proj}_front_hub" --entrypoint bash "${pg_image}" -c '
+    body="{\"username\":\"forge-direct\",\"password\":\"wrong wrong wrong\"}"
+    exec 3<>/dev/tcp/hub/8080
+    printf "POST /api/v1/auth/login HTTP/1.1\r\nHost: hub\r\nOrigin: %s\r\nContent-Type: application/json\r\nX-SakuraOps-Client-IP: 203.0.113.50\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s" "$1" "${#body}" "$body" >&3
+    head -n1 <&3 >&2
+    hostname -i' _ "${public_origin}" 2>"${work}/direct.out" | tr -d '[:space:]')"
+  check "a direct request to the hub with a forged client header is answered normally (401)" grep -q ' 401 ' "${work}/direct.out"
+  expect "the forged header of a direct request is ignored: the audit holds the real peer address" "$(pgq "select count(*) from sakuraops.audit_events where action = 'auth.login' and client_addr = '${ip_f}'")" 1
+  expect "the forged address of the direct request never reached the audit trail" "$(pgq "select count(*) from sakuraops.audit_events where client_addr = '203.0.113.50'")" 0
+  check_not "the hub logged no refusal of a trusted-proxy request (the front always names the client)" bash -c 'docker compose -f "$1" logs --no-color hub | grep -q "request from the trusted proxy refused"' _ "${compose_file}"
+  # The hub refuses a trusted-proxy value that is a CIDR, a list, a name, a wildcard or loopback, at start (flag parsing, before anything listens).
+  for v in 10.250.99.0/28 "10.250.99.2,10.250.99.3" front 0.0.0.0 127.0.0.1 ::; do
+    out="$(compose run --rm --no-deps hub -trusted-proxy "${v}" -listen 0.0.0.0:8080 2>&1 || true)"
+    if grep -q -- '-trusted-proxy' <<<"${out}" && ! grep -q 'listening' <<<"${out}"; then ok "the hub refuses -trusted-proxy ${v} at start"; else bad "the hub did not refuse -trusted-proxy ${v}: ${out}"; fi
+  done
   # The hub sees no forwarded identity: an X-Forwarded-For from the client changes nothing (the hub ignores it; the front deletes it).
   code="$(fcurl -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Forwarded-Proto: http' /healthz || true)"
   expect "forwarding headers from the client do not break or change the request" "${code}" 200
@@ -455,6 +485,10 @@ step_lifecycle() {
   refused "preflight refuses a front port that differs from the port of the public host" env SAKURAOPS_LAB_FRONT_PORT=19443 "${install}" preflight
   refused "preflight refuses a port that is not an integer in range" env SAKURAOPS_LAB_GATEWAY_PORT=70000 "${install}" preflight
   refused "preflight refuses a non-numeric port" env SAKURAOPS_LAB_FRONT_PORT=abc "${install}" preflight
+  refused "preflight refuses a public front-hub prefix" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=8.8.8 "${install}" preflight
+  refused "preflight refuses a malformed front-hub prefix" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250 "${install}" preflight
+  refused "preflight refuses a front-hub prefix with leading zeros" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.099 "${install}" preflight
+  refused "preflight refuses a front-hub prefix with an octet over 255" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.300 "${install}" preflight
   refused "preflight refuses a missing secrets directory" env SAKURAOPS_LAB_SECRETS_DIR="${work}/no-such-dir" "${install}" preflight
   rc=0
   "${install}" backup --backup-dir "${root}/inside-repo-backups" >/dev/null 2>&1 || rc=$?
@@ -479,7 +513,7 @@ step_lifecycle() {
   check "a host is created after the update" labapi addhost -alias lab-ci-after-update -state "${work}/state_after"
 
   # Restore drill into a fresh second project (its own ports, origin and host), with the PREVIOUS images (the rollback path).
-  export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443
+  export SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.98
   front_port=19443
   public_origin="https://127.0.0.1:19443"
   public_hp="127.0.0.1:19443"
@@ -508,7 +542,7 @@ step_lifecycle() {
   "${install}" backup --backup-dir "${backups}" >/dev/null 2>&1 || true
   b="$(find "${backups}" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1)"
   docker compose -f "${compose_file}" -p "${proj}" exec -T postgres psql -X -q -U sakuraops_admin -d sakuraops -c 'delete from sakuraops.goose_db_version where version_id = 99999' >/dev/null
-  export SAKURAOPS_LAB_FRONT_PORT=19445 SAKURAOPS_LAB_GATEWAY_PORT=19446 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19445 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19445
+  export SAKURAOPS_LAB_FRONT_PORT=19445 SAKURAOPS_LAB_GATEWAY_PORT=19446 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19445 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19445 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.97
   rc=0
   "${install}" restore --from "${b}" --project sakuraops-labnewer --tag previous >"${work}/newer.out" 2>&1 || rc=$?
   if [[ "${rc}" != 0 ]] && grep -q 'newer than the migrations' "${work}/newer.out"; then ok "a backup newer than the images' migrations is refused"; else bad "restore of a backup newer than the images was not refused"; tail -5 "${work}/newer.out" >&2; fi
@@ -517,6 +551,7 @@ step_lifecycle() {
 
   export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
   export SAKURAOPS_LAB_PUBLIC_ORIGIN="${orig_origin}" SAKURAOPS_LAB_PUBLIC_HOST="${orig_hp}"
+  unset SAKURAOPS_LAB_FRONT_HUB_PREFIX
   # The original stack and its data are untouched and still serve the object created after the update.
   check "the original stack still has its database volume" docker volume inspect "${proj}_pgdata"
   check "the original stack still serves both objects" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
@@ -533,7 +568,7 @@ step_negative() {
   local -a negc=(docker compose -f "${compose_file}")
   local dsn_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U "$1" -d sakuraops -c "select 1"'
   local sql_probe='PGPASSWORD="$(cat)" psql -X -q -h postgres -U sakuraops_app -d sakuraops -c "$1"'
-  export SAKURAOPS_LAB_FRONT_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443
+  export SAKURAOPS_LAB_FRONT_PORT=18080 SAKURAOPS_LAB_GATEWAY_PORT=18443 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.96
 
   # 1. A missing secret file stops the start: 'up' fails, names the file, and the hub never runs.
   neg_secrets neg1
@@ -572,6 +607,7 @@ step_negative() {
   wait "${up_pid}" 2>/dev/null || true
   SAKURAOPS_LAB_SECRETS_DIR="${work}/neg2" "${negc[@]}" -p "${neg}2" down -v --remove-orphans >/dev/null 2>&1 || true
   export SAKURAOPS_LAB_FRONT_PORT="${front_port}" SAKURAOPS_LAB_GATEWAY_PORT="${gw_port}"
+  unset SAKURAOPS_LAB_FRONT_HUB_PREFIX
 
   # 4. Wrong database passwords are refused (PostgreSQL authenticates every network client with scram-sha-256).
   check_not "a wrong password is refused for sakuraops_app" bash -c "echo definitely-not-the-password | docker run --rm -i --network ${proj}_db_hub --entrypoint bash ${pg_image} -c '${dsn_probe}' _ sakuraops_app"
