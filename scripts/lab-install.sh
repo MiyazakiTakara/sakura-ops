@@ -14,7 +14,7 @@
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (required: the directory made by scripts/lab-secrets.sh), and optionally the variables of
 # compose.lab.yaml (SAKURAOPS_LAB_PUBLIC_ORIGIN, SAKURAOPS_LAB_PUBLIC_HOST, SAKURAOPS_LAB_FRONT_BIND, SAKURAOPS_LAB_FRONT_PORT,
-# SAKURAOPS_LAB_GATEWAY_BIND, SAKURAOPS_LAB_GATEWAY_PORT, SAKURAOPS_LAB_ENROLL_BIND, SAKURAOPS_LAB_ENROLL_PORT, SAKURAOPS_LAB_TAG). Run it as the user who runs docker compose (no sudo).
+# SAKURAOPS_LAB_GATEWAY_BIND, SAKURAOPS_LAB_GATEWAY_PORT, SAKURAOPS_LAB_ENROLL_BIND, SAKURAOPS_LAB_ENROLL_PORT, SAKURAOPS_LAB_FRONT_HUB_PREFIX, SAKURAOPS_LAB_TAG). Run it as the user who runs docker compose (no sudo).
 #
 # - preflight: Docker Engine >= 28.0, Compose >= 2.24, no rootless Docker, no userns-remap, no host user or group with an id in 10001-10011,
 #   the secrets directory 0700 with exactly the expected files, each 0400 and owned by its service uid, the bind variables sane.
@@ -67,7 +67,7 @@ problems=0
 problem() { echo "preflight: $*" >&2; problems=$((problems + 1)); }
 
 cmd_preflight() {
-  local v info f owner mode n listed ip origin host
+  local v info f owner mode n listed ip origin host o1 o2 o3
   problems=0
   command -v docker >/dev/null || die "docker is not installed or not in PATH"
   v="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
@@ -119,6 +119,16 @@ cmd_preflight() {
       problem "${v}=${n}: must be an integer from 1024 to 65535"
     fi
   done
+  # The private subnet of the front <-> hub link (the hub trusts the front's fixed address .2 in it); a second stack beside this one needs its own.
+  n="${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}"
+  if [[ ! "${n}" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+    problem "SAKURAOPS_LAB_FRONT_HUB_PREFIX=${n}: must be the first three octets of a private IPv4 network, for example 10.250.99"
+  else
+    o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}"
+    if (( o1 > 255 || o2 > 255 || o3 > 255 )) || ! { (( o1 == 10 )) || (( o1 == 172 && o2 >= 16 && o2 <= 31 )) || (( o1 == 192 && o2 == 168 )); }; then
+      problem "SAKURAOPS_LAB_FRONT_HUB_PREFIX=${n}: must be a private IPv4 network (10/8, 172.16/12 or 192.168/16)"
+    fi
+  fi
   # The three published services need three different host ports (the defaults are 9443, 8443 and 8444).
   if [[ "${SAKURAOPS_LAB_FRONT_PORT:-9443}" == "${SAKURAOPS_LAB_GATEWAY_PORT:-8443}" || "${SAKURAOPS_LAB_FRONT_PORT:-9443}" == "${SAKURAOPS_LAB_ENROLL_PORT:-8444}" || "${SAKURAOPS_LAB_GATEWAY_PORT:-8443}" == "${SAKURAOPS_LAB_ENROLL_PORT:-8444}" ]]; then
     problem "SAKURAOPS_LAB_FRONT_PORT, SAKURAOPS_LAB_GATEWAY_PORT and SAKURAOPS_LAB_ENROLL_PORT must be three different ports"

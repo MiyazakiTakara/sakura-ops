@@ -60,7 +60,7 @@ var topLevelKeys = map[string]bool{"name": true, "services": true, "networks": t
 var serviceKeys = map[string]bool{"build": true, "image": true, "user": true, "restart": true, "read_only": true, "entrypoint": true, "command": true,
 	"environment": true, "secrets": true, "volumes": true, "tmpfs": true, "networks": true, "ports": true, "cap_drop": true, "security_opt": true,
 	"pids_limit": true, "depends_on": true, "healthcheck": true, "group_add": true}
-var networkKeys = map[string]bool{"internal": true, "driver_opts": true}
+var networkKeys = map[string]bool{"internal": true, "driver_opts": true, "ipam": true}
 
 const maxPids = 1024
 
@@ -323,7 +323,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			checkFrontArgs(strList(s["command"]), bad)
 		}
 		if name == "enroll" {
-			checkEnrollArgs(strList(s["command"]), bad)
+			checkEnrollArgs(strList(s["command"]), strList(s["entrypoint"]), bad)
 		}
 		// The issuer binds its peers to approved enrollment attempts (issue #99 review F1): no uid of the deployment is a direct uid.
 		if name == "issuer" && contains(strList(s["command"]), "-direct-uid") {
@@ -386,6 +386,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 			bad("network %s: members %v, want %v", n, members, want)
 		}
 	}
+	checkTrustedProxy(services, networks, bad)
 	sort.Strings(v)
 	return v
 }

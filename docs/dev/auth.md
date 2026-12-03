@@ -71,8 +71,7 @@ when the public origin is not an `http` loopback origin in that mode, or when th
 not `https` in the default mode. The cookie has no Max-Age: it is a browser-session cookie; the
 server enforces the real lifetime. The hub does not terminate TLS itself yet; it relies on a
 reverse proxy for that and does not trust forwarding headers: the client address used by
-the throttle and the audit trail is the TCP peer. Behind a proxy that is the proxy until a
-trusted-proxy setting exists (limitation, see below).
+the throttle and the audit trail is the TCP peer, unless one fixed proxy is configured (next section).
 
 Dev example:
 
@@ -119,6 +118,33 @@ login of the victim into the attacker's account is therefore refused.
 Handlers registered in `internal/httpserver` through
 `requireSession` get authentication and the CSRF check; `healthz`, `readyz` and the SPA stay public.
 The only unauthenticated mutating endpoint is `POST /api/v1/auth/login`.
+
+## Client address resolution (trusted proxy)
+
+Every consumer of the client address (the login, reauth and password throttle, the audit trail, the session metadata, the denial audit) reads ONE
+value, `clientAddr(r)`, resolved once in the middleware (`internal/httpserver/clientaddr.go`). Enrollment's own listener (`internal/enrollhttp`) is a
+separate listener and does **not** use it: it keeps the TCP peer and trusts nothing.
+
+- **Default: no trusted proxy.** The client is the TCP peer (IPv4-mapped IPv6 normalised to IPv4). No header is ever read.
+- **`-trusted-proxy=<ONE IP>`** (owner decision 2026-12-03, see #105 and #36): the hub trusts the header `X-SakuraOps-Client-IP` from the immediate TCP
+  peer whose address equals this one address (compared after normalisation), and from nobody else. It is meant for the TLS front of the lab
+  deployment at its fixed address on the private `front_hub` network, never for a general proxy: there is no list, no CIDR, no name, no
+  automatic trust in any upstream, and `Forwarded`, `X-Forwarded-*`, `X-Real-IP` and every other header are never read. The flag is refused at start
+  when it is a CIDR, a range, a list, a host name, a port or zone, `0.0.0.0`, `::`, multicast, link-local (`169.254/16`, `fe80::/10`), the limited broadcast address or **loopback** (loopback would trust every process
+  that shares the hub's own network namespace, and whatever a local port forwarder presents as loopback; the trusted proxy is a different
+  container with its own address).
+- **Strict and fail closed.** From the trusted peer the header must be present exactly once and hold exactly one IP literal (no port, no blanks, no
+  list, no zone, not unspecified or multicast, no name). Anything else makes the hub answer **400** `bad_client_address` and log it (a warning with the
+  reason class and the number of values, never the value); the request does nothing (no login, no throttle count, no audit row). 400 because the
+  request itself is malformed: it lacks the identity the proxy contract requires. There is **no fallback** to the peer address: falling back would
+  silently merge every client into one throttle bucket, which is exactly what the setting exists to prevent.
+- **Any other peer** (a direct request, another container, a misconfigured address): the header is ignored, the peer is the client. A forged header
+  cannot change the client address.
+- **Misconfiguration effect.** If the configured address is not the real front's address, the front is "any other peer": its header is ignored and the
+  front's own address is the client for everybody. That is the safe state and the behaviour before the setting existed (one shared address bucket,
+  the front's address in the audit trail). The lab deployment pins the front's address and the flag to the same value (policy-tested).
+- The front sets the header from the actual TCP peer, after deleting every inbound copy and every other forwarding header (docs/dev/lab-deploy.md).
+- **The enrollment listener is not part of this.** Since issue #99 the agent-facing enrollment listener is a separate process (`sakuraops-enroll`, docs/dev/enrollment.md), not the hub: it has no trusted-proxy setting, never reads `X-SakuraOps-Client-IP` (nor any forwarding header), and uses the TCP peer address as the source for its per-source limits and audit rows (behind Docker's published port that is Docker's address, as before). Binding the certificate re-delivery to a source address is deferred until the trusted-proxy semantics of that listener are reviewed.
 
 ## Throttle
 
@@ -564,7 +590,8 @@ Backend and API (UI: NEXT-013b, see docs/dev/ux-shell.md "Host registry screens"
 
 - The login view has no "remember me", "forgot password" or Keycloak button; the session is a
   browser-session cookie with the server-enforced idle and absolute limits.
-- No trusted-proxy handling: behind a reverse proxy the throttle sees the proxy address.
+- Behind a reverse proxy the throttle sees the proxy address unless `-trusted-proxy` names that one proxy (see "Client address resolution"). Trust is
+  never extended to a list, a subnet or a header from an unconfigured peer.
 - The real terminal path of `admin bootstrap` (`term.ReadPassword`) is covered by manual QA only;
   the tests inject the prompt.
 - No rehash-on-login yet (`NeedsRehash` is ready). No self-service "forgot my password" by e-mail: a forgotten

@@ -50,6 +50,10 @@ func run(addr string, log *slog.Logger) error {
 	if err := validateAuthFlags(addr); err != nil {
 		return err
 	}
+	proxy, err := httpserver.ParseTrustedProxy(*trustedProxy)
+	if err != nil {
+		return fmt.Errorf("-trusted-proxy: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 2)
@@ -59,6 +63,10 @@ func run(addr string, log *slog.Logger) error {
 	}
 	defer closeDB()
 
+	dbOpts = append(dbOpts, httpserver.WithTrustedProxy(proxy, log))
+	if proxy.IsValid() {
+		log.Info("trusted proxy configured: its client address header is honoured from this peer only", "peer", proxy.String(), "header", httpserver.ClientIPHeader)
+	}
 	srv := newHTTPServer(addr, dbOpts)
 
 	go func() {
