@@ -205,8 +205,7 @@ installed || die "the package was removed after a failed enrollment"
 pass "the failed enrollment left the package, the provisioned configuration and the pinned CA copies"
 if [ -e "$state/agent.key" ] && [ ! -e "$state/enroll-attempt.json" ]; then die "a key without a saved attempt remains"; fi
 pass "no orphaned key remains (the agent removes the key of a failed claim)"
-# nothing running holds the token on its command line (the enrollment above has finished; this is a sanity check, the real proof is the stub test's argv record)
-if cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' ' | grep -q "$token"; then die "the token is visible in a process command line"; fi
+# (The token on a command line is proven by the stub test's argv record; scanning /proc here would match this very grep.)
 
 # ------------------------------------------------------------------------------------------------------------------ uninstall and purge
 mkdir -p "$state"
