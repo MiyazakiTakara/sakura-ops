@@ -4,7 +4,7 @@
 # and never accepts the password through argv or the environment. LAB ONLY. Prints no password.
 #
 #   scripts/lab-bootstrap-admin.sh --username NAME                      password typed twice on the terminal, no echo (needs a TTY)
-#   sudo scripts/lab-bootstrap-admin.sh --secrets-dir DIR --username NAME --password-file FILE
+#   sudo scripts/lab-bootstrap-admin.sh --secrets-dir DIR --state-dir DIR --username NAME --password-file FILE
 #                                                                        password from a file (0600 or tighter, a regular file owned by the
 #                                                                        invoking user, opened once; a symlink is refused);
 #                                                                        root is needed to give the temporary copy to the hub's uid
@@ -22,7 +22,7 @@ compose_file="${root}/deployment/compose/compose.lab.yaml"
 hub_uid=10002
 
 usage() {
-  echo "usage: lab-bootstrap-admin.sh --username NAME [--password-file FILE] [--secrets-dir DIR] [--project NAME]" >&2
+  echo "usage: lab-bootstrap-admin.sh --username NAME [--password-file FILE] [--secrets-dir DIR] [--state-dir DIR] [--project NAME]" >&2
   exit 2
 }
 
@@ -33,6 +33,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --username) [[ $# -ge 2 ]] || usage; username="$2"; shift 2 ;;
     --password-file) [[ $# -ge 2 ]] || usage; pwfile="$2"; shift 2 ;;
+    --state-dir) [[ $# -ge 2 ]] || usage; SAKURAOPS_LAB_STATE_DIR="$2"; shift 2 ;;
     --secrets-dir) [[ $# -ge 2 ]] || usage; SAKURAOPS_LAB_SECRETS_DIR="$2"; shift 2 ;;
     --project) [[ $# -ge 2 ]] || usage; project="$2"; shift 2 ;;
     *) usage ;;
@@ -49,7 +50,30 @@ export SAKURAOPS_LAB_SECRETS_DIR
 compose=(docker compose -f "${compose_file}")
 if [[ -n "${project}" ]]; then compose+=(-p "${project}"); fi
 
-run_bootstrap() { # extra docker compose run flags..., then the password-file arguments
+# The images carry the release tag (the git sha, 12 hex characters). It comes from SAKURAOPS_LAB_TAG, or from the pointer file "current" of the state
+# directory (--state-dir or SAKURAOPS_LAB_STATE_DIR; sudo does not pass the environment on, so use the flag with sudo). Resolved only when the one-shot
+# is about to run, after every argument and password-file check.
+resolve_tag() {
+  local p v
+  if [[ -z "${SAKURAOPS_LAB_TAG:-}" ]]; then
+    p="${SAKURAOPS_LAB_STATE_DIR:-}/current"
+    if [[ -z "${SAKURAOPS_LAB_STATE_DIR:-}" || ! -f "${p}" || -L "${p}" ]]; then
+      echo "lab-bootstrap-admin: cannot tell which release to run: give --state-dir DIR (the directory of lab-install.sh) or set SAKURAOPS_LAB_TAG" >&2
+      exit 2
+    fi
+    v="$(tr -d '\n' <"${p}")"
+    if [[ ! "${v}" =~ ^[0-9a-f]{12}$ ]]; then
+      echo "lab-bootstrap-admin: ${p} does not hold a release id" >&2
+      exit 2
+    fi
+    SAKURAOPS_LAB_TAG="${v}"
+  fi
+  [[ "${SAKURAOPS_LAB_TAG}" =~ ^[0-9a-f]{12}$ ]] || { echo "lab-bootstrap-admin: SAKURAOPS_LAB_TAG must be a 12-character release id" >&2; exit 2; }
+  export SAKURAOPS_LAB_TAG
+}
+
+run_bootstrap() {
+  resolve_tag # extra docker compose run flags..., then the password-file arguments
   "${compose[@]}" run --rm --no-deps "$@"
 }
 

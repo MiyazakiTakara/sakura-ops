@@ -421,7 +421,7 @@ under an advisory lock, writes one `auth.bootstrap` audit event, never takes the
 
 - **Terminal (preferred):** `scripts/lab-bootstrap-admin.sh --username alice`; the password is read twice without echo, checked against the policy (12+
   characters, not equal to the name) and hashed (Argon2id). Without a terminal the hub refuses (exit 3).
-- **From a file (scripted):** `sudo scripts/lab-bootstrap-admin.sh --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --username alice --password-file ./pw` with a regular file you own, mode 0600 or
+- **From a file (scripted):** `sudo scripts/lab-bootstrap-admin.sh --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --state-dir "$SAKURAOPS_LAB_STATE_DIR" --username alice --password-file ./pw` with a regular file you own, mode 0600 or
   tighter; root is needed only to hand a private copy to the hub's uid in a 0700 temporary directory that is deleted when the script ends. Delete your
   file afterwards. A world-readable file, a symlink or a missing file is refused (exit 3).
 - A second attempt, with any name or password, is refused with exit 4 and changes nothing. The password never appears in a log, an argument, the

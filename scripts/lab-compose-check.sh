@@ -398,7 +398,7 @@ step_enroll() {
 bootstrap_admin() {
   if [[ -s "${work}/admin_pw" ]]; then return 0; fi
   (umask 077; openssl rand -hex 24 >"${work}/admin_pw")
-  if ! sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username lab-admin --password-file "${work}/admin_pw" >"${work}/bootstrap.out" 2>&1; then
+  if ! sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username lab-admin --password-file "${work}/admin_pw" >"${work}/bootstrap.out" 2>&1; then
     echo "FAIL - the first administrator could not be created; the (password-free) output of the script:" >&2
     cat "${work}/bootstrap.out" >&2
     rm -f "${work}/admin_pw"
@@ -439,24 +439,24 @@ step_simulator() {
   bootstrap_admin
   check_not "the bootstrap output holds no password" grep -qF -- "$(cat "${work}/admin_pw")" "${work}/bootstrap.out"
   # One-time: a second administrator is refused with exit 4, with the same password file and with another name.
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username second-admin --password-file "${work}/admin_pw" >"${work}/bootstrap2.out" 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username second-admin --password-file "${work}/admin_pw" >"${work}/bootstrap2.out" 2>&1 || rc=$?
   expect "a second bootstrap is refused because an administrator exists (exit code)" "${rc}" 4
   check_not "the refused bootstrap output holds no password" grep -qF -- "$(cat "${work}/admin_pw")" "${work}/bootstrap2.out"
   rc=0
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file /nonexistent >/dev/null 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username third-admin --password-file /nonexistent >/dev/null 2>&1 || rc=$?
   expect "a missing password file is refused (exit code)" "${rc}" 3
   (umask 022; openssl rand -hex 24 >"${work}/loose_pw"; chmod 0644 "${work}/loose_pw")
   rc=0
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/loose_pw" >/dev/null 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username third-admin --password-file "${work}/loose_pw" >/dev/null 2>&1 || rc=$?
   expect "a world-readable password file is refused (exit code)" "${rc}" 3
   # The password file must be opened safely: a symlink and a file of another owner are refused (exit 3).
   ln -s "${work}/admin_pw" "${work}/pw_link"
   rc=0
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/pw_link" >/dev/null 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username third-admin --password-file "${work}/pw_link" >/dev/null 2>&1 || rc=$?
   expect "a symlinked password file is refused (exit code)" "${rc}" 3
   sudo install -m 0600 -o root -g root "${work}/admin_pw" "${work}/pw_root"
   rc=0
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username third-admin --password-file "${work}/pw_root" >/dev/null 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username third-admin --password-file "${work}/pw_root" >/dev/null 2>&1 || rc=$?
   expect "a password file owned by another user is refused (exit code)" "${rc}" 3
   go build -o "${work}/labapi" ./test/labdeploy/labapi
   if out="$(labapi seed -state "${work}/state" 2>&1)"; then
@@ -553,7 +553,7 @@ step_persistence() {
   compose up -d --wait --wait-timeout 300
   check "after down and up (volumes kept; bootstrap and migrations re-run): the object survived" "${api[@]}"
   local rc=0
-  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --username fourth-admin --password-file "${work}/admin_pw" >/dev/null 2>&1 || rc=$?
+  sudo "${root}/scripts/lab-bootstrap-admin.sh" --secrets-dir "${secdir}" --state-dir "${state_dir}" --username fourth-admin --password-file "${work}/admin_pw" >/dev/null 2>&1 || rc=$?
   expect "after the restart a bootstrap is still refused (exit code)" "${rc}" 4
   step_health
 }
@@ -779,7 +779,7 @@ step_repro() {
 }
 
 neg_secrets() { # name -> a fresh secrets directory under ${work}
-  sudo "${root}/scripts/lab-secrets.sh" "${work}/$1" >/dev/null
+  sudo "${root}/scripts/lab-secrets.sh" --tag "${SAKURAOPS_LAB_TAG}" "${work}/$1" >/dev/null
 }
 
 step_negative() {
