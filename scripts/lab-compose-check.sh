@@ -247,7 +247,13 @@ step_gateway_tls() {
   out="$(timeout 20 "${base[@]}" -CAfile "${secdir}/public/gateway-server-ca.crt" -verify_hostname other.example </dev/null 2>&1 || true)"
   if tls_verified "${out}"; then bad "gateway certificate verified for a wrong name"; else ok "a wrong server name is refused"; fi
   out="$(timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -tls1_2 </dev/null 2>&1 || true)"
-  if grep -Eq 'Protocol *: TLSv1\.2' <<<"${out}"; then bad "TLS 1.2 was accepted by the gateway"; else ok "TLS 1.2 is refused (TLS 1.3 only)"; fi
+  # openssl prints a session block even for a failed handshake; only "New, TLSv1.2, Cipher is <name>" means a 1.2 session was established.
+  if grep -Eq 'New, TLSv1\.2, Cipher is [A-Za-z0-9_-]+' <<<"${out}"; then
+    bad "TLS 1.2 was accepted by the gateway"
+  else
+    ok "TLS 1.2 is refused (TLS 1.3 only)"
+    grep -Ei 'alert|New, ' <<<"${out}" | head -3 || true
+  fi
   # No client certificate: no application data is ever served.
   out="$(printf 'GET / HTTP/1.1\r\nHost: x\r\n\r\n' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" -quiet 2>&1 || true)"
   if grep -qi 'HTTP/1\.' <<<"${out}"; then bad "the gateway answered plain HTTP without a client certificate"; else ok "no client certificate: no application data"; fi
