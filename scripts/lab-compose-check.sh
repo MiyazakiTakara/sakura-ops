@@ -505,7 +505,8 @@ step_lifecycle() {
   public_origin="${orig_origin}"
   public_hp="${orig_hp}"
   front_port="${orig_front_port}"
-  b="$("${install}" backup --backup-dir "${backups}" 2>/dev/null || true)"
+  "${install}" backup --backup-dir "${backups}" >/dev/null 2>&1 || true
+  b="$(find "${backups}" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1)"
   docker compose -f "${compose_file}" -p "${proj}" exec -T postgres psql -X -q -U sakuraops_admin -d sakuraops -c 'delete from sakuraops.goose_db_version where version_id = 99999' >/dev/null
   export SAKURAOPS_LAB_FRONT_PORT=19445 SAKURAOPS_LAB_GATEWAY_PORT=19446 SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19445 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19445
   rc=0
