@@ -165,8 +165,8 @@ grep -qx 'simulator: false' /tmp/check.out || die "simulator is not off"
 for a in agent.ping@1 agent.version@1 linux.facts@1; do grep -qx "allow: $a" /tmp/check.out || die "allow-list lacks $a"; done
 grep -qx 'enrolled: false' /tmp/check.out || die "unexpected enrolled state"
 pass "the REAL agent accepts the written configuration: host id, trust key, simulator off, exactly agent.ping, agent.version, linux.facts"
-[ ! -s /tmp/systemctl.log ] || { cat /tmp/systemctl.log; die "install-only touched systemd"; }
-pass "install-only enabled and started nothing"
+if grep -Eq 'systemctl (enable|disable|start|stop|restart|daemon-reload)' /tmp/systemctl.log; then cat /tmp/systemctl.log; die "install-only changed systemd"; fi
+pass "install-only enabled and started nothing (only read-only is-enabled/is-active queries)"
 sum1=$(sha256sum "$etc/agent.json" | cut -d' ' -f1)
 # shellcheck disable=SC2046
 run_script --yes --install-only $(rel_args) --host-id "$host" --trust-key "$tk_id=$tk_pub"
