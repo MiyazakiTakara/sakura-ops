@@ -29,7 +29,7 @@ services:
       args:
         POSTGRES_UID: "10001"
         POSTGRES_GID: "10001"
-    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10001:10001"
     restart: unless-stopped
     read_only: true
@@ -76,7 +76,7 @@ services:
       args:
         POSTGRES_UID: "10001"
         POSTGRES_GID: "10001"
-    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-postgres:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10001:10001"
     restart: "no"
     read_only: true
@@ -121,7 +121,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/hub.Dockerfile
       target: migrator
-    image: sakuraops-lab-migrate:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-migrate:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10007:10007"
     restart: "no"
     read_only: true
@@ -144,7 +144,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/hub.Dockerfile
       target: hub
-    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-hub:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10002:10002"
     restart: unless-stopped
     read_only: true
@@ -194,7 +194,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: front
-    image: sakuraops-lab-front:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-front:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10009:10009"
     restart: unless-stopped
     read_only: true
@@ -240,7 +240,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: signer
-    image: sakuraops-lab-signer:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-signer:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     # Primary group 10010 owns the socket (0660); the worker joins it with group_add. Peer uid 10003 (the worker) is the only
     # uid the signer accepts (-allowed-uid).
     user: "10004:10010"
@@ -287,7 +287,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: issuer
-    image: sakuraops-lab-issuer:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-issuer:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10006:10011"
     restart: unless-stopped
     read_only: true
@@ -334,7 +334,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: gateway
-    image: sakuraops-lab-gateway:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-gateway:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10005:10005"
     restart: unless-stopped
     read_only: true
@@ -390,7 +390,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: enroll
-    image: sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10008:10008"
     group_add:
       - "10011"
@@ -443,7 +443,7 @@ services:
       context: ../..
       dockerfile: deployment/docker/lab.Dockerfile
       target: worker
-    image: sakuraops-lab-worker:${SAKURAOPS_LAB_TAG:-local}
+    image: sakuraops-lab-worker:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10003:10003"
     group_add:
       - "10010"

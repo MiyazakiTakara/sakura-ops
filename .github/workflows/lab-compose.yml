@@ -4,7 +4,7 @@ name: Lab Compose
 # (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md, parts A to C of #105) up from scratch on the runner, with secrets and keys
 # generated for this run only, and checks it: health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway
 # certificate, the separate enrollment process, the simulator being off, restart without data loss and the negative cases. LAB ONLY; a real homelab VM is NOT RUN here.
-# Not a required check (the coordinator decides).
+# A required check on v2/native-agent-blueprint (owner decision 2026-12-03).
 on:
   pull_request:
     branches:
@@ -28,8 +28,11 @@ jobs:
           persist-credentials: false
       - name: Scratch paths (outside the workspace)
         run: |
-          echo "LAB_WORK=${RUNNER_TEMP}/lab-work" >> "${GITHUB_ENV}"
-          echo "SAKURAOPS_LAB_SECRETS_DIR=${RUNNER_TEMP}/lab-secrets" >> "${GITHUB_ENV}"
+          {
+            echo "LAB_WORK=${RUNNER_TEMP}/lab-work"
+            echo "SAKURAOPS_LAB_SECRETS_DIR=${RUNNER_TEMP}/lab-secrets"
+            echo "SAKURAOPS_LAB_STATE_DIR=${RUNNER_TEMP}/lab-state"
+          } >> "${GITHUB_ENV}"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -39,21 +42,19 @@ jobs:
         run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh scripts/lab-install.sh scripts/lab-bootstrap-admin.sh
       - name: Docker Engine version (at least 28.0, printed in the log)
         run: scripts/lab-compose-check.sh preflight
-      - name: Build the lab images
+      - name: The working tree is clean (the release is exactly this commit)
+        run: test -z "$(git status --porcelain)"
+      - name: Build the lab images and write the release manifest (tag = git sha, manifest outside the repository)
         run: |
-          # Compose wants the secrets variable even to build; empty placeholders are enough for that and are removed again.
-          ph="${RUNNER_TEMP}/lab-placeholder"
-          mkdir "${ph}"
-          sed -n 's#.*}/\([a-z_]*\)$#\1#p' deployment/compose/compose.lab.yaml | sort -u | while read -r n; do : >"${ph}/${n}"; done
-          SAKURAOPS_LAB_SECRETS_DIR="${ph}" docker compose -f deployment/compose/compose.lab.yaml build
-          rm -rf "${ph}"
+          scripts/lab-install.sh build
+          echo "SAKURAOPS_LAB_TAG=$(git rev-parse HEAD | cut -c1-12)" >> "${GITHUB_ENV}"
       - name: Generate the lab secrets and keys (fresh, outside the repository, never printed)
         run: |
           mkdir "${LAB_WORK}"
-          sudo scripts/lab-secrets.sh "${SAKURAOPS_LAB_SECRETS_DIR}"
-      - name: Start the stack from scratch
+          sudo scripts/lab-secrets.sh --tag "${SAKURAOPS_LAB_TAG}" --state-dir "${SAKURAOPS_LAB_STATE_DIR}" "${SAKURAOPS_LAB_SECRETS_DIR}"
+      - name: Install (preflight, start the manifest's images, verify the running image IDs, mark the release current)
         id: up
-        run: docker compose -f deployment/compose/compose.lab.yaml up -d --wait --wait-timeout 300
+        run: scripts/lab-install.sh install
       - name: Health and readiness
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh health
@@ -84,12 +85,19 @@ jobs:
       - name: Restart keeps data
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh persistence
-      - name: Install script - backup, update, restore drill into a fresh stack, rollback path
+      - name: Release manifest - modes, running image IDs, retagged image, edited manifest and dirty tree are refused and the stack is stopped
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        run: scripts/lab-compose-check.sh release
+      - name: Install script - backup, update to a second release, restore drill with the old release, missing image and edited manifest refused
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh lifecycle
       - name: Negative cases (missing secret, wrong DB password, role limits)
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh negative
+      - name: Observation - are two BuildKit builds reproducible? (informational, never fails)
+        if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
+        continue-on-error: true
+        run: scripts/lab-compose-check.sh repro
       - name: Container logs on failure
         if: failure()
         run: |
@@ -100,4 +108,4 @@ jobs:
         run: |
           docker compose -f deployment/compose/compose.lab.yaml -p sakuraops-labrestore down -v --remove-orphans || true
           docker compose -f deployment/compose/compose.lab.yaml down -v --remove-orphans
-          sudo rm -rf "${SAKURAOPS_LAB_SECRETS_DIR}" "${LAB_WORK}"
+          sudo rm -rf "${SAKURAOPS_LAB_SECRETS_DIR}" "${SAKURAOPS_LAB_STATE_DIR}" "${LAB_WORK}"
