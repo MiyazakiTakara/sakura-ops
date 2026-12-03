@@ -36,15 +36,20 @@ case "$1" in
     if [[ "${FAKE_MISSING:-}" == "${last}" ]]; then exit 1; fi
     if [[ -n "${FAKE_RETAG:-}" && "${last}" == "sakuraops-lab-${FAKE_RETAG}:"* ]]; then imgid "moved-${last}"; else imgid "${last}"; fi ;;
   inspect)
+    case "$*" in *State.Status*) echo "running healthy"; exit 0 ;; esac
     svc="${last#c-}"
     img="${svc}"
     if [[ "${img}" == db-bootstrap ]]; then img=postgres; fi
     if [[ -n "${FAKE_MISMATCH:-}" && "${svc}" == "${FAKE_MISMATCH}" ]]; then imgid "other-${svc}"; else imgid "sakuraops-lab-${img}:${FAKE_RUN_TAG}"; fi ;;
   compose)
     shift
-    while [[ $# -gt 0 ]]; do case "$1" in -f|-p) shift 2 ;; *) break ;; esac; done
+    cfile=""
+    while [[ $# -gt 0 ]]; do case "$1" in -f) cfile="$2"; shift 2 ;; -p|--env-file) shift 2 ;; *) break ;; esac; done
     case "$1" in
       version) echo 2.30.0 ;;
+      build)
+        d="$(dirname "$(dirname "$(dirname "${cfile}")")")"
+        echo "BUILD dir=${d} head=$(git -C "${d}" rev-parse HEAD) files=$(ls -A "${d}" | tr '\n' ' ')" >>"${FAKE_DOCKER_LOG:-/dev/null}" ;;
       ps) echo "c-${last}" ;;
       *) exit 0 ;;
     esac ;;
@@ -56,7 +61,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 	t.Helper()
 	base := t.TempDir()
 	e := &releaseEnv{t: t, repo: filepath.Join(base, "repo"), state: filepath.Join(base, "state"), bin: filepath.Join(base, "bin"), log: filepath.Join(base, "docker.log")}
-	for _, d := range []string{"scripts", "deployment/docker", "deployment/compose", e.bin} {
+	for _, d := range []string{"scripts", "deployment/docker", "deployment/compose", "db/bootstrap", e.bin} {
 		if err := os.MkdirAll(filepath.Join(e.repo, d), 0o755); err != nil && d != e.bin {
 			t.Fatal(err)
 		}
@@ -64,7 +69,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 	if err := os.MkdirAll(e.bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"scripts/lab-install.sh", "deployment/docker/lab.Dockerfile", "deployment/docker/hub.Dockerfile", "deployment/docker/postgres.Dockerfile", "deployment/compose/compose.lab.yaml"} {
+	for _, f := range []string{"scripts/lab-install.sh", "deployment/docker/lab.Dockerfile", "deployment/docker/hub.Dockerfile", "deployment/docker/postgres.Dockerfile", "deployment/compose/compose.lab.yaml", "db/bootstrap/roles.sql"} {
 		b, err := os.ReadFile(filepath.Join("../..", f))
 		if err != nil {
 			t.Fatal(err)
@@ -169,7 +174,7 @@ func TestBuildWritesAPrivateManifestAndPrintsItsHash(t *testing.T) {
 		GitSHA     string                              `json:"git_sha"`
 		GitSHA12   string                              `json:"git_sha12"`
 		BuildTime  string                              `json:"build_time_utc"`
-		GoVersion  string                              `json:"go_version"`
+		GoVersion  string                              `json:"go_version_declared"`
 		BaseImages []string                            `json:"base_images"`
 		Images     map[string]struct{ ID, Tag string } `json:"images"`
 	}
@@ -256,6 +261,94 @@ func TestBuildRefusesADirtyTreeAndAWrongCommit(t *testing.T) {
 	}
 }
 
+// F1: the images are built from a pristine export of the commit, never from the working tree, and the three ways of hiding changes from
+// `git status --porcelain` are refused as well.
+func TestBuildUsesAPristineExportOfTheCommit(t *testing.T) {
+	e := newReleaseEnv(t)
+	sha := e.build(t)
+	full := e.git("rev-parse", "HEAD")
+	var line string
+	for _, l := range strings.Split(e.dockerLog(), "\n") {
+		if strings.HasPrefix(l, "BUILD dir=") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("no build recorded:\n%s", e.dockerLog())
+	}
+	dir := strings.TrimPrefix(strings.Fields(line)[1], "dir=")
+	if dir == e.repo || strings.HasPrefix(dir, e.repo+"/") {
+		t.Errorf("the build ran in the working tree (%s)", dir)
+	}
+	if !strings.Contains(line, "head="+full) {
+		t.Errorf("the export is not the commit: %s", line)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Errorf("the temporary export %s was not removed", dir)
+	}
+	if out := e.git("worktree", "list"); strings.Count(out, "\n") != 0 {
+		t.Errorf("a worktree registration was left behind: %s", out)
+	}
+	if !strings.Contains(e.dockerLog(), "--env-file /dev/null") {
+		t.Error("compose was not run with --env-file /dev/null")
+	}
+	_ = sha
+}
+
+func TestCleanTreeCheckBypasses(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(e *releaseEnv)
+		want  string
+	}{
+		{"an untracked file hidden by .git/info/exclude", func(e *releaseEnv) {
+			f, _ := os.OpenFile(filepath.Join(e.repo, ".git", "info", "exclude"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
+			f.WriteString("evil.go\n")
+			f.Close()
+			_ = os.WriteFile(filepath.Join(e.repo, "evil.go"), []byte("package x"), 0o644)
+		}, "not clean"},
+		{"an untracked file hidden by a global excludes file", func(e *releaseEnv) {
+			ex := filepath.Join(filepath.Dir(e.repo), "global-excludes")
+			_ = os.WriteFile(ex, []byte("evil.go\n"), 0o644)
+			e.git("config", "core.excludesFile", ex)
+			_ = os.WriteFile(filepath.Join(e.repo, "evil.go"), []byte("package x"), 0o644)
+		}, "not clean"},
+		{"a modified file hidden by skip-worktree", func(e *releaseEnv) {
+			e.git("update-index", "--skip-worktree", "deployment/docker/lab.Dockerfile")
+			_ = os.WriteFile(filepath.Join(e.repo, "deployment/docker/lab.Dockerfile"), []byte("FROM scratch\n"), 0o644)
+		}, "hides changes"},
+		{"a modified file hidden by assume-unchanged", func(e *releaseEnv) {
+			e.git("update-index", "--assume-unchanged", "deployment/docker/hub.Dockerfile")
+			_ = os.WriteFile(filepath.Join(e.repo, "deployment/docker/hub.Dockerfile"), []byte("FROM scratch\n"), 0o644)
+		}, "hides changes"},
+		{"an untracked file with status.showUntrackedFiles=no", func(e *releaseEnv) {
+			e.git("config", "status.showUntrackedFiles", "no")
+			_ = os.WriteFile(filepath.Join(e.repo, "evil.go"), []byte("package x"), 0o644)
+		}, "not clean"},
+		{"a modified runtime file hidden by skip-worktree", func(e *releaseEnv) {
+			e.git("update-index", "--skip-worktree", "deployment/compose/compose.lab.yaml")
+			_ = os.WriteFile(filepath.Join(e.repo, "deployment/compose/compose.lab.yaml"), []byte("services: {}\n"), 0o644)
+		}, "hides changes"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newReleaseEnv(t)
+			c.setup(e)
+			code, out := e.run(nil, "build")
+			if code == 0 || !strings.Contains(out, c.want) {
+				t.Fatalf("%d %s (want %q)", code, out, c.want)
+			}
+			if strings.Contains(e.dockerLog(), " build") {
+				t.Error("an image was built")
+			}
+			// install and update take the same path.
+			if strings.Contains(e.dockerLog(), "BUILD") {
+				t.Error("a build ran")
+			}
+		})
+	}
+}
+
 func TestStateDirectoryRules(t *testing.T) {
 	e := newReleaseEnv(t)
 	inside := filepath.Join(e.repo, "state-in-repo")
@@ -321,7 +414,6 @@ func TestVerifyComparesRunningImagesAndStopsTheStackOnAnyDifference(t *testing.T
 		{"the one-shot bootstrap runs another postgres image", []string{"FAKE_MISMATCH=db-bootstrap"}, nil, "MISMATCH"},
 		{"a tag was moved to another image", []string{"FAKE_RETAG=hub"}, nil, "the tag was moved"},
 		{"an image is missing", []string{"FAKE_MISSING=sakuraops-lab-front:" + sha}, nil, "is missing"},
-		{"a wrong offline hash", nil, []string{"--manifest-sha256", strings.Repeat("0", 64)}, "does not match the sha256 you gave"},
 	}
 	for _, c := range cases {
 		_ = os.Remove(e.log)
@@ -336,6 +428,131 @@ func TestVerifyComparesRunningImagesAndStopsTheStackOnAnyDifference(t *testing.T
 			t.Errorf("%s: something was removed: %s", c.name, e.dockerLog())
 		}
 	}
+}
+
+// F3: every one of the ten containers is compared (a mutation that skips one, say migrate or enroll, must fail a test).
+func TestVerifyComparesEveryContainer(t *testing.T) {
+	e := newReleaseEnv(t)
+	sha := e.build(t)
+	e.setCurrent(sha)
+	for _, c := range []string{"postgres", "db-bootstrap", "migrate", "hub", "front", "signer", "issuer", "gateway", "worker", "enroll"} {
+		_ = os.Remove(e.log)
+		code, out := e.run([]string{"FAKE_MISMATCH=" + c}, "verify")
+		if code == 0 || !strings.Contains(out, "MISMATCH "+c+":") || !strings.Contains(out, "STOPPED") {
+			t.Errorf("a different image in %s was not caught: %d %s", c, code, out)
+		}
+		if !strings.Contains(e.dockerLog(), " stop") {
+			t.Errorf("%s: the stack was not stopped", c)
+		}
+	}
+}
+
+// F6: a hash that differs from the one the owner stored is refused, but a healthy stack is NOT stopped (a typo must not take it down).
+func TestVerifyWrongOfflineHashRefusesWithoutStopping(t *testing.T) {
+	e := newReleaseEnv(t)
+	sha := e.build(t)
+	e.setCurrent(sha)
+	_ = os.Remove(e.log)
+	code, out := e.run(nil, "verify", "--manifest-sha256", strings.Repeat("0", 64))
+	if code == 0 || !strings.Contains(out, "NOT the manifest you recorded") || !strings.Contains(out, "was NOT stopped") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if strings.Contains(e.dockerLog(), " stop") {
+		t.Error("a wrong offline hash stopped the stack")
+	}
+}
+
+// F7: a restored project has its own pointer; the default pointer is never involved.
+func TestVerifyUsesThePerProjectPointer(t *testing.T) {
+	e := newReleaseEnv(t)
+	sha := e.build(t)
+	if err := os.WriteFile(filepath.Join(e.state, "current.rb1"), []byte(sha+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := e.run(nil, "verify"); code == 0 || !strings.Contains(out, "no release is current for project sakuraops-lab") {
+		t.Errorf("default project without a pointer: %d %s", code, out)
+	}
+	if code, out := e.run(nil, "verify", "--project", "rb1"); code != 0 || !strings.Contains(out, "project rb1") {
+		t.Errorf("project rb1: %d %s", code, out)
+	}
+	for _, bad := range []string{"RB1", "rb", "../x", "a b", "-x"} {
+		if code, _ := e.run(nil, "verify", "--project", bad); code == 0 {
+			t.Errorf("project name %q accepted", bad)
+		}
+	}
+	// A symlinked per-project pointer is refused like the default one.
+	_ = os.Remove(filepath.Join(e.state, "current.rb1"))
+	if err := os.Symlink(e.manifest(sha), filepath.Join(e.state, "current.rb1")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.run(nil, "verify", "--project", "rb1"); code == 0 {
+		t.Error("a symlinked project pointer was accepted")
+	}
+}
+
+// F9 and F12: structural checks of the manifest even when the index is rewritten to match; an interrupted build is explained, not repaired silently.
+func TestManifestStructureAndInterruptedBuild(t *testing.T) {
+	e := newReleaseEnv(t)
+	sha := e.build(t)
+	e.setCurrent(sha)
+	m := e.manifest(sha)
+	orig, _ := os.ReadFile(m)
+	idx := filepath.Join(e.state, "lab-release.sha256")
+	origIdx, _ := os.ReadFile(idx)
+	rewrite := func(content []byte) {
+		if err := os.WriteFile(m, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(content)
+		if err := os.WriteFile(idx, []byte(hex.EncodeToString(sum[:])+"  lab-release."+sha+".json\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(string(orig), "\n")
+	cases := map[string]string{
+		"a missing enroll entry":   strings.Join(filterLines(lines, `"enroll":`), "\n"),
+		"a duplicated hub entry":   strings.Replace(string(orig), "    \"hub\":", "    \"hub\": {\"id\": \"sha256:"+strings.Repeat("b", 64)+"\", \"tag\": \"sakuraops-lab-hub:"+sha+"\"},\n    \"hub\":", 1),
+		"a tag of another release": strings.Replace(string(orig), "sakuraops-lab-worker:"+sha, "sakuraops-lab-worker:"+strings.Repeat("c", 12), 1),
+		"another format":           strings.Replace(string(orig), `"format": 1`, `"format": 2`, 1),
+	}
+	for name, content := range cases {
+		rewrite([]byte(content))
+		code, out := e.run(nil, "verify")
+		if code == 0 || !strings.Contains(out, "STOPPED") {
+			t.Errorf("%s (index rewritten to match): %d %s", name, code, out)
+		}
+	}
+	rewrite(orig)
+	if code, out := e.run(nil, "verify"); code != 0 {
+		t.Fatalf("restored: %d %s", code, out)
+	}
+	// Interrupted build: index line present, manifest file gone.
+	if err := os.WriteFile(idx, origIdx, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.state, "current")); err != nil {
+		t.Fatal(err)
+	}
+	code, out := e.run(nil, "build")
+	if code == 0 || !strings.Contains(out, "interrupted") || !strings.Contains(out, "delete that one line") {
+		t.Errorf("interrupted build: %d %s", code, out)
+	}
+	if got, _ := os.ReadFile(idx); string(got) != string(origIdx) {
+		t.Error("the script changed the index by itself")
+	}
+}
+
+func filterLines(lines []string, drop string) []string {
+	var out []string
+	for _, l := range lines {
+		if !strings.Contains(l, drop) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func TestVerifyRefusesAnEditedOrLoosenedManifestAndABadPointer(t *testing.T) {
@@ -476,7 +693,7 @@ func TestInstallScriptReleaseModelIsStatic(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"git -C \"${root}\" status --porcelain", "rev-parse HEAD", "git_sha12", "compose stop", "manifest sha256:", "OFF this VM", "never signed", "no pull, no build", "mv -n"} {
+	for _, want := range []string{"--untracked-files=all --ignored=matching", "rev-parse HEAD", "git_sha12", "compose stop", "manifest sha256:", "OFF this VM", "never signed", "no pull, no build", "mv -n"} {
 		if !strings.Contains(text, want) && want != "never signed" {
 			t.Errorf("lab-install.sh lacks %q", want)
 		}

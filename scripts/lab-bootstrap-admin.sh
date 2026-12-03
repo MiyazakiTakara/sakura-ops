@@ -47,14 +47,19 @@ fi
 : "${SAKURAOPS_LAB_SECRETS_DIR:?give --secrets-dir DIR or set SAKURAOPS_LAB_SECRETS_DIR}"
 export SAKURAOPS_LAB_SECRETS_DIR
 
-compose=(docker compose -f "${compose_file}")
+if [[ -e "${root}/deployment/compose/.env" || -L "${root}/deployment/compose/.env" ]]; then
+  echo "lab-bootstrap-admin: deployment/compose/.env exists: compose would read it. Remove it" >&2
+  exit 3
+fi
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_PATH_SEPARATOR
+compose=(docker compose --env-file /dev/null -f "${compose_file}")
 if [[ -n "${project}" ]]; then compose+=(-p "${project}"); fi
 
 # The images carry the release tag (the git sha, 12 hex characters). It comes from SAKURAOPS_LAB_TAG, or from the pointer file "current" of the state
 # directory (--state-dir or SAKURAOPS_LAB_STATE_DIR; sudo does not pass the environment on, so use the flag with sudo). Resolved only when the one-shot
 # is about to run, after every argument and password-file check.
 resolve_tag() {
-  local p v
+  local p v m want have
   if [[ -z "${SAKURAOPS_LAB_TAG:-}" ]]; then
     p="${SAKURAOPS_LAB_STATE_DIR:-}/current"
     if [[ -z "${SAKURAOPS_LAB_STATE_DIR:-}" || ! -f "${p}" || -L "${p}" ]]; then
@@ -70,6 +75,19 @@ resolve_tag() {
   fi
   [[ "${SAKURAOPS_LAB_TAG}" =~ ^[0-9a-f]{12}$ ]] || { echo "lab-bootstrap-admin: SAKURAOPS_LAB_TAG must be a 12-character release id" >&2; exit 2; }
   export SAKURAOPS_LAB_TAG
+  # The image the one-shot runs must be the one the release manifest recorded (it runs with the hub's database role). Without a state directory
+  # only the tag is known: say so.
+  m="${SAKURAOPS_LAB_STATE_DIR:-}/lab-release.${SAKURAOPS_LAB_TAG}.json"
+  if [[ -n "${SAKURAOPS_LAB_STATE_DIR:-}" && -f "${m}" ]]; then
+    want="$(sed -n 's/^    "hub": {"id": "\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "${m}")"
+    have="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-hub:${SAKURAOPS_LAB_TAG}" 2>/dev/null || true)"
+    if [[ -z "${want}" || "${have}" != "${want}" ]]; then
+      echo "lab-bootstrap-admin: the image sakuraops-lab-hub:${SAKURAOPS_LAB_TAG} is not the one the release manifest recorded: refusing" >&2
+      exit 2
+    fi
+  else
+    echo "lab-bootstrap-admin: WARNING: no release manifest found (give --state-dir): the hub image is used by tag only and was not compared" >&2
+  fi
 }
 
 run_bootstrap() {

@@ -633,6 +633,10 @@ step_lifecycle() {
     expect "the restored ${id} container runs exactly the image ID of the OLD manifest" "$(docker inspect --format '{{.Image}}' "$(docker compose -f "${compose_file}" -p "${rproj}" ps -q "${id}")")" "$(sed -n 's/^    "'"${id}"'": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${oldm}")"
   done
   check_not "the restored signer is NOT the image of the new release" test "$(docker inspect --format '{{.Image}}' "$(docker compose -f "${compose_file}" -p "${rproj}" ps -q signer)")" = "$(sed -n 's/^    "signer": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${state_dir}/lab-release.${new}.json")"
+  expect "the restored project has its own pointer naming the OLD release" "$(tr -d '\n' <"${state_dir}/current.${rproj}")" "${old}"
+  expect "the default pointer was not moved by the restore (still the new release)" "$(tr -d '\n' <"${state_dir}/current")" "${new}"
+  check "the restored project verifies against its own pointer (verify --project)" "${install}" verify --project "${rproj}"
+  check "a backup can be made from the restored project (backup --project)" "${install}" backup --project "${rproj}" --backup-dir "${backups}"
   check_not "restore with the images that wrote the backup printed no image warning" grep -q WARNING "${work}/restore.out"
   check "restored stack: the object from before the backup and the login are present" labapi verify -state "${work}/state"
   check_not "restored stack: the object created after the backup is NOT present (point in time)" labapi verify -alias lab-ci-after-update -state "${work}/state_after"
@@ -706,25 +710,33 @@ step_release() {
   h="$(sha256sum "${m}" | cut -d' ' -f1)"
   expect "the index records the manifest's sha256" "$(awk -v n="lab-release.${rel}.json" '$2 == n {print $1}' "${state_dir}/lab-release.sha256")" "${h}"
   check "the manifest records the git sha of the checked-out commit" grep -q "\"git_sha\": \"$(git rev-parse HEAD)\"" "${m}"
-  check "the manifest records the build time, the Go version and pinned base images" bash -c 'grep -q "\"build_time_utc\": \"20" "$1" && grep -q "\"go_version\": \"1\." "$1" && grep -Eq "@sha256:[0-9a-f]{64}" "$1"' _ "${m}"
+  check "the manifest records the build time, the Go version and pinned base images" bash -c 'grep -q "\"build_time_utc\": \"20" "$1" && grep -q "\"go_version_declared\": \"1\." "$1" && grep -Eq "@sha256:[0-9a-f]{64}" "$1"' _ "${m}"
   for svc in postgres migrate hub front signer issuer gateway worker enroll; do
     expect "the running ${svc} container has the image ID of the manifest" "$(docker inspect --format '{{.Image}}' "$(cid "${svc}")")" "$(sed -n 's/^    "'"${svc}"'": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${m}")"
   done
   check "lab-install.sh verify passes" "${install}" verify
   check "lab-install.sh verify passes with the hash the owner stored offline" "${install}" verify --manifest-sha256 "${h}"
 
-  # 1. A running container whose image is not the manifest's: the worker is recreated from the front's image (a retagged image).
+  # 1a. A moved tag (no container touched): refused, stack stopped; `start` is the supported restart after fixing the cause.
   orig_id="$(sed -n 's/^    "worker": {"id": "\(sha256:[0-9a-f]*\)".*/\1/p' "${m}")"
   docker tag "sakuraops-lab-front:${rel}" "sakuraops-lab-worker:${rel}"
-  compose up -d --no-build --no-deps --force-recreate worker >/dev/null 2>&1 || true
   out="$("${install}" verify 2>&1 || true)"
-  if grep -q 'MISMATCH worker' <<<"${out}" || grep -q 'tag was moved' <<<"${out}"; then ok "a retagged image is refused by verify"; else bad "verify did not refuse a retagged image: ${out}"; fi
-  check_not "the stack was STOPPED after the mismatch (the hub is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid hub)")" = true
+  if grep -q 'tag was moved' <<<"${out}" && grep -q STOPPED <<<"${out}"; then ok "a retagged image is refused by verify (the tag check)"; else bad "verify did not refuse a retagged image: ${out}"; fi
+  check_not "the stack was STOPPED after the moved tag (the hub is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid hub)")" = true
   check "nothing was removed: the hub container still exists" test -n "$(cid hub)"
+  check_not "start refuses while the tag is still moved" "${install}" start
   docker tag "${orig_id}" "sakuraops-lab-worker:${rel}"
-  compose up -d --no-build --wait --wait-timeout 300 --force-recreate worker >/dev/null 2>&1 || true
-  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
-  check "after the tag is put back and the stack started again, verify passes" "${install}" verify
+  check "after the tag is put back, start brings the stack up again and verifies it" "${install}" start
+
+  # 1b. A CONTAINER created from another image while the tag is right again: this hits the per-container comparison, not the tag check.
+  docker tag "sakuraops-lab-front:${rel}" "sakuraops-lab-worker:${rel}"
+  compose up -d --no-build --no-deps --force-recreate worker >/dev/null 2>&1 || true
+  docker tag "${orig_id}" "sakuraops-lab-worker:${rel}"
+  out="$("${install}" verify 2>&1 || true)"
+  if grep -q 'MISMATCH worker' <<<"${out}" && grep -q STOPPED <<<"${out}"; then ok "a container created from another image is refused by the per-container comparison (MISMATCH worker)"; else bad "verify did not report MISMATCH worker: ${out}"; fi
+  check_not "the stack was STOPPED after the container mismatch (the hub is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid hub)")" = true
+  compose up -d --no-build --no-deps --force-recreate worker >/dev/null 2>&1 || true
+  check "after the worker is recreated from the right image, start brings the stack up and verifies it" "${install}" start
 
   # 2. An edited manifest.
   cp -p "${m}" "${work}/manifest.keep"
@@ -733,18 +745,18 @@ step_release() {
   if grep -q 'was changed' <<<"${out}" && grep -q STOPPED <<<"${out}"; then ok "an edited manifest is refused and the stack is stopped"; else bad "an edited manifest was not refused: ${out}"; fi
   check_not "the stack is stopped after the edited manifest (the front is not running)" test "$(docker inspect --format '{{.State.Running}}' "$(cid front)")" = true
   cp -p "${work}/manifest.keep" "${m}"
-  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
-  check "after the manifest is put back and the stack started again, verify passes" "${install}" verify
-  # 3. A loosened manifest and a hash the owner did not store.
+  check "after the manifest is put back, start brings the stack up and verifies it" "${install}" start
+  # 3. A loosened manifest stops the stack; a hash the owner did not store is refused WITHOUT stopping a healthy stack.
   chmod 0644 "${m}"
   check_not "a manifest with mode 0644 is refused" "${install}" verify
   chmod 0600 "${m}"
-  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
-  check_not "a wrong offline hash is refused" "${install}" verify --manifest-sha256 "$(printf '0%.0s' {1..64})"
-  compose up -d --no-build --wait --wait-timeout 300 >/dev/null 2>&1 || true
-  check "the stack is whole again" "${install}" verify
+  check "after the mode is fixed, start brings the stack up and verifies it" "${install}" start
+  out="$("${install}" verify --manifest-sha256 "$(printf '0%.0s' {1..64})" 2>&1 || true)"
+  if grep -q 'NOT the manifest you recorded' <<<"${out}"; then ok "a wrong offline hash is refused"; else bad "a wrong offline hash was not refused: ${out}"; fi
+  expect "a wrong offline hash did not stop a healthy stack (the hub is still running)" "$(docker inspect --format '{{.State.Running}}' "$(cid hub)")" true
+  check "the stack is whole" "${install}" verify
 
-  # 4. A dirty working tree is refused (an untracked file, a modified tracked file) and builds nothing.
+  # 4. A dirty working tree is refused (an untracked file, a modified tracked file) and builds nothing; so are the ways of hiding changes from git status.
   tmpf="${root}/untracked-release-check.txt"
   : >"${tmpf}"
   rc=0
@@ -756,7 +768,36 @@ step_release() {
   out="$("${install}" install 2>&1)" || rc=$?
   git checkout -- README.md
   if [[ "${rc}" != 0 ]] && grep -q 'working tree is not clean' <<<"${out}"; then ok "a modified tracked file makes install refuse (dirty tree)"; else bad "install accepted a dirty tree (modified file): ${out}"; fi
-  expect "the working tree is clean again" "$(git status --porcelain)" ""
+  # ... hidden by .git/info/exclude
+  printf 'hidden-by-exclude.go\n' >>"${root}/.git/info/exclude"
+  : >"${root}/hidden-by-exclude.go"
+  rc=0
+  out="$("${install}" build 2>&1)" || rc=$?
+  rm -f -- "${root}/hidden-by-exclude.go"
+  sed -i '/^hidden-by-exclude.go$/d' "${root}/.git/info/exclude"
+  if [[ "${rc}" != 0 ]] && grep -q 'not clean' <<<"${out}"; then ok "a file hidden by .git/info/exclude still makes the build refuse"; else bad "build accepted a file hidden by .git/info/exclude: ${out}"; fi
+  # ... hidden by skip-worktree
+  git update-index --skip-worktree README.md
+  printf '\n' >>"${root}/README.md"
+  rc=0
+  out="$("${install}" build 2>&1)" || rc=$?
+  git update-index --no-skip-worktree README.md
+  git checkout -- README.md
+  if [[ "${rc}" != 0 ]] && grep -q 'hides changes' <<<"${out}"; then ok "a change hidden by skip-worktree makes the build refuse"; else bad "build accepted a skip-worktree change: ${out}"; fi
+  expect "the working tree is clean again" "$(git status --porcelain --untracked-files=all --ignored=matching)" ""
+  # A compose .env is refused (it could set a wildcard bind address behind the preflight checks).
+  : >"${root}/deployment/compose/.env"
+  rc=0
+  out="$("${install}" preflight 2>&1)" || rc=$?
+  rm -f -- "${root}/deployment/compose/.env"
+  if [[ "${rc}" != 0 ]] && grep -q 'deployment/compose/.env exists' <<<"${out}"; then ok "a deployment/compose/.env makes preflight refuse"; else bad "preflight accepted a compose .env: ${out}"; fi
+  # install refuses an existing stack that has no release pointer (it would migrate it without a backup) and changes nothing.
+  mv "${state_dir}/current" "${work}/current.keep"
+  rc=0
+  out="$("${install}" install 2>&1)" || rc=$?
+  mv "${work}/current.keep" "${state_dir}/current"
+  if [[ "${rc}" != 0 ]] && grep -q 'already has containers or a database volume' <<<"${out}"; then ok "install refuses an existing stack without a release pointer"; else bad "install accepted an existing stack without a pointer: ${out}"; fi
+  check "the stack is untouched by the refused install" "${install}" verify
 }
 
 # Optional observation: are two BuildKit builds with SOURCE_DATE_EPOCH and rewrite-timestamp bit-identical? Prints the result; never fails.
@@ -779,7 +820,7 @@ step_repro() {
 }
 
 neg_secrets() { # name -> a fresh secrets directory under ${work}
-  sudo "${root}/scripts/lab-secrets.sh" --tag "${SAKURAOPS_LAB_TAG}" "${work}/$1" >/dev/null
+  sudo "${root}/scripts/lab-secrets.sh" --tag "${SAKURAOPS_LAB_TAG}" --state-dir "${state_dir}" "${work}/$1" >/dev/null
 }
 
 step_negative() {

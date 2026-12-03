@@ -33,3 +33,20 @@ func TestSecretsScriptNeedsTheReleaseTagForTheImages(t *testing.T) {
 		}
 	}
 }
+
+// F11: a valid tag alone is not enough: the manifest of that release must be given (--state-dir) so that the key tools' images can be compared with it.
+func TestSecretsScriptNeedsTheManifestOfTheRelease(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "d")
+	code, out := runScript(t, "--no-chown", "--tag", "0123456789ab", dir)
+	if code == 0 || !strings.Contains(out, "--state-dir") {
+		t.Errorf("exit %d %q", code, out)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("a directory was created")
+	}
+	code, out = runScript(t, "--no-chown", "--tag", "0123456789ab", "--state-dir", root, dir)
+	if code == 0 || !strings.Contains(out, "lab-release.0123456789ab.json") {
+		t.Errorf("no manifest in the state dir: exit %d %q", code, out)
+	}
+}

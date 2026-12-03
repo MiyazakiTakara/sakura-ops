@@ -4,7 +4,7 @@ name: Lab Compose
 # (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md, parts A to C of #105) up from scratch on the runner, with secrets and keys
 # generated for this run only, and checks it: health, loopback-only ports, hardening, per-service secrets, network isolation, the gateway
 # certificate, the separate enrollment process, the simulator being off, restart without data loss and the negative cases. LAB ONLY; a real homelab VM is NOT RUN here.
-# Not a required check (the coordinator decides).
+# A required check on v2/native-agent-blueprint (owner decision 2026-12-03).
 on:
   pull_request:
     branches:
@@ -51,7 +51,7 @@ jobs:
       - name: Generate the lab secrets and keys (fresh, outside the repository, never printed)
         run: |
           mkdir "${LAB_WORK}"
-          sudo scripts/lab-secrets.sh --tag "${SAKURAOPS_LAB_TAG}" "${SAKURAOPS_LAB_SECRETS_DIR}"
+          sudo scripts/lab-secrets.sh --tag "${SAKURAOPS_LAB_TAG}" --state-dir "${SAKURAOPS_LAB_STATE_DIR}" "${SAKURAOPS_LAB_SECRETS_DIR}"
       - name: Install (preflight, start the manifest's images, verify the running image IDs, mark the release current)
         id: up
         run: scripts/lab-install.sh install

@@ -2,7 +2,7 @@
 # Generates the secrets and the LAB keys of the lab Compose deployment (deployment/compose/compose.lab.yaml, docs/dev/lab-deploy.md)
 # into a NEW directory outside the repository. LAB ONLY: nothing here is a production or a release key.
 #
-#   sudo scripts/lab-secrets.sh --tag RELEASE [--gateway-name NAME[,NAME...]] [--enroll-name NAME[,NAME...]] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR
+#   sudo scripts/lab-secrets.sh --tag RELEASE --state-dir DIR [--gateway-name NAME[,NAME...]] [--enroll-name NAME[,NAME...]] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR
 #
 # - ABSOLUTE_DIR must not exist yet (the script never overwrites or reuses anything) and must be outside the repository.
 # - It is created 0700; every secret is a file, mode 0400, owned by the uid of the ONE service that reads it (the compose file
@@ -34,7 +34,7 @@ readonly GID_SIGNER=10010 GID_ISSUER=10011
 readonly DB_NAME=sakuraops
 
 usage() {
-  echo "usage: lab-secrets.sh --tag RELEASE [--gateway-name NAMES] [--enroll-name NAMES] [--front-name NAMES] [--front-cert FILE --front-key FILE] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR" >&2
+  echo "usage: lab-secrets.sh --tag RELEASE --state-dir DIR [--gateway-name NAMES] [--enroll-name NAMES] [--front-name NAMES] [--front-cert FILE --front-key FILE] [--bin-dir DIR] [--no-chown] ABSOLUTE_DIR" >&2
   exit 2
 }
 
@@ -45,6 +45,7 @@ front_cert=""
 front_key=""
 bin_dir=""
 image_tag=""
+state_dir=""
 chown_files=1
 dir=""
 while [[ $# -gt 0 ]]; do
@@ -55,6 +56,7 @@ while [[ $# -gt 0 ]]; do
     --front-cert) [[ $# -ge 2 ]] || usage; front_cert="$2"; shift 2 ;;
     --front-key) [[ $# -ge 2 ]] || usage; front_key="$2"; shift 2 ;;
     --tag) [[ $# -ge 2 ]] || usage; image_tag="$2"; shift 2 ;;
+    --state-dir) [[ $# -ge 2 ]] || usage; state_dir="$2"; shift 2 ;;
     --bin-dir) [[ $# -ge 2 ]] || usage; bin_dir="$2"; shift 2 ;;
     --no-chown) chown_files=0; shift ;;
     -h|--help) usage ;;
@@ -93,6 +95,19 @@ else
     echo "lab-secrets: --tag RELEASE (12 hex characters, from 'scripts/lab-install.sh build') is required to run the key tools from the lab images" >&2
     exit 2
   fi
+  # The key tools run with the keys' own images: they must be the images the release manifest recorded (the signer, issuer and gateway images).
+  if [[ -z "${state_dir}" || ! -f "${state_dir}/lab-release.${image_tag}.json" ]]; then
+    echo "lab-secrets: --state-dir DIR must hold lab-release.${image_tag}.json (the manifest of the release whose images make the keys)" >&2
+    exit 2
+  fi
+  for img in signer issuer gateway; do
+    want="$(sed -n "s/^    \"${img}\": {\"id\": \"\(sha256:[0-9a-f]\{64\}\)\".*/\1/p" "${state_dir}/lab-release.${image_tag}.json")"
+    have="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${img}:${image_tag}" 2>/dev/null || true)"
+    if [[ -z "${want}" || "${have}" != "${want}" ]]; then
+      echo "lab-secrets: the image sakuraops-lab-${img}:${image_tag} is not the one the release manifest recorded: refusing to make keys with it" >&2
+      exit 2
+    fi
+  done
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"

@@ -10,9 +10,10 @@
 #   scripts/lab-install.sh preflight
 #   scripts/lab-install.sh build   [--expect-sha SHA]
 #   scripts/lab-install.sh install [--expect-sha SHA]
-#   scripts/lab-install.sh verify  [--manifest-sha256 HASH]
-#   scripts/lab-install.sh backup  --backup-dir DIR
-#   scripts/lab-install.sh update  --backup-dir DIR [--expect-sha SHA]
+#   scripts/lab-install.sh verify  [--manifest-sha256 HASH] [--project NAME]
+#   scripts/lab-install.sh start   [--expect-sha SHA] [--project NAME]      (the restart after a refusal stopped the stack, or after a reboot)
+#   scripts/lab-install.sh backup  --backup-dir DIR [--project NAME]
+#   scripts/lab-install.sh update  --backup-dir DIR [--expect-sha SHA] [--project NAME]
 #   scripts/lab-install.sh restore --from BACKUP --project NAME --release SHA12 [--manifest-sha256 HASH]
 #   scripts/lab-install.sh restore --from BACKUP --project NAME --tag TAG        (backups made before release manifests existed)
 #
@@ -23,8 +24,8 @@
 # _FRONT_HUB_PREFIX) are honoured. SAKURAOPS_LAB_TAG is set by this script from the release; do not set it yourself.
 # Run it as the user who runs docker compose (no sudo).
 #
-# RELEASE MODEL (docs/dev/lab-deploy.md): images are built locally from the checked-out commit; the working tree must be clean (git status
-# --porcelain empty). Every service image is tagged sakuraops-lab-<service>:<git-sha-12>. After the build the script writes the manifest
+# RELEASE MODEL (docs/dev/lab-deploy.md): images are built locally from a PRISTINE EXPORT of the checked-out commit (a temporary detached git worktree, never
+# the working tree); the working tree must also be clean (status with --untracked-files=all --ignored=matching, no assume-unchanged or skip-worktree). Every service image is tagged sakuraops-lab-<service>:<git-sha-12>. After the build the script writes the manifest
 # lab-release.<sha12>.json (git sha, build time, Go version, base-image digests, per service the image ID sha256:... and the tag), records
 # its sha256 in the index and prints it: store that value OFF this VM. The stack is started with the manifest's tags and the image ID of every
 # container is compared with the manifest; on any difference the stack is STOPPED (never removed) and the script refuses. An on-VM
@@ -80,12 +81,17 @@ project=""
 state_dir="${SAKURAOPS_LAB_STATE_DIR:-}"
 release=""        # the sha12 of the release the compose commands run (exported as SAKURAOPS_LAB_TAG)
 legacy_tag=""     # restore --tag: a backup older than release manifests
-compose() {
-  local -a base=(docker compose -f "${compose_file}")
-  if [[ -n "${project}" ]]; then base+=(-p "${project}"); fi
-  "${base[@]}" "$@"
-}
+# Compose never reads an ambient environment file or variable here: a git-ignored deployment/compose/.env, COMPOSE_FILE, COMPOSE_PROJECT_NAME and the like
+# could change a bind address or the project behind the checks. The project is always given explicitly, so proj_name is what compose uses.
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_PATH_SEPARATOR
+compose() { docker compose --env-file /dev/null -f "${compose_file}" -p "$(proj_name)" "$@"; }
+# compose_in DIR args...: the compose file of a pristine export of the commit (used for the build only)
+compose_in() { local d="$1"; shift; docker compose --env-file /dev/null -f "${d}/deployment/compose/compose.lab.yaml" -p "$(proj_name)" "$@"; }
 proj_name() { echo "${project:-${default_project}}"; }
+set_project() { # NAME: --project of verify, backup, update, start
+  [[ "$1" =~ ^[a-z][a-z0-9-]{2,40}$ ]] || die "--project must be 3-41 characters: lower-case letters, digits and '-', starting with a letter"
+  project="$1"
+}
 use_release() { release="$1"; export SAKURAOPS_LAB_TAG="$1"; }
 
 problems=0
@@ -135,8 +141,9 @@ manifest_check() {
   if [[ -n "${want}" && "${got}" != "${want}" ]]; then die "${f} does not match the sha256 you gave (${want})"; fi
   [[ "$(sed -n 's/^  "format": \([0-9]*\),$/\1/p' "${f}")" == 1 ]] || die "${f}: unknown manifest format"
   [[ "$(sed -n 's/^  "git_sha12": "\([0-9a-f]*\)",$/\1/p' "${f}")" == "${sha12}" ]] || die "${f}: git_sha12 does not match the file name"
+  # A format-1 manifest has exactly one entry for each of the nine images, and every tag carries THIS release's sha12.
   for s in "${img_services[@]}"; do
-    [[ -n "$(manifest_id "${f}" "${s}")" ]] || { [[ "${s}" == enroll ]] || die "${f}: no valid image entry for ${s}"; }
+    [[ "$(grep -cE "^    \"${s}\": \{\"id\": \"sha256:[0-9a-f]{64}\", \"tag\": \"sakuraops-lab-${s}:${sha12}\"\},?\$" "${f}")" == 1 ]] || die "${f}: there is not exactly one valid image entry for ${s} with the tag sakuraops-lab-${s}:${sha12}"
   done
   echo "${got}"
 }
@@ -145,12 +152,16 @@ manifest_check() {
 manifest_id() { sed -n "s/^    \"$2\": {\"id\": \"\(sha256:[0-9a-f]\{64\}\)\", \"tag\": \"sakuraops-lab-$2:[0-9a-f]\{12\}\"},\{0,1\}\$/\1/p" "$1"; }
 manifest_has() { [[ -n "$(manifest_id "$1" "$2")" ]]; }
 
-has_pointer() { [[ -e "${state_dir}/current" || -L "${state_dir}/current" ]]; }
+# The pointer of the default project is "current"; every other project has its own "current.<project>" (a restored project is promoted by its own
+# pointer, never by moving the default one).
+pointer_path() { if [[ -n "${project}" && "${project}" != "${default_project}" ]]; then echo "${state_dir}/current.${project}"; else echo "${state_dir}/current"; fi; }
+has_pointer() { local p; p="$(pointer_path)"; [[ -e "${p}" || -L "${p}" ]]; }
 
 # current_release -> the sha12 in the pointer file ("current"): a private regular file, never a symlink, holding exactly one release id whose
 # manifest exists. Prints nothing and returns 1 when there is no pointer.
 current_release() {
-  local p="${state_dir}/current" v
+  local p v
+  p="$(pointer_path)"
   [[ -e "${p}" || -L "${p}" ]] || return 1
   regular_private "${p}" || die "${p} must be a regular file owned by you with mode 600 (no symlink)"
   [[ "$(stat -c %s "${p}")" -le 13 ]] || die "${p} is too large to be a release id"
@@ -165,7 +176,7 @@ set_current() { # SHA12: atomic replace of the pointer (a rename of a private fi
   t="$(mktemp "${state_dir}/.current.XXXXXX")"
   printf '%s\n' "$1" >"${t}"
   chmod 0600 "${t}"
-  mv -f -- "${t}" "${state_dir}/current"
+  mv -f -- "${t}" "$(pointer_path)"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
@@ -182,6 +193,11 @@ images_present() {
     [[ "${have}" == "${id}" ]] || die "image sakuraops-lab-${s}:${sha12} is ${have}, the manifest says ${id}: the tag was moved"
   done
 }
+
+# guard_images: the images of the release are still exactly the recorded ones. Called immediately before every `compose up` and `compose run` (the `run --rm`
+# one-shots are removed afterwards and cannot be compared later; migrate writes the schema), so no work starts on an image that is not the manifest's.
+# A race between this check and docker creating the container remains: anyone with root or the docker group can change anything at any time.
+guard_images() { images_present "$(manifest_file "${release}")" "${release}"; }
 
 # running_image SERVICE: the id of the image the service's container (running or exited) was created from; empty when there is none.
 running_image() { docker inspect --format '{{.Image}}' "$(compose ps -a -q "$1" | head -n1)" 2>/dev/null || true; }
@@ -201,7 +217,7 @@ verify_running() {
       continue
     fi
     want="$(manifest_id "${f}" "${s}")"
-    have="$(docker inspect --format '{{.Image}}' "${ids}")"
+    have="$(docker inspect --format '{{.Image}}' "${ids}" 2>/dev/null || true)"
     if [[ "${have}" != "${want}" ]]; then echo "lab-install: MISMATCH ${c}: running ${have}, manifest ${want}" >&2; bad=1; fi
   done
   if [[ "${bad}" != 0 ]]; then
@@ -230,6 +246,9 @@ cmd_preflight() {
   n="$(getent group | awk -F: '$3 >= 10001 && $3 <= 10011 {print $1}' | tr '\n' ' ')"
   if [[ -n "${n}" ]]; then problem "host groups with an id in 10001-10011 exist (${n% })"; fi
   command -v git >/dev/null || problem "git is not installed (the release is the checked-out commit)"
+  if [[ -e "${root}/deployment/compose/.env" || -L "${root}/deployment/compose/.env" ]]; then
+    problem "deployment/compose/.env exists: compose would read it (a bind address or port could be set behind these checks). Remove it; this script passes --env-file /dev/null anyway and refuses to start with it present"
+  fi
 
   local secdir="${SAKURAOPS_LAB_SECRETS_DIR:-}"
   if [[ -z "${secdir}" || "${secdir}" != /* || ! -d "${secdir}" ]]; then
@@ -330,22 +349,55 @@ wait_healthy() {
 # ---------------------------------------------------------------------------------------------------------------------------------------
 # build: clean tree, images tagged with the commit, manifest
 # ---------------------------------------------------------------------------------------------------------------------------------------
-# require_clean_tree [EXPECTED_SHA_PREFIX] -> prints "<sha40> <sha12>"
+# The files compose runs from the checkout (not from the export) must be the committed ones.
+runtime_files=(deployment/compose/compose.lab.yaml db/bootstrap/roles.sql)
+
+# require_clean_tree [EXPECTED_SHA_PREFIX] -> prints "<sha40> <sha12>". Defence in depth: the images are NOT built from this working tree but from a pristine
+# export of the commit (make_export), so a dirty tree cannot reach an image; this check still refuses the situations `git status --porcelain` alone is
+# silent about: ignored files (.git/info/exclude, global excludes), assume-unchanged and skip-worktree entries, status.showUntrackedFiles=no.
 require_clean_tree() {
-  local expect="${1:-}" dirty sha40
+  local expect="${1:-}" dirty hidden sha40 f
   command -v git >/dev/null || die "git is not installed"
   git -C "${root}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "${root} is not a git checkout: the release is the checked-out commit"
-  dirty="$(git -C "${root}" status --porcelain)"
+  dirty="$(git -C "${root}" -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignored=matching)"
   if [[ -n "${dirty}" ]]; then
     echo "${dirty}" | head -n 10 >&2
-    die "the working tree is not clean (git status --porcelain is not empty): refusing to build. Commit or discard the changes (the build must be exactly one commit)"
+    die "the working tree is not clean (git status --porcelain --untracked-files=all --ignored=matching is not empty): refusing. Commit or discard the changes; ignored files count too"
+  fi
+  hidden="$(git -C "${root}" ls-files -v | grep -E '^[a-zS] ' || true)"
+  if [[ -n "${hidden}" ]]; then
+    echo "${hidden}" | head -n 10 >&2
+    die "git hides changes of tracked files (assume-unchanged or skip-worktree entries): refusing. Undo them with git update-index --no-assume-unchanged / --no-skip-worktree"
   fi
   sha40="$(git -C "${root}" rev-parse HEAD)"
   [[ "${sha40}" =~ ^[0-9a-f]{40}$ ]] || die "cannot read the checked-out commit"
   if [[ -n "${expect}" ]]; then
     [[ "${expect}" =~ ^[0-9a-f]{7,40}$ && "${sha40}" == "${expect}"* ]] || die "the checked-out commit is ${sha40}, not ${expect}: check out the commit you verified"
   fi
+  for f in "${runtime_files[@]}"; do
+    git -C "${root}" show "${sha40}:${f}" | cmp -s - "${root}/${f}" || die "${f} differs from the commit ${sha40}: refusing (compose runs this file)"
+  done
   echo "${sha40} ${sha40:0:12}"
+}
+
+# A pristine export of the exact commit, in a temporary directory outside the repository: a detached git worktree. The build context is THIS directory, never
+# the working tree, and its HEAD is asserted to be the commit. Only this temporary directory is removed afterwards.
+export_dir=""
+cleanup_export() {
+  if [[ -n "${export_dir}" && -d "${export_dir}" ]]; then
+    git -C "${root}" worktree remove --force "${export_dir}" >/dev/null 2>&1 || true
+    rm -rf -- "${export_dir}"
+    git -C "${root}" worktree prune >/dev/null 2>&1 || true
+  fi
+  export_dir=""
+}
+make_export() { # SHA40
+  export_dir="$(mktemp -d)"
+  trap cleanup_export EXIT
+  outside_repo "${export_dir}" || die "the temporary export directory is inside the repository"
+  git -C "${root}" worktree add --detach --quiet "${export_dir}" "$1" || die "could not export commit $1 (git worktree add failed)"
+  [[ "$(git -C "${export_dir}" rev-parse HEAD)" == "$1" ]] || die "the export is not commit $1"
+  [[ -z "$(git -C "${export_dir}" status --porcelain --untracked-files=all --ignored=matching)" ]] || die "the export of commit $1 is not pristine"
 }
 
 # placeholder secrets for `docker compose build` (compose wants the variable to interpolate; no secret is needed to build)
@@ -358,13 +410,14 @@ with_build_env() { # command...
   return "${rc}"
 }
 
-# base_images: every pinned FROM of the three Dockerfiles, sorted, unique
+# base_images DIR: every pinned FROM of the three Dockerfiles of the export, sorted, unique
 base_images() {
-  grep -hE '^FROM [^ ]+@sha256:[0-9a-f]{64}' "${root}/deployment/docker/lab.Dockerfile" "${root}/deployment/docker/hub.Dockerfile" "${root}/deployment/docker/postgres.Dockerfile" \
+  grep -hE '^FROM [^ ]+@sha256:[0-9a-f]{64}' "$1/deployment/docker/lab.Dockerfile" "$1/deployment/docker/hub.Dockerfile" "$1/deployment/docker/postgres.Dockerfile" \
     | awk '{print $2}' | sort -u
 }
 
-go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "${root}/deployment/docker/lab.Dockerfile" | head -n1; }
+# The Go version DECLARED by the pinned build image's name in the Dockerfile (a comment next to the digest); it is not read from the image.
+go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/docker/lab.Dockerfile" | head -n1; }
 
 # cmd_build [--expect-sha SHA] -> sets release, prints the manifest sha256
 do_build() {
@@ -382,9 +435,14 @@ do_build() {
     note "manifest sha256: ${h}  (store this value OFF this VM)"
     return 0
   fi
-  [[ -n "$(go_version)" ]] || die "cannot read the Go version from deployment/docker/lab.Dockerfile"
-  note "building the images from commit ${sha40} (tag ${sha12}); the base images are pinned by digest in the Dockerfiles"
-  with_build_env compose build
+  # An interrupted earlier build (index entry written, manifest not): refuse and say how to recover (nothing is deleted by this script).
+  if grep -q " lab-release.${sha12}.json\$" "$(index_file)" 2>/dev/null; then
+    die "the index lists lab-release.${sha12}.json but the manifest file is missing: an earlier build was interrupted between the two writes. Nothing was deleted. Recover by hand: delete that one line from $(index_file) (it is only metadata; the images stay), then run build again"
+  fi
+  make_export "${sha40}"
+  [[ -n "$(go_version "${export_dir}")" ]] || die "cannot read the Go version from deployment/docker/lab.Dockerfile"
+  note "building the images from a pristine export of commit ${sha40} (tag ${sha12}); the base images are pinned by digest in the Dockerfiles"
+  with_build_env compose_in "${export_dir}" build
   local -A ids=()
   for s in "${img_services[@]}"; do
     id="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${s}:${sha12}")"
@@ -399,10 +457,10 @@ do_build() {
     echo "  \"git_sha\": \"${sha40}\","
     echo "  \"git_sha12\": \"${sha12}\","
     echo "  \"build_time_utc\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
-    echo "  \"go_version\": \"$(go_version)\","
+    echo "  \"go_version_declared\": \"$(go_version "${export_dir}")\","
     echo "  \"base_images\": ["
     first=1
-    for bi in $(base_images); do
+    for bi in $(base_images "${export_dir}"); do
       if [[ "${first}" == 0 ]]; then echo ","; fi
       printf '    "%s"' "${bi}"
       first=0
@@ -420,12 +478,15 @@ do_build() {
     echo "  }"
     echo "}"
   } >"${tmp}"
-  mv -n -- "${tmp}" "${f}" || { rm -f -- "${tmp}"; die "could not write ${f}"; }
+  cleanup_export
+  # The index entry first, then the manifest: a crash between the two leaves an index line without a file (detected and explained above), never a
+  # manifest without an index entry.
+  idx="$(index_file)"
+  ( umask 077; printf '%s  lab-release.%s.json\n' "$(sha "${tmp}")" "${sha12}" >>"${idx}" )
+  chmod 0600 "${idx}"
+  mv -n -- "${tmp}" "${f}" || die "could not write ${f}"
   [[ -f "${f}" && ! -L "${f}" ]] || die "manifest was not written"
   chmod 0600 "${f}"
-  idx="$(index_file)"
-  ( umask 077; printf '%s  lab-release.%s.json\n' "$(sha "${f}")" "${sha12}" >>"${idx}" )
-  chmod 0600 "${idx}"
   h="$(manifest_check "${sha12}")"
   note "wrote ${f} (mode 0600)"
   note "manifest sha256: ${h}  (store this value OFF this VM: paper or a password manager)"
@@ -451,11 +512,18 @@ cmd_install() {
     esac
   done
   cmd_preflight
+  ensure_state_dir
+  if ! has_pointer; then
+    if docker volume inspect "$(proj_name)_pgdata" >/dev/null 2>&1 || [[ -n "$(docker ps -a -q --filter "label=com.docker.compose.project=$(proj_name)")" ]]; then
+      die "no release is current in ${state_dir}, but the project $(proj_name) already has containers or a database volume: this is an existing stack that was not installed by a release (or its state directory was lost). 'install' would migrate it without a backup. Nothing was changed. Options: 'restore' a backup into a NEW project with a release, or recover the state directory"
+    fi
+  fi
   do_build "${expect}"
   if has_pointer; then
     cur="$(current_release)" || exit 1
     [[ "${cur}" == "${release}" ]] || die "release ${cur} is already current; this checkout is ${release}: use 'update' (it takes a backup first)"
   fi
+  guard_images
   compose up -d --no-build --wait --wait-timeout 300
   wait_healthy || die "the stack did not become healthy; see: docker compose -f ${compose_file} ps / logs (nothing was removed)"
   verify_running "$(manifest_file "${release}")"
@@ -463,20 +531,25 @@ cmd_install() {
   note "installed release ${release}. UI: ${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}  Next: create the first administrator with scripts/lab-bootstrap-admin.sh"
 }
 
-# verify [--manifest-sha256 HASH]: the running containers against the CURRENT manifest
+# verify [--manifest-sha256 HASH] [--project NAME]: the running containers against the CURRENT manifest of the project.
+# - A manifest that is not intact (index), local images that moved or are missing, or a container created from another image: the stack is STOPPED.
+# - A hash you gave (--manifest-sha256) that differs from the file: refused, the stack is NOT stopped. A typo must not take down a healthy stack, and the
+#   running stack was just compared with the on-VM manifest; but the message says plainly that the manifest is not the one you recorded.
+# - Containers that are not running and healthy are reported and refused (not stopped).
 cmd_verify() {
-  local want="" cur
+  local want="" cur h
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --manifest-sha256) [[ $# -ge 2 ]] || die "--manifest-sha256 needs a value"; want="$2"; shift 2 ;;
+      --project) [[ $# -ge 2 ]] || die "--project needs a value"; set_project "$2"; shift 2 ;;
       *) die "unknown argument $1" ;;
     esac
   done
   ensure_state_dir
-  cur="$(current_release)" || die "no release is current in ${state_dir}: run 'install' first"
+  cur="$(current_release)" || die "no release is current for project $(proj_name) in ${state_dir}: run 'install' first"
   use_release "${cur}"
   # Any difference between the manifest, the local images and the running containers stops the stack (docker compose stop: nothing is removed).
-  if ! (manifest_check "${cur}" "${want}" >/dev/null); then
+  if ! h="$(manifest_check "${cur}")"; then
     compose stop >/dev/null 2>&1 || true
     die "the release manifest is not intact: the stack was STOPPED (nothing was removed)"
   fi
@@ -485,6 +558,35 @@ cmd_verify() {
     die "the local images no longer match the manifest: the stack was STOPPED (nothing was removed)"
   fi
   verify_running "$(manifest_file "${cur}")"
+  if [[ -n "${want}" && "${h}" != "${want}" ]]; then
+    die "the manifest ${cur} has sha256 ${h}, not the ${want} you gave: it is NOT the manifest you recorded. The running stack matches the on-VM manifest and was NOT stopped (a typo must not take down a healthy stack); do not trust this installation until you know why they differ"
+  fi
+  wait_healthy || die "the containers are not all running and healthy (see above); nothing was changed"
+  note "verified release ${cur} for project $(proj_name)"
+}
+
+# start [--expect-sha SHA] [--project NAME]: the supported way to start a stopped stack (after a refusal that stopped it, or after a reboot) with the CURRENT
+# release: preflight, manifest intact, images exactly as recorded, up, healthy, running image IDs compared. It builds nothing and moves no pointer.
+cmd_start() {
+  local expect="" cur
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --expect-sha) [[ $# -ge 2 ]] || die "--expect-sha needs a value"; expect="$2"; shift 2 ;;
+      --project) [[ $# -ge 2 ]] || die "--project needs a value"; set_project "$2"; shift 2 ;;
+      *) die "unknown argument $1" ;;
+    esac
+  done
+  cmd_preflight
+  load_current
+  cur="${release}"
+  if [[ -n "${expect}" ]]; then
+    [[ "${expect}" =~ ^[0-9a-f]{7,40}$ && "$(sed -n 's/^  "git_sha": "\([0-9a-f]*\)",$/\1/p' "$(manifest_file "${cur}")")" == "${expect}"* ]] || die "the current release ${cur} was not built from ${expect}"
+  fi
+  guard_images
+  compose up -d --no-build --wait --wait-timeout 300
+  wait_healthy || die "the stack did not become healthy; see: docker compose -f ${compose_file} -p $(proj_name) ps / logs (nothing was removed)"
+  verify_running "$(manifest_file "${cur}")"
+  note "started release ${cur} for project $(proj_name)"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
@@ -567,8 +669,13 @@ load_current() {
 }
 
 cmd_backup() {
-  local d b
-  d="$(parse_backup_dir "$@")"
+  local d b args=()
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --project ]]; then [[ $# -ge 2 ]] || die "--project needs a value"; set_project "$2"; shift 2; continue; fi
+    args+=("$1")
+    shift
+  done
+  d="$(parse_backup_dir "${args[@]}")"
   check_backup_root "${d}"
   load_current
   b="$(do_backup "${d}")"
@@ -581,6 +688,7 @@ cmd_backup() {
 cmd_update() {
   local d b before after old new expect="" args=() newsha
   while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --project ]]; then [[ $# -ge 2 ]] || die "--project needs a value"; set_project "$2"; shift 2; continue; fi
     if [[ "$1" == --expect-sha ]]; then [[ $# -ge 2 ]] || die "--expect-sha needs a value"; expect="$2"; fi
     args+=("$1")
     shift
@@ -604,14 +712,18 @@ cmd_update() {
   note "updating release ${old} -> ${new}"
   # Forward-only: roles first, then the migrations, as one-shots with the NEW images, before any service is touched. A failure stops here with the
   # old services running.
+  guard_images
   compose up -d --no-build --wait --wait-timeout 300 postgres
+  guard_images
   compose run --rm --no-deps db-bootstrap || die "the role bootstrap failed; the services were not touched. Backup: ${b}"
+  guard_images
   compose run --rm --no-deps migrate || {
     after="$(schema_version)"
     die "the migration failed. The schema may be PARTLY MIGRATED (version ${before:-unknown} before, ${after:-unknown} now); the services were not touched and still run release ${old}. Restore is the rollback: $0 restore --from ${b} --project NEWNAME --release ${old} (set the public origin, host and ports for the new stack first). Backup: ${b}"
   }
   after="$(schema_version)"
   note "schema version after the migrations: ${after:-unknown} (before: ${before:-unknown})"
+  guard_images
   compose up -d --no-build --wait --wait-timeout 300
   wait_healthy || die "the updated stack is not healthy. Backup: ${b}. Roll back with: $0 restore --from ${b} --project NEWNAME --release ${old}"
   verify_running "$(manifest_file "${new}")"
@@ -652,7 +764,6 @@ cmd_restore() {
     f="$(manifest_file "${rel}")"
     images_present "${f}" "${rel}"
     use_release "${rel}"
-    manifest_has "${f}" enroll || skip_enroll=1
   else
     # Compatibility path (documented): a backup made before release manifests, with images tagged by hand. No manifest is checked; the images are
     # whatever carries the tag, compared with the ids the backup recorded (a warning when they differ).
@@ -675,10 +786,13 @@ cmd_restore() {
   done
   project="${name}"
   note "restoring ${from} into the NEW project ${name} with release ${release}; the current stack is not touched"
+  if [[ -n "${rel}" ]]; then guard_images; fi
   compose up -d --no-build --wait --wait-timeout 300 postgres
+  if [[ -n "${rel}" ]]; then guard_images; fi
   compose run --rm --no-deps db-bootstrap
   compose exec -T postgres pg_restore --clean --if-exists --exit-on-error --no-password -U sakuraops_admin -d sakuraops <"${from}/db.dump"
   # The target images must not be older than the data: their migrations are forward-only and cannot read a newer schema.
+  if [[ -n "${rel}" ]]; then guard_images; fi
   mver="$(compose run --rm --no-deps migrate -database-url-file /run/secrets/migrator_database_url version 2>/dev/null | sed -n 's/^current \([0-9]*\) latest \([0-9]*\)$/\1 \2/p')"
   cur="${mver%% *}"
   latest="${mver##* }"
@@ -687,12 +801,17 @@ cmd_restore() {
     die "the backup's schema version (${cur}) is newer than the migrations of release ${release} (${latest}): refusing to start those images. Restore with the release that wrote the backup. The new project ${name} was left stopped for inspection (nothing deleted)"
   fi
   if [[ "${skip_enroll}" == 1 ]]; then
+    if [[ -n "${rel}" ]]; then guard_images; fi
     compose up -d --no-build --wait --wait-timeout 300 postgres hub front signer issuer gateway worker
   else
+    if [[ -n "${rel}" ]]; then guard_images; fi
     compose up -d --no-build --wait --wait-timeout 300
   fi
   wait_healthy || die "the restored stack is not healthy; it was left running for inspection (docker compose -p ${name} ps/logs). Nothing was deleted."
-  if [[ -n "${rel}" ]]; then verify_running "${f}"; fi
+  if [[ -n "${rel}" ]]; then
+    verify_running "${f}"
+    set_current "${rel}" # the restored project gets ITS OWN pointer (current.<project>); the default project's pointer is never moved
+  fi
   note "restored into project ${name}. The old stack and its volumes are untouched; stop it yourself (docker compose down, never -v) when you are satisfied."
 }
 
@@ -717,8 +836,9 @@ case "${sub}" in
   build) cmd_build "${rest[@]}" ;;
   install) cmd_install "${rest[@]}" ;;
   verify) cmd_verify "${rest[@]}" ;;
+  start) cmd_start "${rest[@]}" ;;
   backup) cmd_backup "${rest[@]}" ;;
   update) cmd_update "${rest[@]}" ;;
   restore) cmd_restore "${rest[@]}" ;;
-  *) echo "usage: lab-install.sh preflight | build | install | verify | backup --backup-dir DIR | update --backup-dir DIR | restore --from BACKUP --project NAME --release SHA12   (all: [--state-dir DIR])" >&2; exit 2 ;;
+  *) echo "usage: lab-install.sh preflight | build | install | verify | start | backup --backup-dir DIR | update --backup-dir DIR | restore --from BACKUP --project NAME --release SHA12   (all: [--state-dir DIR])" >&2; exit 2 ;;
 esac
