@@ -5,7 +5,7 @@
 #   export SAKURAOPS_LAB_SECRETS_DIR=/path/outside/the/repo/lab-secrets
 #   docker compose -f deployment/compose/compose.lab.yaml up -d --build --wait
 #
-# Rules this file keeps (deployment/compose/lab_policy_test.go enforces them on every change):
+# Rules this file keeps (internal/labdeploy/policy_test.go enforces them on every change):
 #   - every published port is bound to 127.0.0.1; nothing listens on 0.0.0.0 of the host;
 #   - no privileged mode, no host network, no docker socket, no cap_add, cap_drop ALL, no-new-privileges, read-only root filesystem;
 #   - a numeric non-root uid per service; no service runs as root and no two services share a uid;
@@ -372,7 +372,10 @@ networks:
   db_gateway:
     internal: true
   # The two networks that carry a published loopback port. Docker cannot publish a port from an internal network, so these are not
-  # internal, but IP masquerading is off: the containers have no outbound route to the internet (checked in CI).
+  # internal. IP masquerading is off, which removes NAT: replies to the internet cannot come back, so the containers cannot usefully
+  # reach it. It is NOT a firewall: routing is unchanged, so the host and the LAN stay reachable at the IP level from these two
+  # networks (the hub and the gateway are the only containers on them). A real egress block is a host firewall rule (DOCKER-USER)
+  # and is the owner's decision; this file changes no firewall.
   hub_edge:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"

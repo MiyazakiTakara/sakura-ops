@@ -13,7 +13,7 @@
 # - No secret value is ever printed, logged or put on a command line (the tools write files; passwords stay in shell variables
 #   that only expand into files).
 # - The tools that make the keys are the repository's own binaries, run either from the lab images (default: build them first with
-#   "docker compose -f deployment/compose/compose.lab.yaml build", they run with no network, no capability and a read-only
+#   "docker compose -f deployment/compose/compose.lab.yaml build", they run as a non-root uid with --pull never, no network, no capability and a read-only
 #   filesystem) or from --bin-dir (a directory with sakuraops-signer, sakuraops-issuer and sakuraops-gateway; used by the tests).
 # - --no-chown is for tests only: files then belong to the invoking user and the stack cannot start with them.
 #
@@ -93,6 +93,14 @@ created=1
 stage="${dir}/.stage"
 mkdir -m 0700 -- "${stage}" "${dir}/public"
 chmod 0755 "${dir}/public"
+# The key tools never run as root, not even under sudo: in docker mode they run as this uid, which owns only the staging directory.
+tool_uid="$(id -u)"
+tool_gid="$(id -g)"
+if [[ "$(id -u)" == 0 ]]; then
+  tool_uid="${UID_MIGRATOR}"
+  tool_gid="${UID_MIGRATOR}"
+  chown "${tool_uid}:${tool_gid}" "${stage}"
+fi
 
 # tool NAME ARGS...: runs sakuraops-NAME. Paths in ARGS are the same inside and outside the container.
 tool() {
@@ -101,8 +109,8 @@ tool() {
   if [[ -n "${bin_dir}" ]]; then
     "${bin_dir}/sakuraops-${name}" "$@"
   else
-    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --user "$(id -u):$(id -g)" -v "${stage}:${stage}" "sakuraops-lab-${name}:local" "$@"
+    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --user "${tool_uid}:${tool_gid}" -v "${stage}:${stage}" "sakuraops-lab-${name}:local" "$@"
   fi
 }
 

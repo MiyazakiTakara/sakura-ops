@@ -3,7 +3,7 @@
 # CI job on a disposable runner; it needs docker, sudo (passwordless), jq, curl, openssl and go. It prints no secret value.
 #
 #   scripts/lab-compose-check.sh STEP
-#   STEP: health | ports | hardening | secrets | networks | gateway-tls | simulator | persistence | negative
+#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | simulator | persistence | negative
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (the directory made by scripts/lab-secrets.sh; the stack is up), LAB_WORK (an existing
 # scratch directory the script may write to; default: a new mktemp directory), SAKURAOPS_LAB_HUB_PORT / SAKURAOPS_LAB_GATEWAY_PORT as
@@ -69,6 +69,20 @@ all_secret_files="postgres_password postgres_pgpass migrator_password app_passwo
  issuer_ca_crt gateway_tls_key gateway_tls_crt gateway_client_ca"
 long_running="postgres hub signer issuer gateway worker"
 one_shots="db-bootstrap migrate"
+
+# Docker Engine >= 28.0 is required: below it an L2 neighbour of the host can reach ports published on 127.0.0.1 (moby/moby#45610), which
+# would break "HTTP on loopback only". The version is printed so that it is in the CI log.
+min_engine="28.0"
+step_preflight() {
+  local v
+  v="$(docker version --format '{{.Server.Version}}')"
+  echo "docker engine: ${v} (compose: $(docker compose version --short))"
+  if [[ -n "${v}" && "$(printf '%s\n%s\n' "${min_engine}" "${v}" | sort -V | head -n1)" == "${min_engine}" ]]; then
+    ok "docker engine ${v} is at least ${min_engine}"
+  else
+    bad "docker engine '${v}' is older than ${min_engine}: refusing (moby#45610, loopback-published ports reachable from the L2 segment)"
+  fi
+}
 
 step_health() {
   local s state ready
@@ -278,7 +292,7 @@ images_clean() {
     docker cp "${cx}:${path}" "${work}/bin/${name}" >/dev/null
     docker rm "${cx}" >/dev/null
     check_not "${name} image binary was built without build tags" bash -c "go version -m '${work}/bin/${name}' | grep -Eq 'build[[:space:]]+-tags'"
-    check_not "${name} image binary contains no gatewaylab seam" grep -aq gatewaylab "${work}/bin/${name}"
+    check_not "${name} image binary contains no gatewaylab seam" grep -aqE 'LabPushRaw|gateway lab seam' "${work}/bin/${name}"
     v="$(docker inspect --format '{{json .Config.Cmd}}{{json .Config.Entrypoint}}{{json .Config.Env}}' "sakuraops-lab-${name}:local")"
     if grep -Eqi 'simulator|gatewaylab|insecure-dev|lab-seam' <<<"${v}"; then bad "${name} image carries a simulator or lab flag"; else ok "${name} image carries no simulator or lab flag"; fi
   done
@@ -385,6 +399,7 @@ step_negative() {
 
 step="${1:-}"
 case "${step}" in
+  preflight) step_preflight ;;
   health) step_health ;;
   ports) step_ports ;;
   hardening) step_hardening ;;
@@ -394,6 +409,6 @@ case "${step}" in
   simulator) step_simulator ;;
   persistence) step_persistence ;;
   negative) step_negative ;;
-  *) echo "usage: lab-compose-check.sh health|ports|hardening|secrets|networks|gateway-tls|simulator|persistence|negative" >&2; exit 2 ;;
+  *) echo "usage: lab-compose-check.sh preflight|health|ports|hardening|secrets|networks|gateway-tls|simulator|persistence|negative" >&2; exit 2 ;;
 esac
 finish

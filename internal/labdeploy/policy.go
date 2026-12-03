@@ -39,8 +39,23 @@ var edgeNetworks = map[string]bool{"hub_edge": true, "gw_edge": true}
 
 var namedVolumes = map[string]bool{"pgdata": true, "signer_run": true, "issuer_run": true}
 
-// The only host path a service may bind-mount.
-const rolesBind = "../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro"
+// Allowlists: anything not named here is refused (a denylist cannot know the next compose feature).
+var topLevelKeys = map[string]bool{"name": true, "services": true, "networks": true, "volumes": true, "secrets": true}
+var serviceKeys = map[string]bool{"build": true, "image": true, "user": true, "restart": true, "read_only": true, "entrypoint": true, "command": true,
+	"environment": true, "secrets": true, "volumes": true, "tmpfs": true, "networks": true, "ports": true, "cap_drop": true, "security_opt": true,
+	"pids_limit": true, "depends_on": true, "healthcheck": true, "group_add": true}
+var networkKeys = map[string]bool{"internal": true, "driver_opts": true}
+
+const maxPids = 1024
+
+// The exact volume entries each service may have: a named volume belongs to its service(s) only.
+var allowedVolumes = map[string][]string{
+	"postgres":     {"pgdata:/var/lib/postgresql"},
+	"signer":       {"signer_run:/run/sakuraops/signer"},
+	"worker":       {"signer_run:/run/sakuraops/signer:ro"},
+	"issuer":       {"issuer_run:/run/sakuraops/issuer"},
+	"db-bootstrap": {"../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro"},
+}
 
 // Keys that must never appear on a service (any of them widens the container's reach).
 var forbiddenServiceKeys = []string{"privileged", "network_mode", "pid", "ipc", "uts", "userns_mode", "cap_add", "devices", "device_cgroup_rules",
@@ -61,6 +76,11 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 	var v []string
 	bad := func(f string, a ...any) { v = append(v, fmt.Sprintf(f, a...)) }
 
+	for k := range doc {
+		if !topLevelKeys[k] {
+			bad("top-level key %q is not allowed (include, configs, extends and the like are refused)", k)
+		}
+	}
 	services, _ := doc["services"].(map[string]any)
 	networks, _ := doc["networks"].(map[string]any)
 	secrets, _ := doc["secrets"].(map[string]any)
@@ -95,6 +115,11 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		default:
 			bad("network %s: unknown network", n)
 		}
+		for k := range m {
+			if !networkKeys[k] {
+				bad("network %s: key %q is not allowed", n, k)
+			}
+		}
 		if m["external"] != nil || m["driver"] != nil && m["driver"] != "bridge" {
 			bad("network %s: external networks and other drivers are not allowed", n)
 		}
@@ -128,6 +153,11 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		if !known || s == nil {
 			continue
 		}
+		for k := range s {
+			if !serviceKeys[k] {
+				bad("service %s: key %q is not allowed", name, k)
+			}
+		}
 		for _, k := range forbiddenServiceKeys {
 			if _, ok := s[k]; ok {
 				bad("service %s: %q is not allowed", name, k)
@@ -147,8 +177,8 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 				bad("service %s: security_opt %q is not allowed", name, o)
 			}
 		}
-		if _, ok := s["pids_limit"]; !ok {
-			bad("service %s: pids_limit is required", name)
+		if n, ok := s["pids_limit"].(int); !ok || n < 1 || n > maxPids {
+			bad("service %s: pids_limit must be an integer between 1 and %d", name, maxPids)
 		}
 		uid := checkUser(name, s, bad)
 		if uid > 0 {
@@ -275,18 +305,8 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 				bad("service %s: volumes must use the short string form", name)
 				continue
 			}
-			if vs == rolesBind && name == "db-bootstrap" {
-				continue
-			}
-			src := strings.SplitN(vs, ":", 2)[0]
-			if !namedVolumes[src] || strings.Contains(vs, "docker.sock") {
-				bad("service %s: volume %q is not allowed", name, vs)
-			}
-			if name == "worker" && !strings.HasSuffix(vs, ":ro") {
-				bad("service %s: the signer socket volume must be read-only for the worker", name)
-			}
-			if name == "hub" || name == "gateway" || name == "migrate" {
-				bad("service %s: must not mount a volume", name)
+			if !contains(allowedVolumes[name], vs) {
+				bad("service %s: volume %q is not allowed (allowed: %v)", name, vs, allowedVolumes[name])
 			}
 		}
 		for _, t := range strList(s["tmpfs"]) {

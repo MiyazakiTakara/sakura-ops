@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -28,7 +29,27 @@ func TestNoBinaryCanSpawnAProcessOrExposeADebugSurface(t *testing.T) {
 		"net/http/pprof": "debug handlers on a default mux",
 		"expvar":         "debug variables on a default mux",
 	}
-	bins := []string{"sakuraops-server", "sakuraops-agent", "sakuraops-gateway", "sakuraops-worker", "sakuraops-signer", "sakuraops-issuer", "sakuraops-migrate"}
+	// Every shipped binary: all cmd/sakuraops-* except the release tool (build-time tooling that runs rpmbuild, never deployed). A new
+	// binary is covered automatically; the original seven must stay in the list.
+	var bins []string
+	entries, err := os.ReadDir(filepath.Join(root, "cmd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "sakuraops-") && e.Name() != "sakuraops-release" {
+			bins = append(bins, e.Name())
+		}
+	}
+	for _, must := range []string{"sakuraops-server", "sakuraops-agent", "sakuraops-gateway", "sakuraops-worker", "sakuraops-signer", "sakuraops-issuer", "sakuraops-migrate", "sakuraops-probe"} {
+		found := false
+		for _, b := range bins {
+			found = found || b == must
+		}
+		if !found {
+			t.Fatalf("%s is missing from the binaries checked (cmd/ was renamed or the list is broken)", must)
+		}
+	}
 	for _, b := range bins {
 		set := map[string]bool{}
 		for _, d := range deps(t, root, "./cmd/"+b) {

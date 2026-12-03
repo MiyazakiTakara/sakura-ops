@@ -55,8 +55,10 @@ Rules the picture encodes (all enforced by `internal/labdeploy`, see "Tests"):
   cannot resolve or reach the hub, the gateway, the worker or the issuer, and has no route to the internet. (`internal: true` networks have no
   gateway.)
 - Only two networks are not internal, `hub_edge` and `gw_edge`, because Docker cannot publish a port from an internal network. IP masquerading is
-  off on both (`com.docker.network.bridge.enable_ip_masquerade: "false"`), so a container on them has no outbound route to the internet. CI checks
-  this with a throwaway container on each network.
+  off on both (`com.docker.network.bridge.enable_ip_masquerade: "false"`). That removes NAT only, **not routing**: replies from the internet cannot
+  come back, so a connection to 1.1.1.1 times out (CI checks exactly that with a throwaway container), but the host and the LAN remain reachable at
+  the IP level from these two networks, and nothing here blocks egress by policy. Only the hub and the gateway are on them. A real egress block is a
+  host firewall rule in the `DOCKER-USER` chain; that is an owner decision, this repository adds no firewall rule and the scripts never touch one.
 - The signer and the issuer have no network listener at all: they serve a Unix socket. The worker reaches the signer through a named volume that holds
   only that socket.
 
@@ -134,7 +136,7 @@ export SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
 - Passwords are 32 random bytes in hex from `/dev/urandom`; nothing is derived from, copied from or shared with the dev stack (`make dev-secrets`) or
   any test or e2e fixture. A test greps the output and the files for the known fixture values. Nothing is printed except a count of files; the
   passwords never appear on a command line.
-- The keys are made by the repository's own binaries, run from the freshly built lab images with no network, no capability and a read-only filesystem
+- The keys are made by the repository's own binaries, run from the freshly built lab images as a non-root uid (10007, owner of the staging directory only), with `--pull never`, no network, no capability and a read-only filesystem
   (or from `--bin-dir` in tests).
 - **No production or long-lived release key is generated.** The gateway server certificate is valid 90 days, the issuer CA 365 days, the signer key
   is a lab command-signing key. `public/LAB-ONLY.txt` says so. The release signing key of ADR-0004/0005 is an offline owner key and never exists
@@ -191,14 +193,24 @@ What the design relies on, and what it does not claim:
   so its session cookie is `Secure` and `__Host-`: a browser **cannot log in until part B** exists. This is intentional (no password over
   plain HTTP, no `-insecure-dev-cookies`); the CI job logs in with a test client that dials the loopback listener.
 - The **gateway is the only agent-facing listener** and terminates TLS 1.3 itself with mutual TLS (docs/dev/gateway.md). Loopback only here.
-- The **simulator and every lab seam are off, as far as the deployment can make them**: no build tags (no `gatewaylab` seam in any binary), no
-  `-insecure-dev-cookies`, no simulator flag, the issuer certifies the `lab` environment only because that is its default and this is a lab. The
-  product has **no runtime switch** that disables the test simulator; it is refused for non-lab hosts (`simulator_lab_only`) and for any host that is
-  not active (`host_not_active`), and in part A no host can become active (nothing enrolls). CI asserts that a plan with the simulator action is
-  refused. An administrator who creates a host with environment `lab` and later activates it could run simulator tasks on it; a real switch is an
-  open question below.
+- **Lab seams are off; the simulator is NOT proven off.** No build tags (no `gatewaylab` seam in any binary), no `-insecure-dev-cookies`, no
+  simulator flag. But the product has **no runtime switch** that disables the test simulator. It is refused only for non-lab hosts
+  (`simulator_lab_only`) and for hosts that are not active (`host_not_active`). The issuer certifies only `lab` hosts (`-envs` defaults to `lab`),
+  so once enrollment exists (part C) every homelab host will be `env=lab` and therefore simulator-eligible. **A hard simulator-off switch is a
+  BLOCKER for part C and for any VM install**; it is being implemented in a separate PR (branch `next/simulator-off`). The CI assertion only
+  proves that a simulator plan on a fresh `prod` host is refused with `host_not_active`; it is not evidence that the simulator is off.
 - Nothing is encrypted at rest beyond what the VM's disk provides; the audit trail, the signer journal and the registry are plain PostgreSQL
   tables.
+
+## Requirements and assumptions
+
+- **Docker Engine 28.0 or newer** (Compose plugin v2.24+). Below 28.0 an L2 neighbour of the host can reach ports published on `127.0.0.1`
+  (moby/moby#45610), which would break "HTTP on loopback only". Check with `docker version --format '{{.Server.Version}}'` before the first start;
+  `scripts/lab-compose-check.sh preflight` does it and refuses an older engine (CI runs it and prints the version).
+- **Secret isolation relies on real uids.** Rootless Docker and `userns-remap` are unsupported: the file owners no longer match the container uids and
+  the services fail closed (they cannot read their own secrets). No host user may have a uid in 10001-10011 (it would read that service's secret
+  files on the host). `chmod` on a secret file widens access only to containers that already mount it; the directory owner (the user who ran
+  `sudo scripts/lab-secrets.sh`) and members of the `docker` group are trusted (docker group = root).
 
 ## What is NOT done (part A)
 
@@ -258,8 +270,7 @@ The job is not a required check; the coordinator decides. `make lab-deploy-test`
 
 ## Open questions for the owner
 
-1. **Simulator switch.** The hub has no flag to turn the simulator off; the deployment can only keep every lab convenience out and rely on "no active
-   host". Should a `-simulator=off` (default off outside the lab) flag in the hub and the agent registry be added before the VM install?
+1. **Simulator switch.** Decided as a blocker for part C and any VM install (see Trust model); implemented separately on `next/simulator-off`.
 2. **UI TLS front.** `nginx-unprivileged` (one image for UI TLS and the optional gateway TCP passthrough) or two components? Who provides the
    certificate files for the UI (the owner's own CA, mkcert-style, or a public name)?
 3. **Browser login before part B.** Accept that the lab UI cannot be used in a browser until part B, or allow `-insecure-dev-cookies` over an SSH tunnel

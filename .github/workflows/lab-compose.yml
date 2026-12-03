@@ -37,6 +37,8 @@ jobs:
         run: go test -race -count=1 ./internal/labdeploy/... ./cmd/sakuraops-probe/...
       - name: ShellCheck
         run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh
+      - name: Docker Engine version (at least 28.0, printed in the log)
+        run: scripts/lab-compose-check.sh preflight
       - name: Build the lab images
         run: |
           # Compose wants the secrets variable even to build; empty placeholders are enough for that and are removed again.
@@ -70,7 +72,7 @@ jobs:
       - name: Gateway certificate and TLS
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh gateway-tls
-      - name: Simulator is off, images carry no lab seam
+      - name: Images carry no lab seam; simulator plan refused on a fresh host (not proof the simulator is off)
         if: ${{ !cancelled() && steps.up.conclusion == 'success' }}
         run: scripts/lab-compose-check.sh simulator
       - name: Restart keeps data

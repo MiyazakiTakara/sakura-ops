@@ -24,12 +24,12 @@ COPY db/ ./db/
 COPY schemas/ ./schemas/
 COPY builtin/ ./builtin/
 # No -tags: the gatewaylab seam (internal/gateway/server/labseam.go) and every other lab seam stay out of the binaries.
-# The loop fails the build if a binary reports any build tag at all, and if the string "gatewaylab" is anywhere in one.
+# The loop fails the build if a binary reports any build tag at all, and if the seam's symbols (LabPushRaw, "gateway lab seam") are in one.
 RUN set -eu; \
     for b in sakuraops-worker sakuraops-signer sakuraops-gateway sakuraops-issuer sakuraops-probe; do \
       go build -trimpath -ldflags='-s -w' -o "/out/${b}" "./cmd/${b}"; \
       if go version -m "/out/${b}" | grep -Eq 'build[[:space:]]+-tags'; then echo "${b}: built with build tags" >&2; exit 1; fi; \
-      if grep -aq gatewaylab "/out/${b}"; then echo "${b}: contains the gatewaylab seam" >&2; exit 1; fi; \
+      if grep -aqE 'LabPushRaw|gateway lab seam' "/out/${b}"; then echo "${b}: contains the gatewaylab seam" >&2; exit 1; fi; \
     done
 
 # Socket directories, owner and mode set here and copied with their metadata into the runtime stages.
