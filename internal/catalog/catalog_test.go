@@ -44,7 +44,7 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 	if len(defs) != 18 {
 		t.Fatalf("got %d builtin definitions, want 18", len(defs))
 	}
-	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true} // NEXT-022
+	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true, "linux-resources": true} // NEXT-022, NEXT-030
 	n := 0
 	for _, d := range defs {
 		ok, reason := task.Availability(d.Task.Actions())
@@ -59,8 +59,8 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 			n++
 		}
 	}
-	if n != 3 {
-		t.Errorf("%d runnable builtins, want exactly 3", n)
+	if n != 4 {
+		t.Errorf("%d runnable builtins, want exactly 4", n)
 	}
 }
 

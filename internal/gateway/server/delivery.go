@@ -95,6 +95,9 @@ type EventReport struct {
 	// Facts is set when the result is a succeeded linux.facts command whose six facts were all read (status "ok"): the store records them
 	// as the host's last known facts in the transaction that finishes the command. Nil for everything else.
 	Facts *HostFacts
+	// Resources is set when the result is a succeeded linux.resources command with a plausible, well-formed reading (ok or partial; see
+	// resourcesFrom): the store records it as the host's last resource observation in the transaction that finishes the command.
+	Resources *HostResources
 	// DeadlineSecs is timeout_seconds + DeadlineGrace of the command, used when a `started` event moves it to running.
 	DeadlineSecs int
 }

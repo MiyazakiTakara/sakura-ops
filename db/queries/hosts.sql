@@ -128,3 +128,17 @@ WHERE f.host_id = @id::uuid
   AND (@all_groups::bool
        OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
                   WHERE m.host_id = f.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));
+
+-- name: GetVisibleHostResources :one
+-- The last resource observation of a host the caller may read (same visibility as GetVisibleHost); no row = no such visible host OR no
+-- observation yet, which the caller tells apart with GetVisibleHost.
+SELECT r.host_id, r.status, r.error_code, r.mem_total_bytes, r.mem_available_bytes, r.swap_total_bytes, r.swap_used_bytes, r.load1_milli,
+       r.load5_milli, r.load15_milli, r.cpu_count, r.cpu_model, r.uptime_seconds, r.disk_max_used_percent, r.disk_max_used_mount,
+       r.disk_mounts_count, r.inode_max_used_percent, r.observed_at, r.received_at
+FROM sakuraops.host_resources r
+WHERE r.host_id = @id::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@except_groups::uuid[]))
+  AND (@all_groups::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));

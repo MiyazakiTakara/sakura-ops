@@ -73,6 +73,8 @@ func cstr[T ~int8 | ~uint8](a []T) string {
 type Sources struct {
 	FS    fs.FS
 	Uname func() (Utsname, error)
+	// Statfs is used by linux.resources only (mount points taken from /proc/self/mountinfo). Nil: RealStatfs.
+	Statfs func(path string) (StatfsResult, error)
 }
 
 // normArch maps uname(2) machine names to GOARCH-style names. An unlisted machine is refused, not passed through.

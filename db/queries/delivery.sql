@@ -186,3 +186,24 @@ ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, os_id = EX
     kernel = EXCLUDED.kernel, arch = EXCLUDED.arch, uptime_seconds = EXCLUDED.uptime_seconds, boot_id = EXCLUDED.boot_id,
     observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
 WHERE sakuraops.host_facts.received_at <= EXCLUDED.received_at;
+
+-- name: GatewayUpsertHostResources :execrows
+-- The last resource observation of a host (NEXT-030). Called in the transaction that finishes a linux.resources command as succeeded; an
+-- older result (by the hub's clock) never replaces a newer one. A value the agent did not read is NULL. The table's CHECK constraints and
+-- trigger enforce the shape and that the command is a succeeded one of this host.
+INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, mem_total_bytes, mem_available_bytes, swap_total_bytes, swap_used_bytes,
+    load1_milli, load5_milli, load15_milli, cpu_count, cpu_model, uptime_seconds, disk_max_used_percent, disk_max_used_mount, disk_mounts_count,
+    inode_max_used_percent, observed_at, received_at)
+VALUES (@host_id::uuid, @command_id::uuid, @status::text, sqlc.narg('error_code')::text, sqlc.narg('mem_total_bytes')::bigint, sqlc.narg('mem_available_bytes')::bigint,
+    sqlc.narg('swap_total_bytes')::bigint, sqlc.narg('swap_used_bytes')::bigint, sqlc.narg('load1_milli')::bigint, sqlc.narg('load5_milli')::bigint,
+    sqlc.narg('load15_milli')::bigint, sqlc.narg('cpu_count')::integer, sqlc.narg('cpu_model')::text, sqlc.narg('uptime_seconds')::bigint,
+    sqlc.narg('disk_max_used_percent')::smallint, sqlc.narg('disk_max_used_mount')::text, sqlc.narg('disk_mounts_count')::integer,
+    sqlc.narg('inode_max_used_percent')::smallint, @observed_at::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    mem_total_bytes = EXCLUDED.mem_total_bytes, mem_available_bytes = EXCLUDED.mem_available_bytes, swap_total_bytes = EXCLUDED.swap_total_bytes,
+    swap_used_bytes = EXCLUDED.swap_used_bytes, load1_milli = EXCLUDED.load1_milli, load5_milli = EXCLUDED.load5_milli,
+    load15_milli = EXCLUDED.load15_milli, cpu_count = EXCLUDED.cpu_count, cpu_model = EXCLUDED.cpu_model, uptime_seconds = EXCLUDED.uptime_seconds,
+    disk_max_used_percent = EXCLUDED.disk_max_used_percent, disk_max_used_mount = EXCLUDED.disk_max_used_mount,
+    disk_mounts_count = EXCLUDED.disk_mounts_count, inode_max_used_percent = EXCLUDED.inode_max_used_percent,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_resources.received_at <= EXCLUDED.received_at;

@@ -239,7 +239,7 @@ func TestEffectiveSourcesAndRunnable(t *testing.T) {
 	}
 	// An action without an accepted adapter stays blocked on an active host.
 	f.in.State = "active"
-	f.tasks[pingDigest] = TaskInfo{Slug: "agent-ping", Version: 1, Name: "Ping", Digest: pingDigest, Risk: "D0", Actions: []string{"linux.resources"}}
+	f.tasks[pingDigest] = TaskInfo{Slug: "agent-ping", Version: 1, Name: "Ping", Digest: pingDigest, Risk: "D0", Actions: []string{"linux.reboot.status"}}
 	if e, _ = svc.Effective(context.Background(), authz.Visibility{}, "h"); e.Tasks[0].Runnable || e.Tasks[0].Reason != task.ReasonAdapterNotAccepted {
 		t.Fatalf("no adapter: %+v", e.Tasks)
 	}

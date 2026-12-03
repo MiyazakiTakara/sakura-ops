@@ -150,6 +150,16 @@ export interface ResultSeam {
 		bootId: string;
 		receivedAgo?: string;
 	};
+	/**
+	 * Also record the resource observation (what the gateway does for a succeeded linux.resources result). `values` are the table's
+	 * columns (snake_case) and are quoted here; a column that is left out is NULL, as for a partial reading.
+	 */
+	resources?: {
+		status: 'ok' | 'partial';
+		errorCode?: string;
+		values: Record<string, string | number>;
+		receivedAgo?: string;
+	};
 }
 
 /**
@@ -175,6 +185,15 @@ export function driveResult(runId: string, s: ResultSeam): void {
 		? `INSERT INTO sakuraops.host_facts (host_id, command_id, os_id, os_version, kernel, arch, uptime_seconds, boot_id, observed_at, received_at)
    VALUES (hr.host_id, sr.command_id, '${s.fact.osId}', '${s.fact.osVersion}', '${s.fact.kernel}', '${s.fact.arch}', ${s.fact.uptime}, '${s.fact.bootId}',
            now() - interval '${s.fact.receivedAgo ?? '0 seconds'}', now() - interval '${s.fact.receivedAgo ?? '0 seconds'}');`
+		: '';
+	const rs = s.resources;
+	const rcols = rs ? Object.keys(rs.values) : [];
+	const rq = (v: string | number): string =>
+		typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`;
+	const resources = rs
+		? `INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, ${rcols.join(', ')}, observed_at, received_at)
+   VALUES (hr.host_id, sr.command_id, '${rs.status}', ${rs.errorCode ? `'${rs.errorCode}'` : 'NULL'}, ${rcols.map((c) => rq((rs.values as Record<string, string | number>)[c] as string | number)).join(', ')},
+           now() - interval '${rs.receivedAgo ?? '0 seconds'}', now() - interval '${rs.receivedAgo ?? '0 seconds'}');`
 		: '';
 	ownerSql(`
 DO $do$
@@ -203,6 +222,7 @@ BEGIN
   INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 2, 'result', '${payload}'::jsonb, now());
   UPDATE sakuraops.commands SET status = '${status}', reason = ${reason}, finished_at = now(), result_seq = 2 WHERE command_id = sr.command_id;
   ${fact}
+  ${resources}
   UPDATE sakuraops.step_runs SET state = '${status}', reason = ${reason}, updated_at = now() WHERE id = sr.id;
   UPDATE sakuraops.host_runs SET state = '${status}', reason = ${reason}, finished_at = now(), lease_owner = NULL, lease_until = NULL WHERE id = hr.id;
   UPDATE sakuraops.runs SET state = '${status}', finished_at = now() WHERE id = '${runId}';

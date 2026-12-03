@@ -1,7 +1,7 @@
 // Package action is the agent's compiled-in action registry. An action is a typed Go implementation bound to the
 // shared task.ActionContract (the same contract table the hub compiles tasks against). Nothing here runs a shell,
 // starts a process or writes a file. The registry holds the D0 adapters shipped so far (agent.ping, agent.version,
-// linux.facts: NEXT-022) and, only when the agent is configured with "simulator": true, the test simulator; each further adapter is added
+// linux.facts: NEXT-022; linux.resources: NEXT-030) and, only when the agent is configured with "simulator": true, the test simulator; each further adapter is added
 // here by the change that ships and tests it.
 package action
 
@@ -82,8 +82,8 @@ func (r Registry) Lookup(id string, version int64) (Entry, bool) {
 	return e, ok
 }
 
-// Default is the registry of this release with production inputs: the three D0 adapters agent.ping@1, agent.version@1 (agent-native)
-// and linux.facts@1 (linux-common). The simulator is NOT registered (issue #105); DefaultWith(Options{Simulator: true}) adds it. The
+// Default is the registry of this release with production inputs: the four D0 adapters agent.ping@1, agent.version@1 (agent-native),
+// linux.facts@1 (linux-common) and linux.resources@1 (linux-procfs). The simulator is NOT registered (issue #105); DefaultWith(Options{Simulator: true}) adds it. The
 // protocol check is unknown in this registry; the agent binary uses DefaultWith to connect it to the transport. Contracts come from
 // the hub's builtin table (task.BuiltinRegistry), so the agent and the hub cannot disagree.
 func Default() Registry { return DefaultWith(Options{}) }
@@ -102,6 +102,7 @@ func DefaultWith(o Options) Registry {
 		{Contract: get("agent.ping"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.ping)},
 		{Contract: get("agent.version"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.version)},
 		{Contract: get("linux.facts"), AdapterID: linuxFactsAdapter, AdapterVersion: linuxFactsAdapterVer, Impl: ImplFunc(o.sources().Facts)},
+		{Contract: get("linux.resources"), AdapterID: linuxProcfsAdapter, AdapterVersion: linuxProcfsAdapterVer, Impl: ImplFunc(o.sources().Resources)},
 	}
 	if o.Simulator {
 		// Opt-in only (agent.json "simulator": true): without it the adapter does not exist in this process.

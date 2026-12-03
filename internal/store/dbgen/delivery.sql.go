@@ -477,6 +477,78 @@ func (q *Queries) GatewayUpsertHostFacts(ctx context.Context, arg GatewayUpsertH
 	return result.RowsAffected(), nil
 }
 
+const gatewayUpsertHostResources = `-- name: GatewayUpsertHostResources :execrows
+INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, mem_total_bytes, mem_available_bytes, swap_total_bytes, swap_used_bytes,
+    load1_milli, load5_milli, load15_milli, cpu_count, cpu_model, uptime_seconds, disk_max_used_percent, disk_max_used_mount, disk_mounts_count,
+    inode_max_used_percent, observed_at, received_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint, $6::bigint,
+    $7::bigint, $8::bigint, $9::bigint, $10::bigint,
+    $11::bigint, $12::integer, $13::text, $14::bigint,
+    $15::smallint, $16::text, $17::integer,
+    $18::smallint, $19::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    mem_total_bytes = EXCLUDED.mem_total_bytes, mem_available_bytes = EXCLUDED.mem_available_bytes, swap_total_bytes = EXCLUDED.swap_total_bytes,
+    swap_used_bytes = EXCLUDED.swap_used_bytes, load1_milli = EXCLUDED.load1_milli, load5_milli = EXCLUDED.load5_milli,
+    load15_milli = EXCLUDED.load15_milli, cpu_count = EXCLUDED.cpu_count, cpu_model = EXCLUDED.cpu_model, uptime_seconds = EXCLUDED.uptime_seconds,
+    disk_max_used_percent = EXCLUDED.disk_max_used_percent, disk_max_used_mount = EXCLUDED.disk_max_used_mount,
+    disk_mounts_count = EXCLUDED.disk_mounts_count, inode_max_used_percent = EXCLUDED.inode_max_used_percent,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_resources.received_at <= EXCLUDED.received_at
+`
+
+type GatewayUpsertHostResourcesParams struct {
+	HostID              pgtype.UUID
+	CommandID           pgtype.UUID
+	Status              string
+	ErrorCode           pgtype.Text
+	MemTotalBytes       pgtype.Int8
+	MemAvailableBytes   pgtype.Int8
+	SwapTotalBytes      pgtype.Int8
+	SwapUsedBytes       pgtype.Int8
+	Load1Milli          pgtype.Int8
+	Load5Milli          pgtype.Int8
+	Load15Milli         pgtype.Int8
+	CpuCount            pgtype.Int4
+	CpuModel            pgtype.Text
+	UptimeSeconds       pgtype.Int8
+	DiskMaxUsedPercent  pgtype.Int2
+	DiskMaxUsedMount    pgtype.Text
+	DiskMountsCount     pgtype.Int4
+	InodeMaxUsedPercent pgtype.Int2
+	ObservedAt          pgtype.Timestamptz
+}
+
+// The last resource observation of a host (NEXT-030). Called in the transaction that finishes a linux.resources command as succeeded; an
+// older result (by the hub's clock) never replaces a newer one. A value the agent did not read is NULL. The table's CHECK constraints and
+// trigger enforce the shape and that the command is a succeeded one of this host.
+func (q *Queries) GatewayUpsertHostResources(ctx context.Context, arg GatewayUpsertHostResourcesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayUpsertHostResources,
+		arg.HostID,
+		arg.CommandID,
+		arg.Status,
+		arg.ErrorCode,
+		arg.MemTotalBytes,
+		arg.MemAvailableBytes,
+		arg.SwapTotalBytes,
+		arg.SwapUsedBytes,
+		arg.Load1Milli,
+		arg.Load5Milli,
+		arg.Load15Milli,
+		arg.CpuCount,
+		arg.CpuModel,
+		arg.UptimeSeconds,
+		arg.DiskMaxUsedPercent,
+		arg.DiskMaxUsedMount,
+		arg.DiskMountsCount,
+		arg.InodeMaxUsedPercent,
+		arg.ObservedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const hubGetRunCancel = `-- name: HubGetRunCancel :one
 SELECT requested_at FROM sakuraops.run_cancels WHERE run_id = $1::uuid
 `
