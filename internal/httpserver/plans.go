@@ -182,7 +182,7 @@ func (s *server) listPlans(w http.ResponseWriter, r *http.Request, p *principal)
 			last := rows[limit-1]
 			c := encodeCursor(admin.Cursor{Norm: strconv.FormatInt(last.CreatedAt.Unix(), 10), ID: last.ID})
 			out.NextCursor = &c
-
+			break
 		}
 		out.Items = append(out.Items, toAPIPlan(pl))
 	}

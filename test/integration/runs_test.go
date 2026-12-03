@@ -584,7 +584,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 	if _, ok, _ := a.Claim(ctx, "worker-b", 30*time.Second, time.Now()); ok {
 		t.Fatal("a claimed host run must not be claimed twice")
 	}
-	prep, err := a.Prepare(ctx, c1, time.Now(), nil)
+	prep, err := a.Prepare(ctx, c1, time.Now(), task.AvailabilityFor(task.SimulatorLab))
 	if err != nil || prep.Kind != worker.PrepareSign || prep.CommandID == "" {
 		t.Fatalf("prepare: %+v %v", prep, err)
 	}
@@ -594,7 +594,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 	if err != nil || !ok || c2.Fence != 2 || c2.Owner != "worker-b" {
 		t.Fatalf("takeover: %+v %v %v", c2, ok, err)
 	}
-	prep2, err := a.Prepare(ctx, c2, time.Now(), nil)
+	prep2, err := a.Prepare(ctx, c2, time.Now(), task.AvailabilityFor(task.SimulatorLab))
 	if err != nil || prep2.CommandID != prep.CommandID {
 		t.Fatalf("takeover must reuse the command id: %+v %v", prep2, err)
 	}
@@ -619,7 +619,7 @@ func TestWorkerFencingLateWorkerIsANoOp(t *testing.T) {
 			t.Errorf("late %s: %v", name, err)
 		}
 	}
-	if _, err := a.Prepare(ctx, c1, time.Now(), nil); !errors.Is(err, worker.ErrFenceLost) {
+	if _, err := a.Prepare(ctx, c1, time.Now(), task.AvailabilityFor(task.SimulatorLab)); !errors.Is(err, worker.ErrFenceLost) {
 		t.Errorf("late prepare: %v", err)
 	}
 	if after := rw.val(`SELECT state || '/' || fence || '/' || lease_owner FROM sakuraops.host_runs`); after != before || before != "running/2/worker-b" {
