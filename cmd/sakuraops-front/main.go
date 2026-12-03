@@ -4,15 +4,17 @@
 //   - HTTPS only (TLS 1.2 minimum with ECDHE + AES-GCM or ChaCha20-Poly1305 suites only, TLS 1.3 preferred, ALPN h2 and http/1.1). There is no
 //     plain HTTP listener and no redirect.
 //
-//   - It forwards NOTHING about the client: the hub trusts no forwarding header (docs/dev/auth.md), so Forwarded, X-Forwarded-* and
-//     X-Real-IP from the client are deleted and none is added. The hub sees the front's address as the peer.
+//   - It forwards NO client-supplied identity: Forwarded, X-Forwarded-*, X-Real-IP and every other forwarding or client-address header from the
+//     client are deleted. It adds exactly one header of its own, X-SakuraOps-Client-IP, set once from the actual TCP peer (any inbound copy is
+//     deleted first). The hub honours that header only from this front's fixed address (its -trusted-proxy), and from nobody else.
 //
 //   - Requests whose Host is not the configured public host are refused (421); the hub itself enforces the Origin of every mutation.
 //
 //   - Upgrade requests (WebSocket) are refused: the hub has no such endpoint yet.
 //
-//   - It limits attempts per client address on the login, reauth and password endpoints and answers 429 itself (limiter.go): the hub sees one
-//     address for everybody, so without this one client could lock every login out through the hub's shared per-address throttle.
+//   - It limits attempts per client address on the login, reauth and password endpoints and answers 429 itself (limiter.go). With the hub's
+//     trusted-proxy setting the hub already keeps a throttle bucket per real client; this limiter is defence in depth (and what protects a hub
+//     whose -trusted-proxy is misconfigured, where every client would otherwise share the front's address).
 //
 //   - It adds Strict-Transport-Security to every response and removes Server and X-Powered-By. The hub's own security headers pass through.
 //

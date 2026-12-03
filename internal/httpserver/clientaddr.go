@@ -39,6 +39,10 @@ func ParseTrustedProxy(v string) (netip.Addr, error) {
 		return netip.Addr{}, errors.New("loopback is refused: it would trust every process in the hub's own network namespace")
 	case a.IsMulticast():
 		return netip.Addr{}, errors.New("a multicast address is not a proxy address")
+	case a.IsLinkLocalUnicast():
+		return netip.Addr{}, errors.New("a link-local address is refused: it is only meaningful together with an interface, which the peer comparison drops")
+	case a == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
+		return netip.Addr{}, errors.New("the limited broadcast address is not a proxy address")
 	}
 	return a, nil
 }

@@ -487,6 +487,8 @@ step_lifecycle() {
   refused "preflight refuses a non-numeric port" env SAKURAOPS_LAB_FRONT_PORT=abc "${install}" preflight
   refused "preflight refuses a public front-hub prefix" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=8.8.8 "${install}" preflight
   refused "preflight refuses a malformed front-hub prefix" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250 "${install}" preflight
+  refused "preflight refuses a front-hub prefix with leading zeros" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.099 "${install}" preflight
+  refused "preflight refuses a front-hub prefix with an octet over 255" env SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.300 "${install}" preflight
   refused "preflight refuses a missing secrets directory" env SAKURAOPS_LAB_SECRETS_DIR="${work}/no-such-dir" "${install}" preflight
   rc=0
   "${install}" backup --backup-dir "${root}/inside-repo-backups" >/dev/null 2>&1 || rc=$?

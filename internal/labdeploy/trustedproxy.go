@@ -112,21 +112,30 @@ func checkTrustedProxy(services, networks map[string]any, bad func(string, ...an
 		}
 	}
 
-	// The hub's flag.
-	var found []string
-	cmd := strList(hub["command"])
-	for i, a := range cmd {
-		if a == "-trusted-proxy" || (len(a) > 15 && a[:15] == "-trusted-proxy=") {
-			if a != "-trusted-proxy" || i+1 >= len(cmd) {
-				bad("service hub: -trusted-proxy must be a separate flag and value, never the = form (got %q)", a)
-				continue
+	// The hub's flag. Go's flag package accepts -f, --f, -f=v and --f=v, and the LAST value wins, so the check is not about one spelling: ANY
+	// argument that mentions "trusted-proxy" (any case, any dashes) in the command OR the entrypoint of ANY service counts. The hub must have
+	// exactly one mention, in its command, as the exact separate argument "-trusted-proxy" followed by its value.
+	mentions := func(args []string) int {
+		n := 0
+		for _, a := range args {
+			if strings.Contains(strings.ToLower(a), "trusted-proxy") {
+				n++
 			}
+		}
+		return n
+	}
+	cmd := strList(hub["command"])
+	total := mentions(cmd) + mentions(strList(hub["entrypoint"]))
+	var found []string
+	for i, a := range cmd {
+		if a == "-trusted-proxy" && i+1 < len(cmd) && !strings.Contains(strings.ToLower(cmd[i+1]), "trusted-proxy") {
 			found = append(found, exp(cmd[i+1]))
 		}
 	}
-	if len(found) != 1 {
-		bad("service hub: the command must contain -trusted-proxy exactly once, found %d", len(found))
-	} else {
+	if total != 1 || len(found) != 1 {
+		bad("service hub: the command must mention trusted-proxy exactly once, as the separate arguments -trusted-proxy ADDRESS (no -- or = form, nothing in the entrypoint); found %d mentions and %d well-formed", total, len(found))
+	}
+	if len(found) == 1 {
 		v, err := httpserver.ParseTrustedProxy(found[0])
 		switch {
 		case err != nil || !v.IsValid():
@@ -138,21 +147,19 @@ func checkTrustedProxy(services, networks map[string]any, bad func(string, ...an
 		}
 	}
 	for name, raw := range services {
-		if name == "hub" {
-			continue
-		}
 		s, _ := raw.(map[string]any)
-		for _, a := range append(strList(s["command"]), strList(s["entrypoint"])...) {
-			if a == "-trusted-proxy" || (len(a) > 15 && a[:15] == "-trusted-proxy=") {
-				bad("service %s: only the hub takes -trusted-proxy", name)
-			}
+		if name != "hub" && mentions(append(strList(s["command"]), strList(s["entrypoint"])...)) > 0 {
+			bad("service %s: only the hub takes -trusted-proxy", name)
 		}
+		// An entrypoint override could prepend or repeat flags (the last one wins): only db-bootstrap has one (psql).
+		if _, has := s["entrypoint"]; has && name != "db-bootstrap" {
+			bad("service %s: entrypoint is not allowed (the pinned command line would no longer be the whole command line)", name)
+		}
+		// No service but the front has ANY setting on its front_hub attachment (ipv4_address, ipv6_address, link_local_ips, aliases ...).
 		if name != "front" {
 			if m, ok := s["networks"].(map[string]any); ok {
-				for n, v := range m {
-					if vm, _ := v.(map[string]any); vm != nil && vm["ipv4_address"] != nil && n == "front_hub" {
-						bad("service %s: must not have a fixed address on front_hub", name)
-					}
+				if vm, _ := m["front_hub"].(map[string]any); len(vm) > 0 {
+					bad("service %s: must not set anything (fixed address, aliases) on its front_hub attachment", name)
 				}
 			}
 		}

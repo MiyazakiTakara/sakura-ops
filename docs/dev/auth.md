@@ -130,7 +130,7 @@ separate listener and does **not** use it: it keeps the TCP peer and trusts noth
   peer whose address equals this one address (compared after normalisation), and from nobody else. It is meant for the TLS front of the lab
   deployment at its fixed address on the private `front_hub` network, never for a general proxy: there is no list, no CIDR, no name, no
   automatic trust in any upstream, and `Forwarded`, `X-Forwarded-*`, `X-Real-IP` and every other header are never read. The flag is refused at start
-  when it is a CIDR, a range, a list, a host name, a port or zone, `0.0.0.0`, `::`, multicast or **loopback** (loopback would trust every process
+  when it is a CIDR, a range, a list, a host name, a port or zone, `0.0.0.0`, `::`, multicast, link-local (`169.254/16`, `fe80::/10`), the limited broadcast address or **loopback** (loopback would trust every process
   that shares the hub's own network namespace, and whatever a local port forwarder presents as loopback; the trusted proxy is a different
   container with its own address).
 - **Strict and fail closed.** From the trusted peer the header must be present exactly once and hold exactly one IP literal (no port, no blanks, no

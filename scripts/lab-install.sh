@@ -120,7 +120,7 @@ cmd_preflight() {
   done
   # The private subnet of the front <-> hub link (the hub trusts the front's fixed address .2 in it); a second stack beside this one needs its own.
   n="${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}"
-  if [[ ! "${n}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+  if [[ ! "${n}" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
     problem "SAKURAOPS_LAB_FRONT_HUB_PREFIX=${n}: must be the first three octets of a private IPv4 network, for example 10.250.99"
   else
     o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}"

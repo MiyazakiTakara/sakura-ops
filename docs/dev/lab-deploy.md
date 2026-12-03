@@ -236,9 +236,14 @@ What the design relies on, and what it does not claim:
   **Misconfiguration:** if `-trusted-proxy` names an address that is not the front's, the hub ignores the front's header and attributes everything to the
   front's address: one shared throttle bucket and the front's address in the audit trail (the pre-existing safe behaviour), plus the front's own limiter
   below. Nothing is ever trusted by accident.
+  **Residual risk:** the address is fixed in the compose file, so anyone who can use the Docker API can attach a container with `--ip <prefix>.2` to
+  `front_hub` while the front is stopped and send the header as the trusted peer. That is host-root-equivalent access (the same "everyone who can use
+  `docker` is trusted" assumption as for the secrets) and gains nothing beyond what that user already has; the static address is not a defence
+  against the Docker administrator.
   A second stack beside the first (a restore drill) needs its own front-hub subnet: set `SAKURAOPS_LAB_FRONT_HUB_PREFIX` (preflight checks it is a
   private three-octet prefix; the compose file derives the subnet, the front's address and the hub's flag from it).
-- **The front's own per-client limiter stays as defence in depth** (and covers a hub that is misconfigured or direct access is not involved). The hub's
+- **The front's own per-client limiter stays as defence in depth**, and it is what protects a hub whose `-trusted-proxy` is misconfigured (where every client
+  would share the front's address). The hub's
   throttle keeps a per-address bucket (20 failures, then a lock of 30 s doubling to 15 min, counts forgotten after an hour without attempts), persisted
   in the database. The front limits `POST` to `/api/v1/auth/login`, `/auth/reauth` and `/auth/password` **per client address** (the TCP peer as the front
   sees it; IPv4 per address, IPv6 per /64) with a token bucket: 5 attempts, then one more every 5 minutes, the wait doubling (up to 8x) while the client
