@@ -119,6 +119,10 @@ func (c *Client) renewLoop(ctx context.Context) {
 			wait = check
 		case errors.As(err, &ref) && ref.Code == "renewal_too_early":
 			wait = check
+		case errors.As(err, &ref) && ref.Code == "renewal_unsupported":
+			// A gateway without an issuer socket (or an older one): nothing to retry quickly; look again at the normal interval.
+			c.log.Warn("this gateway does not renew certificates; the certificate will expire unless renewal is enabled or the agent is enrolled again", "retry_in", check.String())
+			wait = check
 		default:
 			c.log.Warn("certificate renewal failed; will retry", "err", errText(err), "retry_in", retry.String())
 			wait = retry + time.Duration(mrand.Int64N(int64(retry/2)+1))

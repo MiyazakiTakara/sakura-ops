@@ -44,6 +44,11 @@ agent (key K, cert C)                gateway (uid G)                            
 * **Peers.** `sakuraops-issuer serve -renew-uid G` (a subset of `-allowed-uid`, disjoint from `-direct-uid`). A renewal peer may only `renew`; every other allowed uid
   (the enrollment process, the lab helper) is refused `renew` with `op_not_allowed`. Renewal is off unless `-renew-uid` is given. The gateway reaches the issuer with
   `-issuer-socket PATH`; without it `AgentHub.Renew` is `Unimplemented`. Nothing about the gateway's database role changes (`TestRoleGrantMatrix` is exact).
+* **Deployment (not enabled by default anywhere).** Renewal needs the gateway's uid in the issuer's `-renew-uid` and the issuer's socket reachable from the gateway (`-issuer-socket`). The
+  `scripts/lab.sh` stack runs every process as one uid (the enrollment path and the renewal peer would be the same uid, which the issuer forbids by design), so it does not enable renewal:
+  its gateway answers `Unimplemented` and agents log `renewal_unsupported` at their normal interval. The Compose lab (#105) has not been changed either (the gateway container would need its own
+  uid in `-renew-uid` and the socket group); both are follow-ups and say nothing about production. Renewal over real processes is proven by
+  `TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects`, which serves the issuer on a second socket whose only peer is the renewal peer.
 * **Database (00029).** `agent_certificates.renewed_from_issuer_key_id/serial` (set at insert, immutable, self-referencing FK); a unique index makes a certificate renewable
   once; the former `UNIQUE (key_fingerprint)` becomes a partial unique index **`WHERE renewed_from_serial IS NULL`** under the same name, so *issuing* one key twice is still
   refused (`key_reused`), also after renewals exist. The guard trigger (SECURITY DEFINER, any role) forces a renewal row to be the direct successor of an **unrevoked**
