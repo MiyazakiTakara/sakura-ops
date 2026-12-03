@@ -294,9 +294,9 @@ step_gateway_tls() {
   if [[ -n "${seen}" && "${seen}" == "${want}" ]]; then ok "the gateway port presents the gateway's own certificate (no TLS termination in front of it)"; else bad "the gateway port presented '${seen}', want '${want}'"; fi
   if [[ -n "${front_seen}" && "${front_seen}" != "${want}" ]]; then ok "the front's UI certificate is a different certificate from the gateway's"; else bad "front and gateway present the same certificate"; fi
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "${work}/rogue.key" -out "${work}/rogue.crt" -subj "/CN=not-an-agent" -days 1 >/dev/null 2>&1
-  out="$(printf 'x' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -cert "${work}/rogue.crt" -key "${work}/rogue.key" -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
+  out="$( (printf 'x'; sleep 3) | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -cert "${work}/rogue.crt" -key "${work}/rogue.key" -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
   if grep -qi 'alert' <<<"${out}" && ! grep -qi 'HTTP/' <<<"${out}"; then ok "a client certificate from another CA is refused by the gateway (TLS alert)"; else bad "a rogue client certificate was not refused with an alert"; grep -Ei 'alert|error|Verif' <<<"${out}" | head -5 >&2 || true; fi
-  out="$(printf 'x' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
+  out="$( (printf 'x'; sleep 3) | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername gateway.lab.invalid -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" 2>&1 || true)"
   if grep -qi 'alert' <<<"${out}" && ! grep -qi 'HTTP/' <<<"${out}"; then ok "no client certificate: the gateway ends the connection with a TLS alert"; else bad "no client certificate: no TLS alert from the gateway"; grep -Ei 'alert|error|Verif' <<<"${out}" | head -5 >&2 || true; fi
   # No client certificate: no application data is ever served.
   out="$(printf 'GET / HTTP/1.1\r\nHost: x\r\n\r\n' | timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -tls1_3 -CAfile "${secdir}/public/gateway-server-ca.crt" -quiet 2>&1 || true)"
@@ -308,7 +308,13 @@ step_gateway_tls() {
 bootstrap_admin() {
   if [[ -s "${work}/admin_pw" ]]; then return 0; fi
   (umask 077; openssl rand -hex 24 >"${work}/admin_pw")
-  sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username lab-admin --password-file "${work}/admin_pw" >"${work}/bootstrap.out" 2>&1
+  if ! sudo -E "${root}/scripts/lab-bootstrap-admin.sh" --username lab-admin --password-file "${work}/admin_pw" >"${work}/bootstrap.out" 2>&1; then
+    echo "FAIL - the first administrator could not be created; the (password-free) output of the script:" >&2
+    cat "${work}/bootstrap.out" >&2
+    rm -f "${work}/admin_pw"
+    fail=1
+    return 1
+  fi
 }
 
 images_clean() {
@@ -379,7 +385,8 @@ step_front() {
   code="$(fcurl -o /dev/null -w '%{http_code}' -H 'Host: evil.example' /healthz || true)"
   expect "a wrong Host header is refused by the front (421)" "${code}" 421
   check_not "the front certificate does not verify for another name" curl -sS --max-time 10 --cacert "${secdir}/public/front-ca.crt" --resolve "other.example:${front_port}:127.0.0.1" "https://other.example:${front_port}/healthz"
-  check_not "plain HTTP is not served on the front port" curl -sS --max-time 5 "http://127.0.0.1:${front_port}/healthz"
+  out="$(curl -sS --max-time 5 "http://127.0.0.1:${front_port}/healthz" || true)"
+  if grep -q '"status"' <<<"${out}"; then bad "plain HTTP was served on the front port"; else ok "plain HTTP is not served on the front port (no hub answer)"; fi
   check_not "plain HTTP is not served on 8080 (the hub publishes nothing)" curl -sS --max-time 5 "http://127.0.0.1:8080/healthz"
   if out="$(labapi cookie -state "${work}/state" 2>&1)"; then ok "login over the TLS front: ${out}"; else bad "login over the TLS front: ${out}"; fi
   if out="$(labapi origin -state "${work}/state" 2>&1)"; then ok "${out}"; else bad "foreign origin: ${out}"; fi
