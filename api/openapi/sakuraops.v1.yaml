@@ -2227,8 +2227,10 @@ paths:
         Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
         confirmation; session only. Revokes EVERY still-valid certificate of the agent that carries the same key as the named one (its ancestors and its renewals: a renewal re-certifies the same key, so none may stay valid), leaves the
         identity active and bumps the host's `policy_rev`; audited as `agent.cert_revoke` with the serial. The gateway refuses the
-        certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default); the agent
-        can still connect with a certificate that is not in that chain. A key that is compromised needs `revokeAgent` (the whole
+        certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default). Every certificate
+        of an agent carries the same key, so this normally leaves the agent with no valid certificate while its identity stays active:
+        there is no in-place recovery (the key cannot be certified again and a new invite is refused for an active identity). Recover by
+        `revokeAgent` (de-enrol), then a reinstall and a new enrollment. A key that is compromised needs `revokeAgent` (the whole
         identity) instead. 404 for an unknown agent, a hidden host or a serial the agent does not have; 409 `already_revoked`
         when the identity is revoked or nothing in the chain is left to revoke.
       security:

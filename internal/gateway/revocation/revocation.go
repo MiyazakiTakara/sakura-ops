@@ -13,7 +13,8 @@
 // Caching policy (the only one): by default NONE, every call reads the database. An optional cache keeps only "good" answers,
 // for at most CacheTTL (hard limit 30 s) and never past the certificate's expiry; a refusal is never cached. The maximum
 // revocation latency of a replica is therefore CacheTTL (0 by default) plus the interval at which the gateway rechecks its open
-// streams. Raising CacheTTL is a conscious trade of latency for database load and must be documented where it is set.
+// streams. A cached verdict is returned whole, including the host state and host id, so all of it can be up to CacheTTL old
+// (production sets no cache: TTL 0). Raising CacheTTL is a conscious trade of latency for database load and must be documented where it is set.
 package revocation
 
 import (
@@ -85,10 +86,15 @@ type Checker struct {
 	ttl  time.Duration
 	now  func() time.Time
 	mu   sync.Mutex
-	good map[key]time.Time // key -> valid until
+	good map[key]cached // key -> verdict and its validity
 }
 
 type key struct{ issuer, serial, agent string }
+
+type cached struct {
+	until time.Time
+	res   Result // the whole verdict, so a hit equals a fresh answer (HostID included)
+}
 
 var _ agentident.RevocationChecker = (*Checker)(nil)
 
@@ -103,7 +109,7 @@ func New(src Source, o Options) (*Checker, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Checker{src: src, ttl: o.CacheTTL, now: o.Now, good: map[key]time.Time{}}, nil
+	return &Checker{src: src, ttl: o.CacheTTL, now: o.Now, good: map[key]cached{}}, nil
 }
 
 // MaxLatency is the longest a revocation can stay unnoticed by this checker itself (its cache TTL).
@@ -116,10 +122,10 @@ func (c *Checker) Lookup(ctx context.Context, issuerKeyID, serial, agentID strin
 	now := c.now()
 	if c.ttl > 0 {
 		c.mu.Lock()
-		until, ok := c.good[k]
+		hit, ok := c.good[k]
 		c.mu.Unlock()
-		if ok && now.Before(until) {
-			return Result{Status: Good, AgentID: agentID}, nil
+		if ok && now.Before(hit.until) {
+			return hit.res, nil
 		}
 	}
 	row, found, err := c.src.LookupAgentCertificate(ctx, issuerKeyID, serial)
@@ -134,9 +140,9 @@ func (c *Checker) Lookup(ctx context.Context, issuerKeyID, serial, agentID strin
 		}
 		c.mu.Lock()
 		if len(c.good) >= maxCacheEntries {
-			c.good = map[key]time.Time{}
+			c.good = map[key]cached{}
 		}
-		c.good[k] = until
+		c.good[k] = cached{until: until, res: res}
 		c.mu.Unlock()
 	}
 	return res, nil
