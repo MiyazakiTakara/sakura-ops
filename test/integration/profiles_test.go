@@ -223,7 +223,7 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 	if rr := e.as(bob, "GET", "/api/v1/profiles/linux-basic/versions/1", nil); rr.hdr.Get("ETag") != `"`+pv.Digest+`"` {
 		t.Errorf("ETag %q", rr.hdr.Get("ETag"))
 	}
-	for path, code := range map[string]int{"/api/v1/profiles/nope": 404, "/api/v1/profiles/linux-basic/versions/3": 404,
+	for path, code := range map[string]int{"/api/v1/profiles/nope": 404, "/api/v1/profiles/linux-basic/versions/4": 404,
 		"/api/v1/profiles/linux-basic/versions/0": 404, "/api/v1/profiles?limit=0": 400, "/api/v1/profiles?cursor=!!": 400} {
 		if rr := e.as(bob, "GET", path, nil); rr.code != code {
 			t.Errorf("%s: %d %s", path, rr.code, rr.body)
@@ -240,10 +240,10 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 
 	// A second start of the hub on the same database loads nothing new (idempotent).
 	res, err := e.prof.SyncBuiltins(context.Background())
-	if err != nil || res.Inserted != 0 || res.Unchanged != 2 {
+	if err != nil || res.Inserted != 0 || res.Unchanged != 3 {
 		t.Fatalf("resync: %+v %v", res, err)
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.profile_versions`); n != 2 {
+	if n := e.count(`SELECT count(*) FROM sakuraops.profile_versions`); n != 3 {
 		t.Fatalf("versions: %d", n)
 	}
 
@@ -260,7 +260,7 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 		t.Fatal("drift changed the stored version")
 	}
 	// A bumped version is accepted as a new immutable version; the old ones stay and no host moves (version 2 is the shipped linux-resources@2 one).
-	bumped := compileProfile(t, e, strings.Replace(doc, `"version": 1,`, `"version": 3,`, 1))
+	bumped := compileProfile(t, e, strings.Replace(doc, `"version": 1,`, `"version": 4,`, 1))
 	svc = newProfilesSvc(t, e.st, []*profiles.Definition{bumped})
 	if res, err := svc.SyncBuiltins(context.Background()); err != nil || res.Inserted != 1 {
 		t.Fatalf("v2: %+v %v", res, err)
@@ -273,7 +273,7 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 func mustProfileDoc(t testing.TB) []byte {
 	t.Helper()
 	docs, err := builtin.ProfileDocs()
-	if err != nil || len(docs) != 2 {
+	if err != nil || len(docs) != 3 {
 		t.Fatalf("embedded profiles: %v %d", err, len(docs))
 	}
 	for _, d := range docs {
@@ -393,7 +393,7 @@ func TestNewHostGetsLinuxBasicAndAssignmentIsExplicit(t *testing.T) {
 	if h.PolicyRev != 1 || tag != `"m1-p1"` {
 		t.Fatalf("creation must not bump policy_rev: %d %s", h.PolicyRev, tag)
 	}
-	if hostAuditCount(e, "host.create") != 1 || !strings.Contains(e.audit("host.create")[0].Details, "linux-basic@2") {
+	if hostAuditCount(e, "host.create") != 1 || !strings.Contains(e.audit("host.create")[0].Details, "linux-basic@3") {
 		t.Fatal("creation audit must name the default profile")
 	}
 	if got := decode[apitypes.Host](t, e.getHost(a, h.Id)); got.Profile == nil || got.Profile.Slug != "linux-basic" {
@@ -631,7 +631,7 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 		// Nothing becomes runnable on a pending host. The tasks whose adapters exist (NEXT-022) say so; the others still lack an adapter.
 		wantReason := "adapter_not_accepted"
 		switch tk.Slug {
-		case "agent-ping", "agent-version", "linux-facts", "linux-resources":
+		case "agent-ping", "agent-version", "linux-facts", "linux-resources", "linux-status", "linux-updates-status":
 			wantReason = "host_not_active"
 		}
 		if tk.Runnable || tk.Reason == nil || string(*tk.Reason) != wantReason || tk.Risk != "D0" || tk.Digest != e.taskDigest(tk.Slug, tk.Version) {

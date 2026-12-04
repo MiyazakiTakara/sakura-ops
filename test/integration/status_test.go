@@ -169,7 +169,6 @@ func TestHostStatusTablesInvariantsTriggerAndGrants(t *testing.T) {
 		t.Fatalf("status row: %d", n)
 	}
 	// A linux.updates.status command stores its own table; the other action's command cannot write it (trigger).
-	uc, ua := cmd(d.e.mustPlan(d.bob, planBodyV("linux-updates-status", 1, nil, d.host.Id)))
 	rc, ra := cmd(d.e.mustPlan(d.bob, planBodyV("linux-resources", 2, nil, d.host.Id)))
 	if err := finish(ra, rc, server.EventReport{Updates: &server.HostUpdates{Status: "ok", Source: "apt", State: "ok", Upgradable: i32(3), Security: i32(1), ObservedAt: time.Now()}}); err == nil {
 		t.Error("a linux.resources command wrote host_updates")
@@ -177,9 +176,19 @@ func TestHostStatusTablesInvariantsTriggerAndGrants(t *testing.T) {
 	if n := d.count(`SELECT count(*) FROM sakuraops.host_updates`); n != 0 {
 		t.Fatalf("rows after the refused write: %d", n)
 	}
+	if err := finish(ra, rc, server.EventReport{}); err != nil { // the host's next command waits for this one to finish
+		t.Fatal(describe(err))
+	}
+	uc, ua := cmd(d.e.mustPlan(d.bob, planBodyV("linux-updates-status", 1, nil, d.host.Id)))
 	// Security count above the total is refused by the table, not stored.
 	if err := finish(ua, uc, server.EventReport{Updates: &server.HostUpdates{Status: "ok", Source: "apt", State: "ok", Upgradable: i32(1), Security: i32(2), ObservedAt: time.Now()}}); err == nil {
 		t.Error("security_count above upgradable_count was stored")
+	}
+	if err := finish(ua, uc, server.EventReport{Updates: &server.HostUpdates{Status: "ok", Source: "apt", State: "ok", Upgradable: i32(3), Security: i32(1), CacheAgeSeconds: func() *int64 { v := int64(60); return &v }(), ObservedAt: time.Now()}}); err != nil {
+		t.Fatal(describe(err))
+	}
+	if n := d.count(`SELECT count(*) FROM sakuraops.host_updates WHERE upgradable_count = 3 AND security_count = 1 AND cache_age_seconds = 60`); n != 1 {
+		t.Fatalf("updates row: %d", n)
 	}
 	for _, q := range []string{
 		`UPDATE sakuraops.host_status SET status = 'ok', error_code = NULL`, // ok needs every part known
