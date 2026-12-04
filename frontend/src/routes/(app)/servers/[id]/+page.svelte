@@ -258,6 +258,7 @@
 					{auth}
 					{reauth}
 					hostId={h.id}
+					hostState={h.state}
 					alias={h.alias}
 					canManage={canManage && h.state !== 'retired'}
 					onstatus={(m) => void say(m)}

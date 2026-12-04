@@ -4,15 +4,11 @@
 	// that is a hint: the server authorises the call and a 403 is shown as such.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getContext, onMount, tick, untrack } from 'svelte';
+	import { getContext, onMount, untrack } from 'svelte';
 	import '../../../lib/account/account.css';
-	import ReauthDialog from '../../../lib/account/ReauthDialog.svelte';
-	import { Reauth } from '../../../lib/account/reauth.svelte';
 	import { listGroups, type Group } from '../../../lib/api/admin';
-	import type { Host } from '../../../lib/api/hosts';
 	import { dataOf } from '../../../lib/api/resource';
 	import { AUTH_KEY, type AuthStore } from '../../../lib/auth/store.svelte';
-	import AddHostDialog from '../../../lib/hosts/AddHostDialog.svelte';
 	import '../../../lib/hosts/hosts.css';
 	import HostFilters from '../../../lib/hosts/HostFilters.svelte';
 	import { HostList } from '../../../lib/hosts/listStore.svelte';
@@ -31,7 +27,6 @@
 	import StaleBanner from '../../../lib/shell/StaleBanner.svelte';
 
 	const auth = getContext<AuthStore>(AUTH_KEY);
-	const reauth = new Reauth(auth);
 	const list = new HostList(auth, NO_FILTERS);
 
 	const filters = $derived(parseFilters(page.url.searchParams));
@@ -42,9 +37,6 @@
 	const stale = $derived(list.state.kind === 'stale' ? list.state : null);
 
 	let groups = $state<Group[]>([]);
-	let adding = $state(false);
-	let created = $state<Host | null>(null);
-	let statusEl = $state<HTMLElement>();
 
 	$effect(() => {
 		void key;
@@ -61,14 +53,6 @@
 
 	function setFilters(f: Filters): void {
 		void goto(`/servers${toSearch(f)}`, { replace: true, reset: false });
-	}
-
-	async function afterCreate(h: Host): Promise<void> {
-		adding = false;
-		created = h;
-		await list.refresh();
-		await tick();
-		statusEl?.focus();
 	}
 </script>
 
@@ -87,25 +71,10 @@
 			<h1>Serwery</h1>
 			{#if canAdd}
 				<div class="acc-actions">
-					<button type="button" class="acc-btn acc-btn-primary" onclick={() => (adding = true)}>
-						Dodaj serwer
-					</button>
+					<a class="acc-btn acc-btn-primary" href="/servers/add">Dodaj serwer</a>
 				</div>
 			{/if}
 		</div>
-
-		{#if created}
-			<p
-				class="acc-notice"
-				role="status"
-				tabindex="-1"
-				bind:this={statusEl}
-				data-testid="host-created"
-			>
-				Dodano serwer {created.alias} (oczekuje na agenta).
-				<a href={`/servers/${encodeURIComponent(created.id)}`}>Otwórz kartę serwera</a>
-			</p>
-		{/if}
 
 		{#if list.state.kind === 'forbidden'}
 			<ResourceNotice
@@ -155,13 +124,7 @@
 									: 'To konto nie widzi żadnego serwera. Zakres widoczności ustala administrator przez grupy.'}
 							</p>
 							{#if canAdd}
-								<button
-									type="button"
-									class="acc-btn acc-btn-primary"
-									onclick={() => (adding = true)}
-								>
-									Dodaj pierwszy serwer
-								</button>
+								<a class="acc-btn acc-btn-primary" href="/servers/add">Dodaj pierwszy serwer</a>
 							{/if}
 						{/if}
 					</section>
@@ -192,9 +155,4 @@
 			{/if}
 		{/if}
 	</div>
-
-	{#if adding}
-		<AddHostDialog {auth} {reauth} oncreated={afterCreate} oncancel={() => (adding = false)} />
-	{/if}
-	<ReauthDialog {reauth} />
 {/if}

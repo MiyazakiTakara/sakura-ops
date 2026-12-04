@@ -349,6 +349,33 @@ func (e EnrollmentClosedReason) Valid() bool {
 	}
 }
 
+// Defines values for EnrollmentConfigMissing.
+const (
+	ControllerUrl     EnrollmentConfigMissing = "controller_url"
+	GatewayAddress    EnrollmentConfigMissing = "gateway_address"
+	GatewayServerName EnrollmentConfigMissing = "gateway_server_name"
+	MinVersion        EnrollmentConfigMissing = "min_version"
+	TrustKeys         EnrollmentConfigMissing = "trust_keys"
+)
+
+// Valid indicates whether the value is a known member of the EnrollmentConfigMissing enum.
+func (e EnrollmentConfigMissing) Valid() bool {
+	switch e {
+	case ControllerUrl:
+		return true
+	case GatewayAddress:
+		return true
+	case GatewayServerName:
+		return true
+	case MinVersion:
+		return true
+	case TrustKeys:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EnrollmentState.
 const (
 	EnrollmentStateActive              EnrollmentState = "active"
@@ -1767,6 +1794,49 @@ type EnrollmentCertificate struct {
 
 // EnrollmentClosedReason defines model for EnrollmentClosedReason.
 type EnrollmentClosedReason string
+
+// EnrollmentConfig defines model for EnrollmentConfig.
+type EnrollmentConfig struct {
+	// CommandReady True only when `missing` is empty. Whether the install command can be shown as complete.
+	CommandReady bool `json:"command_ready"`
+
+	// ControllerCaSha256 SHA-256 of the CA certificate file the host must pass as `--controller-ca`; compare it with the file on the host.
+	ControllerCaSha256 *string `json:"controller_ca_sha256,omitempty"`
+
+	// ControllerUrl Where the host reaches the enrollment listener (`--controller`).
+	ControllerUrl *string `json:"controller_url,omitempty"`
+
+	// GatewayAddress `--gateway-address`.
+	GatewayAddress  *string `json:"gateway_address,omitempty"`
+	GatewayCaSha256 *string `json:"gateway_ca_sha256,omitempty"`
+
+	// GatewayServerName `--gateway-server-name`.
+	GatewayServerName *string `json:"gateway_server_name,omitempty"`
+
+	// MinVersion The lowest acceptable release version (`--min-version`, anti-downgrade).
+	MinVersion *string                   `json:"min_version,omitempty"`
+	Missing    []EnrollmentConfigMissing `json:"missing"`
+
+	// ReleaseKeyId The release key id (`--release-key-id`). ABSENT before the key ceremony: the panel then says so and does not invent one.
+	ReleaseKeyId *string `json:"release_key_id,omitempty"`
+
+	// TrustKeys The command-signing public keys the host pins (`--trust-key ID=HEX`). Absent or empty when not configured.
+	TrustKeys *[]EnrollmentConfigTrustKey `json:"trust_keys,omitempty"`
+
+	// VerifierSha256 SHA-256 of the `sakuraops-release` verifier binary (`--verifier-sha256`). Absent when not configured.
+	VerifierSha256 *string `json:"verifier_sha256,omitempty"`
+}
+
+// EnrollmentConfigMissing defines model for EnrollmentConfig.Missing.
+type EnrollmentConfigMissing string
+
+// EnrollmentConfigTrustKey defines model for EnrollmentConfigTrustKey.
+type EnrollmentConfigTrustKey struct {
+	KeyId string `json:"key_id"`
+
+	// PublicKey The 32 raw bytes of the Ed25519 public key as lower-case hex. Public.
+	PublicKey string `json:"public_key"`
+}
 
 // EnrollmentCreated defines model for EnrollmentCreated.
 type EnrollmentCreated struct {

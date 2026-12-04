@@ -93,6 +93,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"GET /api/v1/profiles/{slug}/versions/{version} host.read any-scope token",
 		"POST /api/v1/hosts/{host_id}/agent-identity enrollment.manage reauth",
 		"GET /api/v1/hosts/{host_id}/agent host.read any-scope hidden token",
+		"GET /api/v1/enrollment-config enrollment.manage",
 		"GET /api/v1/enrollments enrollment.manage",
 		"POST /api/v1/enrollments enrollment.manage reauth",
 		"GET /api/v1/enrollments/{enrollment_id} enrollment.manage",

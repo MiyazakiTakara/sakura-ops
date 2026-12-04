@@ -28,6 +28,8 @@ func (s *server) registerEnrollments(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/enrollments",
 		ep(http.MethodGet, read, s.listEnrollments),
 		ep(http.MethodPost, manage, s.createEnrollment))
+	// Static public values the wizard builds the host command from (NEXT-026); needs no service, only the permission.
+	s.route(mux, "/api/v1/enrollment-config", ep(http.MethodGet, Needs(authz.EnrollmentManage), s.getEnrollmentConfig))
 	s.route(mux, "/api/v1/enrollments/{enrollment_id}", ep(http.MethodGet, read, s.getEnrollment))
 	s.route(mux, "/api/v1/enrollments/{enrollment_id}/revoke", ep(http.MethodPost, manage, s.revokeEnrollment))
 	s.route(mux, "/api/v1/enrollments/{enrollment_id}/approve", ep(http.MethodPost, manage, s.approveEnrollment))
@@ -238,4 +240,33 @@ func (s *server) approveEnrollment(w http.ResponseWriter, r *http.Request, p *pr
 		return
 	}
 	writeJSON(w, http.StatusOK, toAPIEnrollment(inv))
+}
+
+// getEnrollmentConfig answers with what the operator configured and nothing else: a value that is not configured is absent, never a
+// default. The document was validated when the hub started (internal/enrollinfo), so every value is safe to show in a command line.
+func (s *server) getEnrollmentConfig(w http.ResponseWriter, r *http.Request, p *principal) {
+	i := s.enrollInfo
+	out := apitypes.EnrollmentConfig{Missing: []apitypes.EnrollmentConfigMissing{}}
+	str := func(v string) *string {
+		if v == "" {
+			return nil
+		}
+		return &v
+	}
+	out.ControllerUrl, out.ControllerCaSha256 = str(i.ControllerURL), str(i.ControllerCASHA)
+	out.GatewayAddress, out.GatewayServerName, out.GatewayCaSha256 = str(i.GatewayAddress), str(i.GatewayServerName), str(i.GatewayCASHA)
+	out.ReleaseKeyId, out.VerifierSha256, out.MinVersion = str(i.ReleaseKeyID), str(i.VerifierSHA), str(i.MinVersion)
+	if len(i.TrustKeys) > 0 {
+		keys := make([]apitypes.EnrollmentConfigTrustKey, 0, len(i.TrustKeys))
+		for _, k := range i.TrustKeys {
+			keys = append(keys, apitypes.EnrollmentConfigTrustKey{KeyId: k.KeyID, PublicKey: k.PublicKey})
+		}
+		out.TrustKeys = &keys
+	}
+	for _, m := range i.Missing() {
+		out.Missing = append(out.Missing, apitypes.EnrollmentConfigMissing(m))
+	}
+	out.CommandReady = len(out.Missing) == 0
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
 }
