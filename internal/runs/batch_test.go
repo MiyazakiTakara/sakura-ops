@@ -10,14 +10,14 @@ import (
 
 func TestSanitizeStripsControlAndFormatCharacters(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain":                  "plain",
-		"a\x00b\x07c":            "abc",
-		"line1\nline2\ttab\r":    "line1 line2 tab ",
-		"zero​width":             "zerowidth",
-		"rtl‮override":           "rtloverride",
-		"esc\x1b[31mred":         "esc[31mred",
-		"żółć":                   "żółć",
-		strings.Repeat("a", 600): strings.Repeat("a", MaxCell),
+		"plain":                       "plain",
+		"a\x00b\x07c":                 "abc",
+		"line1\nline2\ttab\r":         "line1 line2 tab ",
+		"zero" + "\u200b" + "width":   "zerowidth",
+		"rtl" + "\u202e" + "override": "rtloverride",
+		"esc\x1b[31mred":              "esc[31mred",
+		"żółć":                        "żółć",
+		strings.Repeat("a", 600):      strings.Repeat("a", MaxCell),
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
@@ -66,7 +66,7 @@ func TestExportIsSanitizedInBothFormats(t *testing.T) {
 		Outcome: "failed", Effect: "none", Code: "=HYPERLINK(\"x\")",
 		Outputs: map[string]any{"api_token": "abcd", "addr": "10.1.2.3", "note": "reach 192.168.0.9 now", "pub": "8.8.8.8", "n": int64(-5), "ok": true},
 	}}}})
-	ex := BuildExport(r, "echo@1", func(string) string { return "=evil‮" })
+	ex := BuildExport(r, "echo@1", func(string) string { return "=evil" + "\u202e" })
 	if ex.Hosts[0].Host != "=evil" {
 		t.Fatalf("host: %q", ex.Hosts[0].Host)
 	}
