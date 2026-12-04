@@ -2304,6 +2304,34 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollment-config:
+    get:
+      tags: [enrollments]
+      operationId: getEnrollmentConfig
+      summary: The public values the host command of the "Add server" wizard is built from
+      description: |
+        Needs `enrollment.manage` globally; session only. Read-only and additive. Returns what the operator configured in the
+        hub's enrollment information file (`-enrollment-info-file`): the enrollment listener URL, the gateway address and TLS name,
+        the SHA-256 fingerprints of the two CA certificates the host must pin, the public command-signing keys, the release key id,
+        the SHA-256 of the release verifier and the minimum release version. Every value is public and none is a secret (no token,
+        no private key, no password). A value that is not configured is ABSENT (never a default, never invented); `missing` names
+        what the install command lacks and `command_ready` is true only when nothing is missing. Without the file every value is
+        absent. Never cached.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The configured values, possibly none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentConfig"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/enrollments:
     get:
       tags: [enrollments]
@@ -4623,6 +4651,69 @@ components:
           type: integer
           minimum: 1
           description: The host's policy revision after the bump.
+    EnrollmentConfigTrustKey:
+      type: object
+      additionalProperties: false
+      required: [key_id, public_key]
+      properties:
+        key_id:
+          type: string
+          pattern: "^ed25519:[0-9a-f]{32}$"
+        public_key:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The 32 raw bytes of the Ed25519 public key as lower-case hex. Public.
+    EnrollmentConfig:
+      type: object
+      additionalProperties: false
+      required: [command_ready, missing]
+      properties:
+        controller_url:
+          type: string
+          pattern: "^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?$"
+          description: Where the host reaches the enrollment listener (`--controller`).
+        controller_ca_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: SHA-256 of the CA certificate file the host must pass as `--controller-ca`; compare it with the file on the host.
+        gateway_address:
+          type: string
+          pattern: "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}$"
+          description: "`--gateway-address`."
+        gateway_server_name:
+          type: string
+          pattern: "^[A-Za-z0-9.:-]{1,253}$"
+          description: "`--gateway-server-name`."
+        gateway_ca_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        trust_keys:
+          type: array
+          maxItems: 8
+          description: The command-signing public keys the host pins (`--trust-key ID=HEX`). Absent or empty when not configured.
+          items:
+            $ref: "#/components/schemas/EnrollmentConfigTrustKey"
+        release_key_id:
+          type: string
+          pattern: "^rel-ed25519:[0-9a-f]{32}$"
+          description: |
+            The release key id (`--release-key-id`). ABSENT before the key ceremony: the panel then says so and does not invent one.
+        verifier_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: SHA-256 of the `sakuraops-release` verifier binary (`--verifier-sha256`). Absent when not configured.
+        min_version:
+          type: string
+          pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"
+          description: The lowest acceptable release version (`--min-version`, anti-downgrade).
+        command_ready:
+          type: boolean
+          description: True only when `missing` is empty. Whether the install command can be shown as complete.
+        missing:
+          type: array
+          items:
+            type: string
+            enum: [controller_url, gateway_address, gateway_server_name, trust_keys, min_version]
     RevokeAgentCertificateResult:
       type: object
       additionalProperties: false

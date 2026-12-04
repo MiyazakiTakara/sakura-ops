@@ -27,6 +27,8 @@ Hasło tymczasowego admina leży na hoście dev w pliku z prawami 0600 (ścieżk
 | 8 | Safari | Pełna ścieżka 1–7 w prawdziwym Safari (testy CI używają Playwright WebKit, nie Safari) | macOS, iOS |
 | 9 | Wysoki kontrast | Tryby forced-colors / wysoki kontrast: widoczny fokus, ramki przycisków, stany błędów, przycisk zamknięcia okna skr | Windows (kontrast), macOS (zwiększony kontrast) |
 | 10 | skr type-ahead | Szybkie pisanie zaraz po `go serwery`; znaki nie giną; `logout` + szybkie `tak` nie wylogowuje (pytanie czeka) | dowolne |
+| 11 | Czytnik ekranu: kreator „Dodaj serwer” | `/servers/add` do końca na labowym hubie: ogłoszenia zmian etapu (zgłoszenie serwera, licznik błędnych odcisków, zatwierdzenie, agent połączony), fokus na nagłówku nowego etapu, token odczytany raz i niedostępny po odświeżeniu, polecenia jako pola tekstowe, sekcja weryfikacji wydania | NVDA + Firefox/Chrome (Windows), VoiceOver + Safari (macOS, iOS) |
+| 12 | Kreator na prawdziwym hoście | Świeża VM Ubuntu 24.04 i Oracle Linux 8 (SELinux enforcing): kreator, polecenie `--check` i instalacja wklejone z panelu, odcisk przepisany z konsoli, host aktywny i online; błędny odcisk, wygasłe zaproszenie, zły CA. Czas od zaproszenia do online (NEXT-029) | VM w homelabie |
 
 ## Zapis wyniku
 
