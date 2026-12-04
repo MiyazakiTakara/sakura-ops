@@ -134,7 +134,12 @@ func TestDeliveryAgentRestartResendsTheResultWithoutRunningItAgain(t *testing.T)
 	d.eventually(t, 30*time.Second, "the report", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.events >= 2 })
 	ag.kill()
 	d.waitConn(t, 20*time.Second, "offline", status("offline"))
-	l.set(func(l *lossy) { l.swallowAck, l.swallowAll = false, false })
+	// The restarted agent may resend the journalled result before the hub re-offers the command; then the result commits
+	// and no re-offer follows. Both orders are correct, but this test asserts the re-offer path, so events wait for it.
+	l.set(func(l *lossy) {
+		l.swallowAck, l.swallowAll = false, false
+		l.holdEventsUntilOffer, l.offered = true, make(chan struct{})
+	})
 	ag2 := d.startAgent(t, cfg)
 	d.waitRun(t, run.Id, 90*time.Second, "succeeded")
 	if got := d.q(`SELECT string_agg(seq || kind, ',' ORDER BY seq) FROM sakuraops.command_events WHERE command_id = (SELECT command_id FROM sakuraops.commands ORDER BY created_at LIMIT 1)`); got != "1started,2result" {
