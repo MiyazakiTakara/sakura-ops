@@ -1,0 +1,5 @@
+# The release the owner INSTALLED on the lab VM (issue #105, docs/dev/lab-deploy.md "First install (exact steps)"): the full 40-character commit.
+# scripts/lab-upgrade-drill.sh installs exactly this commit with ITS OWN scripts, seeds state, then updates to the checked-out commit with the
+# documented update steps (CI job "Lab Upgrade Drill", .github/workflows/lab-upgrade.yml). The only line that is not a comment is the commit.
+# Change it only when the owner installs a different release; the drill then proves the upgrade from that one. It is data, not a secret.
+99142e7e31464e33704fac81c34f74cc0d65e5a6
