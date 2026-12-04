@@ -53,3 +53,24 @@ func TestServerRefusesInfoToTheRenewalPeerOnTheSocket(t *testing.T) {
 		t.Fatalf("info for an allowed uid: %v", err)
 	}
 }
+
+// Review L1, second cause: an operator lowered -validity, so the successor would end strictly BEFORE the predecessor.
+func TestRenewalWithLoweredValidityIsRefusedBeforeSigning(t *testing.T) {
+	e := newEnv(t, Config{DirectUIDs: []uint32{directUID}, RenewUIDs: []uint32{renewUID}, Validity: 7 * 24 * time.Hour})
+	e.st.revoked = map[string]bool{}
+	csr, _ := newCSR(t)
+	c, err := e.svc.Issue(context.Background(), directUID, agentA, csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowered, err := New(e.ca, e.st, Config{DirectUIDs: []uint32{directUID}, RenewUIDs: []uint32{renewUID}, Validity: 48 * time.Hour, Now: func() time.Time { return e.clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clock = c.NotBefore.Add(c.NotAfter.Sub(c.NotBefore)/2 + time.Second) // 84h in: now+48h is before the predecessor's end
+	n := len(e.st.recs)
+	_, err = lowered.Renew(context.Background(), renewUID, agentA, csr, c.IssuerKeyID, c.Serial)
+	if got := refusalCode(err); got != issuerwire.CodeRenewalNotExtending || len(e.st.recs) != n {
+		t.Fatalf("code %q err %v records %d->%d", got, err, n, len(e.st.recs))
+	}
+}

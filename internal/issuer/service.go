@@ -79,8 +79,8 @@ var (
 	ErrHostState      = errors.New("issuer: host is not eligible")   // same, for the host
 	// ErrRenewalRace: another renewal of the same certificate committed first (one successor per certificate); the service re-reads and answers idempotently.
 	ErrRenewalRace = errors.New("issuer: certificate already renewed")
-	// ErrRenewalPredecessor: the database guard found the predecessor revoked (a revoke won the race).
-	ErrRenewalPredecessor = errors.New("issuer: renewal predecessor is revoked")
+	// ErrRenewalPredecessor: the database guard refused the successor: the predecessor is revoked (a revoke won the race), expired, or the successor does not end later.
+	ErrRenewalPredecessor = errors.New("issuer: renewal guard refused the predecessor (revoked, expired or not later)")
 )
 
 // Store is the issuer's persistence (internal/issuer/sqlstore). InTx runs fn in one transaction (rollback on error); the

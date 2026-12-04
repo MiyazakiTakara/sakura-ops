@@ -57,6 +57,7 @@ agent (key K, cert C)                gateway (uid G)                            
   refused (`key_reused`), also after renewals exist. The guard trigger (SECURITY DEFINER, any role) forces a renewal row to be the direct successor of an **unrevoked**
   certificate of the **same agent, host and key**, takes the predecessor row `FOR SHARE` (a concurrent revoke either wins and the insert is refused, or waits), and allows a
   renewal (never a first issuance) on a suspended host. The trigger also demands that the predecessor is **unexpired** and that the renewal **ends later** than it (review F5); the half-life rule is deliberately the issuer's policy (`renewal_too_early`), not a trigger. Lock order stays host, identity, certificate. No new grant for any role.
+* **Cached verdicts.** The gateway's revocation checker has an optional cache (`CacheTTL`, at most 30 s, production default 0). A cache hit returns the whole verdict, host state included, so it can be up to `CacheTTL` old; the stream recheck adds its own interval.
 * **Rate and size.** Per-agent minimum gap of 5 s between renewal calls that reach the issuer, at most 8 calls to the issuer in flight, CSR at most 8 KiB. The agent asks at
   two thirds of the certificate's life (check every 10 minutes, jitter, 1 min back-off doubling to the check interval); the issuer refuses before one half, so renewal is not a loop.
 * **Failure modes.** Gateway or issuer down: the agent keeps its certificate and retries; if it expires it cannot connect and the operator re-enrols (the gateway refuses an

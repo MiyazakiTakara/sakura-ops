@@ -13,7 +13,8 @@
 // Caching policy (the only one): by default NONE, every call reads the database. An optional cache keeps only "good" answers,
 // for at most CacheTTL (hard limit 30 s) and never past the certificate's expiry; a refusal is never cached. The maximum
 // revocation latency of a replica is therefore CacheTTL (0 by default) plus the interval at which the gateway rechecks its open
-// streams. Raising CacheTTL is a conscious trade of latency for database load and must be documented where it is set.
+// streams. A cached verdict is returned whole, including the host state and host id, so all of it can be up to CacheTTL old
+// (production sets no cache: TTL 0). Raising CacheTTL is a conscious trade of latency for database load and must be documented where it is set.
 package revocation
 
 import (
