@@ -11,7 +11,7 @@
 // stdin, never argv, and are never printed. Credentials for the tests are written to
 // bin/e2e-auth-<port>/ (mode 0700, git-ignored) and deleted on exit.
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -269,6 +269,24 @@ run(server, [
 ]);
 write('admin-username', ADMIN);
 
+// The PUBLIC enrollment values of the "Dodaj serwer" wizard (NEXT-026): fictional hosts, a fictional command-signing key whose id is
+// derived from it, and NO release key and NO verifier pin (the lab before the key ceremony: the wizard must say so, not invent one).
+const signKey = '07'.repeat(32);
+const signKeyId =
+	'ed25519:' + createHash('sha256').update(Buffer.from(signKey, 'hex')).digest('hex').slice(0, 32);
+const infoFile = write(
+	'enrollment-info.json',
+	JSON.stringify({
+		controller_url: 'https://enroll.example.test:9444',
+		controller_ca_sha256: 'a'.repeat(64),
+		gateway_address: 'gw.example.test:8443',
+		gateway_server_name: 'gw.example.test',
+		gateway_ca_sha256: 'b'.repeat(64),
+		trust_keys: [{ key_id: signKeyId, public_key: signKey }],
+		min_version: '0.2.0'
+	})
+);
+
 const origin = `http://127.0.0.1:${port}`;
 child = spawn(
 	server,
@@ -282,7 +300,9 @@ child = spawn(
 		'-insecure-dev-cookies',
 		// The specs publish and run a simulator task: the test hub opts in explicitly. The hub default is OFF (issue #105).
 		'-simulator',
-		'lab'
+		'lab',
+		'-enrollment-info-file',
+		infoFile
 	],
 	{ stdio: ['ignore', 'ignore', 'inherit'] }
 );

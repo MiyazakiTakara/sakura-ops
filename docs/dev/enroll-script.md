@@ -37,10 +37,10 @@ Inputs, all obtained out of band and kept on the host as root-owned files (the s
 
 ```sh
 # 1. Look first. Changes nothing (works as a normal user, with less information).
-sudo ./sakuraops-enroll.sh --check --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release \
+sudo sh /root/sakuraops/sakuraops-enroll.sh --check --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release \
      --controller https://ops.example --controller-ca /root/controller-ca.crt
 # 2. Enroll. It prints the plan and asks to confirm. The token is asked on the terminal (no echo, by this script; the agent never gets the terminal).
-sudo ./sakuraops-enroll.sh --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release --verifier-sha256 HEX \
+sudo sh /root/sakuraops/sakuraops-enroll.sh --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release --verifier-sha256 HEX \
      --host-id UUID --trust-key ID=HEX --controller https://ops.example --controller-ca /root/controller-ca.crt --invite-id INVITE \
      --gateway-address gw.example:8443 --gateway-server-name gw.example --gateway-ca /root/gateway-ca.crt
 # 3. The console shows the release key id (compare it with the release owner's copy) and, later, the host key fingerprint:
@@ -186,7 +186,7 @@ The token is read by the agent from the terminal, or from a private copy (0600, 
 
 ## Known limits
 
-* Not a package upgrade tool. No certificate renewal or revoke (NEXT-027). No panel wizard (NEXT-026).
+* Not a package upgrade tool. No certificate renewal or revoke (NEXT-027). The panel wizard that builds this script's command line from the hub's data is [add-server-wizard.md](add-server-wizard.md) (NEXT-026); the script itself is unchanged.
 * The verifier is trusted as given unless `--verifier-sha256` is used.
 * Two administrators or tools running it concurrently are serialised by the lock; another tool editing `/etc/sakuraops` during a run is not defended against beyond the atomic rename.
 * The release directory is copied wholesale (at most 40 files); a large release directory costs disk in `/var/tmp` (the 64 MiB free-space check is a floor, not a computation).

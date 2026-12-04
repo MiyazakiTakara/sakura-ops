@@ -1,0 +1,134 @@
+/* "Dodaj serwer" wizard (NEXT-026). Builds on account.css (acc-*) and hosts.css (hs-*); DESIGN.md tokens only. */
+.ew-page {
+	max-width: 56rem;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+.ew-page h1 {
+	font-size: 1.375rem;
+	margin: 0;
+}
+.ew-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.ew-steps li {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-3);
+	border: 1px solid var(--control-border);
+	border-radius: 999px;
+	color: var(--muted);
+}
+.ew-steps li[aria-current='step'] {
+	color: var(--text);
+	border-color: var(--accent);
+	font-weight: 600;
+}
+.ew-steps li[data-done='true'] {
+	color: var(--text);
+}
+.ew-steps .ew-n {
+	font-variant-numeric: tabular-nums;
+}
+.ew-card {
+	background: var(--panel);
+	border-radius: var(--radius-panel);
+	padding: var(--space-4);
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+}
+.ew-card h2,
+.ew-card h3 {
+	margin: 0;
+	font-size: 1.125rem;
+}
+.ew-card h3 {
+	font-size: 1rem;
+}
+.ew-card h2:focus {
+	outline: none;
+}
+.ew-card h2:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.ew-card p {
+	margin: 0;
+}
+.ew-code {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	resize: vertical;
+	color: var(--text);
+	border: 1px solid var(--line);
+	margin: 0;
+	padding: var(--space-3);
+	background: var(--terminal);
+	border-radius: var(--radius-control);
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ew-code:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.ew-token {
+	font-size: 1rem;
+}
+.ew-block {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.ew-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+.ew-status {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-control);
+	background: var(--bg);
+	border-left: 3px solid var(--warning);
+}
+.ew-status[data-tone='ok'] {
+	border-left-color: var(--success);
+}
+.ew-status[data-tone='err'] {
+	border-left-color: var(--danger);
+}
+.ew-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+.ew-fp {
+	font-family: var(--font-mono);
+}
+.ew-list {
+	margin: 0;
+	padding-left: var(--space-5);
+}

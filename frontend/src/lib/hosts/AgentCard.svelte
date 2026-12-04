@@ -25,6 +25,7 @@
 		hostId,
 		alias,
 		canManage,
+		hostState,
 		onstatus
 	}: {
 		auth: AuthStore;
@@ -32,6 +33,8 @@
 		hostId: string;
 		alias: string;
 		canManage: boolean;
+		/** The host's lifecycle state: the wizard link is offered only where the wizard can proceed. */
+		hostState: string;
 		/** A write succeeded: the page announces it. */
 		onstatus: (message: string) => void;
 	} = $props();
@@ -100,6 +103,13 @@
 				<span class="hs-none">Poprzednia tożsamość agenta została wyrejestrowana (poniżej).</span>
 			{:else}
 				<span class="hs-none">Ten serwer nie ma jeszcze zarejestrowanego agenta.</span>
+			{/if}
+			{#if canManage && (hostState === 'pending' || (hostState === 'active' && history.length > 0))}
+				<a href="/servers/add?host={encodeURIComponent(hostId)}" data-testid="resume-wizard">
+					{hostState === 'pending'
+						? 'Kontynuuj dodawanie (kreator)'
+						: 'Zarejestruj agenta ponownie (kreator)'}
+				</a>
 			{/if}
 		</p>
 	{:else}

@@ -7,7 +7,8 @@ listener), `internal/agentident/enroll.go` (CSR check, fingerprint, proof-of-pos
 Spec: docs/05-enrollment.md, contract: `api/openapi/sakuraops.v1.yaml` (tags `enrollments`, `enroll-agent`), threats: docs/20.
 
 **What exists:** the complete server side and the agent CLI of enrollment, tested end to end with a real agent process in the lab.
-**What does not:** the panel wizard (NEXT-026), `prepared/connecting/connection_failed/cleanup_required`
+**The panel wizard exists since NEXT-026**: [add-server-wizard.md](add-server-wizard.md) (stages, the generated host command, the verify-release section, `GET /api/v1/enrollment-config`, skr parity).
+**What does not:** `prepared/connecting/connection_failed/cleanup_required`
 states, certificate renewal, production use. The agent's trust material for signed commands and the gateway address come from a pre-provisioned
 configuration file (the installer's job), not from the controller. **The installer exists since NEXT-025**: `deployment/enroll/sakuraops-enroll.sh`, docs/dev/enroll-script.md (lab only; a real-VM run is NOT RUN). It also works around one gap of this design: `sakuraops-agent enroll` rewrites its configuration with a temp file and a rename, which the service account cannot do in `/etc/sakuraops` (root:sakuraops-agent 0750), so the script runs the agent on a private copy in the state directory and installs the result.
 
@@ -181,7 +182,7 @@ sakuraops-agent enroll -config PATH -controller https://HOST:PORT -controller-ca
 
 ## skr
 
-`enrollment create <host-id> [--ttl SEC]`, `enrollment list`, `enrollment show <id>`, `enrollment revoke <id> [--reason R]`, `enrollment approve <id> <fingerprint>`. They call the same REST
+`enrollment add-host <alias> [--env lab|prod]`, `enrollment create <host-id> [--ttl SEC]`, `enrollment command <id>` (the host command lines, NEXT-026), `enrollment release` (verify-release instructions), `enrollment list`, `enrollment show <id>`, `enrollment revoke <id> [--reason R]`, `enrollment approve <id> <fingerprint>`. They call the same REST
 endpoints. `create` prints the token once with a Polish warning; `approve` and `revoke` ask for a confirmation; `approve` is kept out of the history. The terminal cannot confirm a password:
 on `reauth_required` it says so and changes nothing.
 
