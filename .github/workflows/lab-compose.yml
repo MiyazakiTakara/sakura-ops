@@ -39,7 +39,7 @@ jobs:
       - name: Static policy of the deployment files (no docker) and the probe
         run: go test -race -count=1 ./internal/labdeploy/... ./cmd/sakuraops-probe/... ./cmd/sakuraops-front/...
       - name: ShellCheck
-        run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh scripts/lab-install.sh scripts/lab-bootstrap-admin.sh
+        run: shellcheck scripts/lab-secrets.sh scripts/lab-compose-check.sh scripts/lab-install.sh scripts/lab-bootstrap-admin.sh scripts/lab-upgrade-drill.sh
       - name: Docker Engine version (at least 28.0, printed in the log)
         run: scripts/lab-compose-check.sh preflight
       - name: The working tree is clean (the release is exactly this commit)
