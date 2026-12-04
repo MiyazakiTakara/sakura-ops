@@ -43,6 +43,8 @@ export function deriveView(s: Snapshot): View {
 	const { host, invite, agent } = s;
 	if (!host) return { stage: 'host' };
 	if (host.state === 'retired') return { stage: 'blocked', why: 'retired' };
+	// Before the active and de-enrolled branches: a suspended host is never shown as active, whatever its invite or identity says.
+	if (host.state === 'suspended') return { stage: 'blocked', why: 'suspended' };
 	// An active host whose agent identity was revoked (de-enrolled) is NOT active in the wizard's sense: it is invited again. A newer invite
 	// that is still in flight (issued, claimed, approved) is shown as such, never as "active".
 	const deenrolled = host.state === 'active' && agent?.identityState === 'revoked';
@@ -61,7 +63,6 @@ export function deriveView(s: Snapshot): View {
 			online: agent?.status === 'online'
 		};
 	}
-	if (host.state === 'suspended') return { stage: 'blocked', why: 'suspended' };
 	if (!invite) return { stage: 'invite' };
 	switch (invite.state) {
 		case 'issued':
