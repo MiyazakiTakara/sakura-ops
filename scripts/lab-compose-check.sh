@@ -376,6 +376,19 @@ step_enroll() {
   check_not "uid 10008 WITHOUT the socket group cannot connect" docker run --rm --volumes-from "${issuer_c}:ro" --user 10008:10008 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
   check_not "the worker's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10003:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
   check_not "the hub's uid with the socket group is refused by the issuer's allow-list" docker run --rm --volumes-from "${issuer_c}:ro" --user 10002:10011 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-info /run/sakuraops/issuer/issuer.sock
+  # NEXT-027: the renewal path of a lab agent is enabled. The gateway (uid 10005, socket group 10011) is the issuer's renewal peer: the issuer ADMITS
+  # `renew` from it (a refusal of the content, never op_not_allowed; ephemeral key, random identity: nothing can be certified), refuses `issue` and
+  # `info` from it, and refuses `renew` from the enrollment process. Without this an agent's certificate would expire after the issuer's validity
+  # (7 days by default) and the lab host would have to be enrolled again.
+  local gateway_c
+  gateway_c="$(cid gateway)"
+  check "the gateway container reaches the issuer and the issuer admits RENEW from it (the renewal path is enabled)" docker exec "${gateway_c}" /sakuraops-probe issuer-renew-op /run/sakuraops/issuer/issuer.sock
+  check_not "the gateway container may not ISSUE" docker exec "${gateway_c}" /sakuraops-probe issuer-issue-op /run/sakuraops/issuer/issuer.sock
+  check_not "the gateway container may not read the issuer's info (a renewal peer does exactly one thing)" docker exec "${gateway_c}" /sakuraops-probe issuer-info /run/sakuraops/issuer/issuer.sock
+  check_not "the enrollment process may not RENEW" docker exec "${enroll_c}" /sakuraops-probe issuer-renew-op /run/sakuraops/issuer/issuer.sock
+  check "control: the enrollment process may issue (the issuer admits the operation; the content is refused)" docker exec "${enroll_c}" /sakuraops-probe issuer-issue-op /run/sakuraops/issuer/issuer.sock
+  check_not "the gateway uid WITHOUT the socket group cannot reach the issuer" docker run --rm --volumes-from "${issuer_c}:ro" --user 10005:10005 --cap-drop ALL --network none --entrypoint /sakuraops-probe "sakuraops-lab-enroll:${SAKURAOPS_LAB_TAG}" issuer-renew-op /run/sakuraops/issuer/issuer.sock
+  check_not "the gateway container mounts the issuer socket directory read-write or holds the CA key" bash -c "docker inspect --format '{{json .Mounts}}' '${gateway_c}' | grep -Eq 'issuer_ca_key|/run/sakuraops/issuer\",[^}]*\"RW\":true'"
   check_not "the hub container mounts no issuer socket" bash -c "docker inspect --format '{{json .Mounts}}' '$(cid hub)' | grep -q issuer"
   check_not "the enrollment container has no database password of another role" bash -c "docker inspect --format '{{json .Mounts}}' '${enroll_c}' | grep -Eq 'app_database_url|issuer_ca_key|signer_key'"
 

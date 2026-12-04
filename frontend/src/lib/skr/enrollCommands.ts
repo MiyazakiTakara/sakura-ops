@@ -9,6 +9,11 @@ import type { SkrContext } from './context';
 import type { CommandOutput, CommandSpec, OutLine } from './registry';
 import { UUID } from './registry';
 import { sanitizeLine } from './text';
+import { toConfig, toEnrollment } from '../api/enrollments';
+import { toHost } from '../api/hosts';
+import { checkAlias } from '../hosts/model';
+import { releaseGuide } from '../enroll/messages';
+import { buildCommands, MISSING_LABEL } from '../enroll/model';
 
 interface Enrollment {
 	id: string;
@@ -37,6 +42,9 @@ const asPage = (v: unknown): { items: Enrollment[] } | null =>
 	isRecord(v) && Array.isArray(v.items) && v.items.every(isEnrollment)
 		? { items: v.items as Enrollment[] }
 		: null;
+const asRevoked = (v: unknown): { n: number } | null =>
+	isRecord(v) && typeof v.certificates_revoked === 'number' ? { n: v.certificates_revoked } : null;
+const SERIAL = /^[0-9a-f]{32}$/;
 const asCreated = (v: unknown): { enrollment: Enrollment; token: string } | null =>
 	isRecord(v) && isEnrollment(v.enrollment) && typeof v.token === 'string'
 		? { enrollment: v.enrollment, token: v.token }
@@ -120,7 +128,8 @@ function refusal(what: string, r: Exclude<ApiResult<unknown>, { ok: true }>): Co
 			enrollment_expired: 'zgłoszenie wygasło; wystaw nowe zaproszenie',
 			enrollment_rejected:
 				'zgłoszenie odrzucone po trzech błędnych odciskach; wystaw nowe zaproszenie',
-			host_retired: 'serwer jest wycofany'
+			host_retired: 'serwer jest wycofany',
+			already_revoked: 'tożsamość albo certyfikat jest już unieważniony'
 		};
 		return {
 			ok: false,
@@ -161,6 +170,50 @@ function show(e: Enrollment): OutLine[] {
 
 export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 	{
+		path: ['enrollment', 'add-host'],
+		summary:
+			'Krok 1 kreatora „Dodaj serwer”: rejestruje serwer bez agenta (POST /api/v1/hosts). Dalej: enrollment create <serwer>.',
+		args: [
+			{
+				name: 'alias',
+				help: 'alias serwera (litery ASCII, cyfry, kropka, myślnik)',
+				required: true,
+				kind: 'word'
+			}
+		],
+		options: [{ name: 'env', value: 'lab|prod', help: 'środowisko (domyślnie lab)' }],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const alias = checkAlias(a.alias as string);
+			if (!alias.ok) return bad(alias.message);
+			const env = a.env ?? 'lab';
+			if (env !== 'lab' && env !== 'prod') return bad('--env: lab albo prod.');
+			const r = await apiPost(
+				ctx,
+				'/api/v1/hosts',
+				{ alias: alias.value, description: '', env, tags: [] },
+				toHost
+			);
+			if (!r.ok) {
+				if (r.kind === 'api' && r.status === 409 && r.code === 'alias_taken')
+					return bad('Ten alias jest już zajęty (aliasy są zajęte na stałe).');
+				return refusal('enrollment add-host', r);
+			}
+			return ok(
+				[
+					{ text: 'Serwer zarejestrowany (oczekuje na agenta).', tone: 'ok' },
+					kv('Identyfikator serwera:', r.data.id),
+					kv('Alias:', r.data.alias),
+					kv('Środowisko:', r.data.env),
+					{ text: `Dalej: enrollment create ${r.data.id}`, tone: 'muted' }
+				],
+				'Serwer zarejestrowany.'
+			);
+		}
+	},
+	{
 		path: ['enrollment', 'create'],
 		summary:
 			'Wystawia jednorazowe zaproszenie do rejestracji agenta dla serwera (POST /api/v1/enrollments). Token jest pokazany RAZ.',
@@ -197,7 +250,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 						tone: 'warn'
 					},
 					{
-						text: 'Na serwerze: sakuraops-agent enroll -config ... -controller ... -controller-ca ... -invite-id <identyfikator> -token-file <plik>',
+						text: `Polecenie dla serwera (bez tokenu) pokaże: enrollment command ${r.data.enrollment.id}`,
 						tone: 'muted'
 					}
 				],
@@ -247,6 +300,81 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 			return ok(
 				show(r.data),
 				`Zgłoszenie: ${ENROLLMENT_STATE_LABEL[r.data.state] ?? r.data.state}.`
+			);
+		}
+	},
+	{
+		path: ['enrollment', 'command'],
+		summary:
+			'Pokazuje polecenia do uruchomienia na serwerze (najpierw --check, potem instalacja) zbudowane z danych huba (GET /api/v1/enrollment-config). Bez tokenu: instalator prosi o niego na terminalu.',
+		args: [{ name: 'id', help: 'identyfikator zgłoszenia (UUID)', required: true, kind: 'id' }],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.id as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const e = await apiGet(ctx, `/api/v1/enrollments/${id}`, toEnrollment);
+			if (!e.ok) return refusal('enrollment command', e);
+			if (e.data.state !== 'issued')
+				return bad(
+					`To zaproszenie ma stan „${ENROLLMENT_STATE_LABEL[e.data.state] ?? e.data.state}”: polecenie dotyczy tylko zaproszenia czekającego na agenta. Wystaw nowe: enrollment create <serwer>.`
+				);
+			const c = await apiGet(ctx, '/api/v1/enrollment-config', toConfig);
+			if (!c.ok) return refusal('enrollment command', c);
+			const cmd = buildCommands(c.data, e.data.hostId, e.data.id);
+			const lines: OutLine[] = [];
+			const block = (title: string, text: string | null, missing: string[]): void => {
+				lines.push({ text: title, tone: 'ok' });
+				if (text === null) {
+					lines.push({
+						text: `Niepełne: hub nie ma wartości (${missing.map((m) => MISSING_LABEL[m] ?? m).join(', ')}). Nie pokazuję polecenia z lukami.`,
+						tone: 'error'
+					});
+					return;
+				}
+				for (const l of text.split('\n')) lines.push({ text: l });
+			};
+			block('1. Sprawdzenie (niczego nie zmienia):', cmd.check, cmd.missingForCheck);
+			lines.push({ text: '' });
+			block('2. Instalacja i rejestracja:', cmd.install, cmd.missing);
+			lines.push({ text: '' });
+			lines.push({
+				text: 'Token nie jest częścią polecenia: instalator zapyta o niego na terminalu (bez echa). Odcisk klucza odczytaj z konsoli serwera i zatwierdź: enrollment approve <id> <odcisk>.',
+				tone: 'muted'
+			});
+			for (const n of cmd.notes) lines.push({ text: n, tone: 'warn' });
+			return {
+				ok: cmd.install !== null,
+				lines,
+				summary: cmd.install !== null ? 'Polecenia gotowe.' : 'Polecenia niepełne.'
+			};
+		}
+	},
+	{
+		path: ['enrollment', 'release'],
+		summary:
+			'Pokazuje, jak zweryfikować wydanie przed instalacją: identyfikator klucza wydania i skrót weryfikatora z konfiguracji huba albo informację, że ich nie skonfigurowano.',
+		args: [],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(_a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const c = await apiGet(ctx, '/api/v1/enrollment-config', toConfig);
+			if (!c.ok) return refusal('enrollment release', c);
+			const g = releaseGuide(c.data);
+			const lines: OutLine[] = [
+				{ text: g.keyStatement, tone: g.keyConfigured ? 'ok' : 'warn' },
+				{ text: g.verifierStatement, tone: g.verifierConfigured ? 'ok' : 'warn' },
+				{ text: '' },
+				{ text: 'Na serwerze (nic nie zmieniają):' },
+				...g.commands.map((l): OutLine => ({ text: `  ${l}` })),
+				{ text: '' },
+				...g.compare.map((l): OutLine => ({ text: l, tone: 'muted' }))
+			];
+			return ok(
+				lines,
+				g.keyConfigured ? 'Klucz wydania skonfigurowany.' : 'Brak klucza wydania w konfiguracji.'
 			);
 		}
 	},
@@ -327,6 +455,101 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 					...show(r.data)
 				],
 				'Klucz zatwierdzony.'
+			);
+		}
+	},
+	{
+		path: ['agent', 'revoke'],
+		summary:
+			'Wyrejestrowuje agenta (de-enroll): unieważnia jego tożsamość i WSZYSTKIE certyfikaty, zamyka połączenie (POST /api/v1/agents/{id}/revoke). Serwer zostaje na liście; ponowna instalacja wymaga nowego zaproszenia i nowego klucza. Pyta o potwierdzenie.',
+		args: [{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' }],
+		options: [
+			{
+				name: 'reason',
+				value: 'powód',
+				help: `jeden z: ${REASONS.join(', ')} (domyślnie decommissioned)`
+			}
+		],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.agent as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const reason = a.reason ?? 'decommissioned';
+			if (!(REASONS as readonly string[]).includes(reason))
+				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
+			if (
+				!(await ctx.confirm(
+					'Wyrejestrować agenta? To nieodwracalne: tożsamość i wszystkie certyfikaty zostaną unieważnione, połączenie zamknięte. Wpisz „tak”, aby potwierdzić.'
+				))
+			)
+				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');
+			const r = await apiPost(ctx, `/api/v1/agents/${id}/revoke`, { reason }, asRevoked);
+			if (!r.ok) return refusal('agent revoke', r);
+			return ok(
+				[
+					{ text: 'Agent wyrejestrowany.', tone: 'ok' },
+					kv('Unieważnione certyfikaty:', String(r.data.n)),
+					{
+						text: 'Na serwerze odinstaluj pakiet agenta dopiero po tym kroku; ponowna instalacja: nowe zaproszenie i nowy klucz.',
+						tone: 'muted'
+					}
+				],
+				'Agent wyrejestrowany.'
+			);
+		}
+	},
+	{
+		path: ['agent', 'cert-revoke'],
+		summary:
+			'Unieważnia certyfikaty KLUCZA, do którego należy podany certyfikat (jego poprzedników i odnowienia: odnowienie nie zmienia klucza); tożsamość pozostaje aktywna (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj agent revoke. Pyta o potwierdzenie.',
+		args: [
+			{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' },
+			{
+				name: 'serial',
+				help: 'numer seryjny certyfikatu (32 znaki hex)',
+				required: true,
+				kind: 'word'
+			}
+		],
+		options: [
+			{
+				name: 'reason',
+				value: 'powód',
+				help: `jeden z: ${REASONS.join(', ')} (domyślnie other)`
+			}
+		],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.agent as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const serial = (a.serial as string).toLowerCase();
+			if (!SERIAL.test(serial)) return bad('Numer seryjny to 32 znaki szesnastkowe.');
+			const reason = a.reason ?? 'other';
+			if (!(REASONS as readonly string[]).includes(reason))
+				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
+			if (
+				!(await ctx.confirm(
+					'Unieważnić wszystkie certyfikaty tego klucza (ten, jego poprzedniki i odnowienia)? Otwarte połączenie z nim zostanie zamknięte. Wpisz „tak”, aby potwierdzić.'
+				))
+			)
+				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');
+			const r = await apiPost(
+				ctx,
+				`/api/v1/agents/${id}/certificates/${serial}/revoke`,
+				{ reason },
+				asRevoked
+			);
+			if (!r.ok) return refusal('agent cert-revoke', r);
+			return ok(
+				[
+					{ text: 'Certyfikat unieważniony.', tone: 'ok' },
+					kv('Unieważnione certyfikaty:', String(r.data.n))
+				],
+				'Certyfikat unieważniony.'
 			);
 		}
 	}

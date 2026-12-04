@@ -88,6 +88,8 @@ type Config struct {
 	Sleep func(ctx context.Context, d time.Duration)
 	// KeepaliveTime/Timeout: client pings (0: 30 s / 10 s). The gateway's enforcement minimum is 10 s.
 	KeepaliveTime, KeepaliveTimeout time.Duration
+	// Renewal, when set, makes Run renew the client certificate before it expires (NEXT-027, docs/dev/cert-lifecycle.md).
+	Renewal *Renewal
 }
 
 // Stats are counters for tests and the `run` log.
@@ -168,6 +170,9 @@ func sleep(ctx context.Context, d time.Duration) {
 
 // Run connects, serves the stream and reconnects with backoff until ctx ends. It returns nil on context cancellation.
 func (c *Client) Run(ctx context.Context) error {
+	if c.cfg.Renewal != nil {
+		go c.renewLoop(ctx)
+	}
 	sl := c.cfg.Sleep
 	if sl == nil {
 		sl = sleep
@@ -214,17 +219,7 @@ func (c *Client) once(ctx context.Context) (time.Duration, error) {
 		c.stats.CredentialFails.Add(1)
 		return 0, errors.New("refusing to connect: the certificate is not this agent's")
 	}
-	tc := &tls.Config{
-		MinVersion: tls.VersionTLS13, RootCAs: c.cfg.ServerCAs, ServerName: c.cfg.ServerName, NextProtos: []string{"h2"},
-		Certificates: []tls.Certificate{cert},
-	}
-	cc, err := grpc.NewClient(c.cfg.Address,
-		grpc.WithTransportCredentials(credentials.NewTLS(tc)),
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: c.cfg.KeepaliveTime, Timeout: c.cfg.KeepaliveTimeout, PermitWithoutStream: false}),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxFrame), grpc.MaxCallSendMsgSize(MaxFrame)),
-		grpc.WithDisableRetry(),
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig, MinConnectTimeout: 10 * time.Second}),
-	)
+	cc, err := c.dial(cert)
 	if err != nil {
 		return 0, err
 	}
@@ -236,6 +231,22 @@ func (c *Client) once(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	return c.serve(sctx, cancel, stream, ident)
+}
+
+// dial builds the gRPC client connection that presents cert: TLS 1.3, h2, the pinned server CA and the verified server name; the same for the
+// stream and for a renewal call.
+func (c *Client) dial(cert tls.Certificate) (*grpc.ClientConn, error) {
+	tc := &tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: c.cfg.ServerCAs, ServerName: c.cfg.ServerName, NextProtos: []string{"h2"},
+		Certificates: []tls.Certificate{cert},
+	}
+	return grpc.NewClient(c.cfg.Address,
+		grpc.WithTransportCredentials(credentials.NewTLS(tc)),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: c.cfg.KeepaliveTime, Timeout: c.cfg.KeepaliveTimeout, PermitWithoutStream: false}),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxFrame), grpc.MaxCallSendMsgSize(MaxFrame)),
+		grpc.WithDisableRetry(),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig, MinConnectTimeout: 10 * time.Second}),
+	)
 }
 
 func (c *Client) msg(body any) *pb.AgentMessage {

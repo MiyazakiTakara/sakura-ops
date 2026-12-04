@@ -57,7 +57,7 @@ secrets and networks, so that the owner can look at the product on a dedicated l
         |                                         +--+---+                                                 |
         |   Unix socket, volume signer_run (0660, group 10010)                                             |
         +---------------------------------------------------------------------------------------------------+
-                                  issuer_run volume: the issuer socket (0660, group 10011); the enrollment process below is its only peer
+                                  issuer_run volume: the issuer socket (0660, group 10011); two peers: the enrollment process below (issues for approved enrollment attempts) and the gateway (RENEWS certificates only, NEXT-027)
 
    127.0.0.1:8444 (HTTPS) [enroll_edge: no masquerade]
           |
@@ -127,7 +127,7 @@ Every container runs with a numeric non-root `user:` that no other service share
 The `image:` of every service is `sakuraops-lab-<service>:<git-sha-12>` (`${SAKURAOPS_LAB_TAG:?...}`, no default, set by `lab-install.sh` from the release
 manifest; see "Release manifests").
 
-uid 10008 is the enrollment process (it is the one peer uid the issuer accepts, `-allowed-uid 10008`). gid 10010 is the
+uid 10008 is the enrollment process and uid 10005 the gateway: the two peer uids the issuer accepts (`-allowed-uid 10008,10005`); only 10005 is a renewal peer (`-renew-uid 10005`: it may renew and do nothing else, `info` included), and 10008 may issue only for an approved enrollment attempt and cannot renew. gid 10010 is the
 signer socket group (the signer's primary group, the worker's supplementary group); gid 10011 the issuer socket group (the issuer's primary group, the enrollment process's supplementary group).
 
 The runtime images contain exactly one SakuraOps binary and the probe `sakuraops-probe`; they have no shell, no package manager and no data, key,
@@ -555,7 +555,9 @@ secrets directory (as root, `0400`, owner 10001 for `enroll_password` and 10008 
 
 **Backups from before part C.** A backup made by a stack that had no `enroll` container records an empty `image_enroll=`. Restoring it with the compatibility path `--tag TAG` leaves the `enroll` service out (it says so, does not require or fake an image, starts the other services and does not wait for `enroll`): the restored stack is the old one. A release manifest always lists `enroll`; one that does not (never written by this script) would be restored the same way. Checked statically by `TestRestoreSkipsTheEnrollServiceOfAnOlderBackup`.
 
-**Issuer binding.** The Compose issuer has no `-direct-uid`: its only peer (uid 10008) is bound to approved enrollment attempts (migration 00028, docs/dev/issuer.md). `scripts/lab.sh` marks its own uid direct because the lab helper that certifies the simulated agents runs as the same user; that is lab-only and says nothing about the Compose stack (`internal/labdeploy` refuses `-direct-uid` there).
+**Certificate renewal (NEXT-027).** The gateway container joins the issuer's socket group (10011), mounts the socket directory read-only and runs with `-issuer-socket`; the issuer runs with `-renew-uid 10005`, so an enrolled lab agent renews its own certificate over a new mTLS connection (docs/dev/cert-lifecycle.md) instead of expiring after the issuer's validity (7 days by default). `internal/labdeploy` pins `-allowed-uid`, `-renew-uid` and the gateway's `-issuer-socket`, the gateway's one extra group and its read-only mount; `scripts/lab-compose-check.sh` asserts against the running stack that the issuer admits `renew` from the gateway and refuses `issue` and `info` from it, refuses `renew` from the enrollment process, and that the gateway without the socket group cannot reach it (`sakuraops-probe issuer-renew-op` / `issuer-issue-op`: an ephemeral key and a random identity, nothing can be certified). A full renewal inside Compose is covered by the real-process integration test, not by this script.
+
+**Issuer binding.** The Compose issuer has no `-direct-uid`: its enrollment peer (uid 10008) is bound to approved enrollment attempts (migration 00028, docs/dev/issuer.md). `scripts/lab.sh` marks its own uid direct because the lab helper that certifies the simulated agents runs as the same user; that is lab-only and says nothing about the Compose stack (`internal/labdeploy` refuses `-direct-uid` there).
 
 **State and backup.** The enrollment process keeps nothing on disk. Everything it writes is in PostgreSQL (covered by the dump); the issuer volume it mounts holds a socket only. `restore` and `update` therefore list `enroll` among the images
 and nothing more.

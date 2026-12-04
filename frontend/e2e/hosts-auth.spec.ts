@@ -103,33 +103,30 @@ test.describe('admin: add, edit, conflict', () => {
 		await expect(page.getByRole('heading', { level: 1, name: 'Serwery' })).toBeVisible();
 		const alias = `Lab-${rnd()}`;
 
-		const opener = page.getByRole('button', { name: 'Dodaj serwer' });
-		await opener.click();
-		const dlg = dialog(page, 'Dodaj serwer');
-		await expect(dlg).toBeVisible();
+		// "Dodaj serwer" is a link to the wizard (NEXT-026): the host is created in its first step and the address then names it.
+		await page.getByRole('link', { name: 'Dodaj serwer' }).click();
+		await expect(page).toHaveURL(/\/servers\/add$/);
+		const form = page.getByTestId('wizard-stage');
 		// Client-side checks answer without a request.
-		await dlg.getByLabel('Alias', { exact: true }).fill('zły alias!');
-		await dlg.getByRole('button', { name: 'Dodaj serwer' }).click();
-		await expect(dlg).toContainText('Alias: 1–63 znaków');
-		await dlg.getByLabel('Alias', { exact: true }).fill(alias);
-		await expect(dlg.getByLabel('Środowisko')).toHaveValue('lab');
-		await dlg.getByLabel('Opis (opcjonalnie)').fill('Fictional web host');
-		await dlg.getByLabel('Tagi (opcjonalnie)').fill('Web, edge');
-		await dlg.getByRole('button', { name: 'Dodaj serwer' }).click();
-		await expect(dlg).toHaveCount(0);
-		await expect(page.getByTestId('host-created')).toContainText(
-			`Dodano serwer ${alias} (oczekuje na agenta)`
-		);
-		await expect(opener).toBeVisible();
+		await form.getByLabel('Alias', { exact: true }).fill('zły alias!');
+		await form.getByRole('button', { name: 'Zapisz serwer i dalej' }).click();
+		await expect(form).toContainText('Alias: 1–63 znaków');
+		await form.getByLabel('Alias', { exact: true }).fill(alias);
+		await expect(form.getByLabel('Środowisko')).toHaveValue('lab');
+		await form.getByLabel('Opis (opcjonalnie)').fill('Fictional web host');
+		await form.getByLabel('Tagi (opcjonalnie)').fill('Web, edge');
+		await form.getByRole('button', { name: 'Zapisz serwer i dalej' }).click();
+		await expect(page).toHaveURL(/\/servers\/add\?host=[0-9a-f-]{36}$/);
+		await expect(page.getByTestId('wizard-host')).toContainText(alias);
+		const hostId = /host=([0-9a-f-]{36})/.exec(page.url())![1]!;
 
 		// The same alias in another case is taken for good.
-		await opener.click();
-		await dlg.getByLabel('Alias', { exact: true }).fill(alias.toUpperCase());
-		await dlg.getByRole('button', { name: 'Dodaj serwer' }).click();
-		await expect(dlg).toContainText('Ten alias jest już zajęty');
-		await dlg.getByRole('button', { name: 'Anuluj' }).click();
+		await page.goto('/servers/add');
+		await form.getByLabel('Alias', { exact: true }).fill(alias.toUpperCase());
+		await form.getByRole('button', { name: 'Zapisz serwer i dalej' }).click();
+		await expect(form).toContainText('Ten alias jest już zajęty');
 
-		await page.getByTestId('host-created').getByRole('link').click();
+		await page.goto(`/servers/${hostId}`);
 		await expect(page.getByRole('heading', { level: 1, name: alias })).toBeVisible();
 		await expect(page.getByTestId('host-agent')).toContainText('Agent: niezarejestrowany');
 		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
@@ -237,6 +234,40 @@ test.describe('admin: environment, lifecycle, groups', () => {
 		await page.getByRole('button', { name: 'Wznów' }).click();
 		await dialog(page, 'Wznów serwer').getByRole('button', { name: 'Wznów serwer' }).click();
 		await expect(page.getByTestId('host-status')).toContainText('został wznowiony');
+		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
+	});
+
+	test('de-enrol: the agent card needs a reason and the typed alias, then shows the history (NEXT-027)', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, async (api) => {
+			const h = await makeHost(api);
+			await api.reauth();
+			const r = await api.send('POST', `/api/v1/hosts/${h.id}/agent-identity`);
+			if (r.status() !== 201) throw new Error(`create identity failed: ${r.status()}`);
+			return h;
+		});
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		const card = page.getByTestId('host-agent');
+		await expect(card).toContainText('jeszcze się nie połączył');
+		await card.getByRole('button', { name: 'Wyrejestruj agenta' }).click();
+		const dlg = dialog(page, 'Wyrejestruj agenta');
+		const go = dlg.getByRole('button', { name: 'Wyrejestruj agenta' });
+		// Both the reason and the alias are required; nothing is sent before.
+		await expect(go).toBeDisabled();
+		await dlg.getByLabel(/Wpisz alias serwera/).fill(host.alias);
+		await go.click();
+		await expect(dlg).toContainText('Wybierz powód z listy');
+		await dlg.getByLabel('Powód').selectOption('decommissioned');
+		await go.click();
+		await confirmWithPassword(page);
+		await expect(dlg).toHaveCount(0);
+		await expect(page.getByTestId('host-status')).toContainText('został wyrejestrowany');
+		await expect(card).toContainText('Agent: niezarejestrowany');
+		await expect(page.getByTestId('agent-history')).toHaveCount(1);
+		// The host stays on the list of servers and can get a new invite (reinstall): its state is unchanged.
 		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
 	});
 
@@ -418,7 +449,7 @@ test.describe('group-scoped viewer', () => {
 			await expect(v.page.getByTestId('host-row')).toContainText(visible.alias);
 			await expect(v.page.getByTestId('host-row')).toContainText(`vw-${suffix}`);
 			await expect(v.page.getByText(hidden.alias)).toHaveCount(0);
-			await expect(v.page.getByRole('button', { name: 'Dodaj serwer' })).toHaveCount(0);
+			await expect(v.page.getByRole('link', { name: 'Dodaj serwer' })).toHaveCount(0);
 			await expect(v.page.getByRole('main').getByRole('button')).toHaveCount(0);
 
 			await v.page.getByRole('link', { name: visible.alias }).click();
@@ -453,7 +484,7 @@ test.describe('group-scoped viewer', () => {
 		try {
 			await signIn(page, user, '/servers');
 			await expect(page.getByTestId('resource-forbidden')).toBeVisible();
-			await expect(page.getByRole('button', { name: 'Dodaj serwer' })).toHaveCount(0);
+			await expect(page.getByRole('link', { name: 'Dodaj serwer' })).toHaveCount(0);
 		} finally {
 			await ctx.close();
 		}
@@ -461,7 +492,7 @@ test.describe('group-scoped viewer', () => {
 });
 
 test.describe('accessibility and keyboard', () => {
-	test('axe: list, card and the add dialog', async ({ page, playwright, baseURL }) => {
+	test('axe: list, card and the add wizard', async ({ page, playwright, baseURL }) => {
 		const host = await withApi(playwright, baseURL, (api) =>
 			makeHost(api, { env: 'prod', tags: ['web'] })
 		);
@@ -470,10 +501,11 @@ test.describe('accessibility and keyboard', () => {
 		await expect(page.getByRole('table')).toBeVisible();
 		await expect(page.locator('caption')).toContainText('Serwery widoczne');
 		await noViolations(page);
-		await page.getByRole('button', { name: 'Dodaj serwer' }).click();
-		await expect(dialog(page, 'Dodaj serwer')).toBeVisible();
+		await page.getByRole('link', { name: 'Dodaj serwer' }).click();
+		await expect(
+			page.getByRole('heading', { level: 2, name: /Dodaj serwer do rejestru/ })
+		).toBeVisible();
 		await noViolations(page);
-		await page.keyboard.press('Escape');
 		await page.goto(`/servers/${host.id}`);
 		await expect(page.getByRole('heading', { level: 1, name: host.alias })).toBeVisible();
 		await noViolations(page);

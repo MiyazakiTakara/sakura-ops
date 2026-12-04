@@ -5,6 +5,7 @@ acl database (the migrated one) sakuraops_issuer: CONNECT
 acl database (the migrated one) sakuraops_migrator: CONNECT
 acl database (the migrated one) sakuraops_signer: CONNECT
 acl database (the migrated one) sakuraops_worker: CONNECT
+acl function sakuraops.gateway_host_state_for_offer(uuid) sakuraops_gateway: EXECUTE
 acl function sakuraops.run_aggregate(uuid) sakuraops_worker: EXECUTE
 acl function sakuraops.schema_version() sakuraops_app: EXECUTE
 acl relation sakuraops.agent_certificates [r] sakuraops_app: SELECT
@@ -91,6 +92,7 @@ function sakuraops.enrollment_invites_guard() owner=sakuraops_migrator security_
 function sakuraops.enrollment_on_connection() owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_on_host_change() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.enrollment_on_identity_revoked() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.gateway_host_state_for_offer(uuid) owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_gateway,sakuraops_migrator]
 function sakuraops.host_facts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_resources_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]

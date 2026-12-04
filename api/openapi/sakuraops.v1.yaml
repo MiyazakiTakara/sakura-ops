@@ -2239,6 +2239,63 @@ paths:
           $ref: "#/components/responses/Invalid"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/agents/{agent_id}/certificates/{serial}/revoke:
+    parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/UUID"
+      - name: serial
+        in: path
+        required: true
+        description: The certificate serial, 32 lower-case hex digits (as listed by `GET /api/v1/hosts/{host_id}/agent`).
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+    post:
+      tags: [agents]
+      operationId: revokeAgentCertificate
+      summary: Revoke the certificates of one key of an agent
+      description: |
+        Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+        confirmation; session only. Revokes EVERY still-valid certificate of the agent that carries the same key as the named one (its ancestors and its renewals: a renewal re-certifies the same key, so none may stay valid), leaves the
+        identity active and bumps the host's `policy_rev`; audited as `agent.cert_revoke` with the serial. The gateway refuses the
+        certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default); the agent
+        can still connect with a certificate that is not in that chain. A key that is compromised needs `revokeAgent` (the whole
+        identity) instead. 404 for an unknown agent, a hidden host or a serial the agent does not have; 409 `already_revoked`
+        when the identity is revoked or nothing in the chain is left to revoke.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeAgentRequest"
+      responses:
+        "200":
+          description: What the revocation did.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeAgentCertificateResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/agents/{agent_id}/clear-freeze:
     parameters:
       - name: agent_id
@@ -2277,6 +2334,34 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/enrollment-config:
+    get:
+      tags: [enrollments]
+      operationId: getEnrollmentConfig
+      summary: The public values the host command of the "Add server" wizard is built from
+      description: |
+        Needs `enrollment.manage` globally; session only. Read-only and additive. Returns what the operator configured in the
+        hub's enrollment information file (`-enrollment-info-file`): the enrollment listener URL, the gateway address and TLS name,
+        the SHA-256 fingerprints of the two CA certificates the host must pin, the public command-signing keys, the release key id,
+        the SHA-256 of the release verifier and the minimum release version. Every value is public and none is a secret (no token,
+        no private key, no password). A value that is not configured is ABSENT (never a default, never invented); `missing` names
+        what the install command lacks and `command_ready` is true only when nothing is missing. Without the file every value is
+        absent. Never cached.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The configured values, possibly none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollmentConfig"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/enrollments:
@@ -4698,6 +4783,87 @@ components:
           type: integer
           minimum: 0
           description: How many still-valid certificates this call revoked.
+        host_policy_rev:
+          type: integer
+          minimum: 1
+          description: The host's policy revision after the bump.
+    EnrollmentConfigTrustKey:
+      type: object
+      additionalProperties: false
+      required: [key_id, public_key]
+      properties:
+        key_id:
+          type: string
+          pattern: "^ed25519:[0-9a-f]{32}$"
+        public_key:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The 32 raw bytes of the Ed25519 public key as lower-case hex. Public.
+    EnrollmentConfig:
+      type: object
+      additionalProperties: false
+      required: [command_ready, missing]
+      properties:
+        controller_url:
+          type: string
+          pattern: "^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?$"
+          description: Where the host reaches the enrollment listener (`--controller`).
+        controller_ca_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: SHA-256 of the CA certificate file the host must pass as `--controller-ca`; compare it with the file on the host.
+        gateway_address:
+          type: string
+          pattern: "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}$"
+          description: "`--gateway-address`."
+        gateway_server_name:
+          type: string
+          pattern: "^[A-Za-z0-9.:-]{1,253}$"
+          description: "`--gateway-server-name`."
+        gateway_ca_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        trust_keys:
+          type: array
+          maxItems: 8
+          description: The command-signing public keys the host pins (`--trust-key ID=HEX`). Absent or empty when not configured.
+          items:
+            $ref: "#/components/schemas/EnrollmentConfigTrustKey"
+        release_key_id:
+          type: string
+          pattern: "^rel-ed25519:[0-9a-f]{32}$"
+          description: |
+            The release key id (`--release-key-id`). ABSENT before the key ceremony: the panel then says so and does not invent one.
+        verifier_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: SHA-256 of the `sakuraops-release` verifier binary (`--verifier-sha256`). Absent when not configured.
+        min_version:
+          type: string
+          pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"
+          description: The lowest acceptable release version (`--min-version`, anti-downgrade).
+        command_ready:
+          type: boolean
+          description: True only when `missing` is empty. Whether the install command can be shown as complete.
+        missing:
+          type: array
+          items:
+            type: string
+            enum: [controller_url, gateway_address, gateway_server_name, trust_keys, min_version]
+    RevokeAgentCertificateResult:
+      type: object
+      additionalProperties: false
+      required: [agent_id, serial, certificates_revoked, host_policy_rev]
+      properties:
+        agent_id:
+          $ref: "#/components/schemas/UUID"
+        serial:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+        certificates_revoked:
+          type: integer
+          minimum: 1
+          description: How many still-valid certificates this call revoked (the certificate and its renewals).
         host_policy_rev:
           type: integer
           minimum: 1

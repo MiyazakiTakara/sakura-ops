@@ -9,6 +9,9 @@
 //	                                    to the signer: socket permission, peer uid, process alive)
 //	sakuraops-probe issuer-info PATH    asks the issuer on its socket for its CA certificate (an end-to-end check of the enrollment
 //	                                    process's path to the issuer: socket group, peer uid allow-list, process alive; no certificate is issued)
+//	sakuraops-probe issuer-renew-op PATH | issuer-issue-op PATH
+//	                                    healthy when the issuer ADMITS that operation from this uid (a refusal of the content, never op_not_allowed;
+//	                                    ephemeral key and random identity, nothing can be certified): the gateway may renew and not issue (NEXT-027)
 //	sakuraops-probe process PATH        PID 1 of this container runs the executable PATH
 //
 // Exit codes: 0 healthy; 1 not healthy; 2 usage.
@@ -53,6 +56,10 @@ func run(args []string, stderr io.Writer) int {
 		err = probeSigner(ctx, args[1])
 	case "issuer-info":
 		err = probeIssuer(ctx, args[1])
+	case "issuer-renew-op":
+		err = probeIssuerOp(ctx, "renew", args[1])
+	case "issuer-issue-op":
+		err = probeIssuerOp(ctx, "issue", args[1])
 	case "process":
 		err = probeProcess(args[1], "/proc/1/exe")
 	default:

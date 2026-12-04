@@ -1204,6 +1204,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/certificates/{serial}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["schemas"]["UUID"];
+                /** @description The certificate serial, 32 lower-case hex digits (as listed by `GET /api/v1/hosts/{host_id}/agent`). */
+                serial: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the certificates of one key of an agent
+         * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
+         *     confirmation; session only. Revokes EVERY still-valid certificate of the agent that carries the same key as the named one (its ancestors and its renewals: a renewal re-certifies the same key, so none may stay valid), leaves the
+         *     identity active and bumps the host's `policy_rev`; audited as `agent.cert_revoke` with the serial. The gateway refuses the
+         *     certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default); the agent
+         *     can still connect with a certificate that is not in that chain. A key that is compromised needs `revokeAgent` (the whole
+         *     identity) instead. 404 for an unknown agent, a hidden host or a serial the agent does not have; 409 `already_revoked`
+         *     when the identity is revoked or nothing in the chain is left to revoke.
+         */
+        post: operations["revokeAgentCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/clear-freeze": {
         parameters: {
             query?: never;
@@ -1226,6 +1256,32 @@ export interface paths {
          *     never clears a freeze on its own: a clone that connects after the clear freezes the agent again.
          */
         post: operations["clearAgentFreeze"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/enrollment-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public values the host command of the "Add server" wizard is built from
+         * @description Needs `enrollment.manage` globally; session only. Read-only and additive. Returns what the operator configured in the
+         *     hub's enrollment information file (`-enrollment-info-file`): the enrollment listener URL, the gateway address and TLS name,
+         *     the SHA-256 fingerprints of the two CA certificates the host must pin, the public command-signing keys, the release key id,
+         *     the SHA-256 of the release verifier and the minimum release version. Every value is public and none is a secret (no token,
+         *     no private key, no password). A value that is not configured is ABSENT (never a default, never invented); `missing` names
+         *     what the install command lacks and `command_ready` is true only when nothing is missing. Without the file every value is
+         *     absent. Never cached.
+         */
+        get: operations["getEnrollmentConfig"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2411,6 +2467,41 @@ export interface components {
         RevokeAgentResult: {
             identity: components["schemas"]["AgentIdentity"];
             /** @description How many still-valid certificates this call revoked. */
+            certificates_revoked: number;
+            /** @description The host's policy revision after the bump. */
+            host_policy_rev: number;
+        };
+        EnrollmentConfigTrustKey: {
+            key_id: string;
+            /** @description The 32 raw bytes of the Ed25519 public key as lower-case hex. Public. */
+            public_key: string;
+        };
+        EnrollmentConfig: {
+            /** @description Where the host reaches the enrollment listener (`--controller`). */
+            controller_url?: string;
+            /** @description SHA-256 of the CA certificate file the host must pass as `--controller-ca`; compare it with the file on the host. */
+            controller_ca_sha256?: string;
+            /** @description `--gateway-address`. */
+            gateway_address?: string;
+            /** @description `--gateway-server-name`. */
+            gateway_server_name?: string;
+            gateway_ca_sha256?: string;
+            /** @description The command-signing public keys the host pins (`--trust-key ID=HEX`). Absent or empty when not configured. */
+            trust_keys?: components["schemas"]["EnrollmentConfigTrustKey"][];
+            /** @description The release key id (`--release-key-id`). ABSENT before the key ceremony: the panel then says so and does not invent one. */
+            release_key_id?: string;
+            /** @description SHA-256 of the `sakuraops-release` verifier binary (`--verifier-sha256`). Absent when not configured. */
+            verifier_sha256?: string;
+            /** @description The lowest acceptable release version (`--min-version`, anti-downgrade). */
+            min_version?: string;
+            /** @description True only when `missing` is empty. Whether the install command can be shown as complete. */
+            command_ready: boolean;
+            missing: ("controller_url" | "gateway_address" | "gateway_server_name" | "trust_keys" | "min_version")[];
+        };
+        RevokeAgentCertificateResult: {
+            agent_id: components["schemas"]["UUID"];
+            serial: string;
+            /** @description How many still-valid certificates this call revoked (the certificate and its renewals). */
             certificates_revoked: number;
             /** @description The host's policy revision after the bump. */
             host_policy_rev: number;
@@ -5234,6 +5325,44 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    revokeAgentCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                agent_id: components["schemas"]["UUID"];
+                /** @description The certificate serial, 32 lower-case hex digits (as listed by `GET /api/v1/hosts/{host_id}/agent`). */
+                serial: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description What the revocation did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeAgentCertificateResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Invalid"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     clearAgentFreeze: {
         parameters: {
             query?: never;
@@ -5261,6 +5390,29 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getEnrollmentConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configured values, possibly none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentConfig"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

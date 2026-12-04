@@ -51,6 +51,9 @@ type Config struct {
 	// Commands is the queue of signed commands (NEXT-018b): when set, the stream delivers them and ingests what the agent
 	// reports, durably, before every ResultAck. It replaces Sink; with neither, reports are validated and dropped.
 	Commands Commands
+	// Renewer, when set, enables AgentHub.Renew (NEXT-027): the certificate renewal of an agent over a new mTLS connection presenting its current certificate. Without it the
+	// call is Unimplemented.
+	Renewer Renewer
 
 	HelloTimeout      time.Duration
 	HeartbeatInterval time.Duration // advertised to agents in ServerHello
@@ -73,6 +76,8 @@ type Server struct {
 	reg  task.Registry // the action contracts a result is checked against
 
 	hs chan struct{} // handshake lookup slots
+
+	renew renewState
 
 	mu       sync.Mutex
 	streams  int                 // open Connect calls (including before Hello)
@@ -108,6 +113,9 @@ type Stats struct {
 	ProbesDead              atomic.Int64 // liveness probes that got no answer: the old stream was closed and fenced
 	ProbesAnswered          atomic.Int64 // liveness probes the old stream answered: a real duplicate
 	ProbesUnproven          atomic.Int64 // streams that could not be probed (fail closed)
+	Renewals                atomic.Int64 // certificates renewed over mTLS
+	RenewalsRefused         atomic.Int64 // renewals the issuer refused
+	RenewalsFailed          atomic.Int64 // renewals that failed for another reason (issuer unreachable)
 	peakStreams             atomic.Int64
 	currentConns            atomic.Int64
 	peakConnections         atomic.Int64
@@ -152,7 +160,8 @@ func New(cfg Config) (*Server, error) {
 	case cfg.OfflineAfter < 2*cfg.HeartbeatInterval:
 		return nil, errors.New("gateway: OfflineAfter must be at least two heartbeat intervals")
 	}
-	s := &Server{cfg: cfg, reg: task.BuiltinRegistry(), log: cfg.Logger, now: cfg.Now, hs: make(chan struct{}, MaxHandshakes), sessions: map[string]*session{}, stop: make(chan struct{})}
+	s := &Server{cfg: cfg, reg: task.BuiltinRegistry(), log: cfg.Logger, now: cfg.Now, hs: make(chan struct{}, MaxHandshakes), sessions: map[string]*session{}, stop: make(chan struct{}),
+		renew: renewState{last: map[string]time.Time{}, sem: make(chan struct{}, maxRenewInFlight)}}
 	if s.log == nil {
 		s.log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}

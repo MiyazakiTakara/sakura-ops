@@ -3,7 +3,7 @@
 // gateway and the signer. See docs/dev/issuer.md.
 //
 //	sakuraops-issuer init-ca -out-dir DIR [-name NAME] [-valid-days N]
-//	sakuraops-issuer serve   -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-direct-uid N[,M]] [-validity 168h] [-envs lab[,prod]]
+//	sakuraops-issuer serve   -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-direct-uid N[,M]] [-renew-uid N[,M]] [-validity 168h] [-envs lab[,prod]]
 //	sakuraops-issuer request -socket PATH -agent-id UUID -csr FILE -out CERTFILE     (client of the socket: lab helper)
 //	sakuraops-issuer info    -socket PATH                                             (client of the socket)
 //
@@ -124,6 +124,7 @@ func serve(args []string, stderr io.Writer) int {
 	validity := fs.Duration("validity", agentident.DefaultValidity, "certificate validity (1h..720h)")
 	envs := fs.String("envs", "lab", "comma-separated host environments the issuer certifies (lab, prod)")
 	direct := fs.String("direct-uid", "", "optional comma-separated subset of -allowed-uid that may have a certificate issued WITHOUT an approved enrollment (the lab helper); every other peer, the enrollment process included, gets one only for the key of an approved enrollment attempt, once")
+	renew := fs.String("renew-uid", "", "optional comma-separated subset of -allowed-uid that may RENEW certificates (the gateway, NEXT-027) and do nothing else: a renewal is bound to the serial of the certificate the agent presented, to its key and its identity. Must not overlap -direct-uid and must not be the enrollment process")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *caDir == "" || *urlFile == "" || *socket == "" || *uids == "" {
 		usage(stderr)
 		return exitUsage
@@ -142,6 +143,23 @@ func serve(args []string, stderr io.Writer) int {
 		for _, d := range directUIDs {
 			if !slices.Contains(allowed, d) {
 				fmt.Fprintln(stderr, "-direct-uid must be a subset of -allowed-uid")
+				return exitUsage
+			}
+		}
+	}
+	var renewUIDs []uint32
+	if *renew != "" {
+		if renewUIDs, err = parseUIDs(*renew); err != nil {
+			fmt.Fprintln(stderr, "-renew-uid must be a comma-separated list of numeric uids")
+			return exitUsage
+		}
+		for _, d := range renewUIDs {
+			if !slices.Contains(allowed, d) {
+				fmt.Fprintln(stderr, "-renew-uid must be a subset of -allowed-uid")
+				return exitUsage
+			}
+			if slices.Contains(directUIDs, d) {
+				fmt.Fprintln(stderr, "-renew-uid must not overlap -direct-uid")
 				return exitUsage
 			}
 		}
@@ -176,7 +194,7 @@ func serve(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "serve: the database role must be %s (refusing to run as another role)\n", issuerRole)
 		return exitConfig
 	}
-	svc, err := issuer.New(ca, sqlstore.New(st), issuer.Config{Validity: *validity, AllowedEnvs: strings.Split(*envs, ","), DirectUIDs: directUIDs})
+	svc, err := issuer.New(ca, sqlstore.New(st), issuer.Config{Validity: *validity, AllowedEnvs: strings.Split(*envs, ","), DirectUIDs: directUIDs, RenewUIDs: renewUIDs})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig

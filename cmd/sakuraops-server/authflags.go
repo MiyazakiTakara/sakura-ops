@@ -11,6 +11,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/audit"
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/httpserver"
@@ -34,6 +35,7 @@ var (
 	reauthWindow    = flag.Duration("reauth-window", admin.DefaultReauthWindow, "how long a password confirmation unlocks administrative mutations (1m to 15m)")
 	trustedProxy    = flag.String("trusted-proxy", "", "ONE IP address of a reverse proxy whose "+httpserver.ClientIPHeader+" header names the client (the TLS front on its private network); empty = none (default). No CIDR, list, host name, 0.0.0.0, ::, loopback or multicast")
 	hashConcurrency = flag.Int("argon2-concurrency", 4, "maximum concurrent password hash operations (each uses -argon2-memory-kib)")
+	enrollInfoFile  = flag.String("enrollment-info-file", "", "JSON file with the PUBLIC values the Add server wizard builds the host command from (enrollment URL, gateway address, CA fingerprints, command-signing keys, release key id, verifier SHA-256, minimum version); no secret belongs in it. Absent: the wizard says every value is not configured")
 	simulatorFlag   = flag.String("simulator", "off", "off or lab: whether the test simulator (sakura.simulator.* actions) may be planned and run. Default off (fail closed): a deployed hub must never enable it; the worker, signer and gateway have the same flag and must agree")
 )
 
@@ -92,6 +94,12 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 	if err != nil {
 		return nil, fmt.Errorf("-simulator: %w", err)
 	}
+	var info enrollinfo.Info
+	if *enrollInfoFile != "" {
+		if info, err = enrollinfo.Load(*enrollInfoFile); err != nil {
+			return nil, fmt.Errorf("-enrollment-info-file: %w", err)
+		}
+	}
 	planComp, err := task.NewCompiler(task.BuiltinRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("task compiler: %w", err)
@@ -106,6 +114,7 @@ func authOptions(st *store.Store, cat *catalog.Service, prof *profiles.Service, 
 		httpserver.WithHosts(hostsSvc),
 		httpserver.WithAgents(agentsSvc),
 		httpserver.WithEnrollments(enrollSvc),
+		httpserver.WithEnrollInfo(info),
 		httpserver.WithTasks(cat),
 		httpserver.WithProfiles(prof),
 		httpserver.WithAudit(audit.New(st)),

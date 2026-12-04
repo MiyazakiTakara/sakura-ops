@@ -36,10 +36,13 @@ test.describe('skr terminal input', () => {
 		await run(page, 'help');
 		await expect.poll(() => termText(page)).toContain('Skróty:');
 		const t = await termText(page);
-		// The list is longer than the terminal viewport, so its tail is what is on screen.
-		for (const c of ['run-watch', 'users list', 'logout', 'edit']) {
+		// The list is longer than the terminal viewport, so its tail is what is on screen (how far back it reaches depends on the
+		// browser's row count and on how many commands exist; a command that scrolled off is checked through `help <command>`).
+		for (const c of ['users list', 'logout', 'edit']) {
 			expect(t).toContain(c);
 		}
+		await run(page, 'help run-watch');
+		await expect.poll(() => termText(page)).toContain('Użycie: run-watch');
 		await run(page, 'help groups show');
 		await expect.poll(() => termText(page)).toContain('Użycie: groups show <id>');
 		await page.keyboard.press('Control+L');

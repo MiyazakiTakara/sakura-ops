@@ -23,6 +23,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 	"github.com/MiyazakiTakara/sakura-ops/internal/buildinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
+	"github.com/MiyazakiTakara/sakura-ops/internal/enrollinfo"
 	"github.com/MiyazakiTakara/sakura-ops/internal/enrollment"
 	"github.com/MiyazakiTakara/sakura-ops/internal/hosts"
 	"github.com/MiyazakiTakara/sakura-ops/internal/plans"
@@ -98,6 +99,11 @@ func WithEnrollments(e *enrollment.Service) Option {
 	return func(s *server) { s.enrollments = e }
 }
 
+// WithEnrollInfo sets the public enrollment values GET /api/v1/enrollment-config returns (NEXT-026). Without it every value is absent.
+func WithEnrollInfo(i enrollinfo.Info) Option {
+	return func(s *server) { s.enrollInfo = i }
+}
+
 // WithBuildInfo overrides the build identity reported by GET /api/v1/status (tests).
 func WithBuildInfo(b buildinfo.Info) Option {
 	return func(s *server) { s.build = b }
@@ -148,6 +154,7 @@ type server struct {
 	runs        *runs.Service
 	agents      *agents.Service
 	enrollments *enrollment.Service
+	enrollInfo  enrollinfo.Info
 	build       buildinfo.Info
 
 	trustedProxy netip.Addr // zero: no trusted proxy (default); see clientaddr.go

@@ -231,3 +231,9 @@
 .acc-dialog.acc-wide {
 	width: min(40rem, calc(100vw - 2rem));
 }
+/* A link that looks and sizes like a button (navigation, not an action). */
+a.acc-btn {
+	display: inline-flex;
+	align-items: center;
+	text-decoration: none;
+}

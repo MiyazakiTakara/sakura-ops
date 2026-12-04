@@ -22,6 +22,25 @@ func (s *server) registerAgents(mux *http.ServeMux) {
 		ep(http.MethodGet, Needs(authz.HostRead).InAnyScope().Hidden().WithToken().NeedsAgentService(), s.getHostAgent))
 	s.route(mux, "/api/v1/agents/{agent_id}/revoke", ep(http.MethodPost, manage, s.revokeAgent))
 	s.route(mux, "/api/v1/agents/{agent_id}/clear-freeze", ep(http.MethodPost, manage, s.clearAgentFreeze))
+	s.route(mux, "/api/v1/agents/{agent_id}/certificates/{serial}/revoke", ep(http.MethodPost, manage, s.revokeAgentCertificate))
+}
+
+func (s *server) revokeAgentCertificate(w http.ResponseWriter, r *http.Request, p *principal) {
+	id := r.PathValue("agent_id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	var req apitypes.RevokeAgentRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	res, err := s.agents.RevokeCertificate(r.Context(), s.actor(r, p, w), id, r.PathValue("serial"), string(req.Reason))
+	if err != nil {
+		s.writeAgentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apitypes.RevokeAgentCertificateResult{AgentId: res.AgentID, Serial: res.Serial, CertificatesRevoked: res.CertificatesRevoked, HostPolicyRev: int(res.HostPolicyRev)})
 }
 
 func toAPIIdentity(i agents.Identity) apitypes.AgentIdentity {
