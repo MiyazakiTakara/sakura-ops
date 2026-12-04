@@ -142,6 +142,10 @@ The manual acceptance list is [`manual-qa.md`](manual-qa.md); the lab gives it r
 | the hub answers 503 `frontend_not_built` | build the SPA first (`make web-build`) and `up` again (rebuilds the binary) |
 | lab test fails halfway | `SAKURAOPS_LAB_KEEP=1 make lab-test`, then read `bin/lab/t<n>/logs/*.log` and `scripts/lab.sh down -dir ... -purge` |
 
+## Onboarding QA matrix
+
+Which test covers which onboarding scenario (two distributions, unreachable host, wrong CA, fingerprint, expired and replayed token, clone, no root, no listener) and what is NOT RUN: [`lab-qa-onboarding.md`](lab-qa-onboarding.md) (NEXT-028).
+
 ## Limits
 
 One machine, one gateway, one worker, one OS. **No VM or OS matrix** (Ubuntu / Oracle Linux, SELinux, systemd units, packaging): that is P09. Enrollment is exercised for one real agent at a time; the installer script (NEXT-025) and updates are not.
