@@ -380,7 +380,7 @@ func (x *RenewRequest) GetCsrPem() []byte {
 
 // RenewReply is the answer. On `ok` the certificate is the new leaf (PEM; the agent already pins the CA bundle). On a refusal `code` is a stable
 // machine code (renewal_too_early, certificate_revoked, certificate_expired, certificate_not_found, identity_revoked, host_not_eligible,
-// env_not_allowed, renewal_key_mismatch, invalid_csr, key_type_not_allowed, renewal_unavailable): no free text, no detail from the host.
+// env_not_allowed, renewal_key_mismatch, renewal_not_extending, invalid_csr, key_type_not_allowed, renewal_unavailable): no free text, no detail from the host.
 type RenewReply struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Ok             bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
