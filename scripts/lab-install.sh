@@ -14,7 +14,7 @@
 #   scripts/lab-install.sh start   [--expect-sha SHA] [--project NAME]      (the restart after a refusal stopped the stack, or after a reboot)
 #   scripts/lab-install.sh backup  --backup-dir DIR [--project NAME]
 #   scripts/lab-install.sh update  --backup-dir DIR [--expect-sha SHA] [--project NAME]
-#   scripts/lab-install.sh restore --from BACKUP --project NAME --release SHA12 [--manifest-sha256 HASH]
+#   scripts/lab-install.sh restore --from BACKUP --project NAME --release SHA12 [--manifest-sha256 HASH] [--skip-commit-check]
 #   scripts/lab-install.sh restore --from BACKUP --project NAME --tag TAG        (backups made before release manifests existed)
 #
 # Every command takes --state-dir DIR (or SAKURAOPS_LAB_STATE_DIR): the directory OUTSIDE the repository (0700) that holds the release
@@ -738,7 +738,7 @@ cmd_update() {
 # Restore
 # ---------------------------------------------------------------------------------------------------------------------------------------
 cmd_restore() {
-  local from="" name="" b id cur latest mver rel="" want="" f rsha
+  local from="" name="" b id cur latest mver rel="" want="" f rsha skip_commit_check=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --from) [[ $# -ge 2 ]] || die "--from needs a value"; from="$2"; shift 2 ;;
@@ -746,6 +746,7 @@ cmd_restore() {
       --release) [[ $# -ge 2 ]] || die "--release needs a value"; rel="$2"; shift 2 ;;
       --manifest-sha256) [[ $# -ge 2 ]] || die "--manifest-sha256 needs a value"; want="$2"; shift 2 ;;
       --tag) [[ $# -ge 2 ]] || die "--tag needs a value"; legacy_tag="$2"; shift 2 ;;
+      --skip-commit-check) skip_commit_check=1; shift ;;
       *) die "unknown argument $1" ;;
     esac
   done
@@ -771,12 +772,15 @@ cmd_restore() {
     # file of a NEWER commit (other command-line flags, mounts, groups) leaves a project that never becomes healthy, after it has been partly created. So a
     # rollback is run from a checkout of the release's own commit. When that commit is not in this clone the check cannot be made and says so.
     rsha="$(release_commit "${rel}")"
-    if [[ -n "${rsha}" ]] && git -C "${root}" cat-file -e "${rsha}^{commit}" 2>/dev/null; then
-      for b in "${runtime_files[@]}"; do
-        git -C "${root}" show "${rsha}:${b}" | cmp -s - "${root}/${b}" || die "${b} of this checkout is not the one release ${rel} was built with (commit ${rsha}): starting those images with it would not come up healthy. Nothing was created. Check out that commit first (git checkout ${rsha}, clean tree) and run restore from there"
-      done
+    if [[ "${skip_commit_check}" == 1 ]]; then
+      echo "lab-install: WARNING: --skip-commit-check: the compose file of this checkout is NOT compared with the one release ${rel} was built with" >&2
     else
-      echo "lab-install: WARNING: commit ${rsha:-of release ${rel}} is not in this clone: cannot check that this checkout's compose file is the one the release was built with" >&2
+      if [[ -z "${rsha}" ]] || ! git -C "${root}" cat-file -e "${rsha}^{commit}" 2>/dev/null; then
+        die "cannot check this checkout against release ${rel}: its commit ${rsha:-(not readable from the manifest)} is not in this clone (fetch it, or pass --skip-commit-check if you have checked out the matching files yourself). Nothing was created"
+      fi
+      for b in "${runtime_files[@]}"; do
+        git -C "${root}" show "${rsha}:${b}" 2>/dev/null | cmp -s - "${root}/${b}" || die "${b} of this checkout is not the one release ${rel} was built with (commit ${rsha}): starting those images with it would not come up healthy. Nothing was created. Check out that commit first (git checkout ${rsha}, clean tree) and run restore from there"
+      done
     fi
   else
     # Compatibility path (documented): a backup made before release manifests, with images tagged by hand. No manifest is checked; the images are

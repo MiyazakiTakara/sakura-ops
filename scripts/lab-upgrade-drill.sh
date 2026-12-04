@@ -108,7 +108,7 @@ labinfo() {
   c="$(svc_container "${p}" "${which}")"
   [[ -n "${c}" ]] || die "no ${which} container in ${p}"
   docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "${user}" \
-    --volumes-from "${c}:ro" -v "${bin}/labinfo:/labinfo:ro" --entrypoint /labinfo "sakuraops-lab-${img}:${tag}" "${which}" "${sock}"
+    -v "${p}_${which}_run:$(dirname "${sock}"):ro" -v "${bin}/labinfo:/labinfo:ro" --entrypoint /labinfo "sakuraops-lab-${img}:${tag}" "${which}" "${sock}"
 }
 tls_fp() { # PORT NAME -> the SHA-256 fingerprint of the leaf certificate the listener presents
   local out
@@ -229,7 +229,7 @@ done
 rc=0
 wait "${enroll_pid}" || rc=$?
 [[ "${rc}" == 0 ]] || { sed 's/enr_[A-Za-z0-9_-]*/enr_REDACTED/g' "${work}/enroll.out" >&2; die "the agent's enrollment ended with exit ${rc}"; }
-check_not "the token is not in the agent's output" grep -qF -- "$(cat "${work}/tok_agent")" "${work}/enroll.out"
+check_not "the token is not in the agent's output" grep -qFf "${work}/tok_agent" "${work}/enroll.out"
 env -i PATH=/usr/bin:/bin "${bin}/agent-baseline" run -config "${work}/agent/agent.json" >"${work}/agent-run.log" 2>&1 &
 agent_pid=$!
 online_out=""
@@ -375,6 +375,8 @@ if ! git -C "${root}" diff --quiet "${baseline}" "${new_sha}" -- deployment/comp
     tail -n 10 "${work}/restore-wrong.out" >&2
   fi
   check_not "the refused restore created nothing" docker volume inspect "${rproj}_pgdata"
+else
+  echo "skip - compose.lab.yaml and roles.sql are identical in the baseline and the commit under test: the wrong-checkout refusal is covered by the docker-free tests only"
 fi
 git checkout -q --detach "${baseline}"
 [[ "$(git rev-parse HEAD)" == "${baseline}" && -z "$(git status --porcelain)" ]] || die "the old checkout is not clean"

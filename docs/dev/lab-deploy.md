@@ -508,6 +508,7 @@ shows the versions before and now, the services were not touched and still run t
 ```
 cd /srv/sakuraops-lab/src && git fetch origin && git checkout NEWSHA && git rev-parse HEAD && git status --porcelain     # the last must print nothing
 export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
+#    For a LAN opt-in also export the SAKURAOPS_LAB_* bind, port and origin variables of "LAN opt-in" in this shell: without them the stack is recreated on loopback.
 scripts/lab-install.sh update --backup-dir /srv/sakuraops-lab/backups --expect-sha NEWSHA
 scripts/lab-install.sh verify --manifest-sha256 THE_NEW_HASH      # the hash `update` printed; store it off the VM
 ```
@@ -560,7 +561,8 @@ secret** (0700 directory, 0600 files, never shared, never restored from an untru
 # Roll back to the previous release after a bad update: the backup the update printed, the release it printed (OLD = the 12-character id of the OLD release,
 # OLDSHA = the full commit the update printed as "git checkout ...").
 # The restore runs from a checkout of the OLD release's own commit: the compose file of a newer commit can have other flags and mounts than the old images
-# understand (a restore from the newer checkout is refused, before anything is created, with exactly this instruction).
+# understand (a restore from the newer checkout is refused, before anything is created, with exactly this instruction; the same refusal applies when the release's commit is not in this
+# clone, unless you add --skip-commit-check after checking out the matching files yourself).
 cd /srv/sakuraops-lab/src && git checkout OLDSHA && git status --porcelain     # the last must print nothing
 export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
 docker compose -f deployment/compose/compose.lab.yaml down        # optional; NEVER add -v: the old data volume stays. (Needs SAKURAOPS_LAB_TAG set to any release id.)
