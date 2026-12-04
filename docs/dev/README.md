@@ -100,3 +100,4 @@ Docker Compose, PostgreSQL, Goose migrations and sqlc queries, OpenAPI and gener
 clients, Playwright, SBOM and license scanning in CI, chi router, auth,
 real agent protocol, any task execution.
 - [manual-qa.md](manual-qa.md) — ręczny odbiór UI na fizycznych urządzeniach (właściciel, #26)
+- [manual-qa-add-host-timing.md](manual-qa-add-host-timing.md) — protokół pomiaru czasu do pierwszego serwera online (właściciel, #31); instrukcja operatora: [../user/dodawanie-serwera.md](../user/dodawanie-serwera.md)
