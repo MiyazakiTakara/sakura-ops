@@ -153,6 +153,10 @@ export class WizardStore {
 		}
 		this.host = h.data;
 		this.invite = newest;
+		// The token is useless once its invite is no longer open for a claim (the host used it, or it ended): do not keep holding it.
+		if (this.issued && (newest?.id !== this.issued.enrollmentId || newest.state !== 'issued')) {
+			this.issued = null;
+		}
 		this.agent = agent;
 		this.load = 'ok';
 		this.loadProblem = null;

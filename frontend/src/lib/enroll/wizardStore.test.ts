@@ -234,6 +234,18 @@ describe('issuing the invite: the token is shown once', () => {
 		expect(store.actionProblem).toBeNull();
 		expect(store.view.stage).toBe('invite');
 	});
+	it('drops the token when the hub reports the invite is no longer open for a claim', async () => {
+		const { store, hub } = make();
+		await store.init(HID);
+		await store.issueInvite(900);
+		expect(store.issued).not.toBeNull();
+		hub.invite = inv('pending_verification', {
+			attempt: { id: AID, expires_at: '2026-01-01T00:45:00Z' }
+		});
+		await store.refresh();
+		expect(store.issued).toBeNull();
+		expect(store.view.stage).toBe('approve');
+	});
 	it('an invite that already exists is explained as the lost-token case and the state is refreshed', async () => {
 		const { store, hub } = make({ invite: inv('issued') });
 		await store.init(HID);
