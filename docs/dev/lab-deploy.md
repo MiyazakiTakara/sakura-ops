@@ -348,9 +348,9 @@ were built from one named commit, and a difference is noticed and stops the stac
 - **Release identification in the binaries (NEXT-033).** `build` writes one line `<git sha 40> lab-<sha 12>` to `.lab-build-id` in the temporary
   pristine export (after it was asserted clean; the file is not in the repository). `hub.Dockerfile` and `lab.Dockerfile` copy it when present,
   validate it (40 hex, `lab-` + the first 12 of the same commit) and pass it to the Go linker as `-X .../internal/buildinfo.Version=lab-<sha12>` and
-  `.Commit=<sha40>` for every SakuraOps binary of the images; no network, no clock. Without the file (CI scan, dev builds) the binaries report `dev`.
-  After the build `lab-install.sh` reads each service binary out of its image (`docker create` + `docker cp`, the temporary container is removed by
-  its own id) and **refuses to write the manifest** when a binary does not contain the commit. The hub reports both in `GET /api/v1/status`
+  `.Commit=<sha40>` for every binary of the images (only hub, gateway and enroll import `internal/buildinfo`, so only they keep the values); no network, no clock. Without the file (CI scan, dev builds) the binaries report `dev`.
+  After the build `lab-install.sh` reads the hub, gateway and enroll binaries out of their images (`docker create` + `docker cp`, the temporary container is removed by
+  its own id) and **refuses to write the manifest** when one of them does not contain the commit. The hub reports both in `GET /api/v1/status`
   (`hub.version`, `hub.commit`, the commit shortened to 12 characters) and the dashboard shows them under "Stan instancji". The image IDs of the
   manifest are unchanged in meaning: they are still the IDs of what was built, now of an image that also carries its own commit.
 - **Current release.** A pointer file in the state directory holds one release id (12 hex characters): `current` for the default project,

@@ -421,13 +421,13 @@ base_images() {
 # The Go version DECLARED by the pinned build image's name in the Dockerfile (a comment next to the digest); it is not read from the image.
 go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/docker/lab.Dockerfile" | head -n1; }
 
-# verify_build_identity SHA40 SHA12: every service binary in the freshly built images carries exactly the commit and the release id of the
-# manifest (the -X values are plain strings in the binary). It reads the binary with docker create/cp; nothing is started or pulled.
-# postgres is the stock database image with our ownership, it has no SakuraOps binary.
+# verify_build_identity SHA40 SHA12: the binaries that report their build (hub, gateway, enroll: they import internal/buildinfo; the linker drops
+# the -X values from binaries that do not, so those cannot and need not carry it) contain exactly the commit of the manifest. It reads the
+# binary with docker create/cp; nothing is started or pulled.
 verify_build_identity() {
   local sha40="$1" sha12="$2" s bin cx
   for s in "${img_services[@]}"; do
-    [[ "${s}" == postgres ]] && continue
+    case "${s}" in hub|gateway|enroll) ;; *) continue ;; esac
     case "${s}" in
       hub) bin=/sakuraops-server ;;
       *) bin="/sakuraops-${s}" ;;
@@ -439,7 +439,7 @@ verify_build_identity() {
     fi
     docker rm -f "${cx}" >/dev/null 2>&1 || true
   done
-  note "every service binary carries the commit ${sha40} and the release id lab-${sha12}"
+  note "hub, gateway and enroll carry the commit ${sha40} and the release id lab-${sha12}"
 }
 
 # cmd_build [--expect-sha SHA] -> sets release, prints the manifest sha256
