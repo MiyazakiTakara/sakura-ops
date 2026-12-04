@@ -64,18 +64,27 @@ test.describe('skr parity: host lifecycle', () => {
 		await expect.poll(() => outputText(page)).toContain('Nic nie zmieniono');
 		expect(state(host.id)).toBe('active');
 
+		// A terminal cannot confirm a password: confirm it through the API in the page's own session, then the same command succeeds.
+		const session = await page.request.get('/api/v1/auth/session');
+		expect(session.status()).toBe(200);
+		const csrf = ((await session.json()) as { csrf_token: string }).csrf_token;
+		const reauth = await page.request.post('/api/v1/auth/reauth', {
+			data: { password: admin.password },
+			headers: { 'X-CSRF-Token': csrf, Origin: baseURL! }
+		});
+		expect(reauth.status()).toBe(200);
+
 		await termRun(page, `host-suspend ${host.alias} --reason maintenance`);
 		await questionAsked(page);
 		await termRun(page, 'tak');
-		// A fresh sign-in counts as a password confirmation; if the server wants a newer one the command says so and changes nothing.
 		await expect
 			.poll(async () => (await outputText(page)).replace(/\s+/g, ''))
-			.toMatch(/Serwerwstrzymany\.|reauth_required/);
-		if (state(host.id) === 'suspended') {
-			await termRun(page, `host-resume ${host.alias}`);
-			await questionAsked(page);
-			await termRun(page, 'tak');
-			await expect.poll(() => state(host.id)).toBe('active');
-		}
+			.toContain('Serwerwstrzymany.');
+		expect(state(host.id)).toBe('suspended');
+
+		await termRun(page, `host-resume ${host.alias}`);
+		await questionAsked(page);
+		await termRun(page, 'tak');
+		await expect.poll(() => state(host.id)).toBe('active');
 	});
 });
