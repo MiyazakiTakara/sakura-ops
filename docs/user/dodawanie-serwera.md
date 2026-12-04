@@ -20,7 +20,7 @@ Kreator niczego nie instaluje i nie uruchamia na serwerze; robisz to ty, a hub e
 
 ## 1. Wymagania na hubie (lab Compose)
 
-Hub działa według docs/dev/lab-deploy.md (`scripts/lab-install.sh install ...`, pierwszy administrator `scripts/lab-bootstrap-admin.sh --username TWOJA_NAZWA`).
+Hub działa według docs/dev/lab-deploy.md (`scripts/lab-install.sh install ...`, pierwszy administrator `scripts/lab-bootstrap-admin.sh --username TWOJA_NAZWA`). Jeśli hub już działa na starszym wydaniu (np. `99142e7`), zaktualizuj go według sekcji „Upgrading from 99142e7” w docs/dev/lab-deploy.md.
 Dla dodawania serwera z innej maszyny potrzebujesz dodatkowo (decyzje właściciela, podejmowane **przed** utworzeniem sekretów):
 
 | Co | Gdzie | Uwaga |
