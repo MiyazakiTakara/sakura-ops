@@ -77,10 +77,16 @@ func TestSimulatorIsNotRegisteredByDefault(t *testing.T) {
 		if _, ok := r.Lookup("sakura.simulator.echo", 1); ok || r.Len() != 4 {
 			t.Errorf("%s registers the simulator (len %d)", name, r.Len())
 		}
-		for _, id := range []string{"agent.ping", "agent.version", "linux.facts", "linux.resources"} {
+		for _, id := range []string{"agent.ping", "agent.version", "linux.facts"} {
 			if _, ok := r.Lookup(id, 1); !ok {
 				t.Errorf("%s lacks %s", name, id)
 			}
+		}
+		if _, ok := r.Lookup("linux.resources", 2); !ok {
+			t.Errorf("%s lacks linux.resources@2", name)
+		}
+		if _, ok := r.Lookup("linux.resources", 1); ok {
+			t.Errorf("%s implements linux.resources@1, which is a design entry with another output set", name)
 		}
 	}
 	if _, ok := DefaultWith(Options{Simulator: true}).Lookup("sakura.simulator.echo", 1); !ok {
@@ -93,8 +99,8 @@ func TestDefaultRegistersExactlyTheShippedActions(t *testing.T) {
 	if r.Len() != 5 || Default().Len() != 4 {
 		t.Fatalf("len = %d", r.Len())
 	}
-	for _, id := range []string{"sakura.simulator.echo", "agent.ping", "agent.version", "linux.facts", "linux.resources"} {
-		ent, ok := r.Lookup(id, 1)
+	for id, v := range map[string]int64{"sakura.simulator.echo": 1, "agent.ping": 1, "agent.version": 1, "linux.facts": 1, "linux.resources": 2} {
+		ent, ok := r.Lookup(id, v)
 		if !ok || string(ent.Contract.Risk) != "D0" {
 			t.Errorf("%s: %v %v", id, ok, ent.Contract.Risk)
 		}
@@ -113,14 +119,20 @@ func TestDefaultRegistersExactlyTheShippedActions(t *testing.T) {
 }
 
 // The hub's availability table (task.Availability) and the agent's registry are two views of one fact: an action is runnable exactly when the
-// agent implements it. A change to one without the other fails here.
+// agent implements some version of it (availability is by action id; a task that names a version the agent does not implement, such as
+// linux.resources@1, is refused at planning by the capability check). A change to one without the other fails here.
 func TestAcceptedActionsMatchTheAgentRegistry(t *testing.T) {
 	r := Default()
+	implemented := map[string]bool{}
+	for _, c := range task.BuiltinContracts() {
+		if _, ok := r.Lookup(c.ID, int64(c.Version)); ok {
+			implemented[c.ID] = true
+		}
+	}
 	for _, c := range task.BuiltinContracts() {
 		runnable, _ := task.Availability([]string{c.ID})
-		_, implemented := r.Lookup(c.ID, int64(c.Version))
-		if runnable != implemented {
-			t.Errorf("%s: hub says runnable=%v, agent implements=%v", c.ID, runnable, implemented)
+		if runnable != implemented[c.ID] {
+			t.Errorf("%s: hub says runnable=%v, agent implements=%v", c.ID, runnable, implemented[c.ID])
 		}
 	}
 }

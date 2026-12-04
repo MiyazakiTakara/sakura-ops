@@ -63,13 +63,43 @@ func cpuLines(t *testing.T) int64 {
 	return n
 }
 
+// planBodyV is planBody for an explicit task version.
+func planBodyV(slug string, version int, in map[string]any, hosts ...string) map[string]any {
+	b := planBody(slug, in, hosts...)
+	b["task_version"] = version
+	return b
+}
+
+// mustPlanResources plans linux-resources version 2, the version that runs (version 1 is the frozen design entry, see below).
+func (d *delWorld) mustPlanResources() apitypes.Plan {
+	d.e.t.Helper()
+	return d.e.mustPlan(d.bob, planBodyV("linux-resources", 2, nil, d.host.Id))
+}
+
+// F5: linux-resources version 1 shipped in an installed release and stays as it was (never runnable); a new host is pinned to the latest
+// linux-basic (version 2), which pins linux-resources version 2, so planning version 1 for it is refused by the profile.
+func TestResourcesTaskVersion1IsFrozenAndNotPlannableOnANewHost(t *testing.T) {
+	d := newDelWorld(t)
+	d.e.reportCaps(d.host.Id, "linux.resources@2")
+	r := d.e.postPlan(d.bob, planBodyV("linux-resources", 1, nil, d.host.Id))
+	if r.code != 422 || r.errCode() != "task_not_in_profile" {
+		t.Fatalf("version 1: %d %s", r.code, r.body)
+	}
+	if v := d.e.count(`SELECT count(*) FROM sakuraops.task_versions v JOIN sakuraops.tasks t ON t.id = v.task_id WHERE t.slug = 'linux-resources' AND v.version IN (1, 2)`); v != 2 {
+		t.Errorf("both builtin versions must be stored: %d", v)
+	}
+	if n := d.e.count(`SELECT count(*) FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id WHERE p.slug = 'linux-basic'`); n != 2 {
+		t.Errorf("linux-basic versions: %d", n)
+	}
+}
+
 // NEXT-030: linux-resources runs end to end through the real hub API, signer, worker, gateway and an agent PROCESS that really reads this
 // machine's /proc and mountinfo. The observation is stored once, shown with the host's effective TTL, and goes stale on the hub's clock.
 func TestResourcesEndToEndWithARealAgent(t *testing.T) {
 	d := newDelWorld(t)
 	_, cfg := d.agentDir(t, nil)
 	patchAgentConfig(t, cfg, func(m map[string]any) {
-		m["allow"] = []any{map[string]any{"action_id": "linux.resources", "version": 1}}
+		m["allow"] = []any{map[string]any{"action_id": "linux.resources", "version": 2}}
 	})
 	gw := d.startGateway(t)
 	ag := d.startAgent(t, cfg)
@@ -89,7 +119,7 @@ func TestResourcesEndToEndWithARealAgent(t *testing.T) {
 		t.Fatalf("no observation yet: %d %s", r.code, r.body)
 	}
 
-	run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+	run := d.run(d.mustPlanResources().Id)
 	done := d.waitRun(t, run.Id, 60*time.Second, "succeeded", "failed", "partial", "cancelled")
 	if done.State != "succeeded" {
 		t.Fatalf("run %s: %s", done.State, d.q(`SELECT string_agg(c.status || '/' || COALESCE(c.reason, ''), ',') FROM sakuraops.commands c`))
@@ -169,21 +199,21 @@ func TestResourcesRefusedWithoutTheCapabilityAndByTheAgentsPolicy(t *testing.T) 
 	d.waitConn(t, 30*time.Second, "online", status("online"))
 	d.startWorker(t, "w-res-neg", nil)
 	// The agent's Hello says agent.ping@1 only: the hub refuses to plan linux-resources for this host.
-	r := d.e.postPlan(d.bob, planBody("linux-resources", nil, d.host.Id))
-	if r.code != 424 || r.errCode() != "capability_missing" || r.refusal(t).Action != "linux.resources@1" {
+	r := d.e.postPlan(d.bob, planBodyV("linux-resources", 2, nil, d.host.Id))
+	if r.code != 424 || r.errCode() != "capability_missing" || r.refusal(t).Action != "linux.resources@2" {
 		t.Fatalf("the plan must be refused from the agent's Hello: %d %s", r.code, r.body)
 	}
 	// A host whose agent never reported anything: capability_unknown.
 	other := d.e.activeHost(d.a, "lab-silent", "lab")
-	if r := d.e.postPlan(d.bob, planBody("linux-resources", nil, other.Id)); r.code != 424 || r.errCode() != "capability_unknown" {
+	if r := d.e.postPlan(d.bob, planBodyV("linux-resources", 2, nil, other.Id)); r.code != 424 || r.errCode() != "capability_unknown" {
 		t.Fatalf("no capability report: %d %s", r.code, r.body)
 	}
 	// The agent still refuses what its allow-list does not name (a stale hub set is simulated by the owner, as for linux.facts).
 	su := d.e.c.superConn(t, d.e.db)
-	if _, err := su.Exec(context.Background(), `BEGIN; ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard; `+`UPDATE sakuraops.agent_connections SET action_capabilities = array_append(action_capabilities, 'linux.resources@1') WHERE host_id = '`+d.host.Id+`'`+`; ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard; COMMIT`); err != nil {
+	if _, err := su.Exec(context.Background(), `BEGIN; ALTER TABLE sakuraops.agent_connections DISABLE TRIGGER agent_connections_caps_guard; `+`UPDATE sakuraops.agent_connections SET action_capabilities = array_append(action_capabilities, 'linux.resources@2') WHERE host_id = '`+d.host.Id+`'`+`; ALTER TABLE sakuraops.agent_connections ENABLE TRIGGER agent_connections_caps_guard; COMMIT`); err != nil {
 		t.Fatal(describe(err))
 	}
-	run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+	run := d.run(d.mustPlanResources().Id)
 	done := d.waitRun(t, run.Id, 60*time.Second, "failed")
 	step := (*done.HostRuns)[0].Steps[0]
 	if step.State != "failed" || step.Command == nil || step.Command.Reason == nil || *step.Command.Reason != "action_not_allowed" || step.Result != nil {
@@ -201,9 +231,9 @@ func TestResourcesPartialReadingsAreStoredAndShownAsPartial(t *testing.T) {
 	d.startWorker(t, "w-res-partial", nil)
 	ctx := context.Background()
 	gws := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
-	d.e.reportCaps(d.host.Id, "linux.resources@1")
+	d.e.reportCaps(d.host.Id, "linux.resources@2")
 	offered := func() (cmdID, agentID string) {
-		run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+		run := d.run(d.mustPlanResources().Id)
 		d.eventually(t, 30*time.Second, "the command is signed", func() bool {
 			return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
 		})
@@ -260,8 +290,8 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 	d.startWorker(t, "w-res-db", nil)
 	ctx := context.Background()
 	gws := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
-	d.e.reportCaps(d.host.Id, "linux.resources@1")
-	run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+	d.e.reportCaps(d.host.Id, "linux.resources@2")
+	run := d.run(d.mustPlanResources().Id)
 	d.eventually(t, 30*time.Second, "the command is signed", func() bool {
 		return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
 	})
@@ -301,9 +331,15 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 	// Two more SUCCEEDED commands of this host that no observation references: one for linux.resources and one for linux.facts. So that only
 	// the trigger can refuse (not the unique key on command_id, not a status check), each is finished by the gateway's own store without an
 	// observation.
-	d.e.reportCaps(d.host.Id, "linux.resources@1", "linux.facts@1")
+	d.e.reportCaps(d.host.Id, "linux.resources@2", "linux.facts@1")
 	finish := func(slug string) string {
-		run := d.run(d.mustPlanBuiltin(slug).Id)
+		var plan apitypes.Plan
+		if slug == "linux-resources" {
+			plan = d.mustPlanResources()
+		} else {
+			plan = d.mustPlanBuiltin(slug)
+		}
+		run := d.run(plan.Id)
 		d.eventually(t, 30*time.Second, "the command is signed", func() bool {
 			return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
 		})
@@ -325,7 +361,7 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 		t.Errorf("a command of another host: %v", err)
 	}
 	// A succeeded command of the right host but another action (linux.facts): refused by the trigger's action rule.
-	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, factsCmd); pgCode(err) != "23000" || !strings.Contains(err.Error(), "linux.resources@1") {
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, factsCmd); pgCode(err) != "23000" || !strings.Contains(err.Error(), "linux.resources@2") {
 		t.Errorf("a linux.facts command as the source: %v", err)
 	}
 	// The control: a succeeded linux.resources command of this host is accepted by the same statement.
@@ -365,8 +401,8 @@ func TestHostResourcesOkShapeIsExact(t *testing.T) {
 	d.startWorker(t, "w-res-shape", nil)
 	ctx := context.Background()
 	gws := gwsql.NewCommands(d.gst, gwsql.WithSimulator(task.SimulatorLab))
-	d.e.reportCaps(d.host.Id, "linux.resources@1")
-	run := d.run(d.mustPlanBuiltin("linux-resources").Id)
+	d.e.reportCaps(d.host.Id, "linux.resources@2")
+	run := d.run(d.mustPlanResources().Id)
 	d.eventually(t, 30*time.Second, "the command is signed", func() bool {
 		return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
 	})

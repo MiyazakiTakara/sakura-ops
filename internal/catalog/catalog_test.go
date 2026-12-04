@@ -41,8 +41,9 @@ const customDoc = `{"apiVersion":"sakuraops/v1","kind":"Task","metadata":{"id":"
 func TestAllEighteenBuiltinsLoad(t *testing.T) {
 	t.Parallel()
 	_, defs := builtinDefs(t)
-	if len(defs) != 18 {
-		t.Fatalf("got %d builtin definitions, want 18", len(defs))
+	// 18 task ids; linux-resources has two published versions (1: declared by the first release, never runnable; 2: NEXT-030).
+	if len(defs) != 19 {
+		t.Fatalf("got %d builtin definitions, want 19 (18 ids, linux-resources twice)", len(defs))
 	}
 	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true, "linux-resources": true} // NEXT-022, NEXT-030
 	n := 0
@@ -59,8 +60,8 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 			n++
 		}
 	}
-	if n != 4 {
-		t.Errorf("%d runnable builtins, want exactly 4", n)
+	if n != 5 {
+		t.Errorf("%d runnable builtin versions, want exactly 5 (linux-resources v1 and v2 share an action id)", n)
 	}
 }
 
@@ -72,6 +73,27 @@ func TestLoadBuiltinsRejectsBrokenAndDuplicate(t *testing.T) {
 	}
 	if _, err := LoadBuiltins(comp, map[string][]byte{"a.yaml": []byte(customDoc), "b.yaml": []byte(customDoc)}); err == nil {
 		t.Error("two manifests with the same id and version must be an error")
+	}
+}
+
+// The store refuses a version that is not greater than every published one, so builtin versions of one task must come out ascending even
+// though "linux-resources-v2.yaml" sorts before "linux-resources.yaml" by file name.
+func TestBuiltinVersionsAreOrderedAscendingPerTask(t *testing.T) {
+	t.Parallel()
+	_, defs := builtinDefs(t)
+	last := map[string]int{}
+	for i, d := range defs {
+		id, v := d.Task.Metadata.ID, d.Task.Metadata.Version
+		if v <= last[id] {
+			t.Errorf("%s version %d comes after version %d", id, v, last[id])
+		}
+		last[id] = v
+		if i > 0 && defs[i-1].Task.Metadata.ID > id {
+			t.Errorf("tasks are not ordered by id at %s", id)
+		}
+	}
+	if last["linux-resources"] != 2 {
+		t.Errorf("linux-resources latest builtin version %d, want 2", last["linux-resources"])
 	}
 }
 

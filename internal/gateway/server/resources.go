@@ -12,6 +12,9 @@ import (
 // ResourcesActionID is the action whose success updates a host's resource observation (NEXT-030, docs/dev/resources.md).
 const ResourcesActionID = "linux.resources"
 
+// ResourcesActionVersion is the only version whose result is stored as an observation (@1 never had an adapter).
+const ResourcesActionVersion = 2
+
 var (
 	resCode  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	resModel = regexp.MustCompile(`^[ -~]{1,128}$`)

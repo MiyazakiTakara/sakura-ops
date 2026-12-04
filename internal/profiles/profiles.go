@@ -215,6 +215,13 @@ func LoadBuiltins(docs map[string][]byte, tasks []*task.Definition) ([]*Definiti
 		seen[key] = true
 		out = append(out, def)
 	}
+	// Ascending versions per profile, whatever the file names sort to (see catalog.LoadBuiltins).
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Slug != out[j].Slug {
+			return out[i].Slug < out[j].Slug
+		}
+		return out[i].Version < out[j].Version
+	})
 	return out, nil
 }
 

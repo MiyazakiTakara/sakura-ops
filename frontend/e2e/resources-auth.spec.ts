@@ -68,7 +68,7 @@ async function world(pw: Playwright, baseURL: string | undefined) {
 	try {
 		const host = await activeHost(api);
 		await agentIdentity(api, host.id);
-		reportCapabilities(host.id, ['linux.resources@1']);
+		reportCapabilities(host.id, ['linux.resources@2']);
 		const op = await api.makeUser('operator');
 		return { host, op };
 	} finally {
@@ -77,7 +77,7 @@ async function world(pw: Playwright, baseURL: string | undefined) {
 }
 
 async function runResources(page: Page, alias: string): Promise<string> {
-	await page.goto('/tasks/linux-resources/versions/1');
+	await page.goto('/tasks/linux-resources/versions/2');
 	const form = page.getByTestId('plan-form');
 	await expect(form).toBeVisible();
 	await form.getByLabel(alias, { exact: false }).check();
@@ -113,6 +113,7 @@ test.describe('resources on the host card', () => {
 		driveSigning(runId);
 		driveResult(runId, {
 			action: 'linux.resources',
+			actionVersion: 2,
 			outputs: OUTPUTS,
 			resources: { status: 'ok', values: COLUMNS }
 		});
@@ -160,6 +161,7 @@ test.describe('resources on the host card', () => {
 		driveSigning(runId);
 		driveResult(runId, {
 			action: 'linux.resources',
+			actionVersion: 2,
 			outputs: OUTPUTS,
 			// The default profile (linux-basic) keeps observations for 60 minutes.
 			resources: { status: 'ok', values: COLUMNS, receivedAgo: '2 hours' }
@@ -186,6 +188,7 @@ test.describe('resources on the host card', () => {
 		void [load1_milli, load5_milli, load15_milli, inode_max_used_percent];
 		driveResult(runId, {
 			action: 'linux.resources',
+			actionVersion: 2,
 			outputs: { status: 'partial', error_code: 'loadavg_malformed', mem_total_bytes: 8589934592 },
 			resources: { status: 'partial', errorCode: 'loadavg_malformed', values: partial }
 		});

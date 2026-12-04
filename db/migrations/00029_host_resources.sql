@@ -66,8 +66,8 @@ BEGIN
            convert_from(envelope, 'UTF8')::jsonb->>'action_version' AS action_version
       INTO c FROM sakuraops.commands WHERE command_id = NEW.command_id;
     IF NOT FOUND OR c.host_id <> NEW.host_id OR c.status <> 'succeeded' OR c.action_id IS DISTINCT FROM 'linux.resources'
-       OR c.action_version IS DISTINCT FROM '1' THEN
-        RAISE EXCEPTION 'host resources come from a succeeded linux.resources@1 command of the same host' USING ERRCODE = 'integrity_constraint_violation';
+       OR c.action_version IS DISTINCT FROM '2' THEN
+        RAISE EXCEPTION 'host resources come from a succeeded linux.resources@2 command of the same host' USING ERRCODE = 'integrity_constraint_violation';
     END IF;
     RETURN NEW;
 END $$;

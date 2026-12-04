@@ -74,7 +74,7 @@ type Sources struct {
 	FS    fs.FS
 	Uname func() (Utsname, error)
 	// Statfs is used by linux.resources only (mount points taken from /proc/self/mountinfo). Nil: RealStatfs.
-	Statfs func(path, dev string) (StatfsResult, error)
+	Statfs func(path, mountID string) (StatfsResult, error)
 	// Gate records statfs calls that are still blocked (nil: the process-wide gate); StatfsTimeout is the per-call deadline (0: 5 s).
 	Gate          *StatfsGate
 	StatfsTimeout time.Duration

@@ -66,11 +66,13 @@ func (e *authEnv) effective(s session, host string) resp {
 	return e.as(s, "GET", "/api/v1/hosts/"+host+"/effective-config", nil)
 }
 
-func (e *authEnv) basicV1(s session) apitypes.ProfileVersion {
+func (e *authEnv) basicV1(s session) apitypes.ProfileVersion { return e.basicV(s, 1) }
+
+func (e *authEnv) basicV(s session, v int) apitypes.ProfileVersion {
 	e.t.Helper()
-	r := e.as(s, "GET", "/api/v1/profiles/linux-basic/versions/1", nil)
+	r := e.as(s, "GET", fmt.Sprintf("/api/v1/profiles/linux-basic/versions/%d", v), nil)
 	if r.code != 200 {
-		e.t.Fatalf("linux-basic v1: %d %s", r.code, r.body)
+		e.t.Fatalf("linux-basic v%d: %d %s", v, r.code, r.body)
 	}
 	return decode[apitypes.ProfileVersion](e.t, r)
 }
@@ -200,7 +202,7 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 		t.Fatalf("catalog: %d %s", r.code, r.body)
 	}
 	page := decode[apitypes.ProfileCatalogPage](t, r)
-	if len(page.Items) != 1 || page.Items[0].Slug != "linux-basic" || page.Items[0].Source != "builtin" || page.Items[0].LatestVersion != 1 ||
+	if len(page.Items) != 1 || page.Items[0].Slug != "linux-basic" || page.Items[0].Source != "builtin" || page.Items[0].LatestVersion != 2 ||
 		page.Items[0].TaskCount != 5 || page.Items[0].Retired {
 		t.Fatalf("catalog: %+v", page.Items)
 	}
@@ -221,7 +223,7 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 	if rr := e.as(bob, "GET", "/api/v1/profiles/linux-basic/versions/1", nil); rr.hdr.Get("ETag") != `"`+pv.Digest+`"` {
 		t.Errorf("ETag %q", rr.hdr.Get("ETag"))
 	}
-	for path, code := range map[string]int{"/api/v1/profiles/nope": 404, "/api/v1/profiles/linux-basic/versions/2": 404,
+	for path, code := range map[string]int{"/api/v1/profiles/nope": 404, "/api/v1/profiles/linux-basic/versions/3": 404,
 		"/api/v1/profiles/linux-basic/versions/0": 404, "/api/v1/profiles?limit=0": 400, "/api/v1/profiles?cursor=!!": 400} {
 		if rr := e.as(bob, "GET", path, nil); rr.code != code {
 			t.Errorf("%s: %d %s", path, rr.code, rr.body)
@@ -238,10 +240,10 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 
 	// A second start of the hub on the same database loads nothing new (idempotent).
 	res, err := e.prof.SyncBuiltins(context.Background())
-	if err != nil || res.Inserted != 0 || res.Unchanged != 1 {
+	if err != nil || res.Inserted != 0 || res.Unchanged != 2 {
 		t.Fatalf("resync: %+v %v", res, err)
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.profile_versions`); n != 1 {
+	if n := e.count(`SELECT count(*) FROM sakuraops.profile_versions`); n != 2 {
 		t.Fatalf("versions: %d", n)
 	}
 
@@ -257,8 +259,8 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 	if got := e.basicV1(bob); got.Digest != pv.Digest {
 		t.Fatal("drift changed the stored version")
 	}
-	// A bumped version is accepted as a new immutable version; the old one stays and no host moves.
-	bumped := compileProfile(t, e, strings.Replace(doc, `"version": 1,`, `"version": 2,`, 1))
+	// A bumped version is accepted as a new immutable version; the old ones stay and no host moves (version 2 is the shipped linux-resources@2 one).
+	bumped := compileProfile(t, e, strings.Replace(doc, `"version": 1,`, `"version": 3,`, 1))
 	svc = newProfilesSvc(t, e.st, []*profiles.Definition{bumped})
 	if res, err := svc.SyncBuiltins(context.Background()); err != nil || res.Inserted != 1 {
 		t.Fatalf("v2: %+v %v", res, err)
@@ -271,10 +273,16 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 func mustProfileDoc(t testing.TB) []byte {
 	t.Helper()
 	docs, err := builtin.ProfileDocs()
-	if err != nil || len(docs) != 1 {
+	if err != nil || len(docs) != 2 {
 		t.Fatalf("embedded profiles: %v %d", err, len(docs))
 	}
-	return docs[0].Source
+	for _, d := range docs {
+		if d.Name == "linux-basic.json" { // version 1, the profile of the first release; linux-basic-v2.json is NEXT-030's
+			return d.Source
+		}
+	}
+	t.Fatal("linux-basic.json is not embedded")
+	return nil
 }
 
 func compileProfile(t testing.TB, e *authEnv, doc string) *profiles.Definition {
@@ -376,16 +384,16 @@ func TestProfileVersionIsImmutableAndChecked(t *testing.T) {
 func TestNewHostGetsLinuxBasicAndAssignmentIsExplicit(t *testing.T) {
 	e := newRBACEnv(t, authOpts{})
 	a := e.adminSession()
-	basic := e.basicV1(a)
+	basic := e.basicV(a, 2) // the latest published version: 2 pins linux-resources@2 (NEXT-030); version 1 stays for hosts already on it
 
 	h, tag := e.newHost(a, "web-01", "lab")
-	if h.Profile == nil || h.Profile.Slug != "linux-basic" || h.Profile.Version != 1 || h.Profile.VersionId != basic.Id || h.Profile.Retired {
+	if h.Profile == nil || h.Profile.Slug != "linux-basic" || h.Profile.Version != 2 || h.Profile.VersionId != basic.Id || h.Profile.Retired {
 		t.Fatalf("a new host must get linux-basic: %+v", h.Profile)
 	}
 	if h.PolicyRev != 1 || tag != `"m1-p1"` {
 		t.Fatalf("creation must not bump policy_rev: %d %s", h.PolicyRev, tag)
 	}
-	if hostAuditCount(e, "host.create") != 1 || !strings.Contains(e.audit("host.create")[0].Details, "linux-basic@1") {
+	if hostAuditCount(e, "host.create") != 1 || !strings.Contains(e.audit("host.create")[0].Details, "linux-basic@2") {
 		t.Fatal("creation audit must name the default profile")
 	}
 	if got := decode[apitypes.Host](t, e.getHost(a, h.Id)); got.Profile == nil || got.Profile.Slug != "linux-basic" {

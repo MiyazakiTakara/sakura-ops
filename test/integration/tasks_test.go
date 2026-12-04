@@ -208,10 +208,10 @@ func TestBuiltinCatalog(t *testing.T) {
 
 	// Syncing again changes nothing.
 	res, err := e.cat.SyncBuiltins(context.Background())
-	if err != nil || res.Inserted != 0 || res.Unchanged != 18 {
+	if err != nil || res.Inserted != 0 || res.Unchanged != 19 {
 		t.Errorf("second sync = %+v %v", res, err)
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.task_versions`); n != 18 {
+	if n := e.count(`SELECT count(*) FROM sakuraops.task_versions`); n != 19 {
 		t.Errorf("versions = %d", n)
 	}
 	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action LIKE 'task.%'`); n != 0 {

@@ -108,7 +108,7 @@ func TestResourcesNormalReading(t *testing.T) {
 
 func TestResourcesEveryOutputIsDeclaredAndTyped(t *testing.T) {
 	r := DefaultWith(Options{Sources: Sources{FS: resFS(), Statfs: goodStatfs().fn}})
-	ent, ok := r.Lookup("linux.resources", 1)
+	ent, ok := r.Lookup("linux.resources", 2)
 	if !ok || ent.AdapterID != "linux-procfs" {
 		t.Fatal("not registered")
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/signing"
 )
 
-// linux.resources@1 (adapter linux-procfs, NEXT-030): memory, swap, load, CPUs, uptime and disk and inode use of the real local
+// linux.resources@2 (adapter linux-procfs, NEXT-030): memory, swap, load, CPUs, uptime and disk and inode use of the real local
 // filesystems. Read only and bounded: /proc/meminfo, /proc/loadavg, /proc/stat, /proc/cpuinfo (first 64 KiB), /proc/uptime and
 // /proc/self/mountinfo through an fs.FS, and statfs(2) on mount points taken from mountinfo (never on a path from a command: the action has
 // no parameters). No process, no shell, no network, no environment, no write. A value that cannot be read is ABSENT from the outputs and
@@ -153,7 +153,7 @@ func (g *StatfsGate) InFlight() int {
 
 // guardedStatfs runs one statfs in its own goroutine under the gate and gives up after the deadline or when ctx ends. The goroutine stays
 // registered until the call really returns.
-func guardedStatfs(ctx context.Context, g *StatfsGate, fn func(path, dev string) (StatfsResult, error), timeout time.Duration, m mount) (StatfsResult, error) {
+func guardedStatfs(ctx context.Context, g *StatfsGate, fn func(path, mountID string) (StatfsResult, error), timeout time.Duration, m mount) (StatfsResult, error) {
 	if !g.begin(m.point) {
 		return StatfsResult{}, errStatfsSkipped
 	}
@@ -163,7 +163,7 @@ func guardedStatfs(ctx context.Context, g *StatfsGate, fn func(path, dev string)
 	}
 	ch := make(chan res, 1)
 	go func() {
-		r, err := fn(m.point, m.dev)
+		r, err := fn(m.point, m.id)
 		g.end(m.point)
 		ch <- res{r, err}
 	}()
@@ -325,7 +325,7 @@ func readCPUModel(fsys fs.FS) string {
 	return "unknown"
 }
 
-type mount struct{ dev, point, fstype string }
+type mount struct{ id, dev, point, fstype string }
 
 // unescapeMount decodes the octal escapes of mountinfo (\040 space, \011 tab, \012 newline, \134 backslash) and refuses anything that is
 // not an absolute path of printable characters (no control, format, private-use or invalid UTF-8).
@@ -362,8 +362,13 @@ func unescapeMount(s string) (string, bool) {
 // parseMountinfo returns the mounts of allowlisted filesystems, deduplicated by device (a bind mount or a second mount of the same
 // filesystem is one filesystem), at most maxFilesystems. malformed counts lines that did not parse; overflow is true when the table or
 // the number of filesystems exceeded the bounds. Format (proc(5)): "36 35 98:0 /root /mount/point opts [optional...] - fstype source superopts".
+//
+// Stacked mounts: when several lines share one mount point only the LAST one is visible (a later mount covers the earlier ones, and that is
+// the one a path lookup reaches). The earlier lines are shadowed and skipped, whatever their types: they are not failures to read. This is what
+// the agent's own sandbox produces (ProtectHome= mounts an inaccessible node over a real /home), and what an initramfs root leaves behind.
 func parseMountinfo(data []byte) (mounts []mount, malformed int, overflow bool) {
-	seen := map[string]bool{}
+	var all []mount
+	lastAt := map[string]int{} // mount point -> index in all of its topmost line
 	lines := 0
 	for _, line := range strings.Split(string(data), "\n") {
 		if line == "" {
@@ -381,30 +386,50 @@ func parseMountinfo(data []byte) (mounts []mount, malformed int, overflow bool) 
 				break
 			}
 		}
-		if len(f) < 10 || sep < 0 || sep+2 >= len(f) || !strings.Contains(f[2], ":") {
+		if len(f) < 10 || sep < 0 || sep+2 >= len(f) || !strings.Contains(f[2], ":") || !isMountID(f[0]) {
 			malformed++
 			continue
-		}
-		fstype := f[sep+1]
-		if !localFSTypes[fstype] {
-			continue // explicit allowlist: pseudo, image, network and unknown types are not evaluated
 		}
 		point, ok := unescapeMount(f[4])
 		if !ok {
 			malformed++
 			continue
 		}
-		if seen[f[2]] {
+		lastAt[point] = len(all)
+		all = append(all, mount{id: f[0], dev: f[2], point: point, fstype: f[sep+1]})
+	}
+	seen := map[string]bool{}
+	for i, m := range all {
+		if !localFSTypes[m.fstype] {
+			continue // explicit allowlist: pseudo, image, network and unknown types are not evaluated
+		}
+		if lastAt[m.point] != i {
+			continue // shadowed by a later mount on the same point
+		}
+		if seen[m.dev] {
 			continue
 		}
 		if len(mounts) >= maxFilesystems {
 			overflow = true
 			continue
 		}
-		seen[f[2]] = true
-		mounts = append(mounts, mount{dev: f[2], point: point, fstype: fstype})
+		seen[m.dev] = true
+		mounts = append(mounts, m)
 	}
 	return mounts, malformed, overflow
+}
+
+// isMountID: the mount ID field of mountinfo is a decimal number (at most 10 digits here: the kernel uses an int).
+func isMountID(s string) bool {
+	if len(s) == 0 || len(s) > 10 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // usedPercent is df's rounding: used*100/(used+avail) rounded up, so a nearly full disk is never shown lower. -1: not computable.
@@ -506,7 +531,7 @@ func readDisks(ctx context.Context, s Sources) (r diskReading, codes []string) {
 	return r, codes
 }
 
-// Resources implements linux.resources@1 (adapter linux-procfs). `status` is "ok" when every declared value was read; otherwise "partial",
+// Resources implements linux.resources@2 (adapter linux-procfs). `status` is "ok" when every declared value was read; otherwise "partial",
 // `error_code` holds the first failing code and the values that could not be read are absent. The context is checked between reads.
 func (s Sources) Resources(ctx context.Context, _ map[string]any, now time.Time) (Outputs, error) {
 	out := Outputs{"changed": false, "observed_at": now.UTC().Format(signing.TimeFormat),

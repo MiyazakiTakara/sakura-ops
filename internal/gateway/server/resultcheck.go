@@ -92,7 +92,7 @@ func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 			// The result is stored whatever the agent's clock says; a fact is recorded only from a plausible observation time.
 			rep.Facts = factsFrom(body.Outputs, observed, s.clock())
 		}
-		if cl.ActionID == ResourcesActionID && cl.ActionVersion == 1 {
+		if cl.ActionID == ResourcesActionID && cl.ActionVersion == ResourcesActionVersion {
 			rep.Resources = resourcesFrom(body.Outputs, observed, s.clock())
 		}
 	case pb.CommandResult_OUTCOME_FAILED:

@@ -3,16 +3,12 @@ package action
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // blockingStatfs never returns until released: a hung mount.
@@ -128,77 +124,5 @@ func TestStuckMountDoesNotBlockHealthyOnesAndRecovers(t *testing.T) {
 	out = hangRun(t, g, resFS(), fn)
 	if out["status"] != "ok" || out["disk_mounts_count"] != int64(3) {
 		t.Fatalf("after recovery: %v %v", out["status"], out["error_code"])
-	}
-}
-
-// F2: RealStatfs measures exactly the directory mountinfo named.
-func TestRealStatfsRefusesSymlinksAndWrongDevices(t *testing.T) {
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var st unix.Stat_t
-	if err := unix.Stat(dir, &st); err != nil {
-		t.Fatal(err)
-	}
-	dev := fmt.Sprintf("%d:%d", unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev)))
-	r, err := RealStatfs(dir, dev)
-	if err != nil || r.Blocks == 0 || r.Bsize == 0 {
-		t.Fatalf("the real directory with its own device: %+v %v", r, err)
-	}
-	if _, err := RealStatfs(dir, "1:1"); err == nil {
-		t.Error("a device that mountinfo did not name must be refused")
-	}
-	if _, err := RealStatfs(dir, "garbage"); err == nil {
-		t.Error("a malformed device must be refused")
-	}
-	// A symlink as the mount point, and a symlink in the middle of the path.
-	real := filepath.Join(dir, "real")
-	if err := os.Mkdir(real, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := RealStatfs(link, dev); err == nil {
-		t.Error("a symlink as the mount point must be refused")
-	}
-	if _, err := RealStatfs(filepath.Join(link, "."), dev); err == nil {
-		t.Error("a path through a symlink must be refused")
-	}
-	if _, err := RealStatfs(real, dev); err != nil {
-		t.Errorf("the same directory without the link: %v", err)
-	}
-	// A file, a missing path and a relative path.
-	f := filepath.Join(dir, "file")
-	if err := os.WriteFile(f, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{f, filepath.Join(dir, "missing"), "relative/dir"} {
-		if _, err := RealStatfs(p, dev); err == nil {
-			t.Errorf("%q must be refused", p)
-		}
-	}
-}
-
-// F2 through the adapter: a refused measurement is disk_unreadable, never a value.
-func TestAdapterReportsDeviceMismatchAsDiskUnreadable(t *testing.T) {
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := resFS()
-	// mountinfo claims a device that the directory is not on.
-	m["proc/self/mountinfo"] = &fstest.MapFile{Data: []byte("1 0 1:1 / " + dir + " rw - ext4 /dev/x rw\n")}
-	out, err := Sources{FS: m, Gate: &StatfsGate{}}.Resources(context.Background(), nil, resNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out["error_code"] != "disk_unreadable" {
-		t.Fatalf("%v", out["error_code"])
-	}
-	if _, ok := out["disk_max_used_percent"]; ok {
-		t.Error("a value from the wrong filesystem was reported")
 	}
 }

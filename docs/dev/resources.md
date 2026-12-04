@@ -1,4 +1,4 @@
-# Resource observations: linux.resources@1, host_resources, freshness (NEXT-030, issue #32)
+# Resource observations: linux.resources@2, host_resources, freshness (NEXT-030, issue #32)
 
 Code: `internal/agent/action/resources.go` (the adapter), `internal/task/builtin_contracts.go` (the contract), `internal/task/availability.go` (accepted
 actions), `internal/gateway/server/resources.go` and `resultcheck.go` (ingestion), `internal/gateway/sqlstore/commands.go` (the write),
@@ -7,8 +7,8 @@ Contract: `api/openapi/sakuraops.v1.yaml` (`HostResources`, `getHostResources`).
 `frontend/src/lib/api/hostResources.ts`, `frontend/src/lib/hosts/resources.ts`, skr `host-resources` (`frontend/src/lib/skr/resourceCommands.ts`), and the
 typed outputs on the run screen and in `run-status` (`frontend/src/lib/runs/results.ts`).
 
-**What exists:** one more real D0 action runs end to end (hub, worker, signer, gateway, agent): `linux.resources@1` (adapter `linux-procfs`), its builtin task
-`linux-resources` (already in the catalog as a design entry; now runnable), typed results in `GET /runs/{id}`, and the last observation of a host in
+**What exists:** one more real D0 action runs end to end (hub, worker, signer, gateway, agent): `linux.resources@2` (adapter `linux-procfs`), its builtin task
+`linux-resources` version 2 (version 1 is the design entry the first release shipped; it stays, frozen and not runnable), typed results in `GET /runs/{id}`, and the last observation of a host in
 `GET /hosts/{id}/resources`. **What does not:** the other 14 builtin tasks still have no adapter; no real-distribution VM test was run (NOT RUN, docs/16);
 no history of observations (only the latest is kept; every result stays in `command_events`); no thresholds or alerts (the profile's `disk_warn_percent`
 and `load_warn_per_cpu` are not applied here).
@@ -16,19 +16,27 @@ and `load_warn_per_cpu` are not applied here).
 ## Decision: one action, not three
 
 The issue title says "resources, disks, uptime". The catalog (docs/04) and `builtin/tasks` already declare ONE task for this, `linux-resources` ("RAM, swap,
-dyski, inode, load ... i timestamp"), and docs/04 fixes the builtin catalog at 18 entries. This change reuses it: **`linux.resources@1` covers memory, swap,
+dyski, inode, load ... i timestamp"), and docs/04 fixes the builtin catalog at 18 entries. This change reuses it: **`linux.resources@2` covers memory, swap,
 load, CPUs, uptime and disks/inodes.** No `linux.disks` or `linux.uptime` action was added (that would change the catalog's size and the profile's pinned
 task list, an owner decision). `linux.facts@1` already carries `uptime_seconds` and `boot_id` (host_facts); resources repeat the uptime so one reading is
 self-consistent. Proposal if per-mount detail is wanted later: `linux.disks@1` returning a bounded list needs a new output type (the contract today is flat
 scalars), so it is a contract change for the owner to decide, not part of this PR.
 
-**The contract was extended before it was ever runnable.** The design-only entry declared six outputs (`mem_total_bytes`, `mem_available_bytes`,
-`swap_used_bytes`, `load1_milli`, `disk_max_used_percent`, `inode_max_used_percent`). `linux.resources@1` had no adapter, no accepted status and no stored
-result, so adding outputs to version 1 broke no signed plan, task digest (the digest covers the task document, not the contract) or stored result. It now
-declares: `mem_total_bytes`, `mem_available_bytes`, `swap_total_bytes`, `swap_used_bytes`, `load1_milli`, `load5_milli`, `load15_milli`, `cpu_count`,
-`cpu_model`, `uptime_seconds`, `disk_max_used_percent`, `disk_max_used_mount`, `disk_mounts_count`, `inode_max_used_percent` plus the six common members
-(`status`, `error_code`, `changed`, `observed_at`, `adapter_id`, `adapter_version`). From now on version 1 is immutable like every published version; a
-further output is `linux.resources@2`. Open question for the owner: confirm this reading of "immutable" (extension of a never-runnable entry).
+**Versions are immutable: `@1` is untouched, the new outputs are `@2`.** The first release declared `linux.resources@1` with six outputs
+(`mem_total_bytes`, `mem_available_bytes`, `swap_used_bytes`, `load1_milli`, `disk_max_used_percent`, `inode_max_used_percent`) and a builtin task
+`linux-resources` version 1 pinned by the profile `linux-basic` version 1. That release is installed, so none of it is changed: the `@1` contract in
+`internal/task/builtin_contracts.go`, `builtin/tasks/linux-resources.yaml` and `builtin/profiles/linux-basic.json` are byte-for-byte what shipped
+(`TestLinuxResourcesV1ContractIsFrozen`, the digest golden). `linux.resources@2` declares `mem_total_bytes`, `mem_available_bytes`,
+`swap_total_bytes`, `swap_used_bytes`, `load1_milli`, `load5_milli`, `load15_milli`, `cpu_count`, `cpu_model`, `uptime_seconds`,
+`disk_max_used_percent`, `disk_max_used_mount`, `disk_mounts_count`, `inode_max_used_percent` plus the six common members (`status`, `error_code`, `changed`,
+`observed_at`, `adapter_id`, `adapter_version`). New published versions of the task and of the profile carry it: `builtin/tasks/linux-resources-v2.yaml`
+(task `linux-resources` version 2, step `linux.resources@2`) and `builtin/profiles/linux-basic-v2.json` (profile `linux-basic` version 2, pinning task
+version 2; a new host gets the latest profile version, an existing host keeps the version it is pinned to until the owner changes it). The agent implements and
+registers `@2` only; the hub stores an observation from `@2` only (gateway, SQL trigger). Consequences, stated plainly: the catalog's availability is by action id
+(`task.Availability`), so task `linux-resources` version 1 also reads as "runnable" in the catalog, but no agent reports `linux.resources@1`, so planning it is refused
+with 424 `capability_missing`; use version 2. Builtin versions are loaded in ascending order per task and profile (`catalog.LoadBuiltins`,
+`profiles.LoadBuiltins`), because the store refuses a version that is not greater than every published one and `linux-resources-v2.yaml` sorts before
+`linux-resources.yaml` by file name.
 
 ## The adapter
 
@@ -51,14 +59,24 @@ command. A blocked syscall cannot be interrupted, so a **process-wide gate** (`S
 still in flight is skipped on later runs (`disk_unreadable`) instead of being called again, and once 4 calls are blocked no `statfs` is started at all
 (the disk part is partial; memory, load, CPUs and uptime are still returned). Blocked threads therefore stay bounded (at most 4) across any number of runs,
 whatever the filesystem types: the allowlist does not help when an allowlisted fs sits below an NFS/autofs parent or on a suspended ZFS pool. The measurement
-is also pinned to the mount point named by mountinfo: it is opened `O_PATH` with `openat2(RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)` (kernels before 5.6: a
-component walk with `O_NOFOLLOW`), `fstat` must report the device `major:minor` of the mountinfo line, and `fstatfs` is called on that handle; a symlink or a
-device mismatch is `disk_unreadable`. `golang.org/x/sys/unix` (already in `go.sum`) is now a direct dependency for this.
+is also pinned to the mount point named by mountinfo (`resources_statfs.go`): it is opened `O_PATH` by a component walk with `openat(O_NOFOLLOW|O_DIRECTORY)` from `/`
+(no symlink anywhere in the path; only `openat`, `close`, `read` and `fstatfs` style calls, all in every systemd `@file-system` group, **no `openat2`**: systemd 239
+(Oracle Linux 8) does not know it, and the unit's allow-list seccomp filter would turn it into SIGSYS before the kernel could answer ENOSYS), the **mount ID** of
+that handle (`mnt_id:` of `/proc/self/fdinfo/<fd>`, kernel 3.15 and later, bounded 4 KiB read, strict parse, exactly one numeric `mnt_id` line) must equal field 1 of the
+mountinfo line, and `fstatfs` is called on that handle. A symlink, a mount ID mismatch or any parse failure is `disk_unreadable` (fail closed). The mount ID is
+compared and **not `st_dev`**: on btrfs `st_dev` is a per-subvolume anonymous device that never equals the device mountinfo prints, so a device check would refuse
+every btrfs filesystem. btrfs is therefore covered by design and by tests with a made-up device, but **NOT RUN on a real btrfs VM**.
+`golang.org/x/sys/unix` (already in `go.sum`) is now a direct dependency for this.
+
+**Stacked mounts.** When several mountinfo lines share one mount point only the last (topmost, visible) line is measured; the earlier ones are shadowed by it and
+skipped, whatever their types, and are not counted as unreadable. This is what the agent's own sandbox produces: `ProtectHome=true` mounts an inaccessible node over a
+real `/home`, which would otherwise make every host with a separate `/home` permanently `partial`. The shadowed filesystem is not measured (its usage is not part of the
+maximum); making `/home` readable (`ProtectHome=read-only`) is a hardening change that needs the owner's decision.
 
 **Pseudo filesystems are skipped by an explicit allowlist of filesystem types, not a denylist:** only `ext2 ext3 ext4 xfs btrfs f2fs zfs jfs vfat exfat` are
 evaluated. `proc`, `sysfs`, `tmpfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs`, `fuse*`, `autofs`, `nfs*`, `cifs`, `9p`, `iso9660` and anything unknown are never
 touched (image filesystems say nothing about capacity; network and automount filesystems can block). Adding a type is a code change with a test. Mounts of
-the same device (bind mounts, a second mount) count once. `disk_max_used_percent` is the fullest evaluated filesystem, **rounded up** as `df` does
+the same device (bind mounts, a second mount) count once (after shadowed lines are dropped). `disk_max_used_percent` is the fullest evaluated filesystem, **rounded up** as `df` does
 (`used*100/(used+avail)`, computed in 128 bits), with its mount point; `inode_max_used_percent` is the fullest among filesystems that report an inode table
 (btrfs and vfat report none: unknown, not 0).
 
@@ -76,7 +94,7 @@ others and `disk_unreadable`; a table longer than the bounds gives what was read
 ## Hub side
 
 **Stored at ingestion** (as host_facts, docs/dev/facts.md): `host_resources`, one row per host, written by the gateway in the transaction that finishes a
-`linux.resources@1` command as `succeeded` (`resourcesFrom`). Unlike facts it also keeps a **partial** reading: `status` `ok|partial`, `error_code`, and
+`linux.resources@2` command as `succeeded` (`resourcesFrom`). Unlike facts it also keeps a **partial** reading: `status` `ok|partial`, `error_code`, and
 nullable value columns. CHECK constraints make `ok` impossible with a missing value, make `partial` require a code, keep paired values together
 (swap total and used; the three loads; disk percent, mount and count) and bound every value; a trigger enforces for every role that the command is
 `succeeded`, of the same host, and that a newer row (by `received_at`) is never replaced by an older one. `resourcesFrom` applies the same rules before the
@@ -105,23 +123,27 @@ own visibility, reads the same endpoint and prints the same fields, sanitised li
 
 ## The agent's allow-list stays explicit
 
-An absent allow-list still allows nothing (docs/dev/agent.md). **`linux.resources` version 1 must be added to `allow` explicitly**, like the three NEXT-022
+An absent allow-list still allows nothing (docs/dev/agent.md). **`linux.resources` version 2 must be added to `allow` explicitly**, like the three NEXT-022
 actions. This change does not touch `deployment/package/agent/agent.json`, the installer or the enroll script (`deployment/enroll/sakuraops-enroll.sh`, merged with NEXT-025), which write only
 `agent.ping`, `agent.version` and `linux.facts` today: that edit is part of the later P10 integration. Until it is made, an installed agent reports no
-`linux.resources@1` in Hello and the hub refuses to plan the task for its hosts (424 `capability_missing`, docs/dev/capabilities.md); the lab agents and the
+`linux.resources@2` in Hello and the hub refuses to plan the task for its hosts (424 `capability_missing`, docs/dev/capabilities.md); the lab agents and the
 integration tests list it. The systemd unit's hardening was not changed: `ProcSubset` is not set (the unit already needs `/proc/uptime`), and `statfs` on a
-mount point hidden by `ProtectHome=` or `InaccessiblePaths=` is a permission error, reported as `disk_unreadable`, not hidden.
+mount point hidden by `InaccessiblePaths=` is a permission error, reported as `disk_unreadable`; a `/home` covered by `ProtectHome=true` is a shadowed mount (above), skipped.
+
+**Concurrency caveat.** The statfs gate keys on the mount point and counts every call in flight. With `MaxConcurrent` above 1 (the default is 1, `internal/agent/core/core.go`),
+two concurrent `linux.resources` runs can skip each other's mounts and report a spurious `disk_unreadable`. Leave `MaxConcurrent` at 1 for agents that list this action; a
+gate that counts only calls past their deadline is a possible follow-up.
 
 ## Threats
 
 | Threat | Answer |
 | --- | --- |
 | Hostile or odd `/proc` content (huge, malformed, duplicated keys, NaN, overflow, FIFO) | bounded reads, `Stat` before `Open`, parse with explicit ranges, partial result with a code; fuzz targets for mountinfo and meminfo |
-| A mount point used as a path to attack the agent | no parameters; points come from mountinfo only, are decoded and checked, only allowlisted fs types are `statfs`'d, at most 64 filesystems; opened without following symlinks and checked against the mountinfo device |
+| A mount point used as a path to attack the agent | no parameters; points come from mountinfo only, are decoded and checked, only allowlisted fs types are `statfs`'d, at most 64 filesystems; opened without following symlinks and checked against the mountinfo mount ID |
 | Hung or network filesystem (also an allowlisted fs below a hung parent) | allowlist; 5 s deadline; process-wide gate: a stuck mount is not called again and at most 4 calls stay blocked; the rest of the reading survives |
-| A mount point redirected to another filesystem (symlink, remount) | `openat2` without symlinks, `fstat` device must equal mountinfo's, `fstatfs` on the handle |
+| A mount point redirected to another filesystem (symlink, remount) | component walk with `O_NOFOLLOW` (no `openat2`), the handle's mount ID (`fdinfo`) must equal mountinfo's, `fstatfs` on the handle |
 | Agent reports values outside the contract | the gateway refuses the result (`result_invalid`) for undeclared or mistyped outputs; observation only after the table's own rules (`resourcesFrom`) |
-| An observation for the wrong host or a failed command | trigger (same host, `succeeded`, action `linux.resources@1` read from the envelope), written in the finishing transaction, never from a late result |
+| An observation for the wrong host or a failed command | trigger (same host, `succeeded`, action `linux.resources@2` read from the envelope), written in the finishing transaction, never from a late result |
 | Reading another user's observation | same route rules and visibility as the host (404); column grants; the hub cannot write |
 | Mount-point names disclose information (they can contain user names or labels, e.g. `/home/alice`) | the observation is visible to everyone who has `host.read` on the host, as is the host itself; documented, not hidden. Operators should not name mounts after people |
 | Agent text in the terminal or the page | `cpu_model` and the mount point are validated on the agent and again on the hub (no control, format, private-use, surrogate or invalid UTF-8), Svelte text interpolation, skr `sanitizeLine` |
@@ -140,11 +162,13 @@ the agent's own `action_not_allowed`; partial readings stored and shown as parti
 upgrade 00028 to 00029 with the privilege matrix diff limited to the new table), `role_grants.golden`. UI: Vitest (`hostResources.test.ts`, `resources.test.ts`,
 `resourceCommands.test.ts`, the Go/UI error-code drift test in `results.test.ts`), Playwright `e2e/resources-auth.spec.ts` (owner-SQL seam, none/fresh/stale/partial/
 forbidden, axe, skr). Lab: `TestLab/builtin_d0_linux_resources_through_the_full_path` (3 real agents, values compared with the runner's own `/proc`). Mutation
-check: removing the pseudo-filesystem filter, the dedup by device, the 64-filesystem bound, the round-up and the statfs gate each fail the unit tests (see the PR).
+check: `resources_statfs_test.go` (mount ID pin against an independent reading of mountinfo, fdinfo parser fixtures, the `openat` walk directly: positive and symlink in the last, middle and dangling positions, dot components, a made-up device, shadowed `/home` fixture); removing the pseudo-filesystem filter, the dedup by device, the 64-filesystem bound, the round-up and the statfs gate each fail the unit tests (see the PR).
 
 ## Limits and follow-ups
 
 - Real distributions (Ubuntu 22.04/24.04/26.04, Oracle Linux 8/9, Debian 12/13) and `arm64`: NOT RUN; fixtures are fictional but realistic.
+- NOT RUN: a real btrfs filesystem (the mount ID pin is designed for it, tested with a made-up device and the local filesystem), systemd 239 on an Oracle Linux 8 VM (the syscall set
+  shrank to `openat`/`read`/`fstatfs` family; `TestUnitSyscallFilterCoversTheAgent` evaluates the groups with the local, newer systemd), physical hosts.
 - Per-mount detail (`linux.disks`), thresholds/alerts from the profile (`disk_warn_percent`, `load_warn_per_cpu`), history, a scheduled refresh (no scheduler in D0).
-- Adding `linux.resources@1` to the packaged `agent.json`, the installer and the enroll script: the later P10 integration.
+- Adding `linux.resources@2` to the packaged `agent.json`, the installer and the enroll script: the later P10 integration.
 - zfs `statfs` reports pool-wide numbers per dataset; the dedup is by device id, so several datasets can appear (bounded by 64).
