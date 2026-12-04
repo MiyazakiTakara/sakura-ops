@@ -7,9 +7,9 @@ listener), `internal/agentident/enroll.go` (CSR check, fingerprint, proof-of-pos
 Spec: docs/05-enrollment.md, contract: `api/openapi/sakuraops.v1.yaml` (tags `enrollments`, `enroll-agent`), threats: docs/20.
 
 **What exists:** the complete server side and the agent CLI of enrollment, tested end to end with a real agent process in the lab.
-**What does not:** the installer script (`sakuraops-enroll.sh`, NEXT-025), the panel wizard (NEXT-026), `prepared/connecting/connection_failed/cleanup_required`
+**What does not:** the panel wizard (NEXT-026), `prepared/connecting/connection_failed/cleanup_required`
 states, certificate renewal, production use. The agent's trust material for signed commands and the gateway address come from a pre-provisioned
-configuration file (the installer's job), not from the controller.
+configuration file (the installer's job), not from the controller. **The installer exists since NEXT-025**: `deployment/enroll/sakuraops-enroll.sh`, docs/dev/enroll-script.md (lab only; a real-VM run is NOT RUN). It also works around one gap of this design: `sakuraops-agent enroll` rewrites its configuration with a temp file and a rename, which the service account cannot do in `/etc/sakuraops` (root:sakuraops-agent 0750), so the script runs the agent on a private copy in the state directory and installs the result.
 
 ## Flow
 
