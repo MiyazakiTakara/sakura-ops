@@ -425,7 +425,7 @@ go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/dock
 # the -X values from binaries that do not, so those cannot and need not carry it) contain exactly the commit of the manifest. It reads the
 # binary with docker create/cp; nothing is started or pulled.
 verify_build_identity() {
-  local sha40="$1" sha12="$2" s bin cx
+  local sha40="$1" sha12="$2" s bin cx n
   for s in "${img_services[@]}"; do
     case "${s}" in hub|gateway|enroll) ;; *) continue ;; esac
     case "${s}" in
@@ -433,7 +433,9 @@ verify_build_identity() {
       *) bin="/sakuraops-${s}" ;;
     esac
     cx="$(docker create "sakuraops-lab-${s}:${sha12}")" || die "cannot create a container of sakuraops-lab-${s}:${sha12} to read its build identity"
-    if ! docker cp "${cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -aqF -e "${sha40}"; then
+    # grep -c reads the whole stream: grep -q would close the pipe early and, under pipefail, fail the pipeline even on a match
+    n="$(docker cp "${cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -acF -e "${sha40}" || true)"
+    if [[ "${n:-0}" -lt 1 ]]; then
       docker rm -f "${cx}" >/dev/null 2>&1 || true
       die "image sakuraops-lab-${s}:${sha12}: the binary ${bin} does not carry the commit ${sha40} (build identity not injected)"
     fi
