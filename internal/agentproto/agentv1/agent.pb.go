@@ -89,7 +89,7 @@ func (x ServerHello_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ServerHello_Status.Descriptor instead.
 func (ServerHello_Status) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{5, 0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{7, 0}
 }
 
 type CommandAck_Disposition int32
@@ -141,7 +141,7 @@ func (x CommandAck_Disposition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CommandAck_Disposition.Descriptor instead.
 func (CommandAck_Disposition) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{8, 0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{10, 0}
 }
 
 type CommandResult_Outcome int32
@@ -202,7 +202,7 @@ func (x CommandResult_Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CommandResult_Outcome.Descriptor instead.
 func (CommandResult_Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{10, 0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{12, 0}
 }
 
 type CommandResult_Effect int32
@@ -254,7 +254,7 @@ func (x CommandResult_Effect) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CommandResult_Effect.Descriptor instead.
 func (CommandResult_Effect) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{10, 1}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{12, 1}
 }
 
 type ProtocolError_Code int32
@@ -329,7 +329,124 @@ func (x ProtocolError_Code) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProtocolError_Code.Descriptor instead.
 func (ProtocolError_Code) EnumDescriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{16, 0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{18, 0}
+}
+
+// RenewRequest carries a certificate request (PEM, at most 8 KiB) made with the key of the certificate the agent presented in the TLS
+// handshake: only its public key and its signature (proof of possession) count; subject, names and extensions are ignored by the issuer.
+type RenewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CsrPem        []byte                 `protobuf:"bytes,1,opt,name=csr_pem,json=csrPem,proto3" json:"csr_pem,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewRequest) Reset() {
+	*x = RenewRequest{}
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewRequest) ProtoMessage() {}
+
+func (x *RenewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewRequest.ProtoReflect.Descriptor instead.
+func (*RenewRequest) Descriptor() ([]byte, []int) {
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *RenewRequest) GetCsrPem() []byte {
+	if x != nil {
+		return x.CsrPem
+	}
+	return nil
+}
+
+// RenewReply is the answer. On `ok` the certificate is the new leaf (PEM; the agent already pins the CA bundle). On a refusal `code` is a stable
+// machine code (renewal_too_early, certificate_revoked, certificate_expired, certificate_not_found, identity_revoked, host_not_eligible,
+// env_not_allowed, renewal_key_mismatch, invalid_csr, key_type_not_allowed, renewal_unavailable): no free text, no detail from the host.
+type RenewReply struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Ok             bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Code           string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	CertificatePem []byte                 `protobuf:"bytes,3,opt,name=certificate_pem,json=certificatePem,proto3" json:"certificate_pem,omitempty"`
+	NotAfter       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RenewReply) Reset() {
+	*x = RenewReply{}
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewReply) ProtoMessage() {}
+
+func (x *RenewReply) ProtoReflect() protoreflect.Message {
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewReply.ProtoReflect.Descriptor instead.
+func (*RenewReply) Descriptor() ([]byte, []int) {
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RenewReply) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *RenewReply) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *RenewReply) GetCertificatePem() []byte {
+	if x != nil {
+		return x.CertificatePem
+	}
+	return nil
+}
+
+func (x *RenewReply) GetNotAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NotAfter
+	}
+	return nil
 }
 
 // ProtocolVersion is carried in every envelope. A different major is incompatible.
@@ -343,7 +460,7 @@ type ProtocolVersion struct {
 
 func (x *ProtocolVersion) Reset() {
 	*x = ProtocolVersion{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[0]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -355,7 +472,7 @@ func (x *ProtocolVersion) String() string {
 func (*ProtocolVersion) ProtoMessage() {}
 
 func (x *ProtocolVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[0]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -368,7 +485,7 @@ func (x *ProtocolVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolVersion.ProtoReflect.Descriptor instead.
 func (*ProtocolVersion) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ProtocolVersion) GetMajor() uint32 {
@@ -406,7 +523,7 @@ type AgentMessage struct {
 
 func (x *AgentMessage) Reset() {
 	*x = AgentMessage{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[1]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -418,7 +535,7 @@ func (x *AgentMessage) String() string {
 func (*AgentMessage) ProtoMessage() {}
 
 func (x *AgentMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[1]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -431,7 +548,7 @@ func (x *AgentMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentMessage.ProtoReflect.Descriptor instead.
 func (*AgentMessage) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *AgentMessage) GetVersion() *ProtocolVersion {
@@ -578,7 +695,7 @@ type HubMessage struct {
 
 func (x *HubMessage) Reset() {
 	*x = HubMessage{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[2]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -590,7 +707,7 @@ func (x *HubMessage) String() string {
 func (*HubMessage) ProtoMessage() {}
 
 func (x *HubMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[2]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -603,7 +720,7 @@ func (x *HubMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HubMessage.ProtoReflect.Descriptor instead.
 func (*HubMessage) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{2}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *HubMessage) GetVersion() *ProtocolVersion {
@@ -753,7 +870,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[3]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -765,7 +882,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[3]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -778,7 +895,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{3}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Hello) GetAgentId() string {
@@ -850,7 +967,7 @@ type ResumeEntry struct {
 
 func (x *ResumeEntry) Reset() {
 	*x = ResumeEntry{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[4]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -862,7 +979,7 @@ func (x *ResumeEntry) String() string {
 func (*ResumeEntry) ProtoMessage() {}
 
 func (x *ResumeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[4]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -875,7 +992,7 @@ func (x *ResumeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeEntry.ProtoReflect.Descriptor instead.
 func (*ResumeEntry) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{4}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ResumeEntry) GetCommandId() string {
@@ -918,7 +1035,7 @@ type ServerHello struct {
 
 func (x *ServerHello) Reset() {
 	*x = ServerHello{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -930,7 +1047,7 @@ func (x *ServerHello) String() string {
 func (*ServerHello) ProtoMessage() {}
 
 func (x *ServerHello) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -943,7 +1060,7 @@ func (x *ServerHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerHello.ProtoReflect.Descriptor instead.
 func (*ServerHello) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{5}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ServerHello) GetStatus() ServerHello_Status {
@@ -1009,7 +1126,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1021,7 +1138,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1034,7 +1151,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{6}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Heartbeat) GetEpoch() uint64 {
@@ -1087,7 +1204,7 @@ type CommandOffer struct {
 
 func (x *CommandOffer) Reset() {
 	*x = CommandOffer{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1216,7 @@ func (x *CommandOffer) String() string {
 func (*CommandOffer) ProtoMessage() {}
 
 func (x *CommandOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1229,7 @@ func (x *CommandOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandOffer.ProtoReflect.Descriptor instead.
 func (*CommandOffer) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{7}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CommandOffer) GetEnvelope() []byte {
@@ -1155,7 +1272,7 @@ type CommandAck struct {
 
 func (x *CommandAck) Reset() {
 	*x = CommandAck{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1167,7 +1284,7 @@ func (x *CommandAck) String() string {
 func (*CommandAck) ProtoMessage() {}
 
 func (x *CommandAck) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1180,7 +1297,7 @@ func (x *CommandAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandAck.ProtoReflect.Descriptor instead.
 func (*CommandAck) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CommandAck) GetCommandId() string {
@@ -1222,7 +1339,7 @@ type CommandEvent struct {
 
 func (x *CommandEvent) Reset() {
 	*x = CommandEvent{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1234,7 +1351,7 @@ func (x *CommandEvent) String() string {
 func (*CommandEvent) ProtoMessage() {}
 
 func (x *CommandEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1247,7 +1364,7 @@ func (x *CommandEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandEvent.ProtoReflect.Descriptor instead.
 func (*CommandEvent) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CommandEvent) GetCommandId() string {
@@ -1313,7 +1430,7 @@ type CommandResult struct {
 
 func (x *CommandResult) Reset() {
 	*x = CommandResult{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1442,7 @@ func (x *CommandResult) String() string {
 func (*CommandResult) ProtoMessage() {}
 
 func (x *CommandResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1338,7 +1455,7 @@ func (x *CommandResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResult.ProtoReflect.Descriptor instead.
 func (*CommandResult) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CommandResult) GetCommandId() string {
@@ -1403,7 +1520,7 @@ type CancelRequest struct {
 
 func (x *CancelRequest) Reset() {
 	*x = CancelRequest{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1415,7 +1532,7 @@ func (x *CancelRequest) String() string {
 func (*CancelRequest) ProtoMessage() {}
 
 func (x *CancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1428,7 +1545,7 @@ func (x *CancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
 func (*CancelRequest) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CancelRequest) GetEnvelope() []byte {
@@ -1463,7 +1580,7 @@ type ResultAck struct {
 
 func (x *ResultAck) Reset() {
 	*x = ResultAck{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1592,7 @@ func (x *ResultAck) String() string {
 func (*ResultAck) ProtoMessage() {}
 
 func (x *ResultAck) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1605,7 @@ func (x *ResultAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResultAck.ProtoReflect.Descriptor instead.
 func (*ResultAck) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ResultAck) GetCommandId() string {
@@ -1520,7 +1637,7 @@ type LivenessProbe struct {
 
 func (x *LivenessProbe) Reset() {
 	*x = LivenessProbe{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1532,7 +1649,7 @@ func (x *LivenessProbe) String() string {
 func (*LivenessProbe) ProtoMessage() {}
 
 func (x *LivenessProbe) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1545,7 +1662,7 @@ func (x *LivenessProbe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LivenessProbe.ProtoReflect.Descriptor instead.
 func (*LivenessProbe) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *LivenessProbe) GetNonce() []byte {
@@ -1565,7 +1682,7 @@ type LivenessReply struct {
 
 func (x *LivenessReply) Reset() {
 	*x = LivenessReply{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1577,7 +1694,7 @@ func (x *LivenessReply) String() string {
 func (*LivenessReply) ProtoMessage() {}
 
 func (x *LivenessReply) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1590,7 +1707,7 @@ func (x *LivenessReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LivenessReply.ProtoReflect.Descriptor instead.
 func (*LivenessReply) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *LivenessReply) GetNonce() []byte {
@@ -1610,7 +1727,7 @@ type Drain struct {
 
 func (x *Drain) Reset() {
 	*x = Drain{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +1739,7 @@ func (x *Drain) String() string {
 func (*Drain) ProtoMessage() {}
 
 func (x *Drain) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +1752,7 @@ func (x *Drain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Drain.ProtoReflect.Descriptor instead.
 func (*Drain) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Drain) GetReasonCode() string {
@@ -1657,7 +1774,7 @@ type ProtocolError struct {
 
 func (x *ProtocolError) Reset() {
 	*x = ProtocolError{}
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1669,7 +1786,7 @@ func (x *ProtocolError) String() string {
 func (*ProtocolError) ProtoMessage() {}
 
 func (x *ProtocolError) ProtoReflect() protoreflect.Message {
-	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_sakuraops_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1682,7 +1799,7 @@ func (x *ProtocolError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolError.ProtoReflect.Descriptor instead.
 func (*ProtocolError) Descriptor() ([]byte, []int) {
-	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_sakuraops_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ProtocolError) GetCode() ProtocolError_Code {
@@ -1703,7 +1820,15 @@ var File_sakuraops_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x1esakuraops/agent/v1/agent.proto\x12\x12sakuraops.agent.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"=\n" +
+	"\x1esakuraops/agent/v1/agent.proto\x12\x12sakuraops.agent.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"'\n" +
+	"\fRenewRequest\x12\x17\n" +
+	"\acsr_pem\x18\x01 \x01(\fR\x06csrPem\"\x92\x01\n" +
+	"\n" +
+	"RenewReply\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12'\n" +
+	"\x0fcertificate_pem\x18\x03 \x01(\fR\x0ecertificatePem\x127\n" +
+	"\tnot_after\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\"=\n" +
 	"\x0fProtocolVersion\x12\x14\n" +
 	"\x05major\x18\x01 \x01(\rR\x05major\x12\x14\n" +
 	"\x05minor\x18\x02 \x01(\rR\x05minor\"\xb7\x04\n" +
@@ -1846,9 +1971,10 @@ const file_sakuraops_agent_v1_agent_proto_rawDesc = "" +
 	"\x11CODE_RATE_LIMITED\x10\b\x12\x11\n" +
 	"\rCODE_INTERNAL\x10\t\x12\x19\n" +
 	"\x15CODE_DUPLICATE_STREAM\x10\n" +
-	"2[\n" +
+	"2\xa6\x01\n" +
 	"\bAgentHub\x12O\n" +
-	"\aConnect\x12 .sakuraops.agent.v1.AgentMessage\x1a\x1e.sakuraops.agent.v1.HubMessage(\x010\x01BJZHgithub.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1;agentv1b\x06proto3"
+	"\aConnect\x12 .sakuraops.agent.v1.AgentMessage\x1a\x1e.sakuraops.agent.v1.HubMessage(\x010\x01\x12I\n" +
+	"\x05Renew\x12 .sakuraops.agent.v1.RenewRequest\x1a\x1e.sakuraops.agent.v1.RenewReplyBJZHgithub.com/MiyazakiTakara/sakura-ops/internal/agentproto/agentv1;agentv1b\x06proto3"
 
 var (
 	file_sakuraops_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -1863,67 +1989,72 @@ func file_sakuraops_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_sakuraops_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_sakuraops_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_sakuraops_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_sakuraops_agent_v1_agent_proto_goTypes = []any{
 	(ServerHello_Status)(0),       // 0: sakuraops.agent.v1.ServerHello.Status
 	(CommandAck_Disposition)(0),   // 1: sakuraops.agent.v1.CommandAck.Disposition
 	(CommandResult_Outcome)(0),    // 2: sakuraops.agent.v1.CommandResult.Outcome
 	(CommandResult_Effect)(0),     // 3: sakuraops.agent.v1.CommandResult.Effect
 	(ProtocolError_Code)(0),       // 4: sakuraops.agent.v1.ProtocolError.Code
-	(*ProtocolVersion)(nil),       // 5: sakuraops.agent.v1.ProtocolVersion
-	(*AgentMessage)(nil),          // 6: sakuraops.agent.v1.AgentMessage
-	(*HubMessage)(nil),            // 7: sakuraops.agent.v1.HubMessage
-	(*Hello)(nil),                 // 8: sakuraops.agent.v1.Hello
-	(*ResumeEntry)(nil),           // 9: sakuraops.agent.v1.ResumeEntry
-	(*ServerHello)(nil),           // 10: sakuraops.agent.v1.ServerHello
-	(*Heartbeat)(nil),             // 11: sakuraops.agent.v1.Heartbeat
-	(*CommandOffer)(nil),          // 12: sakuraops.agent.v1.CommandOffer
-	(*CommandAck)(nil),            // 13: sakuraops.agent.v1.CommandAck
-	(*CommandEvent)(nil),          // 14: sakuraops.agent.v1.CommandEvent
-	(*CommandResult)(nil),         // 15: sakuraops.agent.v1.CommandResult
-	(*CancelRequest)(nil),         // 16: sakuraops.agent.v1.CancelRequest
-	(*ResultAck)(nil),             // 17: sakuraops.agent.v1.ResultAck
-	(*LivenessProbe)(nil),         // 18: sakuraops.agent.v1.LivenessProbe
-	(*LivenessReply)(nil),         // 19: sakuraops.agent.v1.LivenessReply
-	(*Drain)(nil),                 // 20: sakuraops.agent.v1.Drain
-	(*ProtocolError)(nil),         // 21: sakuraops.agent.v1.ProtocolError
-	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
+	(*RenewRequest)(nil),          // 5: sakuraops.agent.v1.RenewRequest
+	(*RenewReply)(nil),            // 6: sakuraops.agent.v1.RenewReply
+	(*ProtocolVersion)(nil),       // 7: sakuraops.agent.v1.ProtocolVersion
+	(*AgentMessage)(nil),          // 8: sakuraops.agent.v1.AgentMessage
+	(*HubMessage)(nil),            // 9: sakuraops.agent.v1.HubMessage
+	(*Hello)(nil),                 // 10: sakuraops.agent.v1.Hello
+	(*ResumeEntry)(nil),           // 11: sakuraops.agent.v1.ResumeEntry
+	(*ServerHello)(nil),           // 12: sakuraops.agent.v1.ServerHello
+	(*Heartbeat)(nil),             // 13: sakuraops.agent.v1.Heartbeat
+	(*CommandOffer)(nil),          // 14: sakuraops.agent.v1.CommandOffer
+	(*CommandAck)(nil),            // 15: sakuraops.agent.v1.CommandAck
+	(*CommandEvent)(nil),          // 16: sakuraops.agent.v1.CommandEvent
+	(*CommandResult)(nil),         // 17: sakuraops.agent.v1.CommandResult
+	(*CancelRequest)(nil),         // 18: sakuraops.agent.v1.CancelRequest
+	(*ResultAck)(nil),             // 19: sakuraops.agent.v1.ResultAck
+	(*LivenessProbe)(nil),         // 20: sakuraops.agent.v1.LivenessProbe
+	(*LivenessReply)(nil),         // 21: sakuraops.agent.v1.LivenessReply
+	(*Drain)(nil),                 // 22: sakuraops.agent.v1.Drain
+	(*ProtocolError)(nil),         // 23: sakuraops.agent.v1.ProtocolError
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
 }
 var file_sakuraops_agent_v1_agent_proto_depIdxs = []int32{
-	5,  // 0: sakuraops.agent.v1.AgentMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
-	8,  // 1: sakuraops.agent.v1.AgentMessage.hello:type_name -> sakuraops.agent.v1.Hello
-	11, // 2: sakuraops.agent.v1.AgentMessage.heartbeat:type_name -> sakuraops.agent.v1.Heartbeat
-	13, // 3: sakuraops.agent.v1.AgentMessage.command_ack:type_name -> sakuraops.agent.v1.CommandAck
-	14, // 4: sakuraops.agent.v1.AgentMessage.command_event:type_name -> sakuraops.agent.v1.CommandEvent
-	15, // 5: sakuraops.agent.v1.AgentMessage.command_result:type_name -> sakuraops.agent.v1.CommandResult
-	21, // 6: sakuraops.agent.v1.AgentMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
-	19, // 7: sakuraops.agent.v1.AgentMessage.liveness_reply:type_name -> sakuraops.agent.v1.LivenessReply
-	5,  // 8: sakuraops.agent.v1.HubMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
-	10, // 9: sakuraops.agent.v1.HubMessage.server_hello:type_name -> sakuraops.agent.v1.ServerHello
-	12, // 10: sakuraops.agent.v1.HubMessage.command_offer:type_name -> sakuraops.agent.v1.CommandOffer
-	16, // 11: sakuraops.agent.v1.HubMessage.cancel_request:type_name -> sakuraops.agent.v1.CancelRequest
-	17, // 12: sakuraops.agent.v1.HubMessage.result_ack:type_name -> sakuraops.agent.v1.ResultAck
-	20, // 13: sakuraops.agent.v1.HubMessage.drain:type_name -> sakuraops.agent.v1.Drain
-	21, // 14: sakuraops.agent.v1.HubMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
-	18, // 15: sakuraops.agent.v1.HubMessage.liveness_probe:type_name -> sakuraops.agent.v1.LivenessProbe
-	9,  // 16: sakuraops.agent.v1.Hello.resume:type_name -> sakuraops.agent.v1.ResumeEntry
-	0,  // 17: sakuraops.agent.v1.ServerHello.status:type_name -> sakuraops.agent.v1.ServerHello.Status
-	5,  // 18: sakuraops.agent.v1.ServerHello.negotiated:type_name -> sakuraops.agent.v1.ProtocolVersion
-	22, // 19: sakuraops.agent.v1.ServerHello.server_time:type_name -> google.protobuf.Timestamp
-	22, // 20: sakuraops.agent.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	1,  // 21: sakuraops.agent.v1.CommandAck.disposition:type_name -> sakuraops.agent.v1.CommandAck.Disposition
-	22, // 22: sakuraops.agent.v1.CommandEvent.observed_at:type_name -> google.protobuf.Timestamp
-	2,  // 23: sakuraops.agent.v1.CommandResult.outcome:type_name -> sakuraops.agent.v1.CommandResult.Outcome
-	3,  // 24: sakuraops.agent.v1.CommandResult.effect:type_name -> sakuraops.agent.v1.CommandResult.Effect
-	22, // 25: sakuraops.agent.v1.CommandResult.observed_at:type_name -> google.protobuf.Timestamp
-	4,  // 26: sakuraops.agent.v1.ProtocolError.code:type_name -> sakuraops.agent.v1.ProtocolError.Code
-	6,  // 27: sakuraops.agent.v1.AgentHub.Connect:input_type -> sakuraops.agent.v1.AgentMessage
-	7,  // 28: sakuraops.agent.v1.AgentHub.Connect:output_type -> sakuraops.agent.v1.HubMessage
-	28, // [28:29] is the sub-list for method output_type
-	27, // [27:28] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	24, // 0: sakuraops.agent.v1.RenewReply.not_after:type_name -> google.protobuf.Timestamp
+	7,  // 1: sakuraops.agent.v1.AgentMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
+	10, // 2: sakuraops.agent.v1.AgentMessage.hello:type_name -> sakuraops.agent.v1.Hello
+	13, // 3: sakuraops.agent.v1.AgentMessage.heartbeat:type_name -> sakuraops.agent.v1.Heartbeat
+	15, // 4: sakuraops.agent.v1.AgentMessage.command_ack:type_name -> sakuraops.agent.v1.CommandAck
+	16, // 5: sakuraops.agent.v1.AgentMessage.command_event:type_name -> sakuraops.agent.v1.CommandEvent
+	17, // 6: sakuraops.agent.v1.AgentMessage.command_result:type_name -> sakuraops.agent.v1.CommandResult
+	23, // 7: sakuraops.agent.v1.AgentMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
+	21, // 8: sakuraops.agent.v1.AgentMessage.liveness_reply:type_name -> sakuraops.agent.v1.LivenessReply
+	7,  // 9: sakuraops.agent.v1.HubMessage.version:type_name -> sakuraops.agent.v1.ProtocolVersion
+	12, // 10: sakuraops.agent.v1.HubMessage.server_hello:type_name -> sakuraops.agent.v1.ServerHello
+	14, // 11: sakuraops.agent.v1.HubMessage.command_offer:type_name -> sakuraops.agent.v1.CommandOffer
+	18, // 12: sakuraops.agent.v1.HubMessage.cancel_request:type_name -> sakuraops.agent.v1.CancelRequest
+	19, // 13: sakuraops.agent.v1.HubMessage.result_ack:type_name -> sakuraops.agent.v1.ResultAck
+	22, // 14: sakuraops.agent.v1.HubMessage.drain:type_name -> sakuraops.agent.v1.Drain
+	23, // 15: sakuraops.agent.v1.HubMessage.protocol_error:type_name -> sakuraops.agent.v1.ProtocolError
+	20, // 16: sakuraops.agent.v1.HubMessage.liveness_probe:type_name -> sakuraops.agent.v1.LivenessProbe
+	11, // 17: sakuraops.agent.v1.Hello.resume:type_name -> sakuraops.agent.v1.ResumeEntry
+	0,  // 18: sakuraops.agent.v1.ServerHello.status:type_name -> sakuraops.agent.v1.ServerHello.Status
+	7,  // 19: sakuraops.agent.v1.ServerHello.negotiated:type_name -> sakuraops.agent.v1.ProtocolVersion
+	24, // 20: sakuraops.agent.v1.ServerHello.server_time:type_name -> google.protobuf.Timestamp
+	24, // 21: sakuraops.agent.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	1,  // 22: sakuraops.agent.v1.CommandAck.disposition:type_name -> sakuraops.agent.v1.CommandAck.Disposition
+	24, // 23: sakuraops.agent.v1.CommandEvent.observed_at:type_name -> google.protobuf.Timestamp
+	2,  // 24: sakuraops.agent.v1.CommandResult.outcome:type_name -> sakuraops.agent.v1.CommandResult.Outcome
+	3,  // 25: sakuraops.agent.v1.CommandResult.effect:type_name -> sakuraops.agent.v1.CommandResult.Effect
+	24, // 26: sakuraops.agent.v1.CommandResult.observed_at:type_name -> google.protobuf.Timestamp
+	4,  // 27: sakuraops.agent.v1.ProtocolError.code:type_name -> sakuraops.agent.v1.ProtocolError.Code
+	8,  // 28: sakuraops.agent.v1.AgentHub.Connect:input_type -> sakuraops.agent.v1.AgentMessage
+	5,  // 29: sakuraops.agent.v1.AgentHub.Renew:input_type -> sakuraops.agent.v1.RenewRequest
+	9,  // 30: sakuraops.agent.v1.AgentHub.Connect:output_type -> sakuraops.agent.v1.HubMessage
+	6,  // 31: sakuraops.agent.v1.AgentHub.Renew:output_type -> sakuraops.agent.v1.RenewReply
+	30, // [30:32] is the sub-list for method output_type
+	28, // [28:30] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_sakuraops_agent_v1_agent_proto_init() }
@@ -1931,7 +2062,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 	if File_sakuraops_agent_v1_agent_proto != nil {
 		return
 	}
-	file_sakuraops_agent_v1_agent_proto_msgTypes[1].OneofWrappers = []any{
+	file_sakuraops_agent_v1_agent_proto_msgTypes[3].OneofWrappers = []any{
 		(*AgentMessage_Hello)(nil),
 		(*AgentMessage_Heartbeat)(nil),
 		(*AgentMessage_CommandAck)(nil),
@@ -1940,7 +2071,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 		(*AgentMessage_ProtocolError)(nil),
 		(*AgentMessage_LivenessReply)(nil),
 	}
-	file_sakuraops_agent_v1_agent_proto_msgTypes[2].OneofWrappers = []any{
+	file_sakuraops_agent_v1_agent_proto_msgTypes[4].OneofWrappers = []any{
 		(*HubMessage_ServerHello)(nil),
 		(*HubMessage_CommandOffer)(nil),
 		(*HubMessage_CancelRequest)(nil),
@@ -1955,7 +2086,7 @@ func file_sakuraops_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sakuraops_agent_v1_agent_proto_rawDesc), len(file_sakuraops_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   17,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

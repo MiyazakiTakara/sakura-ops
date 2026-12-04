@@ -280,8 +280,8 @@ services:
       retries: 12
       start_period: 5s
 
-  # The only holder of the lab agent CA key. Unix socket only. The enrollment process (uid 10008, group_add 10011 = the socket group) is the
-  # only peer it accepts (-allowed-uid). It certifies hosts of the lab environment only (the default of -envs).
+  # The only holder of the lab agent CA key. Unix socket only. Two peers (-allowed-uid, group_add 10011 = the socket group): the enrollment process
+  # (uid 10008, issues only for approved enrollment attempts) and the gateway (uid 10005, -renew-uid: renews only, NEXT-027). It certifies hosts of the lab environment only (the default of -envs).
   issuer:
     build:
       context: ../..
@@ -300,7 +300,11 @@ services:
       - "-socket"
       - "/run/sakuraops/issuer/issuer.sock"
       - "-allowed-uid"
-      - "10008"
+      - "10008,10005"
+      # NEXT-027: the gateway (uid 10005) may RENEW certificates and do nothing else (no issue, no info); the enrollment process (10008) may
+      # only issue for an approved enrollment attempt and cannot renew. No uid is a direct uid.
+      - "-renew-uid"
+      - "10005"
     secrets:
       - issuer_database_url
       - source: issuer_ca_key
@@ -336,6 +340,9 @@ services:
       target: gateway
     image: sakuraops-lab-gateway:${SAKURAOPS_LAB_TAG:?set by scripts/lab-install.sh}
     user: "10005:10005"
+    # NEXT-027: the issuer's socket group, so that the gateway can ask the issuer to RENEW (the issuer admits it as a renewal peer only).
+    group_add:
+      - "10011"
     restart: unless-stopped
     read_only: true
     command:
@@ -354,11 +361,15 @@ services:
       - "lab-gateway-1"
       - "-simulator"
       - "off"
+      - "-issuer-socket"
+      - "/run/sakuraops/issuer/issuer.sock"
     secrets:
       - gateway_database_url
       - gateway_tls_crt
       - gateway_tls_key
       - gateway_client_ca
+    volumes:
+      - issuer_run:/run/sakuraops/issuer:ro
     networks:
       - db_gateway
       - gw_edge

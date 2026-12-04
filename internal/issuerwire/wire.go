@@ -26,6 +26,9 @@ const (
 
 	OpIssue = "issue"
 	OpInfo  = "info"
+	// OpRenew certifies the SAME key again for an agent that presents a current certificate (NEXT-027, docs/dev/cert-lifecycle.md). Only a
+	// peer uid that is configured as a renewal peer (the gateway) may use it, and such a peer may use nothing else.
+	OpRenew = "renew"
 )
 
 // Refusal codes. internal_error never carries a database message.
@@ -43,8 +46,15 @@ const (
 	CodeNoApprovedEnrollment  = "no_approved_enrollment"
 	CodeEnrollmentKeyMismatch = "enrollment_key_mismatch"
 	CodeEnrollmentIssued      = "enrollment_already_issued"
-	CodeInternal              = "internal_error"
-	maxRefusalCodeLength      = 64
+	// Renewal (NEXT-027). certificate_not_found covers an unknown serial and a serial of another agent alike (no oracle for serials).
+	CodeOpNotAllowed       = "op_not_allowed" // the peer uid may not renew, or a renewal peer asked for something else
+	CodeCertNotFound       = "certificate_not_found"
+	CodeCertRevoked        = "certificate_revoked"
+	CodeCertExpired        = "certificate_expired"
+	CodeRenewalTooEarly    = "renewal_too_early"
+	CodeRenewalKeyMismatch = "renewal_key_mismatch" // a renewal keeps the key; another key means a new enrollment
+	CodeInternal           = "internal_error"
+	maxRefusalCodeLength   = 64
 )
 
 // ErrFrame is a frame the protocol refuses (too large, empty, truncated).
@@ -101,10 +111,14 @@ type Request struct {
 	Op      string
 	AgentID string
 	CSRPEM  string
+	// Renewal only: the certificate the agent presented on its mTLS session.
+	CertIssuerKeyID string
+	CertSerial      string
 }
 
 var opFields = map[string][]string{
 	OpIssue: {"op", "agent_id", "csr_pem"},
+	OpRenew: {"op", "agent_id", "csr_pem", "cert_issuer_key_id", "cert_serial"},
 	OpInfo:  {"op"},
 }
 
@@ -130,12 +144,16 @@ func ParseRequest(b []byte) (Request, error) {
 		}
 	}
 	req := Request{Op: op}
-	if op == OpIssue {
+	if op == OpIssue || op == OpRenew {
 		req.AgentID, _ = m["agent_id"].(string)
 		req.CSRPEM, _ = m["csr_pem"].(string)
 		if len(req.CSRPEM) > MaxCSRPEM {
 			return Request{}, bad
 		}
+	}
+	if op == OpRenew {
+		req.CertIssuerKeyID, _ = m["cert_issuer_key_id"].(string)
+		req.CertSerial, _ = m["cert_serial"].(string)
 	}
 	return req, nil
 }
@@ -213,6 +231,15 @@ func issued(r Reply) (Issued, error) {
 // Issue asks for a certificate for agentID with the key of csrPEM. A refusal is a *Refusal.
 func (c Client) Issue(ctx context.Context, agentID, csrPEM string) (Issued, error) {
 	r, err := c.call(ctx, OpIssue, map[string]string{"agent_id": agentID, "csr_pem": csrPEM})
+	if err != nil {
+		return Issued{}, err
+	}
+	return issued(r)
+}
+
+// Renew asks for a new certificate for the SAME key as the certificate (issuerKeyID, serial) that agentID presented. A refusal is a *Refusal.
+func (c Client) Renew(ctx context.Context, agentID, csrPEM, issuerKeyID, serial string) (Issued, error) {
+	r, err := c.call(ctx, OpRenew, map[string]string{"agent_id": agentID, "csr_pem": csrPEM, "cert_issuer_key_id": issuerKeyID, "cert_serial": serial})
 	if err != nil {
 		return Issued{}, err
 	}
