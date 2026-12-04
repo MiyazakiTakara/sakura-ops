@@ -95,6 +95,12 @@ func (s *Server) checkResult(cmd Command, r *pb.CommandResult) EventReport {
 		if cl.ActionID == ResourcesActionID && cl.ActionVersion == ResourcesActionVersion {
 			rep.Resources = resourcesFrom(body.Outputs, observed, s.clock())
 		}
+		if cl.ActionID == StatusActionID && cl.ActionVersion == StatusActionVer {
+			rep.Status = statusFrom(body.Outputs, observed, s.clock())
+		}
+		if cl.ActionID == UpdatesActionID && cl.ActionVersion == StatusActionVer {
+			rep.Updates = updatesFrom(body.Outputs, observed, s.clock())
+		}
 	case pb.CommandResult_OUTCOME_FAILED:
 		rep.Final = &Final{Status: StatusFailed, Reason: sanitizeCode(body.Code, "action_failed")}
 	case pb.CommandResult_OUTCOME_EXPIRED:

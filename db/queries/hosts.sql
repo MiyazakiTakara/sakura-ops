@@ -142,3 +142,26 @@ WHERE r.host_id = @id::uuid
   AND (@all_groups::bool
        OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
                   WHERE m.host_id = r.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));
+
+-- name: GetVisibleHostStatus :one
+-- The last status observation of a host the caller may read (visibility as GetVisibleHostResources); no row = none yet.
+SELECT r.host_id, r.status, r.error_code, r.services_state, r.services_running_count, r.pkg_manager, r.packages_state, r.packages_installed_count,
+       r.reboot_state, r.observed_at, r.received_at
+FROM sakuraops.host_status r
+WHERE r.host_id = @id::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@except_groups::uuid[]))
+  AND (@all_groups::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));
+
+-- name: GetVisibleHostUpdates :one
+SELECT r.host_id, r.status, r.error_code, r.updates_source, r.updates_state, r.upgradable_count, r.security_count, r.cache_age_seconds,
+       r.observed_at, r.received_at
+FROM sakuraops.host_updates r
+WHERE r.host_id = @id::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@except_groups::uuid[]))
+  AND (@all_groups::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY(@allowed_groups::uuid[])));

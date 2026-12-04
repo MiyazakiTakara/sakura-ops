@@ -209,3 +209,28 @@ ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = E
     disk_mounts_count = EXCLUDED.disk_mounts_count, inode_max_used_percent = EXCLUDED.inode_max_used_percent,
     observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
 WHERE sakuraops.host_resources.received_at <= EXCLUDED.received_at;
+
+-- name: GatewayUpsertHostStatus :execrows
+-- The last status observation of a host (NEXT-031), written in the transaction that finishes a linux.status command as succeeded. An older
+-- result (by the hub's clock) never replaces a newer one. A value the agent did not read is NULL; CHECKs and the trigger enforce the rest.
+INSERT INTO sakuraops.host_status (host_id, command_id, status, error_code, services_state, services_running_count, pkg_manager, packages_state,
+    packages_installed_count, reboot_state, observed_at, received_at)
+VALUES (@host_id::uuid, @command_id::uuid, @status::text, sqlc.narg('error_code')::text, @services_state::text, sqlc.narg('services_running_count')::integer,
+    @pkg_manager::text, @packages_state::text, sqlc.narg('packages_installed_count')::integer, @reboot_state::text, @observed_at::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    services_state = EXCLUDED.services_state, services_running_count = EXCLUDED.services_running_count, pkg_manager = EXCLUDED.pkg_manager,
+    packages_state = EXCLUDED.packages_state, packages_installed_count = EXCLUDED.packages_installed_count, reboot_state = EXCLUDED.reboot_state,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_status.received_at <= EXCLUDED.received_at;
+
+-- name: GatewayUpsertHostUpdates :execrows
+-- The last update-audit observation of a host (NEXT-032); same rules as GatewayUpsertHostStatus.
+INSERT INTO sakuraops.host_updates (host_id, command_id, status, error_code, updates_source, updates_state, upgradable_count, security_count,
+    cache_age_seconds, observed_at, received_at)
+VALUES (@host_id::uuid, @command_id::uuid, @status::text, sqlc.narg('error_code')::text, @updates_source::text, @updates_state::text,
+    sqlc.narg('upgradable_count')::integer, sqlc.narg('security_count')::integer, sqlc.narg('cache_age_seconds')::bigint, @observed_at::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    updates_source = EXCLUDED.updates_source, updates_state = EXCLUDED.updates_state, upgradable_count = EXCLUDED.upgradable_count,
+    security_count = EXCLUDED.security_count, cache_age_seconds = EXCLUDED.cache_age_seconds, observed_at = EXCLUDED.observed_at,
+    received_at = EXCLUDED.received_at
+WHERE sakuraops.host_updates.received_at <= EXCLUDED.received_at;

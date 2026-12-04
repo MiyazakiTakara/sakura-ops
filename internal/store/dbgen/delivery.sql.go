@@ -553,6 +553,99 @@ func (q *Queries) GatewayUpsertHostResources(ctx context.Context, arg GatewayUps
 	return result.RowsAffected(), nil
 }
 
+const gatewayUpsertHostStatus = `-- name: GatewayUpsertHostStatus :execrows
+INSERT INTO sakuraops.host_status (host_id, command_id, status, error_code, services_state, services_running_count, pkg_manager, packages_state,
+    packages_installed_count, reboot_state, observed_at, received_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::integer,
+    $7::text, $8::text, $9::integer, $10::text, $11::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    services_state = EXCLUDED.services_state, services_running_count = EXCLUDED.services_running_count, pkg_manager = EXCLUDED.pkg_manager,
+    packages_state = EXCLUDED.packages_state, packages_installed_count = EXCLUDED.packages_installed_count, reboot_state = EXCLUDED.reboot_state,
+    observed_at = EXCLUDED.observed_at, received_at = EXCLUDED.received_at
+WHERE sakuraops.host_status.received_at <= EXCLUDED.received_at
+`
+
+type GatewayUpsertHostStatusParams struct {
+	HostID                 pgtype.UUID
+	CommandID              pgtype.UUID
+	Status                 string
+	ErrorCode              pgtype.Text
+	ServicesState          string
+	ServicesRunningCount   pgtype.Int4
+	PkgManager             string
+	PackagesState          string
+	PackagesInstalledCount pgtype.Int4
+	RebootState            string
+	ObservedAt             pgtype.Timestamptz
+}
+
+// The last status observation of a host (NEXT-031), written in the transaction that finishes a linux.status command as succeeded. An older
+// result (by the hub's clock) never replaces a newer one. A value the agent did not read is NULL; CHECKs and the trigger enforce the rest.
+func (q *Queries) GatewayUpsertHostStatus(ctx context.Context, arg GatewayUpsertHostStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayUpsertHostStatus,
+		arg.HostID,
+		arg.CommandID,
+		arg.Status,
+		arg.ErrorCode,
+		arg.ServicesState,
+		arg.ServicesRunningCount,
+		arg.PkgManager,
+		arg.PackagesState,
+		arg.PackagesInstalledCount,
+		arg.RebootState,
+		arg.ObservedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const gatewayUpsertHostUpdates = `-- name: GatewayUpsertHostUpdates :execrows
+INSERT INTO sakuraops.host_updates (host_id, command_id, status, error_code, updates_source, updates_state, upgradable_count, security_count,
+    cache_age_seconds, observed_at, received_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text,
+    $7::integer, $8::integer, $9::bigint, $10::timestamptz, now())
+ON CONFLICT (host_id) DO UPDATE SET command_id = EXCLUDED.command_id, status = EXCLUDED.status, error_code = EXCLUDED.error_code,
+    updates_source = EXCLUDED.updates_source, updates_state = EXCLUDED.updates_state, upgradable_count = EXCLUDED.upgradable_count,
+    security_count = EXCLUDED.security_count, cache_age_seconds = EXCLUDED.cache_age_seconds, observed_at = EXCLUDED.observed_at,
+    received_at = EXCLUDED.received_at
+WHERE sakuraops.host_updates.received_at <= EXCLUDED.received_at
+`
+
+type GatewayUpsertHostUpdatesParams struct {
+	HostID          pgtype.UUID
+	CommandID       pgtype.UUID
+	Status          string
+	ErrorCode       pgtype.Text
+	UpdatesSource   string
+	UpdatesState    string
+	UpgradableCount pgtype.Int4
+	SecurityCount   pgtype.Int4
+	CacheAgeSeconds pgtype.Int8
+	ObservedAt      pgtype.Timestamptz
+}
+
+// The last update-audit observation of a host (NEXT-032); same rules as GatewayUpsertHostStatus.
+func (q *Queries) GatewayUpsertHostUpdates(ctx context.Context, arg GatewayUpsertHostUpdatesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, gatewayUpsertHostUpdates,
+		arg.HostID,
+		arg.CommandID,
+		arg.Status,
+		arg.ErrorCode,
+		arg.UpdatesSource,
+		arg.UpdatesState,
+		arg.UpgradableCount,
+		arg.SecurityCount,
+		arg.CacheAgeSeconds,
+		arg.ObservedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const hubGetRunCancel = `-- name: HubGetRunCancel :one
 SELECT requested_at FROM sakuraops.run_cancels WHERE run_id = $1::uuid
 `

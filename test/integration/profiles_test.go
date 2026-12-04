@@ -202,8 +202,8 @@ func TestBuiltinProfileCatalogAndSync(t *testing.T) {
 		t.Fatalf("catalog: %d %s", r.code, r.body)
 	}
 	page := decode[apitypes.ProfileCatalogPage](t, r)
-	if len(page.Items) != 1 || page.Items[0].Slug != "linux-basic" || page.Items[0].Source != "builtin" || page.Items[0].LatestVersion != 2 ||
-		page.Items[0].TaskCount != 5 || page.Items[0].Retired {
+	if len(page.Items) != 1 || page.Items[0].Slug != "linux-basic" || page.Items[0].Source != "builtin" || page.Items[0].LatestVersion != 3 ||
+		page.Items[0].TaskCount != 6 || page.Items[0].Retired {
 		t.Fatalf("catalog: %+v", page.Items)
 	}
 	pv := e.basicV1(bob)
@@ -384,10 +384,10 @@ func TestProfileVersionIsImmutableAndChecked(t *testing.T) {
 func TestNewHostGetsLinuxBasicAndAssignmentIsExplicit(t *testing.T) {
 	e := newRBACEnv(t, authOpts{})
 	a := e.adminSession()
-	basic := e.basicV(a, 2) // the latest published version: 2 pins linux-resources@2 (NEXT-030); version 1 stays for hosts already on it
+	basic := e.basicV(a, 3) // (NEXT-031/032: version 3 is the latest; the latest published version: 2 pins linux-resources@2 (NEXT-030); version 1 stays for hosts already on it
 
 	h, tag := e.newHost(a, "web-01", "lab")
-	if h.Profile == nil || h.Profile.Slug != "linux-basic" || h.Profile.Version != 2 || h.Profile.VersionId != basic.Id || h.Profile.Retired {
+	if h.Profile == nil || h.Profile.Slug != "linux-basic" || h.Profile.Version != 3 || h.Profile.VersionId != basic.Id || h.Profile.Retired {
 		t.Fatalf("a new host must get linux-basic: %+v", h.Profile)
 	}
 	if h.PolicyRev != 1 || tag != `"m1-p1"` {
@@ -616,7 +616,7 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 	}
 	eff := decode[apitypes.EffectiveConfig](t, r)
 	profSrc := func(s apitypes.EffectiveSource) bool {
-		return s.Kind == "profile" && s.ProfileSlug != nil && *s.ProfileSlug == "linux-basic" && s.ProfileVersion != nil && *s.ProfileVersion == 2
+		return s.Kind == "profile" && s.ProfileSlug != nil && *s.ProfileSlug == "linux-basic" && s.ProfileVersion != nil && *s.ProfileVersion == 3
 	}
 	if eff.HostId != h1.Id || eff.HostState != "pending" || eff.Profile == nil || eff.Profile.Slug != "linux-basic" ||
 		eff.Settings.DiskWarnPercent.Value != 80 || !profSrc(eff.Settings.DiskWarnPercent.Source) ||
@@ -624,7 +624,7 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 		eff.MaxRisk.Value != "D0" || !profSrc(eff.MaxRisk.Source) {
 		t.Fatalf("profile layer: %+v", eff)
 	}
-	if len(eff.Tasks) != 5 {
+	if len(eff.Tasks) != 6 {
 		t.Fatalf("tasks: %+v", eff.Tasks)
 	}
 	for _, tk := range eff.Tasks {

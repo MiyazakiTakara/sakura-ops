@@ -58,13 +58,13 @@ func (m SimulatorMode) Enabled() bool { return m == SimulatorLab }
 func acceptedAction(id string) bool {
 	if i := strings.LastIndexByte(id, '@'); i > 0 {
 		switch id {
-		case "agent.ping@1", "agent.version@1", "linux.facts@1", "linux.resources@2", SimulatorEchoID + "@1":
+		case "agent.ping@1", "agent.version@1", "linux.facts@1", "linux.resources@2", "linux.status@1", "linux.updates.status@1", SimulatorEchoID + "@1":
 			return true
 		}
 		return false
 	}
 	switch id {
-	case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts", "linux.resources":
+	case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts", "linux.resources", "linux.status", "linux.updates.status":
 		return true
 	}
 	return false
