@@ -129,6 +129,10 @@ func TestInstallScriptsNeverTouchFirewallsPackagesOrData(t *testing.T) {
 				continue
 			}
 			for _, banned := range []string{"iptables", "nft ", "ufw ", "firewall-cmd", "apt-get", "apt install", "yum ", "dnf ", "systemctl", "volume rm", "volume prune", "down -v", "--volumes", "system prune", "docker rm -f", "docker rmi"} {
+				// the one temporary container verify_build_identity creates itself (to read a binary's build identity) and removes by its own id
+				if banned == "docker rm -f" && strings.Contains(line, `docker rm -f "${cx}"`) {
+					continue
+				}
 				if strings.Contains(line, banned) {
 					t.Errorf("%s:%d contains %q: %s", f, i+1, banned, strings.TrimSpace(line))
 				}

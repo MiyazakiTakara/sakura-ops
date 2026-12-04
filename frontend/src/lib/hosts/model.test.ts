@@ -70,6 +70,7 @@ describe('URL filters', () => {
 			group: GID,
 			tag: 'web',
 			q: 'lab-',
+			attention: '',
 			retired: true
 		} as const;
 		const s = toSearch(f);

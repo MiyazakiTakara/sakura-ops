@@ -220,6 +220,11 @@ export function listHostEnrollments(
 	});
 }
 
+/** The newest invites of every host the caller may read (needs enrollment.manage; the server answers 403 otherwise). */
+export function listRecentEnrollments(r: Requester, limit = 100): Promise<ApiResult<Enrollment[]>> {
+	return call(r, 'GET', `/api/v1/enrollments?limit=${limit}`, { parse: toEnrollmentPage });
+}
+
 export function getEnrollment(r: Requester, id: string): Promise<ApiResult<Enrollment>> {
 	return call(r, 'GET', `/api/v1/enrollments/${enc(id)}`, { parse: toEnrollment });
 }

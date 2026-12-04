@@ -3,6 +3,7 @@
 // here only saves a round trip and every value is validated again by the hub.
 import type { Host, HostEnv, HostQuery, HostReason, HostState } from '../api/hosts';
 import { HOST_ENVS, HOST_REASONS, HOST_STATES } from '../api/hosts';
+import { HOST_REASONS_FOR_FILTER, type AttentionReason } from '../dashboard/attention';
 
 export const STATE_LABEL: Record<HostState, string> = {
 	pending: 'oczekuje na agenta',
@@ -88,6 +89,8 @@ export interface HostFilters {
 	group: string;
 	tag: string;
 	q: string;
+	/** Only hosts with this attention reason (decided client-side from the same reads as the dashboard). */
+	attention: AttentionReason | '';
 	/** Show retired hosts although no state filter asks for them. */
 	retired: boolean;
 }
@@ -98,6 +101,7 @@ export const NO_FILTERS: HostFilters = {
 	group: '',
 	tag: '',
 	q: '',
+	attention: '',
 	retired: false
 };
 
@@ -110,12 +114,16 @@ export function parseFilters(p: { get(name: string): string | null }): HostFilte
 	const group = p.get('group') ?? '';
 	const tag = (p.get('tag') ?? '').toLowerCase();
 	const q = checkAliasPrefix(p.get('q') ?? '');
+	const attention = p.get('attention') ?? '';
 	return {
 		state: (HOST_STATES as readonly string[]).includes(state) ? (state as HostState) : '',
 		env: (HOST_ENVS as readonly string[]).includes(env) ? (env as HostEnv) : '',
 		group: UUID.test(group) ? group.toLowerCase() : '',
 		tag: TAG_RE.test(tag) ? tag : '',
 		q: q.ok ? q.value : '',
+		attention: (HOST_REASONS_FOR_FILTER as readonly string[]).includes(attention)
+			? (attention as AttentionReason)
+			: '',
 		retired: p.get('retired') === '1'
 	};
 }
@@ -128,6 +136,7 @@ export function toSearch(f: HostFilters): string {
 	if (f.group) p.set('group', f.group);
 	if (f.tag) p.set('tag', f.tag);
 	if (f.q) p.set('q', f.q);
+	if (f.attention) p.set('attention', f.attention);
 	if (f.retired) p.set('retired', '1');
 	const s = p.toString();
 	return s === '' ? '' : `?${s}`;
@@ -156,7 +165,13 @@ export function visibleHosts(items: readonly Host[], f: HostFilters): Host[] {
 
 export function anyFilter(f: HostFilters): boolean {
 	return (
-		f.state !== '' || f.env !== '' || f.group !== '' || f.tag !== '' || f.q !== '' || f.retired
+		f.state !== '' ||
+		f.env !== '' ||
+		f.group !== '' ||
+		f.tag !== '' ||
+		f.q !== '' ||
+		f.attention !== '' ||
+		f.retired
 	);
 }
 

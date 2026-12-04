@@ -317,7 +317,7 @@ test.describe('page states with a signed-in session (fictional, intercepted)', (
 		await page.goto('/');
 		const row = page.getByTestId('status-hub');
 		await expect(row).toContainText('Działa');
-		await expect(row).toContainText('Wersja huba: dev (0123456789ab)');
+		await expect(row).toContainText('Wersja huba: dev (commit 0123456789ab)');
 		await expect(row).toContainText('Baza danych: gotowa, wersja schematu 5');
 		await expect(row).toContainText('Logowanie lokalne: skonfigurowane');
 		// No invented components.
