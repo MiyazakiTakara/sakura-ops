@@ -574,6 +574,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts/{host_id}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Last resource observation of one host
+         * @description Memory, swap, load, CPUs, uptime and disk and inode use of the host's real local filesystems, as reported by its latest
+         *     succeeded `linux.resources` command (NEXT-030, read-only D0). Same visibility as `getHost`: a host the caller may not read,
+         *     or that does not exist, or a malformed id, answers 404 `not_found`. A readable host with no observation yet answers 200
+         *     with `collected: false` and nothing else (no fake values). `status` is `ok` (every value was read) or `partial` (the agent
+         *     could not read some values: they are absent and `error_code` is the first reason). `stale` is true when the hub stored the
+         *     result more than `stale_after_seconds` ago (the hub's clock); `stale_after_seconds` is the host's effective
+         *     `observation_ttl_minutes` (`getEffectiveConfig`). `observed_at` is the agent's clock; `uptime_seconds` is the uptime at
+         *     `observed_at`.
+         */
+        get: operations["getHostResources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/hosts/{host_id}/env": {
         parameters: {
             query?: never;
@@ -2246,6 +2275,83 @@ export interface components {
             /** @description True when `received_at` is older than `stale_after_seconds`. */
             stale?: boolean;
             /** @description The age after which facts are stale (86400). */
+            stale_after_seconds?: number;
+        };
+        HostResources: {
+            host_id: components["schemas"]["UUID"];
+            /** @description False when no linux.resources command of this host has produced a stored reading yet; then no other member is present. */
+            collected: boolean;
+            /**
+             * @description `ok`: every value was read. `partial`: some were not; they are absent (never guessed) and `error_code` says why.
+             * @enum {string}
+             */
+            status?: "ok" | "partial";
+            /** @description The first reason a value is missing (a stable code such as `meminfo_unavailable`, `loadavg_malformed`, `disk_unreadable`, `mounts_truncated`, `inodes_unsupported`). Absent when `status` is `ok`. */
+            error_code?: string;
+            /**
+             * Format: int64
+             * @description Physical memory in bytes (MemTotal).
+             */
+            mem_total_bytes?: number;
+            /**
+             * Format: int64
+             * @description Memory available for new work in bytes (MemAvailable).
+             */
+            mem_available_bytes?: number;
+            /**
+             * Format: int64
+             * @description Swap size in bytes (0 means none).
+             */
+            swap_total_bytes?: number;
+            /**
+             * Format: int64
+             * @description Swap in use in bytes.
+             */
+            swap_used_bytes?: number;
+            /**
+             * Format: int64
+             * @description 1 minute load average times 1000.
+             */
+            load1_milli?: number;
+            /**
+             * Format: int64
+             * @description 5 minute load average times 1000.
+             */
+            load5_milli?: number;
+            /**
+             * Format: int64
+             * @description 15 minute load average times 1000.
+             */
+            load15_milli?: number;
+            cpu_count?: number;
+            /** @description The first `model name` of the CPU, or the string `unknown` when the kernel does not provide one. */
+            cpu_model?: string;
+            /**
+             * Format: int64
+             * @description Uptime at `observed_at`, in seconds.
+             */
+            uptime_seconds?: number;
+            /** @description Use of the fullest real local filesystem, rounded up (as df). */
+            disk_max_used_percent?: number;
+            /** @description The mount point of that filesystem. */
+            disk_max_used_mount?: string;
+            /** @description The number of distinct real local filesystems evaluated (pseudo, image and network filesystems are skipped by an explicit allowlist). */
+            disk_mounts_count?: number;
+            /** @description Inode use of the fullest filesystem that reports an inode table; absent when none does. */
+            inode_max_used_percent?: number;
+            /**
+             * Format: date-time
+             * @description The agent's clock when it read the values.
+             */
+            observed_at?: string;
+            /**
+             * Format: date-time
+             * @description The hub's clock when it stored the result.
+             */
+            received_at?: string;
+            /** @description True when `received_at` is older than `stale_after_seconds`. */
+            stale?: boolean;
+            /** @description The host's effective `observation_ttl_minutes`, in seconds. */
             stale_after_seconds?: number;
         };
         HostPage: {
@@ -4278,6 +4384,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HostFacts"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHostResources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The observation, or a body with `collected` false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostResources"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

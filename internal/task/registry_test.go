@@ -47,8 +47,50 @@ func TestBuiltinRiskClassesFollowTheCatalog(t *testing.T) {
 			t.Errorf("%s: %v %v, want %s", id, ok, c.Risk, r)
 		}
 	}
-	if n := len(reg.List()); n != len(want) {
-		t.Errorf("registry has %d contracts, test knows %d", n, len(want))
+	if _, ok := reg.Lookup("linux.resources", 2); !ok {
+		t.Error("linux.resources@2 (NEXT-030) must be registered")
+	}
+	// linux.resources has two versions, so the table has one more contract than there are action ids.
+	if n := len(reg.List()); n != len(want)+1 {
+		t.Errorf("registry has %d contracts, test knows %d ids plus linux.resources@2", n, len(want))
+	}
+}
+
+// Action versions are immutable (AGENTS.md): linux.resources@1 was declared by a release that is installed, so its contract must stay
+// exactly what that release shipped. New outputs belong to @2.
+func TestLinuxResourcesV1ContractIsFrozen(t *testing.T) {
+	reg := BuiltinRegistry()
+	c, ok := reg.Lookup("linux.resources", 1)
+	if !ok {
+		t.Fatal("linux.resources@1 missing")
+	}
+	var got []string
+	for _, o := range c.Outputs {
+		got = append(got, o.Name+":"+string(o.Type))
+	}
+	want := "mem_total_bytes:integer mem_available_bytes:integer swap_used_bytes:integer load1_milli:integer disk_max_used_percent:integer " +
+		"inode_max_used_percent:integer status:string error_code:string changed:boolean observed_at:string adapter_id:string adapter_version:string"
+	if strings.Join(got, " ") != want {
+		t.Errorf("linux.resources@1 outputs changed:\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	if c.Title != "Resource check" || c.Risk != RiskD0 || c.Timeout != 30*time.Second || len(c.Params) != 0 ||
+		strings.Join(c.Capabilities, ",") != "linux.resources" || strings.Join(c.Adapters, ",") != "linux-procfs" {
+		t.Errorf("linux.resources@1 metadata changed: %+v", c)
+	}
+	c2, _ := reg.Lookup("linux.resources", 2)
+	have := map[string]bool{}
+	for _, o := range c2.Outputs {
+		have[o.Name] = true
+	}
+	for _, n := range []string{"swap_total_bytes", "load5_milli", "load15_milli", "cpu_count", "cpu_model", "uptime_seconds", "disk_max_used_mount", "disk_mounts_count"} {
+		if !have[n] {
+			t.Errorf("linux.resources@2 lacks %s", n)
+		}
+	}
+	for _, o := range c.Outputs {
+		if !have[o.Name] {
+			t.Errorf("linux.resources@2 dropped %s of @1", o.Name)
+		}
 	}
 }
 

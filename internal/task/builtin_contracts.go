@@ -58,10 +58,22 @@ func BuiltinContracts() []ActionContract {
 			Outputs: out(OutputSpec{"os_id", TypeString}, OutputSpec{"os_version", TypeString}, OutputSpec{"kernel", TypeString},
 				OutputSpec{"arch", TypeString}, OutputSpec{"uptime_seconds", TypeInteger}, OutputSpec{"boot_id", TypeString}),
 			Capabilities: []string{"linux.facts"}, Timeout: 30 * time.Second, Adapters: osAdapters},
+		// linux.resources@1 is byte-for-byte the declaration of the release that first shipped it (design entry, never runnable, no adapter): action
+		// versions are immutable (AGENTS.md). NEXT-030 adds @2 below; @1 stays so that a stored task that names it keeps compiling.
 		{ID: "linux.resources", Version: 1, Title: "Resource check", Risk: RiskD0,
 			Outputs: out(OutputSpec{"mem_total_bytes", TypeInteger}, OutputSpec{"mem_available_bytes", TypeInteger},
 				OutputSpec{"swap_used_bytes", TypeInteger}, OutputSpec{"load1_milli", TypeInteger},
 				OutputSpec{"disk_max_used_percent", TypeInteger}, OutputSpec{"inode_max_used_percent", TypeInteger}),
+			Capabilities: []string{"linux.resources"}, Timeout: 30 * time.Second, Adapters: []string{"linux-procfs"}},
+		// linux.resources@2 (NEXT-030): the version the agent implements and the hub accepts. Adds swap total, load 5 and 15, CPU, uptime and the
+		// mount behind the disk maximum.
+		{ID: "linux.resources", Version: 2, Title: "Resource check", Risk: RiskD0,
+			Outputs: out(OutputSpec{"mem_total_bytes", TypeInteger}, OutputSpec{"mem_available_bytes", TypeInteger},
+				OutputSpec{"swap_total_bytes", TypeInteger}, OutputSpec{"swap_used_bytes", TypeInteger},
+				OutputSpec{"load1_milli", TypeInteger}, OutputSpec{"load5_milli", TypeInteger}, OutputSpec{"load15_milli", TypeInteger},
+				OutputSpec{"cpu_count", TypeInteger}, OutputSpec{"cpu_model", TypeString}, OutputSpec{"uptime_seconds", TypeInteger},
+				OutputSpec{"disk_max_used_percent", TypeInteger}, OutputSpec{"disk_max_used_mount", TypeString},
+				OutputSpec{"disk_mounts_count", TypeInteger}, OutputSpec{"inode_max_used_percent", TypeInteger}),
 			Capabilities: []string{"linux.resources"}, Timeout: 30 * time.Second, Adapters: []string{"linux-procfs"}},
 		{ID: "linux.services.status", Version: 1, Title: "Service status", Risk: RiskD0,
 			Params:       []ParamSpec{list("service_ids", 32, 128)},

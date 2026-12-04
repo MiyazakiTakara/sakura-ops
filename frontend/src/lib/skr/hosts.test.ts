@@ -135,11 +135,12 @@ describe('registry and completion', () => {
 		const paths = registry.specs.map((x) => x.path.join(' '));
 		expect(paths).toContain('hosts');
 		expect(paths).toContain('host');
-		expect(paths.filter((p) => /^host/.test(p))).toEqual(['hosts', 'host']);
+		// host-resources (NEXT-030) only reads, too: it never starts a task.
+		expect(paths.filter((p) => /^host/.test(p))).toEqual(['hosts', 'host', 'host-resources']);
 	});
 	it('Tab completes the command names', async () => {
 		const c = await complete('hos', registry);
-		expect(c?.candidates).toEqual(['host', 'hosts']);
+		expect(c?.candidates).toEqual(['host', 'host-resources', 'hosts']);
 	});
 	it('help describes both commands in Polish', async () => {
 		const { s } = make(() => json(200, {}));

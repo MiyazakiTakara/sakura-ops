@@ -268,7 +268,7 @@ func TestEvaluateReasons(t *testing.T) {
 		{"task retired", func(p *Plan, l *Live, n *time.Time) { l.TaskRetired = true }, ReasonTaskRetired, ""},
 		{"task digest", func(p *Plan, l *Live, n *time.Time) { l.TaskDigest = "sha256:other" }, ReasonTaskDigestMismatch, ""},
 		{"task bytes", func(p *Plan, l *Live, n *time.Time) { l.TaskIntact = false }, ReasonTaskDigestMismatch, ""},
-		{"action unavailable", func(p *Plan, l *Live, n *time.Time) { l.Actions = []string{"linux.resources"} }, ReasonActionUnavailable, ""},
+		{"action unavailable", func(p *Plan, l *Live, n *time.Time) { l.Actions = []string{"linux.reboot.status"} }, ReasonActionUnavailable, ""},
 		{"actor disabled", func(p *Plan, l *Live, n *time.Time) { l.ActorActive = false }, ReasonActorLostPermission, h0},
 		{"host gone", func(p *Plan, l *Live, n *time.Time) { l.Hosts[h0] = LiveHost{} }, ReasonActorLostPermission, h0},
 		{"not readable", func(p *Plan, l *Live, n *time.Time) { x := l.Hosts[h1]; x.Readable = false; l.Hosts[h1] = x }, ReasonActorLostPermission, h1},

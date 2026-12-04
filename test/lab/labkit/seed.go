@@ -112,7 +112,7 @@ func (l *Lab) WriteAgentConfig(n Node) error {
 		"simulator": true,
 		// The agent's own local policy (docs/dev/agent.md): the lab opts in to the simulator and the three D0 adapters of NEXT-022.
 		"allow": []map[string]any{{"action_id": "sakura.simulator.echo", "version": 1}, {"action_id": "agent.ping", "version": 1},
-			{"action_id": "agent.version", "version": 1}, {"action_id": "linux.facts", "version": 1}},
+			{"action_id": "agent.version", "version": 1}, {"action_id": "linux.facts", "version": 1}, {"action_id": "linux.resources", "version": 2}},
 		"gateway": map[string]string{"address": l.GatewayAddr(), "server_name": l.GWName, "server_ca": l.Path("gateway-tls", "server-ca.crt")},
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")

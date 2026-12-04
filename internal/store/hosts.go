@@ -163,6 +163,67 @@ func (s *Store) GetHostFacts(ctx context.Context, v authz.Visibility, id string)
 		UptimeSeconds: r.UptimeSeconds, BootID: r.BootID, ObservedAt: tsOut(r.ObservedAt), ReceivedAt: tsOut(r.ReceivedAt)}, nil
 }
 
+// GetHostResources implements hosts.Store: the resource observation of a host the caller may read.
+func (s *Store) GetHostResources(ctx context.Context, v authz.Visibility, id string) (hosts.Resources, error) {
+	hid, err := parseUUID(id)
+	if err != nil || !hid.Valid {
+		return hosts.Resources{}, admin.ErrNotFound
+	}
+	allowed, except, err := visArgs(v)
+	if err != nil {
+		return hosts.Resources{}, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return hosts.Resources{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if _, err := q.GetVisibleHost(ctx, dbgen.GetVisibleHostParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return hosts.Resources{}, admin.ErrNotFound
+		}
+		return hosts.Resources{}, err
+	}
+	r, err := q.GetVisibleHostResources(ctx, dbgen.GetVisibleHostResourcesParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return hosts.Resources{HostID: hid.String()}, nil
+	}
+	if err != nil {
+		return hosts.Resources{}, err
+	}
+	i8 := func(p pgtype.Int8) *int64 {
+		if !p.Valid {
+			return nil
+		}
+		return &p.Int64
+	}
+	i4 := func(p pgtype.Int4) *int32 {
+		if !p.Valid {
+			return nil
+		}
+		return &p.Int32
+	}
+	i2 := func(p pgtype.Int2) *int16 {
+		if !p.Valid {
+			return nil
+		}
+		return &p.Int16
+	}
+	txt := func(p pgtype.Text) *string {
+		if !p.Valid {
+			return nil
+		}
+		return &p.String
+	}
+	return hosts.Resources{HostID: r.HostID.String(), Collected: true, Status: r.Status, ErrorCode: r.ErrorCode.String,
+		MemTotalBytes: i8(r.MemTotalBytes), MemAvailableBytes: i8(r.MemAvailableBytes), SwapTotalBytes: i8(r.SwapTotalBytes), SwapUsedBytes: i8(r.SwapUsedBytes),
+		Load1Milli: i8(r.Load1Milli), Load5Milli: i8(r.Load5Milli), Load15Milli: i8(r.Load15Milli), CPUCount: i4(r.CpuCount), CPUModel: txt(r.CpuModel),
+		UptimeSeconds: i8(r.UptimeSeconds), DiskMaxUsedPercent: i2(r.DiskMaxUsedPercent), DiskMaxUsedMount: txt(r.DiskMaxUsedMount),
+		DiskMountsCount: i4(r.DiskMountsCount), InodeMaxUsedPercent: i2(r.InodeMaxUsedPercent),
+		ObservedAt: tsOut(r.ObservedAt), ReceivedAt: tsOut(r.ReceivedAt)}, nil
+}
+
 // lockHost locks the host row and applies the actor's own read decision: a host the actor may not
 // read (a deny of any of its groups, or no grant reaching it) is as absent as a missing one.
 func lockHost(ctx context.Context, q *dbgen.Queries, sub authz.Subject, hid pgtype.UUID) (dbgen.GetHostForUpdateRow, error) {

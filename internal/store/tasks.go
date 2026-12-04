@@ -13,6 +13,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
 	"github.com/MiyazakiTakara/sakura-ops/internal/catalog"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 var _ catalog.Store = (*Store)(nil)
@@ -20,10 +21,16 @@ var _ catalog.Store = (*Store)(nil)
 func versionRow(slug, source string, retired pgtype.Timestamptz, version int32, name, digest string, canonical []byte,
 	risk string, caps, actions []string, by pgtype.UUID, at pgtype.Timestamptz) catalog.VersionRow {
 	r := catalog.VersionRow{Slug: slug, Source: source, Retired: retired.Valid, Version: int(version), Name: name, Digest: digest,
-		Canonical: canonical, Risk: risk, Capabilities: caps, Actions: actions, PublishedAt: tsOut(at)}
+		Canonical: canonical, Risk: risk, Capabilities: caps, Actions: actions, ActionRefs: task.ActionRefsOf(canonical), PublishedAt: tsOut(at)}
 	if by.Valid {
 		r.PublishedBy = by.String()
 	}
+	return r
+}
+
+// withoutBytes drops the canonical bytes of a list row (lists never carry them) after the action references were taken from them.
+func withoutBytes(r catalog.VersionRow) catalog.VersionRow {
+	r.Canonical = nil
 	return r
 }
 
@@ -53,7 +60,7 @@ func (s *Store) ListCatalog(ctx context.Context, f catalog.ListFilter, afterSlug
 	}
 	out := make([]catalog.VersionRow, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, versionRow(r.Slug, r.Source, r.RetiredAt, r.Version, r.Name, r.Digest, nil, r.Risk, nil, r.Actions, pgtype.UUID{}, r.PublishedAt))
+		out = append(out, withoutBytes(versionRow(r.Slug, r.Source, r.RetiredAt, r.Version, r.Name, r.Digest, r.Canonical, r.Risk, nil, r.Actions, pgtype.UUID{}, r.PublishedAt)))
 	}
 	return out, nil
 }
@@ -72,7 +79,7 @@ func (s *Store) GetTask(ctx context.Context, slug string) (catalog.TaskRecord, [
 	}
 	out := make([]catalog.VersionRow, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, versionRow(slug, t.Source, t.RetiredAt, r.Version, r.Name, r.Digest, nil, r.Risk, r.Capabilities, r.Actions, r.PublishedBy, r.PublishedAt))
+		out = append(out, withoutBytes(versionRow(slug, t.Source, t.RetiredAt, r.Version, r.Name, r.Digest, r.Canonical, r.Risk, r.Capabilities, r.Actions, r.PublishedBy, r.PublishedAt)))
 	}
 	return taskRecord(t), out, nil
 }

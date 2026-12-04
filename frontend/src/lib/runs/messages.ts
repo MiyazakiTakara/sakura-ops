@@ -268,7 +268,7 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 		case 'capability_missing':
 			return (
 				`Agent na wybranym serwerze nie obsługuje akcji ${f.action ?? 'tego zadania'}. ` +
-				'Agent zgłosił listę obsługiwanych akcji i tej na niej nie ma (lokalna lista dozwolonych akcji agenta). ' +
+				'Agent zgłosił listę obsługiwanych akcji i tej na niej nie ma. Jeśli ta wersja akcji jest w agencie zaimplementowana, trzeba ją dopisać do lokalnej listy dozwolonych akcji agenta; w przeciwnym razie serwer wymaga zadania w nowszej wersji (profil serwera wskazuje wersję zadania). ' +
 				(ctx === 'run_create'
 					? 'Uruchomienie nie zostało utworzone; plan pozostaje, ale ten serwer go nie wykona, dopóki agent nie zgłosi akcji.'
 					: 'Nic nie zostało utworzone.')

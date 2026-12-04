@@ -28,6 +28,8 @@ acl relation sakuraops.host_facts [r] sakuraops_app: SELECT
 acl relation sakuraops.host_facts [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_group_members [r] sakuraops_app: DELETE INSERT SELECT
 acl relation sakuraops.host_groups [r] sakuraops_app: INSERT SELECT
+acl relation sakuraops.host_resources [r] sakuraops_app: SELECT
+acl relation sakuraops.host_resources [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_worker: SELECT
 acl relation sakuraops.host_tags [r] sakuraops_app: DELETE INSERT SELECT
@@ -92,6 +94,7 @@ function sakuraops.enrollment_on_host_change() owner=sakuraops_migrator security
 function sakuraops.enrollment_on_identity_revoked() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.gateway_host_state_for_offer(uuid) owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_gateway,sakuraops_migrator]
 function sakuraops.host_facts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.host_resources_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
 function sakuraops.issuer_journal_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
@@ -127,6 +130,7 @@ owner goose_db_version: sakuraops_migrator
 owner host_facts: sakuraops_migrator
 owner host_group_members: sakuraops_migrator
 owner host_groups: sakuraops_migrator
+owner host_resources: sakuraops_migrator
 owner host_runs: sakuraops_migrator
 owner host_tags: sakuraops_migrator
 owner hosts: sakuraops_migrator
@@ -200,6 +204,9 @@ relation host_groups [r] sakuraops_app: SELECT INSERT UPDATE(revision)
 relation host_groups [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_groups [r] sakuraops_signer: SELECT(id,revision)
 relation host_groups [r] sakuraops_worker: SELECT(id,revision)
+relation host_resources [r] sakuraops_app: SELECT
+relation host_resources [r] sakuraops_gateway: SELECT INSERT UPDATE(command_id,cpu_count,cpu_model,disk_max_used_mount,disk_max_used_percent,disk_mounts_count,error_code,inode_max_used_percent,load15_milli,load1_milli,load5_milli,mem_available_bytes,mem_total_bytes,observed_at,received_at,status,swap_total_bytes,swap_used_bytes,uptime_seconds)
+relation host_resources [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_runs [r] sakuraops_app: SELECT INSERT
 relation host_runs [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_runs [r] sakuraops_worker: SELECT UPDATE(attempts,current_step,fence,finished_at,lease_owner,lease_until,next_attempt_at,reason,started_at,state)

@@ -268,7 +268,9 @@ func TestPlanRefusals(t *testing.T) {
 	e := w.e
 	a := w.a
 	e.mustPublish(a, customActionDoc("custom-reboot-status", "linux.reboot.status")) // D1
-	e.mustPublish(a, customActionDoc("custom-facts", "linux.resources"))             // D0, no adapter yet
+	// D0, no adapter yet (linux.resources got one in NEXT-030; linux.services.status has a required list parameter)
+	e.mustPublish(a, `{"apiVersion":"sakuraops/v1","kind":"Task","metadata":{"id":"custom-facts","version":1,"name":"Custom"},`+
+		`"steps":[{"id":"one","action":"linux.services.status","version":1,"with":{"service_ids":["ssh"]}}]}`)
 	retired := strings.Replace(planTaskDoc("echo-plan"), `"id":"echo-plan"`, `"id":"echo-gone"`, 1)
 	e.mustPublish(a, retired)
 	e.reauth(a, alicePW)
@@ -311,7 +313,7 @@ func TestPlanRefusals(t *testing.T) {
 		{"contract bound on the bound value", with(map[string]any{"message": long}), 422, "invalid_inputs"},
 		{"non-D0 task", planBody("custom-reboot-status", nil, h), 422, "risk_not_allowed"},
 		{"action without an adapter", planBody("custom-facts", nil, h), 422, "action_unavailable"},
-		{"builtin real task without an adapter", planBody("linux-resources", nil, h), 422, "action_unavailable"},
+		{"builtin real task without an adapter", planBody("linux-updates-audit", nil, h), 422, "action_unavailable"},
 		{"simulator on a prod host", planBody("echo-plan", inputs(nil), prod.Id), 422, "simulator_lab_only"},
 		{"pending host", planBody("echo-plan", inputs(nil), pending.Id), 422, "host_not_active"},
 		{"suspended host", planBody("echo-plan", inputs(nil), susp.Id), 422, "host_not_active"},
@@ -342,7 +344,7 @@ func TestPlanRefusals(t *testing.T) {
 	if ref := decode[apitypes.PlanRefusedError](t, r); ref.HostId == nil || *ref.HostId != prod.Id {
 		t.Fatalf("simulator refusal must name the host: %s", r.body)
 	}
-	if ref := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, planBody("custom-facts", nil, h))); ref.Action == nil || *ref.Action != "linux.resources" {
+	if ref := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, planBody("custom-facts", nil, h))); ref.Action == nil || *ref.Action != "linux.services.status" {
 		t.Fatal("action_unavailable must name the action")
 	}
 	inv := decode[apitypes.PlanRefusedError](t, e.postPlan(w.bob, with(map[string]any{"bogus": 1, "count": "x"})))

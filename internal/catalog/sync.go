@@ -30,6 +30,15 @@ func LoadBuiltins(comp *task.Compiler, docs map[string][]byte) ([]*task.Definiti
 		seen[key] = n
 		out = append(out, def)
 	}
+	// Versions of one task must be stored in ascending order (the database refuses a version that is not greater than every published one),
+	// and file names do not guarantee that ("linux-resources-v2.yaml" sorts before "linux-resources.yaml").
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].Task.Metadata, out[j].Task.Metadata
+		if a.ID != b.ID {
+			return a.ID < b.ID
+		}
+		return a.Version < b.Version
+	})
 	return out, nil
 }
 

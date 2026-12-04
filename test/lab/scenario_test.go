@@ -37,11 +37,16 @@ func (w *world) runOne(t *testing.T, bound time.Duration, hosts ...labkit.Node) 
 // runSlug is runOne for any task slug (a builtin such as linux-facts, or the lab's own).
 func (w *world) runSlug(t *testing.T, slug string, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
 	t.Helper()
+	return w.runSlugVersion(t, slug, 1, bound, hosts...)
+}
+
+func (w *world) runSlugVersion(t *testing.T, slug string, version int, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
+	t.Helper()
 	ids := make([]string, len(hosts))
 	for i, h := range hosts {
 		ids[i] = h.HostID
 	}
-	plan, r, err := w.op.CreatePlan(w.ctx, slug, ids)
+	plan, r, err := w.op.CreatePlanVersion(w.ctx, slug, version, ids)
 	if err != nil || plan == "" {
 		t.Fatalf("plan: %v %s", err, r)
 	}
@@ -300,9 +305,64 @@ func TestLab(t *testing.T) {
 		if pr.HubMeasured == nil || pr.HubMeasured.OfferToAckMs == nil || *pr.HubMeasured.OfferToAckMs < 0 || *pr.HubMeasured.OfferToAckMs > 5000 {
 			t.Errorf("hub measurement: %+v", pr.HubMeasured)
 		}
-		// The 15 builtins without an adapter stay refused at planning (the hub), not at the agent.
-		if _, r3, _ := w.op.CreatePlan(w.ctx, "linux-resources", []string{n1.HostID}); r3.Code != 422 || !strings.Contains(r3.String(), "action_unavailable") {
+		// The 14 builtins without an adapter stay refused at planning (the hub), not at the agent.
+		if _, r3, _ := w.op.CreatePlan(w.ctx, "linux-updates-audit", []string{n1.HostID}); r3.Code != 422 || !strings.Contains(r3.String(), "action_unavailable") {
 			t.Errorf("a builtin without an adapter must be refused at planning: %s", r3)
+		}
+	})
+
+	t.Run("builtin_d0_linux_resources_through_the_full_path", func(t *testing.T) {
+		// NEXT-030: linux-resources on all 3 real agents. Memory and CPU count are read from the machine here with independent code; disks
+		// depend on the runner's filesystems (a container root is overlay, which is deliberately not evaluated), so the result may be
+		// partial with a stated reason, and then the disk values must be absent, never invented.
+		vr := w.runSlugVersion(t, "linux-resources", 2, 90*time.Second, w.nodes...)
+		if vr.State != "succeeded" || len(vr.HostRuns) != 3 {
+			t.Fatalf("linux-resources run: %+v", vr)
+		}
+		for _, h := range vr.HostRuns {
+			if len(h.Steps) != 1 || h.Steps[0].Result == nil {
+				t.Fatalf("host %s: no typed result: %+v", h.HostID, h.Steps)
+			}
+			r := h.Steps[0].Result
+			if r.Outcome != "succeeded" || r.Effect != "none" || r.Rejected != "" || r.Outputs["adapter_id"] != "linux-procfs" {
+				t.Fatalf("host %s: %+v", h.HostID, r)
+			}
+			o := r.Outputs
+			if o["mem_total_bytes"] != float64(runnerMemTotalBytes(t)) || o["cpu_count"] != float64(runnerCPUs(t)) {
+				t.Errorf("host %s: mem %v cpus %v, the runner says %d and %d", h.HostID, o["mem_total_bytes"], o["cpu_count"], runnerMemTotalBytes(t), runnerCPUs(t))
+			}
+			switch o["status"] {
+			case "ok":
+				if o["error_code"] != "" || o["disk_max_used_mount"] == nil || o["inode_max_used_percent"] == nil {
+					t.Errorf("host %s: an ok reading is complete: %v", h.HostID, o)
+				}
+			case "partial":
+				if c, _ := o["error_code"].(string); c == "" {
+					t.Errorf("host %s: a partial reading names its reason: %v", h.HostID, o)
+				}
+			default:
+				t.Errorf("host %s: status %v", h.HostID, o["status"])
+			}
+			r2, err := w.op.Do(w.ctx, "GET", "/api/v1/hosts/"+h.HostID+"/resources", nil)
+			if err != nil || r2.Code != 200 {
+				t.Fatalf("resources of %s: %v %s", h.HostID, err, r2)
+			}
+			var got struct {
+				Collected  bool   `json:"collected"`
+				Status     string `json:"status"`
+				Stale      bool   `json:"stale"`
+				StaleAfter int    `json:"stale_after_seconds"`
+				Observed   string `json:"observed_at"`
+				Received   string `json:"received_at"`
+				MemTotal   int64  `json:"mem_total_bytes"`
+			}
+			if err := r2.JSON(&got); err != nil || !got.Collected || got.Stale || got.StaleAfter <= 0 || got.Observed == "" || got.Received == "" ||
+				got.Status != o["status"] || got.MemTotal != runnerMemTotalBytes(t) {
+				t.Fatalf("observation of %s: %v %+v", h.HostID, err, got)
+			}
+		}
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.host_resources`); n != 3 {
+			t.Fatalf("host_resources rows: %d, want 3 (one per host)", n)
 		}
 	})
 

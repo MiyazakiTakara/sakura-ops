@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MiyazakiTakara/sakura-ops/internal/admin"
 	"github.com/MiyazakiTakara/sakura-ops/internal/api/apitypes"
@@ -27,6 +28,7 @@ func (s *server) registerHosts(mux *http.ServeMux) {
 		ep(http.MethodGet, read.Hidden().WithToken(), s.getHost),
 		ep(http.MethodPatch, manage, s.updateHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/facts", ep(http.MethodGet, read.Hidden().WithToken(), s.getHostFacts))
+	s.route(mux, "/api/v1/hosts/{host_id}/resources", ep(http.MethodGet, read.Hidden().WithToken().NeedsProfileService(), s.getHostResources))
 	s.route(mux, "/api/v1/hosts/{host_id}/env", ep(http.MethodPut, manage.WithReauth(), s.setHostEnv))
 	s.route(mux, "/api/v1/hosts/{host_id}/suspend", ep(http.MethodPost, manage.WithReauth(), s.suspendHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/resume", ep(http.MethodPost, manage.WithReauth(), s.resumeHost))
@@ -222,6 +224,60 @@ func (s *server) getHostFacts(w http.ResponseWriter, r *http.Request, p *princip
 		out.OsId, out.OsVersion, out.Kernel, out.Arch, out.BootId = &f.OSID, &f.OSVersion, &f.Kernel, &arch, &f.BootID
 		out.UptimeSeconds, out.ObservedAt, out.ReceivedAt = &up, &f.ObservedAt, &f.ReceivedAt
 		out.Stale, out.StaleAfterSeconds = &f.Stale, &secs
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// getHostResources answers the last resource observation of a host (NEXT-030). Freshness follows the host's effective
+// observation_ttl_minutes (global default, overlaid by the pinned profile): the TTL is resolved here, with the caller's own visibility, so
+// a host the caller may not read is 404 before anything else is looked up.
+func (s *server) getHostResources(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	vis := authz.Visible(p.subject(), authz.HostRead)
+	eff, err := s.profiles.Effective(r.Context(), vis, id)
+	if err != nil {
+		s.writeProfileError(w, err)
+		return
+	}
+	ttl := time.Duration(eff.Settings.ObservationTTLMinutes.Value) * time.Minute
+	res, err := s.hosts.Resources(r.Context(), vis, id, ttl)
+	if err != nil {
+		if !errors.Is(err, admin.ErrNotFound) {
+			s.log.Error("host resources read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		}
+		s.writeHostError(w, err) // absent and invisible are both ErrNotFound
+		return
+	}
+	out := apitypes.HostResources{HostId: res.HostID, Collected: res.Collected}
+	if res.Collected {
+		st := apitypes.HostResourcesStatus(res.Status)
+		secs := int(res.StaleAfter.Seconds())
+		out.Status, out.ObservedAt, out.ReceivedAt, out.Stale, out.StaleAfterSeconds = &st, &res.ObservedAt, &res.ReceivedAt, &res.Stale, &secs
+		if res.ErrorCode != "" {
+			out.ErrorCode = &res.ErrorCode
+		}
+		toInt := func(p *int16) *int {
+			if p == nil {
+				return nil
+			}
+			v := int(*p)
+			return &v
+		}
+		toInt32 := func(p *int32) *int {
+			if p == nil {
+				return nil
+			}
+			v := int(*p)
+			return &v
+		}
+		out.MemTotalBytes, out.MemAvailableBytes, out.SwapTotalBytes, out.SwapUsedBytes = res.MemTotalBytes, res.MemAvailableBytes, res.SwapTotalBytes, res.SwapUsedBytes
+		out.Load1Milli, out.Load5Milli, out.Load15Milli = res.Load1Milli, res.Load5Milli, res.Load15Milli
+		out.CpuCount, out.CpuModel, out.UptimeSeconds = toInt32(res.CPUCount), res.CPUModel, res.UptimeSeconds
+		out.DiskMaxUsedPercent, out.DiskMaxUsedMount, out.DiskMountsCount = toInt(res.DiskMaxUsedPercent), res.DiskMaxUsedMount, toInt32(res.DiskMountsCount)
+		out.InodeMaxUsedPercent = toInt(res.InodeMaxUsedPercent)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
