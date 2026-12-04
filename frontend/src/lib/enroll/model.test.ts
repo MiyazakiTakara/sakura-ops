@@ -85,6 +85,34 @@ describe('deriveView: one stage per server state', () => {
 		expect(b).toMatchObject({ active: true, online: false });
 		expect(isLive(b)).toBe(true);
 	});
+	it('active host with a revoked agent identity: invite again, never "active"', () => {
+		const revoked: HostAgentState = {
+			hostId: HID,
+			hasIdentity: true,
+			identityState: 'revoked'
+		};
+		const v = deriveView({ host: host('active'), invite: invite('active'), agent: revoked });
+		expect(v).toEqual({ stage: 'invite', ended: { kind: 'deenrolled' } });
+		expect(isLive(v)).toBe(false);
+		// an invite of the new attempt that is still in flight is shown as that, not as the old success
+		expect(
+			deriveView({ host: host('active'), invite: invite('issued'), agent: revoked }).stage
+		).toBe('command');
+		expect(
+			deriveView({ host: host('active'), invite: invite('approved'), agent: revoked })
+		).toMatchObject({ stage: 'activate', active: false, online: false });
+		// and an active identity is the normal active host
+		expect(
+			deriveView({
+				host: host('active'),
+				invite: invite('active'),
+				agent: { hostId: HID, hasIdentity: true, identityState: 'active', status: 'online' }
+			})
+		).toMatchObject({ stage: 'activate', active: true, online: true });
+	});
+	it('the script is called by an absolute root-owned path', () => {
+		expect(HOST_PATHS.script).toBe('/root/sakuraops/sakuraops-enroll.sh');
+	});
 	it('expired: before a claim and after one are told apart', () => {
 		expect(deriveView({ host: host(), invite: invite('expired'), agent: null })).toEqual({
 			stage: 'invite',
@@ -266,6 +294,8 @@ describe('buildCommands', () => {
 				.slice(0, -1)
 				.every((l) => l.endsWith(' \\'))
 		).toBe(true);
-		expect(i.startsWith('sudo sh ./sakuraops-enroll.sh \\\n  --release-dir')).toBe(true);
+		expect(i.startsWith('sudo sh /root/sakuraops/sakuraops-enroll.sh \\\n  --release-dir')).toBe(
+			true
+		);
 	});
 });

@@ -133,12 +133,14 @@ function make(over: Partial<Hub> = {}) {
 	const { hub, r } = newHub(over);
 	const tm = timers();
 	const reauth = new Reauth(r);
+	const clock = { t: Date.parse('2026-01-01T00:00:00Z') };
 	const store = new WizardStore(r, reauth, {
 		setTimer: tm.setTimer,
 		clearTimer: tm.clearTimer,
-		visible: () => true
+		visible: () => true,
+		now: () => clock.t
 	});
-	return { hub, r, tm, store, reauth };
+	return { hub, r, tm, store, reauth, clock };
 }
 
 describe('resuming from server state (a reload starts from init)', () => {
@@ -195,6 +197,45 @@ describe('resuming from server state (a reload starts from init)', () => {
 		expect(store.load).toBe('error');
 		expect(store.host).toBeNull();
 		expect(store.loadProblem?.code).toBe('unavailable');
+	});
+});
+
+describe('a de-enrolled host (active host, revoked agent identity)', () => {
+	const revoked = {
+		host_id: HID,
+		identities: [{ identity: { state: 'revoked' }, certificates: [] }]
+	};
+	it('is offered a new invite instead of being shown as active', async () => {
+		const { store } = make({ hostState: 'active', invite: inv('active'), agent: revoked });
+		await store.init(HID);
+		expect(store.view).toEqual({ stage: 'invite', ended: { kind: 'deenrolled' } });
+		store.stop();
+	});
+	it('a live identity next to a revoked one still counts as active', async () => {
+		const both = {
+			host_id: HID,
+			identities: [
+				{ identity: { state: 'revoked' }, certificates: [] },
+				{
+					identity: { state: 'active' },
+					certificates: [],
+					connection: { status: 'online', epoch: 1 }
+				}
+			]
+		};
+		const { store } = make({ hostState: 'active', invite: inv('active'), agent: both });
+		await store.init(HID);
+		expect(store.view).toMatchObject({ stage: 'activate', active: true, online: true });
+		store.stop();
+	});
+	it('the new invite goes through the normal stages, not back to the ended note', async () => {
+		const { store, hub } = make({ hostState: 'active', invite: inv('active'), agent: revoked });
+		await store.init(HID);
+		hub.invite = null;
+		await store.issueInvite(900);
+		store.dismissToken();
+		expect(store.view.stage).toBe('command');
+		store.stop();
 	});
 });
 
@@ -417,6 +458,119 @@ describe('polling', () => {
 			ended: { kind: 'expired', claimed: false }
 		});
 		expect(store.announcement).toMatch(/wygasło, zanim serwer go użył/);
+		store.stop();
+	});
+});
+
+describe('the token on screen', () => {
+	it('is polled: a claim noticed by the next tick drops it', async () => {
+		const { store, hub, tm } = make();
+		await store.init(HID);
+		await store.issueInvite(900);
+		expect(store.issued).not.toBeNull();
+		expect(tm.pending).toHaveLength(1); // the poll loop runs while the token is shown
+		hub.invite = inv('pending_verification', {
+			attempt: { id: AID, expires_at: '2026-01-01T00:45:00Z' }
+		});
+		await tm.fire();
+		expect(store.issued).toBeNull();
+		expect(store.view.stage).toBe('approve');
+		store.stop();
+	});
+	it('is dropped at its expiry even when the hub is unreachable, and the clock moves', async () => {
+		const { store, hub, tm, clock } = make();
+		await store.init(HID);
+		await store.issueInvite(900);
+		const t0 = store.now;
+		hub.failReads = true;
+		clock.t = Date.parse('2026-01-01T00:10:00Z');
+		await tm.fire();
+		expect(store.now).toBeGreaterThan(t0);
+		expect(store.issued).not.toBeNull(); // not yet expired
+		clock.t = Date.parse('2026-01-01T00:15:01Z');
+		await tm.fire();
+		expect(store.issued).toBeNull();
+		expect(JSON.stringify(store)).not.toContain(TOKEN);
+		store.stop();
+	});
+	it('leaves no timer behind after stop', async () => {
+		const { store, tm } = make();
+		await store.init(HID);
+		await store.issueInvite(900);
+		store.stop();
+		expect(tm.pending).toHaveLength(0);
+	});
+});
+
+describe('mutations invalidate polls already in flight', () => {
+	it('a poll that started before a revoke cannot bring the revoked invite back', async () => {
+		const { hub, r } = newHub({ invite: inv('issued') });
+		const tm = timers();
+		let release: () => void = () => {};
+		let hold = false;
+		const gated: Requester = {
+			fetch: async (path, init) => {
+				const method = init?.method ?? 'GET';
+				if (hold && method === 'GET' && path.startsWith('/api/v1/enrollments?host_id=')) {
+					const stale = await r.fetch(path, init); // the hub's answer from BEFORE the revoke
+					await new Promise<void>((res) => (release = res));
+					return stale;
+				}
+				return r.fetch(path, init);
+			}
+		};
+		const store = new WizardStore(gated, new Reauth(gated), {
+			setTimer: tm.setTimer,
+			clearTimer: tm.clearTimer,
+			visible: () => true,
+			now: () => Date.parse('2026-01-01T00:00:00Z')
+		});
+		await store.init(HID);
+		hold = true;
+		const poll = store.refresh();
+		await new Promise((res) => setTimeout(res, 0));
+		hold = false;
+		expect(await store.revoke()).toBe(true);
+		release();
+		await poll;
+		expect(hub.invite?.state).toBe('revoked');
+		expect(store.invite?.state).toBe('revoked');
+		expect(store.view.stage).toBe('invite');
+		store.stop();
+	});
+	it('a poll in flight during issuing cannot erase the token', async () => {
+		const { hub, r } = newHub({});
+		const tm = timers();
+		let release: () => void = () => {};
+		let hold = false;
+		const gated: Requester = {
+			fetch: async (path, init) => {
+				const method = init?.method ?? 'GET';
+				if (hold && method === 'GET' && path.startsWith('/api/v1/enrollments?host_id=')) {
+					const stale = await r.fetch(path, init); // no invite yet
+					await new Promise<void>((res) => (release = res));
+					return stale;
+				}
+				return r.fetch(path, init);
+			}
+		};
+		const store = new WizardStore(gated, new Reauth(gated), {
+			setTimer: tm.setTimer,
+			clearTimer: tm.clearTimer,
+			visible: () => true,
+			now: () => Date.parse('2026-01-01T00:00:00Z')
+		});
+		await store.init(HID);
+		hold = true;
+		const poll = store.refresh();
+		await new Promise((res) => setTimeout(res, 0));
+		hold = false;
+		await store.issueInvite(900);
+		release();
+		await poll;
+		expect(hub.invite?.state).toBe('issued');
+		expect(store.invite?.state).toBe('issued');
+		expect(store.issued?.token).toBe(TOKEN);
 		store.stop();
 	});
 });

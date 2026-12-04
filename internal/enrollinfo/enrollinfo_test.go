@@ -61,6 +61,8 @@ func TestRefusals(t *testing.T) {
 		"port zero":           `{"gateway_address":"gw.example.test:0"}`,
 		"port range":          `{"gateway_address":"gw.example.test:70000"}`,
 		"url port range":      `{"controller_url":"https://enroll.example.test:70000"}`,
+		"ipv6 port range":     `{"controller_url":"https://[2001:db8::1]:99999"}`,
+		"ipv6 port zero":      `{"controller_url":"https://[::1]:0"}`,
 		"short ca digest":     `{"controller_ca_sha256":"abcd"}`,
 		"upper ca digest":     `{"gateway_ca_sha256":"` + strings.Repeat("A", 64) + `"}`,
 		"release key shape":   `{"release_key_id":"rel-ed25519:xyz"}`,
@@ -74,6 +76,14 @@ func TestRefusals(t *testing.T) {
 				t.Fatalf("accepted %s", doc)
 			}
 		})
+	}
+}
+
+func TestBracketedIPv6ControllerPort(t *testing.T) {
+	for _, u := range []string{"https://[2001:db8::1]", "https://[2001:db8::1]:8443", "https://[::1]:65535"} {
+		if _, err := Parse(strings.NewReader(`{"controller_url":"` + u + `"}`)); err != nil {
+			t.Fatalf("refused %s: %v", u, err)
+		}
 	}
 }
 

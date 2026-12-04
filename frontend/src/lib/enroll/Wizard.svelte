@@ -75,7 +75,7 @@
 	);
 
 	function minutesLeft(iso: string): string {
-		const ms = Date.parse(iso) - Date.now();
+		const ms = Date.parse(iso) - store.now; // store.now is reactive: the text follows time
 		if (!Number.isFinite(ms)) return '';
 		if (ms <= 0) return 'termin minął, sprawdzam stan';
 		const m = Math.ceil(ms / 60000);
@@ -190,8 +190,10 @@
 		{:else if view.stage === 'invite' && showToken && store.issued}
 			<p class="acc-notice warn" data-testid="token-warning">
 				Ten token jest pokazany <strong>tylko teraz</strong>. Hub przechowuje wyłącznie jego skrót i
-				nie pokaże go ponownie, także po odświeżeniu strony. Nie wklejaj go do adresu URL,
-				wiadomości ani historii powłoki.
+				nie pokaże go ponownie, także po odświeżeniu strony. Token znika z ekranu, gdy zaproszenie
+				wygaśnie, zostanie użyte albo unieważnione. Nie wklejaj go do adresu URL, wiadomości ani
+				historii powłoki. Skopiowany token zostaje w schowku systemu (a często w historii menedżera
+				schowka): po wklejeniu na serwerze wyczyść schowek.
 			</p>
 			<CommandBlock
 				label="Token zaproszenia"

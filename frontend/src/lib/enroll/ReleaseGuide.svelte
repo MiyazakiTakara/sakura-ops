@@ -52,6 +52,9 @@
 			text={guide.commands.join('\n')}
 			testid="release-commands"
 		/>
+		{#each guide.notes as n (n)}
+			<p class="acc-notice warn" data-testid="release-note">{n}</p>
+		{/each}
 		<ul class="ew-list">
 			{#each guide.compare as line (line)}<li>{line}</li>{/each}
 		</ul>

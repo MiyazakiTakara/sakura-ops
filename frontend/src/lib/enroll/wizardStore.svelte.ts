@@ -54,6 +54,8 @@ export interface WizardEnv {
 	setTimer?: (fn: () => void, ms: number) => unknown;
 	clearTimer?: (h: unknown) => void;
 	visible?: () => boolean;
+	/** Milliseconds since the epoch; defaults to Date.now. Tests inject their own clock. */
+	now?: () => number;
 }
 
 export class WizardStore {
@@ -73,6 +75,8 @@ export class WizardStore {
 	focusTick = $state(0);
 	/** Set while the last poll failed: the data shown is the last one the hub gave. */
 	stale = $state(false);
+	/** A reactive clock (ms), moved on every tick of the poll loop, so a countdown on screen follows time instead of freezing. */
+	now = $state(Date.now());
 
 	readonly view: View = $derived(
 		this.issued && this.invite?.id === this.issued.enrollmentId && this.invite.state === 'issued'
@@ -97,8 +101,10 @@ export class WizardStore {
 		this.#env = {
 			setTimer: env.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
 			clearTimer: env.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>)),
-			visible: env.visible ?? (() => typeof document === 'undefined' || !document.hidden)
+			visible: env.visible ?? (() => typeof document === 'undefined' || !document.hidden),
+			now: env.now ?? (() => Date.now())
 		};
+		this.now = this.#env.now();
 	}
 
 	// ---- loading --------------------------------------------------------------------------------------------------------
@@ -193,6 +199,12 @@ export class WizardStore {
 		if (!first) this.announcement = this.#describe();
 	}
 
+	/** Records the current view as the baseline without announcing it. */
+	#noteChangeSilent(): void {
+		this.#lastKey = viewKey(this.view);
+		this.#unchanged = 0;
+	}
+
 	#describe(): string {
 		const v = this.view;
 		switch (v.stage) {
@@ -246,10 +258,23 @@ export class WizardStore {
 		this.#timer = this.#env.setTimer(() => void this.#tick(), pollDelay(this.#unchanged));
 	}
 
+	#expireToken(): void {
+		this.issued = null;
+		this.announcement = 'Zaproszenie wygasło, token został usunięty z ekranu.';
+		this.#gen++;
+		this.#lastKey = '';
+		this.#noteChangeSilent();
+	}
+
 	async #tick(): Promise<void> {
 		this.#timer = null;
 		if (!this.#running) return;
-		if (this.#env.visible() && this.host && isLive(this.view)) await this.refresh();
+		this.now = this.#env.now();
+		// The token on screen is dropped at the moment its invite expires, whether or not the hub has been asked since.
+		if (this.issued && Date.parse(this.issued.expiresAt) <= this.now) this.#expireToken();
+		// While the token is shown the invite is polled too (a claim, expiry or revocation elsewhere must drop it).
+		const watching = this.issued !== null;
+		if (this.#env.visible() && this.host && (watching || isLive(this.view))) await this.refresh();
 		this.#schedule();
 	}
 
@@ -273,8 +298,10 @@ export class WizardStore {
 		this.busy = 'invite';
 		this.actionProblem = null;
 		const hostId = this.host.id;
+		this.#gen++; // a poll already in flight must not overwrite what this action is about to record
 		try {
 			const r = await this.#reauth.run(() => createEnrollment(this.#r, hostId, ttlSeconds));
+			this.#gen++; // ... nor one that started while the request was out
 			if (r.ok) {
 				this.invite = r.data.enrollment;
 				this.issued = {
@@ -313,8 +340,10 @@ export class WizardStore {
 		if (!inv || this.busy) return false;
 		this.busy = 'approve';
 		this.actionProblem = null;
+		this.#gen++;
 		try {
 			const r = await this.#reauth.run(() => approveEnrollment(this.#r, inv.id, fingerprint));
+			this.#gen++;
 			if (r.ok) {
 				this.invite = r.data;
 				this.#lastKey = '';
@@ -340,10 +369,12 @@ export class WizardStore {
 		if (!inv || this.busy) return false;
 		this.busy = 'revoke';
 		this.actionProblem = null;
+		this.#gen++;
 		try {
 			const r = await this.#reauth.run(() =>
 				revokeEnrollment(this.#r, inv.id, 'registered_in_error')
 			);
+			this.#gen++;
 			if (r.ok) {
 				this.invite = r.data;
 				this.issued = null;

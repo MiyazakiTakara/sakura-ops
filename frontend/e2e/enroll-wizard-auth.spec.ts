@@ -161,7 +161,7 @@ test.describe('the whole flow', () => {
 			);
 			const check = await page.getByTestId('cmd-check').inputValue();
 			const install = await page.getByTestId('cmd-install').inputValue();
-			expect(check).toContain('sudo sh ./sakuraops-enroll.sh --check');
+			expect(check).toContain('sudo sh /root/sakuraops/sakuraops-enroll.sh --check');
 			expect(check).not.toContain('--host-id');
 			expect(install).toContain(`--host-id ${hostId}`);
 			expect(install).toContain('--controller https://enroll.example.test:9444');
@@ -354,6 +354,58 @@ test.describe('negative cases', () => {
 		}
 	});
 
+	test('a de-enrolled host (agent identity revoked) is offered a new invite, not shown as active', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, async (api) => {
+			const host = await makeHost(api);
+			const invite = await makeInvite(api, host.id);
+			const fp = fictionalFingerprint();
+			simulateClaim(invite.id, fp);
+			await api.reauth();
+			const ap = await api.send('POST', `/api/v1/enrollments/${invite.id}/approve`, {
+				fingerprint: consoleFormat(fp)
+			});
+			if (ap.status() !== 200) throw new Error(`approve failed: ${ap.status()}`);
+			simulateConnection(host.id, true);
+			const ag = (await (await api.send('GET', `/api/v1/hosts/${host.id}/agent`)).json()) as {
+				identities: { identity: { agent_id: string } }[];
+			};
+			await api.reauth();
+			const rv = await api.send(
+				'POST',
+				`/api/v1/agents/${ag.identities[0]!.identity.agent_id}/revoke`,
+				{ reason: 'decommissioned' }
+			);
+			if (rv.status() !== 200) throw new Error(`revoke failed: ${rv.status()}`);
+			return host;
+		});
+		await openFor(page, host.id);
+		await expect(stage(page)).toHaveAttribute('data-stage', 'invite');
+		await expect(page.getByTestId('wizard-ended')).toHaveAttribute('data-ended', 'deenrolled');
+		await expect(heading(page, '5. Serwer jest aktywny')).toHaveCount(0);
+		await page.getByTestId('issue-invite').click();
+		await confirmWithPassword(page);
+		await expect(page.getByTestId('invite-token')).toBeVisible();
+	});
+
+	test('the host card links a pending host back to the wizard, and only a pending one', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, makeHost);
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		const link = page.getByTestId('resume-wizard');
+		await expect(link).toBeVisible();
+		await expect(link).toHaveAttribute('href', `/servers/add?host=${host.id}`);
+		await link.click();
+		await expect(page).toHaveURL(new RegExp(`/servers/add\\?host=${host.id}$`));
+		await expect(stage(page)).toBeVisible();
+	});
+
 	test('a host that does not exist is not found, and a malformed address is refused', async ({
 		page
 	}) => {
@@ -381,7 +433,9 @@ test.describe('release instructions and layout', () => {
 		await expect(page.getByTestId('release-verifier')).toHaveAttribute('data-configured', 'false');
 		const cmds = await page.getByTestId('release-commands').inputValue();
 		expect(cmds).toContain('sha256sum /root/sakuraops/sakuraops-release');
-		expect(cmds).toContain('verify -dir /root/sakuraops/release -public-key');
+		// No verifier pin in this configuration: the verifier is not offered to be run as root; the note points to --check.
+		expect(cmds).not.toContain(' verify ');
+		await expect(page.getByTestId('release-note').first()).toContainText('nobody');
 		await expect(page.getByTestId('release-ca')).toContainText('a'.repeat(64));
 		await noViolations(page);
 	});

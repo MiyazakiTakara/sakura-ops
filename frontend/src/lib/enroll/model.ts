@@ -18,6 +18,8 @@ export const STAGES: readonly { id: StageId; label: string }[] = [
 export type Ended =
 	| { kind: 'expired'; claimed: boolean }
 	| { kind: 'rejected' }
+	/** The host is active but its agent identity was revoked. */
+	| { kind: 'deenrolled' }
 	| { kind: 'revoked'; reason?: string };
 
 export type View =
@@ -41,7 +43,17 @@ export function deriveView(s: Snapshot): View {
 	const { host, invite, agent } = s;
 	if (!host) return { stage: 'host' };
 	if (host.state === 'retired') return { stage: 'blocked', why: 'retired' };
-	if (host.state === 'active' || invite?.state === 'active') {
+	// An active host whose agent identity was revoked (de-enrolled) is NOT active in the wizard's sense: it is invited again. A newer invite
+	// that is still in flight (issued, claimed, approved) is shown as such, never as "active".
+	const deenrolled = host.state === 'active' && agent?.identityState === 'revoked';
+	const inFlight =
+		invite !== null &&
+		(invite.state === 'issued' ||
+			invite.state === 'claimed' ||
+			invite.state === 'pending_verification' ||
+			invite.state === 'approved');
+	if (deenrolled && !inFlight) return { stage: 'invite', ended: { kind: 'deenrolled' } };
+	if (!deenrolled && (host.state === 'active' || invite?.state === 'active')) {
 		return {
 			stage: 'activate',
 			...(invite ? { invite } : {}),
@@ -58,7 +70,12 @@ export function deriveView(s: Snapshot): View {
 		case 'pending_verification':
 			return { stage: 'approve', invite };
 		case 'approved':
-			return { stage: 'activate', invite, active: false, online: agent?.status === 'online' };
+			return {
+				stage: 'activate',
+				invite,
+				active: false,
+				online: agent?.status === 'online' && agent.identityState !== 'revoked'
+			};
 		case 'expired':
 			return { stage: 'invite', ended: { kind: 'expired', claimed: invite.attempt !== undefined } };
 		case 'rejected':
@@ -141,7 +158,7 @@ export function checkFingerprint(raw: string): FingerprintCheck {
 
 /** Where the operator puts the independently obtained files on the host (root-owned; docs/dev/enroll-script.md). */
 export const HOST_PATHS = {
-	script: './sakuraops-enroll.sh',
+	script: '/root/sakuraops/sakuraops-enroll.sh',
 	releaseDir: '/root/sakuraops/release',
 	publicKey: '/root/sakuraops/release.pub',
 	verifier: '/root/sakuraops/sakuraops-release',
@@ -152,7 +169,7 @@ export const HOST_PATHS = {
 
 // The same shapes the installer applies to each option and the hub applies to the configuration: a value that fails here is NOT put in a
 // command line, whatever the server said.
-const SHAPES = {
+export const SHAPES = {
 	controller: /^https:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?$/,
 	address: /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}$/,
 	serverName: /^[A-Za-z0-9.:-]{1,253}$/,

@@ -148,6 +148,20 @@ describe('toHostAgent', () => {
 			})
 		).toMatchObject({ status: 'online', agentVersion: '0.2.0' });
 	});
+	it('carries the identity state and prefers the active identity over a revoked first one', () => {
+		expect(toHostAgent({ host_id: HID, identities: [{ identity: { state: 'revoked' } }] })).toEqual(
+			{ hostId: HID, hasIdentity: true, identityState: 'revoked' }
+		);
+		expect(
+			toHostAgent({
+				host_id: HID,
+				identities: [
+					{ identity: { state: 'revoked' } },
+					{ identity: { state: 'active' }, connection: { status: 'online', epoch: 2 } }
+				]
+			})
+		).toMatchObject({ identityState: 'active', status: 'online' });
+	});
 	it('rejects a status outside the vocabulary', () => {
 		expect(
 			toHostAgent({ host_id: HID, identities: [{ connection: { status: 'maybe', epoch: 1 } }] })

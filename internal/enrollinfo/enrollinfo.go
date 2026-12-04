@@ -99,8 +99,15 @@ func (i Info) Validate() error {
 			return fmt.Errorf("enrollment info: %s has the wrong shape", c.name)
 		}
 	}
-	if rest := strings.TrimPrefix(i.ControllerURL, "https://"); i.ControllerURL != "" && !strings.HasPrefix(rest, "[") && strings.Contains(rest, ":") && !portOK(rest) {
-		return errors.New("enrollment info: controller_url has a port out of range")
+	if rest := strings.TrimPrefix(i.ControllerURL, "https://"); i.ControllerURL != "" {
+		// A bracketed IPv6 host has colons of its own: only what follows the closing bracket is a port.
+		hostPort := rest
+		if strings.HasPrefix(rest, "[") {
+			hostPort = rest[strings.IndexByte(rest, ']')+1:]
+		}
+		if strings.Contains(hostPort, ":") && !portOK(hostPort) {
+			return errors.New("enrollment info: controller_url has a port out of range")
+		}
 	}
 	if i.GatewayAddress != "" && !portOK(i.GatewayAddress) {
 		return errors.New("enrollment info: gateway_address has a port out of range")

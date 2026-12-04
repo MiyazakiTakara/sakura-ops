@@ -93,16 +93,45 @@ describe('releaseGuide', () => {
 		expect(g.compare.join(' ')).toContain('d'.repeat(64));
 	});
 	it('the commands change nothing and use the documented verifier flags', () => {
-		const g = releaseGuide(cfg());
+		const g = releaseGuide(cfg({ verifierSha256: 'd'.repeat(64) }));
 		expect(g.commands[0]).toMatch(/^sha256sum /);
 		expect(g.commands[1]).toMatch(
 			/ verify -dir \S+ -public-key \S+ -min-version 0\.2\.0 -arch amd64$/
 		);
 		expect(g.commands.join('\n')).not.toMatch(/install|rm |curl|sudo/);
 	});
-	it('does not make up a minimum version either', () => {
-		expect(releaseGuide(cfg({ minVersion: undefined })).commands[1]).toContain(
-			'<najniższa wersja>'
+	it('does not make up a minimum version: no verify command at all, an instruction outside the block', () => {
+		const g = releaseGuide(cfg({ minVersion: undefined }));
+		expect(g.commands).toHaveLength(1);
+		expect(g.commands.join('\n')).not.toMatch(/[<>]|verify/);
+		expect(g.notes.join(' ')).toMatch(/min_version/);
+	});
+	it('without a verifier pin the verifier is not run as root: a note points to --check', () => {
+		const g = releaseGuide(cfg());
+		expect(g.commands.join('\n')).not.toMatch(/ verify /);
+		expect(g.notes.join(' ')).toMatch(/nobody/);
+		expect(g.notes.join(' ')).toContain('/root/sakuraops/sakuraops-enroll.sh --check');
+	});
+	it('with a pin the verify line is offered, after the sha256sum comparison', () => {
+		const g = releaseGuide(cfg({ verifierSha256: 'd'.repeat(64) }));
+		expect(g.commands[1]).toMatch(
+			/ verify -dir \S+ -public-key \S+ -min-version 0\.2\.0 -arch amd64$/
 		);
+		expect(g.notes).toHaveLength(0);
+	});
+	it('values that fail the installer patterns never reach a command or the text', () => {
+		const g = releaseGuide(
+			cfg({
+				minVersion: '0.2.0; rm -rf /',
+				verifierSha256: 'x'.repeat(64),
+				releaseKeyId: 'rel-ed25519:$(id)'
+			})
+		);
+		const all = [...g.commands, ...g.compare, ...g.notes, g.keyStatement, g.verifierStatement].join(
+			'\n'
+		);
+		expect(all).not.toMatch(/rm -rf|\$\(id\)|xxxx/);
+		expect(g.keyConfigured || g.verifierConfigured).toBe(false);
+		expect(g.commands).toHaveLength(1);
 	});
 });

@@ -37,10 +37,10 @@ Inputs, all obtained out of band and kept on the host as root-owned files (the s
 
 ```sh
 # 1. Look first. Changes nothing (works as a normal user, with less information).
-sudo ./sakuraops-enroll.sh --check --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release \
+sudo sh /root/sakuraops/sakuraops-enroll.sh --check --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release \
      --controller https://ops.example --controller-ca /root/controller-ca.crt
 # 2. Enroll. It prints the plan and asks to confirm. The token is asked on the terminal (no echo, by this script; the agent never gets the terminal).
-sudo ./sakuraops-enroll.sh --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release --verifier-sha256 HEX \
+sudo sh /root/sakuraops/sakuraops-enroll.sh --release-dir /root/rel --public-key /root/release.pub --min-version 0.2.0 --verifier /root/sakuraops-release --verifier-sha256 HEX \
      --host-id UUID --trust-key ID=HEX --controller https://ops.example --controller-ca /root/controller-ca.crt --invite-id INVITE \
      --gateway-address gw.example:8443 --gateway-server-name gw.example --gateway-ca /root/gateway-ca.crt
 # 3. The console shows the release key id (compare it with the release owner's copy) and, later, the host key fingerprint:

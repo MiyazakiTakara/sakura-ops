@@ -78,6 +78,8 @@ export interface HostAgentState {
 	agentVersion?: string;
 	connectedAt?: string;
 	hasIdentity: boolean;
+	/** State of the identity the fields above describe: the ACTIVE one when there is one, otherwise the newest (then revoked). */
+	identityState?: 'active' | 'revoked';
 }
 
 const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -174,17 +176,28 @@ export function toConfig(v: unknown): EnrollmentConfig | null {
 
 export function toHostAgent(v: unknown): HostAgentState | null {
 	if (!isRecord(v) || !str(v.host_id) || !Array.isArray(v.identities)) return null;
-	const first = v.identities[0];
-	if (first === undefined) return { hostId: v.host_id, hasIdentity: false };
-	if (!isRecord(first)) return null;
-	const conn = first.connection;
-	if (conn === undefined) return { hostId: v.host_id, hasIdentity: true };
+	// The active identity wins over the newest one: a revoked identity (de-enrolled agent) must not hide a live one, nor pass for one.
+	const stateOf = (x: unknown): 'active' | 'revoked' | undefined => {
+		if (!isRecord(x) || !isRecord(x.identity)) return undefined;
+		const st = x.identity.state;
+		return st === 'active' || st === 'revoked' ? st : undefined;
+	};
+	const chosen = v.identities.find((x) => stateOf(x) === 'active') ?? v.identities[0];
+	if (chosen === undefined) return { hostId: v.host_id, hasIdentity: false };
+	if (!isRecord(chosen)) return null;
+	const identityState = stateOf(chosen);
+	const base = {
+		hostId: v.host_id,
+		hasIdentity: true,
+		...(identityState ? { identityState } : {})
+	};
+	const conn = chosen.connection;
+	if (conn === undefined) return base;
 	if (!isRecord(conn)) return null;
 	const s = conn.status;
 	if (s !== 'online' && s !== 'offline' && s !== 'frozen') return null;
 	return {
-		hostId: v.host_id,
-		hasIdentity: true,
+		...base,
 		status: s,
 		...(opt(conn.agent_version) ? { agentVersion: opt(conn.agent_version) } : {}),
 		...(opt(conn.connected_at) ? { connectedAt: opt(conn.connected_at) } : {})

@@ -4,7 +4,7 @@ import type { ApiFailure } from '../api/client';
 import type { EnrollmentConfig } from '../api/enrollments';
 import { failureMessage } from '../account/messages';
 import type { Ended } from './model';
-import { HOST_PATHS } from './model';
+import { HOST_PATHS, SHAPES } from './model';
 
 const REASON: Record<string, string> = {
 	registered_in_error: 'zarejestrowane omyłkowo',
@@ -27,6 +27,8 @@ export function endedMessage(e: Ended): string {
 				: 'Zaproszenie wygasło, zanim serwer go użył. Stary token już nie działa. Wystaw nowe zaproszenie.';
 		case 'rejected':
 			return 'Zgłoszenie odrzucone po trzech błędnych odciskach klucza. Trzy wpisane odciski nie zgadzały się z kluczem, który zgłosił serwer (literówka albo zgłosił się inny klucz niż na konsoli), więc nic nie zostało zatwierdzone. Wystaw nowe zaproszenie i odczytaj odcisk z konsoli właściwego serwera.';
+		case 'deenrolled':
+			return 'Agent tego serwera został wyrejestrowany (jego tożsamość jest unieważniona), więc serwer nie jest już połączony. Wystaw nowe zaproszenie, aby zarejestrować go ponownie.';
 		case 'revoked':
 			return `Zaproszenie unieważnione${e.reason ? ` (${closedReason(e.reason)})` : ''}. Wystaw nowe zaproszenie, jeśli serwer ma nadal zostać dodany.`;
 	}
@@ -99,17 +101,36 @@ export interface ReleaseGuide {
 	verifierStatement: string;
 	/** Lines to run on the host, in order (they change nothing). */
 	commands: string[];
+	/** Instructions that are NOT commands (shown outside the copyable block): a missing value, how to run an unpinned verifier. */
+	notes: string[];
 	/** What the operator compares and with what. */
 	compare: string[];
 }
 
-export function releaseGuide(cfg: EnrollmentConfig): ReleaseGuide {
+export function releaseGuide(raw: EnrollmentConfig): ReleaseGuide {
+	// Values from the hub reach the page (and a copyable command) only when they have the shape the installer and the hub require.
+	const cfg: EnrollmentConfig = { ...raw };
+	if (cfg.releaseKeyId !== undefined && !SHAPES.releaseKey.test(cfg.releaseKeyId))
+		delete cfg.releaseKeyId;
+	if (cfg.verifierSha256 !== undefined && !SHAPES.hex64.test(cfg.verifierSha256))
+		delete cfg.verifierSha256;
+	if (cfg.minVersion !== undefined && !SHAPES.version.test(cfg.minVersion)) delete cfg.minVersion;
 	const keyConfigured = cfg.releaseKeyId !== undefined;
 	const verifierConfigured = cfg.verifierSha256 !== undefined;
-	const commands = [
-		`sha256sum ${HOST_PATHS.verifier}`,
-		`${HOST_PATHS.verifier} verify -dir ${HOST_PATHS.releaseDir} -public-key ${HOST_PATHS.publicKey} -min-version ${cfg.minVersion ?? '<najniższa wersja>'} -arch amd64`
-	];
+	const commands = [`sha256sum ${HOST_PATHS.verifier}`];
+	const notes: string[] = [];
+	if (cfg.minVersion === undefined)
+		notes.push(
+			'Hub nie podaje najniższej wersji wydania (min_version), więc nie ma tu polecenia „verify”: nie wymyślam wartości. Ustal ją u właściciela wydania; bez niej nie ma też polecenia instalacji.'
+		);
+	else if (!verifierConfigured)
+		notes.push(
+			`Bez skrótu SHA-256 weryfikatora w hubie nie uruchamiaj ${HOST_PATHS.verifier} jako root. Sprawdź wydanie przez „sudo sh ${HOST_PATHS.script} --check” (instalator uruchamia wtedy weryfikator jako użytkownik nobody), a skrót weryfikatora z pierwszego polecenia porównaj z kopią u właściciela wydania i poproś o jego skonfigurowanie w hubie.`
+		);
+	else
+		commands.push(
+			`${HOST_PATHS.verifier} verify -dir ${HOST_PATHS.releaseDir} -public-key ${HOST_PATHS.publicKey} -min-version ${cfg.minVersion} -arch amd64`
+		);
 	const compare: string[] = [];
 	if (verifierConfigured)
 		compare.push(
@@ -117,11 +138,11 @@ export function releaseGuide(cfg: EnrollmentConfig): ReleaseGuide {
 		);
 	if (keyConfigured)
 		compare.push(
-			`Drugie polecenie wypisuje, kluczem którego wydania podpisano paczkę. Musi to być ${cfg.releaseKeyId}, i to samo musi wynikać z kopii identyfikatora u właściciela wydania.`
+			`Weryfikacja (drugie polecenie albo „--check”) wypisuje, kluczem którego wydania podpisano paczkę. Musi to być ${cfg.releaseKeyId}, i to samo musi wynikać z kopii identyfikatora u właściciela wydania.`
 		);
 	else
 		compare.push(
-			'Drugie polecenie wypisze identyfikator klucza, którym podpisano wydanie. Nie masz z czym go porównać w panelu, więc porównaj go z kopią u właściciela wydania.'
+			'Weryfikacja wypisze identyfikator klucza, którym podpisano wydanie. Nie masz z czym go porównać w panelu, więc porównaj go z kopią u właściciela wydania.'
 		);
 	return {
 		keyConfigured,
@@ -133,6 +154,7 @@ export function releaseGuide(cfg: EnrollmentConfig): ReleaseGuide {
 			? `Skrót SHA-256 weryfikatora w konfiguracji huba: ${cfg.verifierSha256}.`
 			: 'Nie skonfigurowano skrótu SHA-256 weryfikatora. Instalator uzna weryfikator „tak jak podano”; sam zweryfikuj skrót tym samym kanałem, którym dostałeś plik.',
 		commands,
+		notes,
 		compare
 	};
 }

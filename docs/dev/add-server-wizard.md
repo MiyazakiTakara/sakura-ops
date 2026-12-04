@@ -28,7 +28,8 @@ The address is `/servers/add?host=<id>` once the host exists (`replaceState`, no
 `approved` on, `GET /hosts/{id}/agent`; `deriveView` in `model.ts` is a pure function of those three answers. **Nothing is read from local or session
 storage.** The one thing the hub cannot give back is the invite token (it stores a hash), so after a reload an open invite resumes at stage 3 with an explicit
 "the token was shown only once" note and a button that revokes it so a new one can be issued. The token is held only in the wizard store, until the operator
-presses "Mam token, pokaż polecenie", and is never written to the address, storage or the page after that (the e2e test greps the page HTML).
+presses "Mam token, pokaż polecenie", and is never written to the address, storage or the page after that (the e2e test greps the page HTML). It is also dropped when the invite is claimed, expired or revoked, and at its `expires_at` (see Accessibility, polling). The warning next to it
+says that the copied token stays in the system clipboard and asks the operator to clear it after pasting; the page cannot read or reliably overwrite the clipboard.
 
 ### Concrete states
 
@@ -69,7 +70,7 @@ absent and the wizard says so. The hub refuses to start with a bad file.
 }
 ```
 
-`buildCommands` (`model.ts`) makes two lines. Both start `sudo sh ./sakuraops-enroll.sh`; the first has `--check` and the release inputs; the second the install:
+`buildCommands` (`model.ts`) makes two lines. Both start `sudo sh /root/sakuraops/sakuraops-enroll.sh` (an absolute, root-owned path: the script runs as root, so it sits in the same root-owned directory as the other inputs and the operator places it there by the independent channel); the first has `--check` and the release inputs; the second the install:
 `--host-id`, one `--trust-key ID=HEX` per key, `--invite-id` (the enrollment id), the gateway options, the controller options. The token is **never** part of it
 (the installer asks on the terminal; `--yes --token-file` is described next to the command for automation). Files on the host have fixed conventional paths under
 `/root/sakuraops/` (release directory, `release.pub`, the verifier, the two CA files); the operator places them by a channel independent of the panel.
@@ -77,11 +78,19 @@ A value that is missing or fails its pattern makes that command **absent** (not 
 `--verifier-sha256` are included only when configured; otherwise a note says the installer will only print what it found. Values with shell meaning (IPv6
 brackets) are single-quoted; a value with a quote never reaches a line.
 
+## De-enrolled hosts
+
+`GET /hosts/{id}/agent` lists identities with their `state` (`active` or `revoked`). The wizard uses the active identity (not simply the first one) and, when a host is `active`
+but has no active identity (its agent was revoked), it goes back to stage 2 with a note, so the operator can issue a new invite instead of seeing a fictional "active".
+A newer invite that is in flight is shown at its own stage.
+
 ## Verify-release instructions
 
 A section of the page (always visible to an account that can manage enrollment): the release key id and the verifier SHA-256 from the same file, or an explicit
-"Nie skonfigurowano klucza wydania" (the lab before the key ceremony) with no invented id; the two read-only commands (`sha256sum` of the verifier and
-`sakuraops-release verify -dir ... -public-key ... -min-version ... -arch amd64`, as in docs/dev/release.md); what to compare with what; and the CA file
+"Nie skonfigurowano klucza wydania" (the lab before the key ceremony) with no invented id; the read-only commands (`sha256sum` of the verifier and, only when a verifier pin is configured and `min_version` is present,
+`sakuraops-release verify -dir ... -public-key ... -min-version ... -arch amd64`, as in docs/dev/release.md). Every value is checked against the installer's patterns before it is
+shown or put in a command; a missing `min_version` leaves out the verify line (an instruction is shown outside the block, never a placeholder), and without a pin the page does
+not tell the operator to run the unpinned verifier as root but to use the installer's `--check` (it runs the verifier as `nobody`) and to ask for the pin; what to compare with what; and the CA file
 fingerprints. It says plainly that the panel's value is the hub's configuration, **not** the independent channel: compare it with the release owner's copy.
 
 ## skr parity
@@ -96,7 +105,7 @@ One `h2` per stage, moved to by the operator's own steps (not by polls: a poll m
 hub moves without the operator (claim received with the source address, mismatch count, approval, expiry, agent connected). The stepper is an ordered list with
 `aria-current="step"`. Commands and the token are read-only text fields (focusable, selectable, never interpreted as HTML; the `noRawHtml` guard is unchanged). The copy
 button reports success or an honest failure. Reflow at 320 and 640 px is tested for horizontal overflow; axe runs on every stage on Chromium (and on every `-auth`
-project). Polling: 2 s, 3, 5, 8, 13, then 15 s, back to 2 s after a change, paused while the tab is hidden, stopped when nothing moves on its own (active and online).
+project). Polling: 2 s, 3, 5, 8, 13, then 15 s, back to 2 s after a change, paused while the tab is hidden. When nothing moves on its own (active and online, or an ended invite) the timer keeps ticking every 15 s but sends no request. While the invite token is on screen the invite IS polled and the clock that drives the countdown moves on every tick: a claim, expiry or revocation drops the token from memory and the screen at once, and a tick at or after the token's `expires_at` drops it even when the hub is unreachable. Every operator action (issue, approve, revoke) invalidates a poll that was already in flight, so a stale answer cannot overwrite what the action recorded. The timer is cleared when the page is left.
 There is no SSE endpoint for enrollments; polling is what exists.
 
 ## Not done here
