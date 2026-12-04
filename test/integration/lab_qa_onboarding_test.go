@@ -98,8 +98,14 @@ func TestLabQAGatewayRefusesAnAgentCertificateFromAForeignCA(t *testing.T) {
 	}
 	w.startGateway(t)
 	f := w.startAgent(t, foreignCfg)
-	if l := waitRefusedAttempt(t, f); !strings.Contains(l, "remote error: tls: unknown certificate authority") { // the gateway's own TLS alert: its chain check refused, not a later lookup
-		t.Fatalf("the gateway refused for another reason: %s", l)
+	// With TLS 1.3 the client finishes its handshake before the server has verified the client certificate, so the refusal reaches the
+	// agent either as the gateway's alert ("unknown certificate authority") or, depending on the race, as the connection being closed
+	// under its first write (broken pipe, reset). All three are the gateway closing the connection at the handshake; which one shows is
+	// not deterministic, so the test accepts exactly these and nothing else (a refusal of the server certificate, a dial error, or an
+	// application-level error would not match). The gateway's log does not name the reason; the isolation of the CA check is the
+	// control below (same identity, issuer's CA, connects).
+	if l := waitRefusedAttempt(t, f); !strings.Contains(l, "unknown certificate authority") && !strings.Contains(l, "broken pipe") && !strings.Contains(l, "connection reset by peer") {
+		t.Fatalf("the agent failed for a reason that is not the gateway closing the handshake: %s", l)
 	}
 	stillRunning(t, f)
 	if n := acceptedStreams(w); n != 0 {
