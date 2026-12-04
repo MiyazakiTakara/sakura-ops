@@ -110,6 +110,26 @@ describe('deriveView: one stage per server state', () => {
 			})
 		).toMatchObject({ stage: 'activate', active: true, online: true });
 	});
+	it('a suspended host is blocked, never shown as active', () => {
+		const on: HostAgentState = {
+			hostId: HID,
+			hasIdentity: true,
+			identityState: 'active',
+			status: 'online'
+		};
+		const revoked: HostAgentState = { hostId: HID, hasIdentity: true, identityState: 'revoked' };
+		const blocked = { stage: 'blocked', why: 'suspended' };
+		expect(deriveView({ host: host('suspended'), invite: invite('active'), agent: on })).toEqual(
+			blocked
+		);
+		expect(deriveView({ host: host('suspended'), invite: invite('active'), agent: null })).toEqual(
+			blocked
+		);
+		expect(
+			deriveView({ host: host('suspended'), invite: invite('revoked'), agent: revoked })
+		).toEqual(blocked);
+		expect(deriveView({ host: host('suspended'), invite: null, agent: revoked })).toEqual(blocked);
+	});
 	it('the script is called by an absolute root-owned path', () => {
 		expect(HOST_PATHS.script).toBe('/root/sakuraops/sakuraops-enroll.sh');
 	});

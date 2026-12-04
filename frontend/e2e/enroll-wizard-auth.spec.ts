@@ -382,13 +382,59 @@ test.describe('negative cases', () => {
 			if (rv.status() !== 200) throw new Error(`revoke failed: ${rv.status()}`);
 			return host;
 		});
-		await openFor(page, host.id);
+		// The host card offers the way back to the wizard for an active host that has only revoked identities.
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		const reregister = page.getByTestId('resume-wizard');
+		await expect(reregister).toBeVisible();
+		await expect(reregister).toHaveAttribute('href', `/servers/add?host=${host.id}`);
+		await expect(reregister).toContainText('Zarejestruj agenta ponownie');
+		await reregister.click();
+		await expect(stage(page)).toBeVisible();
 		await expect(stage(page)).toHaveAttribute('data-stage', 'invite');
 		await expect(page.getByTestId('wizard-ended')).toHaveAttribute('data-ended', 'deenrolled');
 		await expect(heading(page, '5. Serwer jest aktywny')).toHaveCount(0);
 		await page.getByTestId('issue-invite').click();
 		await confirmWithPassword(page);
 		await expect(page.getByTestId('invite-token')).toBeVisible();
+	});
+
+	test('a suspended host that was de-enrolled gets no wizard link and the wizard says it is suspended', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, async (api) => {
+			const host = await makeHost(api);
+			const invite = await makeInvite(api, host.id);
+			const fp = fictionalFingerprint();
+			simulateClaim(invite.id, fp);
+			await api.reauth();
+			const ap = await api.send('POST', `/api/v1/enrollments/${invite.id}/approve`, {
+				fingerprint: consoleFormat(fp)
+			});
+			if (ap.status() !== 200) throw new Error(`approve failed: ${ap.status()}`);
+			simulateConnection(host.id, true);
+			const ag = (await (await api.send('GET', `/api/v1/hosts/${host.id}/agent`)).json()) as {
+				identities: { identity: { agent_id: string } }[];
+			};
+			await api.reauth();
+			const rv = await api.send(
+				'POST',
+				`/api/v1/agents/${ag.identities[0]!.identity.agent_id}/revoke`,
+				{ reason: 'decommissioned' }
+			);
+			if (rv.status() !== 200) throw new Error(`revoke failed: ${rv.status()}`);
+			await api.reauth();
+			const sp = await api.send('POST', `/api/v1/hosts/${host.id}/suspend`, { reason: 'other' });
+			if (sp.status() !== 200) throw new Error(`suspend failed: ${sp.status()}`);
+			return host;
+		});
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		await expect(page.getByTestId('host-agent')).toBeVisible();
+		await expect(page.getByTestId('resume-wizard')).toHaveCount(0);
+		await page.goto(`/servers/add?host=${host.id}`);
+		await expect(stage(page)).toHaveAttribute('data-stage', 'blocked');
+		await expect(heading(page, '5. Serwer jest aktywny')).toHaveCount(0);
 	});
 
 	test('the host card links a pending host back to the wizard, but not an active host with an active agent', async ({
