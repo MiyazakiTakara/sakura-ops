@@ -40,7 +40,7 @@
 	onMount(() => void store.refresh());
 </script>
 
-<section class="hs-card" aria-labelledby="hst-h" data-testid="host-status">
+<section class="hs-card" aria-labelledby="hst-h" data-testid="host-observations">
 	<div class="hs-head">
 		<h2 id="hst-h">Usługi, pakiety i aktualizacje</h2>
 	</div>
