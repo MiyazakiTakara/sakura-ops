@@ -298,10 +298,39 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET received_at = received_at - interval '1 hour'`); pgCode(err) != "23000" {
 		t.Errorf("older received_at: %v", err)
 	}
-	// A command of another host cannot be the source of this host's observation.
+	// Two more SUCCEEDED commands of this host that no observation references: one for linux.resources and one for linux.facts. So that only
+	// the trigger can refuse (not the unique key on command_id, not a status check), each is finished by the gateway's own store without an
+	// observation.
+	d.e.reportCaps(d.host.Id, "linux.resources@1", "linux.facts@1")
+	finish := func(slug string) string {
+		run := d.run(d.mustPlanBuiltin(slug).Id)
+		d.eventually(t, 30*time.Second, "the command is signed", func() bool {
+			return d.count(`SELECT count(*) FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id) == 1
+		})
+		id := d.q(`SELECT c.command_id::text FROM sakuraops.commands c JOIN sakuraops.host_runs h ON h.id = c.host_run_id WHERE h.run_id = $1`, run.Id)
+		ag := d.q(`SELECT agent_id::text FROM sakuraops.commands WHERE command_id = $1`, id)
+		d.exec(`UPDATE sakuraops.commands SET status = 'offered', offer_epoch = 1, offer_attempts = 1, offered_at = now() WHERE command_id = $1`, id)
+		if _, err := gws.ApplyEvent(ctx, ag, server.EventReport{CommandID: id, Seq: 1, Kind: "result", Payload: payload, Final: &server.Final{Status: "succeeded"}}); err != nil {
+			t.Fatal(describe(err))
+		}
+		if got := d.q(`SELECT status FROM sakuraops.commands WHERE command_id = $1`, id); got != "succeeded" {
+			t.Fatalf("command %s: %s", slug, got)
+		}
+		return id
+	}
+	freshResources, factsCmd := finish("linux-resources"), finish("linux-facts")
+	// A succeeded, unreferenced command of THIS host used for ANOTHER host: only the host rule of the trigger can refuse it.
 	other := d.e.activeHost(d.a, "lab-other-res", "lab")
-	if _, err := gw.Exec(ctx, `INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, observed_at, received_at) VALUES ($1, $2, 'partial', 'x_y', now(), now())`, other.Id, cmdID); pgCode(err) != "23000" {
+	if _, err := gw.Exec(ctx, `INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, observed_at, received_at) VALUES ($1, $2, 'partial', 'x_y', now(), now())`, other.Id, freshResources); pgCode(err) != "23000" || !strings.Contains(err.Error(), "same host") {
 		t.Errorf("a command of another host: %v", err)
+	}
+	// A succeeded command of the right host but another action (linux.facts): refused by the trigger's action rule.
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, factsCmd); pgCode(err) != "23000" || !strings.Contains(err.Error(), "linux.resources@1") {
+		t.Errorf("a linux.facts command as the source: %v", err)
+	}
+	// The control: a succeeded linux.resources command of this host is accepted by the same statement.
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, freshResources); err != nil {
+		t.Errorf("a succeeded linux.resources command of this host: %s", describe(err))
 	}
 	// Content and shape rules (each statement alone violates exactly one rule).
 	for name, set := range map[string]string{

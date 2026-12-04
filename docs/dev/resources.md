@@ -46,8 +46,14 @@ Inputs, all through an `fs.FS` rooted at `/` (production `os.DirFS("/")`, tests 
 No process, no shell, no network, no environment variable, no write, no root. The action has no parameters, so no path comes from a command; mount
 points come from the kernel's own table and are decoded (octal escapes) and refused unless absolute, at most 256 bytes and free of control, format,
 private-use or invalid-UTF-8 characters. Each file is `Stat`-checked as regular before it is opened (a FIFO would block); the context is checked between
-reads and between `statfs` calls; the run is bounded by the contract timeout (30 s). `statfs` itself runs with a 5 s deadline (a hung mount cannot hold the
-command; the goroutine is abandoned, at most 64 per run).
+reads and between `statfs` calls; the run is bounded by the contract timeout (30 s). `statfs` itself runs in its own goroutine with a 5 s deadline, so a hung mount cannot hold the
+command. A blocked syscall cannot be interrupted, so a **process-wide gate** (`StatfsGate`) records every call that has not returned: a mount whose call is
+still in flight is skipped on later runs (`disk_unreadable`) instead of being called again, and once 4 calls are blocked no `statfs` is started at all
+(the disk part is partial; memory, load, CPUs and uptime are still returned). Blocked threads therefore stay bounded (at most 4) across any number of runs,
+whatever the filesystem types: the allowlist does not help when an allowlisted fs sits below an NFS/autofs parent or on a suspended ZFS pool. The measurement
+is also pinned to the mount point named by mountinfo: it is opened `O_PATH` with `openat2(RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)` (kernels before 5.6: a
+component walk with `O_NOFOLLOW`), `fstat` must report the device `major:minor` of the mountinfo line, and `fstatfs` is called on that handle; a symlink or a
+device mismatch is `disk_unreadable`. `golang.org/x/sys/unix` (already in `go.sum`) is now a direct dependency for this.
 
 **Pseudo filesystems are skipped by an explicit allowlist of filesystem types, not a denylist:** only `ext2 ext3 ext4 xfs btrfs f2fs zfs jfs vfat exfat` are
 evaluated. `proc`, `sysfs`, `tmpfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs`, `fuse*`, `autofs`, `nfs*`, `cifs`, `9p`, `iso9660` and anything unknown are never
@@ -111,12 +117,14 @@ mount point hidden by `ProtectHome=` or `InaccessiblePaths=` is a permission err
 | Threat | Answer |
 | --- | --- |
 | Hostile or odd `/proc` content (huge, malformed, duplicated keys, NaN, overflow, FIFO) | bounded reads, `Stat` before `Open`, parse with explicit ranges, partial result with a code; fuzz targets for mountinfo and meminfo |
-| A mount point used as a path to attack the agent | no parameters; points come from mountinfo only, are decoded and checked, only allowlisted fs types are `statfs`'d, at most 64 |
-| Hung or network filesystem | allowlist excludes them; 5 s `statfs` deadline; context checked between calls |
+| A mount point used as a path to attack the agent | no parameters; points come from mountinfo only, are decoded and checked, only allowlisted fs types are `statfs`'d, at most 64 filesystems; opened without following symlinks and checked against the mountinfo device |
+| Hung or network filesystem (also an allowlisted fs below a hung parent) | allowlist; 5 s deadline; process-wide gate: a stuck mount is not called again and at most 4 calls stay blocked; the rest of the reading survives |
+| A mount point redirected to another filesystem (symlink, remount) | `openat2` without symlinks, `fstat` device must equal mountinfo's, `fstatfs` on the handle |
 | Agent reports values outside the contract | the gateway refuses the result (`result_invalid`) for undeclared or mistyped outputs; observation only after the table's own rules (`resourcesFrom`) |
-| An observation for the wrong host or a failed command | trigger (same host, `succeeded`), written in the finishing transaction, never from a late result |
+| An observation for the wrong host or a failed command | trigger (same host, `succeeded`, action `linux.resources@1` read from the envelope), written in the finishing transaction, never from a late result |
 | Reading another user's observation | same route rules and visibility as the host (404); column grants; the hub cannot write |
-| Agent text in the terminal or the page | `cpu_model` and the mount point are printable ASCII/validated, Svelte text interpolation, skr `sanitizeLine` |
+| Mount-point names disclose information (they can contain user names or labels, e.g. `/home/alice`) | the observation is visible to everyone who has `host.read` on the host, as is the host itself; documented, not hidden. Operators should not name mounts after people |
+| Agent text in the terminal or the page | `cpu_model` and the mount point are validated on the agent and again on the hub (no control, format, private-use, surrogate or invalid UTF-8), Svelte text interpolation, skr `sanitizeLine` |
 | Stale numbers shown as current | freshness on the hub's clock against the profile TTL, labelled, times always shown |
 
 ## Tests
@@ -132,7 +140,7 @@ the agent's own `action_not_allowed`; partial readings stored and shown as parti
 upgrade 00028 to 00029 with the privilege matrix diff limited to the new table), `role_grants.golden`. UI: Vitest (`hostResources.test.ts`, `resources.test.ts`,
 `resourceCommands.test.ts`, the Go/UI error-code drift test in `results.test.ts`), Playwright `e2e/resources-auth.spec.ts` (owner-SQL seam, none/fresh/stale/partial/
 forbidden, axe, skr). Lab: `TestLab/builtin_d0_linux_resources_through_the_full_path` (3 real agents, values compared with the runner's own `/proc`). Mutation
-check: removing the pseudo-filesystem filter, the dedup by device, the 64-filesystem bound and the round-up each fail the unit tests (see the PR).
+check: removing the pseudo-filesystem filter, the dedup by device, the 64-filesystem bound, the round-up and the statfs gate each fail the unit tests (see the PR).
 
 ## Limits and follow-ups
 

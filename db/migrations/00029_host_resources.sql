@@ -60,9 +60,14 @@ BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.host_id IS DISTINCT FROM OLD.host_id OR NEW.received_at < OLD.received_at) THEN
         RAISE EXCEPTION 'host resources only move forward in hub time and never change host' USING ERRCODE = 'integrity_constraint_violation';
     END IF;
-    SELECT host_id, status INTO c FROM sakuraops.commands WHERE command_id = NEW.command_id;
-    IF NOT FOUND OR c.host_id <> NEW.host_id OR c.status <> 'succeeded' THEN
-        RAISE EXCEPTION 'host resources come from a succeeded command of the same host' USING ERRCODE = 'integrity_constraint_violation';
+    -- The action is read from the signed envelope (the signer's output, checked by the commands triggers): a succeeded command of ANOTHER
+    -- action of the same host cannot be the source of an observation.
+    SELECT host_id, status, convert_from(envelope, 'UTF8')::jsonb->>'action_id' AS action_id,
+           convert_from(envelope, 'UTF8')::jsonb->>'action_version' AS action_version
+      INTO c FROM sakuraops.commands WHERE command_id = NEW.command_id;
+    IF NOT FOUND OR c.host_id <> NEW.host_id OR c.status <> 'succeeded' OR c.action_id IS DISTINCT FROM 'linux.resources'
+       OR c.action_version IS DISTINCT FROM '1' THEN
+        RAISE EXCEPTION 'host resources come from a succeeded linux.resources@1 command of the same host' USING ERRCODE = 'integrity_constraint_violation';
     END IF;
     RETURN NEW;
 END $$;

@@ -11,7 +11,7 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -66,6 +66,7 @@ const (
 	maxCPUModel       = 128
 	maxLoadMilli      = 10_000_000
 	statfsTimeout     = 5 * time.Second
+	maxStatfsInFlight = 4         // process-wide cap on statfs calls still blocked (abandoned) before the disk part is skipped
 	maxExactInt       = 1<<53 - 1 // the contract's integer range
 )
 
@@ -81,31 +82,6 @@ var localFSTypes = map[string]bool{
 type StatfsResult struct {
 	Bsize, Blocks, Bfree, Bavail uint64
 	Files, Ffree                 uint64
-}
-
-// RealStatfs calls statfs(2) with a deadline. The syscall cannot be interrupted, so on a timeout the goroutine is abandoned (at most
-// maxFilesystems per run); the allowlist keeps network and automount filesystems out, so this is a guard, not an expected path.
-func RealStatfs(path string) (StatfsResult, error) {
-	type res struct {
-		r   StatfsResult
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(path, &st); err != nil {
-			ch <- res{err: err}
-			return
-		}
-		ch <- res{r: StatfsResult{Bsize: uint64(st.Bsize), Blocks: uint64(st.Blocks), Bfree: uint64(st.Bfree), Bavail: uint64(st.Bavail),
-			Files: uint64(st.Files), Ffree: uint64(st.Ffree)}}
-	}()
-	select {
-	case r := <-ch:
-		return r.r, r.err
-	case <-time.After(statfsTimeout):
-		return StatfsResult{}, errors.New("statfs timed out")
-	}
 }
 
 // readPrefix reads at most limit bytes of one regular file (same checks as readSmall) and reports whether the file was longer. A truncated
@@ -136,6 +112,77 @@ func readPrefix(fsys fs.FS, name string, limit int64) (data []byte, truncated bo
 	}
 	return data, false, nil
 }
+
+// StatfsGate is the process-wide record of statfs calls that have not returned. A statfs on a hung mount cannot be interrupted, so the
+// run gives up after a deadline and the blocked OS thread stays until the kernel lets go. Without a record every later run would call statfs
+// on the same mount again and add another blocked thread, without bound. The gate makes that bounded: a mount whose call is still in
+// flight is skipped (reported as disk_unreadable), and once maxStatfsInFlight calls are blocked no statfs is started at all.
+type StatfsGate struct {
+	mu       sync.Mutex
+	inflight map[string]struct{}
+}
+
+var defaultGate = &StatfsGate{}
+
+// begin registers a call; false means the mount is busy or the cap is reached and no call may be made.
+func (g *StatfsGate) begin(point string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.inflight == nil {
+		g.inflight = map[string]struct{}{}
+	}
+	if _, busy := g.inflight[point]; busy || len(g.inflight) >= maxStatfsInFlight {
+		return false
+	}
+	g.inflight[point] = struct{}{}
+	return true
+}
+
+func (g *StatfsGate) end(point string) {
+	g.mu.Lock()
+	delete(g.inflight, point)
+	g.mu.Unlock()
+}
+
+// InFlight is the number of statfs calls that have not returned (tests and diagnostics).
+func (g *StatfsGate) InFlight() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.inflight)
+}
+
+// guardedStatfs runs one statfs in its own goroutine under the gate and gives up after the deadline or when ctx ends. The goroutine stays
+// registered until the call really returns.
+func guardedStatfs(ctx context.Context, g *StatfsGate, fn func(path, dev string) (StatfsResult, error), timeout time.Duration, m mount) (StatfsResult, error) {
+	if !g.begin(m.point) {
+		return StatfsResult{}, errStatfsSkipped
+	}
+	type res struct {
+		r   StatfsResult
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		r, err := fn(m.point, m.dev)
+		g.end(m.point)
+		ch <- res{r, err}
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.r, r.err
+	case <-t.C:
+		return StatfsResult{}, errStatfsTimeout
+	case <-ctx.Done():
+		return StatfsResult{}, ctx.Err()
+	}
+}
+
+var (
+	errStatfsSkipped = errors.New("statfs skipped: a call on this mount is still blocked or the cap is reached")
+	errStatfsTimeout = errors.New("statfs timed out")
+)
 
 type memInfo struct {
 	total, avail, swapTotal, swapUsed int64
@@ -399,13 +446,23 @@ func readDisks(ctx context.Context, s Sources) (r diskReading, codes []string) {
 	if statfs == nil {
 		statfs = RealStatfs
 	}
+	gate, timeout := s.Gate, s.StatfsTimeout
+	if gate == nil {
+		gate = defaultGate
+	}
+	if timeout <= 0 {
+		timeout = statfsTimeout
+	}
 	var unreadable, invalid bool
 	for _, m := range mounts {
 		if ctx.Err() != nil {
 			return r, codes
 		}
-		st, err := statfs(m.point)
+		st, err := guardedStatfs(ctx, gate, statfs, timeout, m)
 		if err != nil {
+			if ctx.Err() != nil {
+				return r, codes
+			}
 			unreadable = true
 			continue
 		}

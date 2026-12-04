@@ -51,7 +51,7 @@ type statfsRec struct {
 	err   map[string]error
 }
 
-func (s *statfsRec) fn(path string) (StatfsResult, error) {
+func (s *statfsRec) fn(path, _ string) (StatfsResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, path)
@@ -72,7 +72,7 @@ func goodStatfs() *statfsRec {
 	}, err: map[string]error{}}
 }
 
-func runRes(t *testing.T, fsys fs.FS, sf func(string) (StatfsResult, error)) Outputs {
+func runRes(t *testing.T, fsys fs.FS, sf func(string, string) (StatfsResult, error)) Outputs {
 	t.Helper()
 	out, err := Sources{FS: fsys, Statfs: sf}.Resources(context.Background(), nil, resNow)
 	if err != nil {
@@ -333,7 +333,7 @@ func TestResourcesHugeMountTableIsBounded(t *testing.T) {
 	m := resFS()
 	m["proc/self/mountinfo"] = &fstest.MapFile{Data: []byte(b.String())}
 	var n int
-	sf := func(path string) (StatfsResult, error) {
+	sf := func(path, _ string) (StatfsResult, error) {
 		n++
 		return StatfsResult{Bsize: 4096, Blocks: 100, Bfree: 50, Bavail: 50, Files: 10, Ffree: 5}, nil
 	}
@@ -400,7 +400,7 @@ func TestResourcesAreCancelable(t *testing.T) {
 	}
 	// Cancelled between two statfs calls: no result, no partial disk reading presented as a success.
 	ctx, cancel = context.WithCancel(context.Background())
-	sf := func(string) (StatfsResult, error) {
+	sf := func(string, string) (StatfsResult, error) {
 		cancel()
 		return StatfsResult{Bsize: 1, Blocks: 10, Bfree: 5, Bavail: 5, Files: 1, Ffree: 1}, nil
 	}

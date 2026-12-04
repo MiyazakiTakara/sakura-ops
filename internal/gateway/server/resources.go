@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ResourcesActionID is the action whose success updates a host's resource observation (NEXT-030, docs/dev/resources.md).
@@ -115,7 +116,11 @@ func resourcesFrom(outputs map[string]any, observed, now time.Time) *HostResourc
 	if bad {
 		return nil
 	}
-	if m := r.DiskMaxUsedMount; m != nil && strings.IndexFunc(*m, unicode.IsControl) >= 0 {
+	// The agent's own mount-point rules, repeated here: no control, format (bidi overrides such as U+202E, zero-width), private-use or
+	// surrogate characters and no invalid UTF-8, whatever an agent claims.
+	if m := r.DiskMaxUsedMount; m != nil && (!utf8.ValidString(*m) || strings.IndexFunc(*m, func(c rune) bool {
+		return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) || unicode.Is(unicode.Co, c) || unicode.Is(unicode.Cs, c)
+	}) >= 0) {
 		return nil
 	}
 	// The table's CHECK constraints, here, so that a result that cannot be stored never becomes an INSERT that fails the whole transaction.
