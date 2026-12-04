@@ -151,6 +151,8 @@ manifest_check() {
 # manifest_id FILE SERVICE -> the recorded image ID (sha256:<64 hex>) or nothing.
 manifest_id() { sed -n "s/^    \"$2\": {\"id\": \"\(sha256:[0-9a-f]\{64\}\)\", \"tag\": \"sakuraops-lab-$2:[0-9a-f]\{12\}\"},\{0,1\}\$/\1/p" "$1"; }
 manifest_has() { [[ -n "$(manifest_id "$1" "$2")" ]]; }
+# release_commit SHA12 -> the full 40-character commit the release was built from (its manifest records it); empty when not readable.
+release_commit() { sed -n 's/^  "git_sha": "\([0-9a-f]\{40\}\)",$/\1/p' "$(manifest_file "$1")"; }
 
 # The pointer of the default project is "current"; every other project has its own "current.<project>" (a restored project is promoted by its own
 # pointer, never by moving the default one).
@@ -686,7 +688,7 @@ cmd_backup() {
 # Update
 # ---------------------------------------------------------------------------------------------------------------------------------------
 cmd_update() {
-  local d b before after old new expect="" args=() newsha
+  local d b before after old new expect="" args=() newsha oldsha
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == --project ]]; then [[ $# -ge 2 ]] || die "--project needs a value"; set_project "$2"; shift 2; continue; fi
     if [[ "$1" == --expect-sha ]]; then [[ $# -ge 2 ]] || die "--expect-sha needs a value"; expect="$2"; fi
@@ -698,6 +700,7 @@ cmd_update() {
   cmd_preflight
   load_current
   old="${release}"
+  oldsha="$(release_commit "${old}")"
   newsha="$(require_clean_tree "${expect}")"
   [[ "${newsha#* }" != "${old}" ]] || die "release ${old} is already the checked-out commit: check out the new commit first"
   verify_running "$(manifest_file "${old}")"
@@ -719,23 +722,23 @@ cmd_update() {
   guard_images
   compose run --rm --no-deps migrate || {
     after="$(schema_version)"
-    die "the migration failed. The schema may be PARTLY MIGRATED (version ${before:-unknown} before, ${after:-unknown} now); the services were not touched and still run release ${old}. Restore is the rollback: $0 restore --from ${b} --project NEWNAME --release ${old} (set the public origin, host and ports for the new stack first). Backup: ${b}"
+    die "the migration failed. The schema may be PARTLY MIGRATED (version ${before:-unknown} before, ${after:-unknown} now); the services were not touched and still run release ${old}. Restore is the rollback (from a checkout of the old release's commit: git checkout ${oldsha}): $0 restore --from ${b} --project NEWNAME --release ${old} (set the public origin, host and ports for the new stack first). Backup: ${b}"
   }
   after="$(schema_version)"
   note "schema version after the migrations: ${after:-unknown} (before: ${before:-unknown})"
   guard_images
   compose up -d --no-build --wait --wait-timeout 300
-  wait_healthy || die "the updated stack is not healthy. Backup: ${b}. Roll back with: $0 restore --from ${b} --project NEWNAME --release ${old}"
+  wait_healthy || die "the updated stack is not healthy. Backup: ${b}. Roll back from a checkout of the old release's commit (git checkout ${oldsha}) with: $0 restore --from ${b} --project NEWNAME --release ${old}"
   verify_running "$(manifest_file "${new}")"
   set_current "${new}"
-  note "updated to release ${new} and healthy. Backup: ${b}. Rollback (non-destructive, into a new project): $0 restore --from ${b} --project NEWNAME --release ${old}"
+  note "updated to release ${new} and healthy. Backup: ${b}. Rollback (non-destructive, into a new project, run from a checkout of the old release's commit: git checkout ${oldsha}): $0 restore --from ${b} --project NEWNAME --release ${old}"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
 # Restore
 # ---------------------------------------------------------------------------------------------------------------------------------------
 cmd_restore() {
-  local from="" name="" b id cur latest mver rel="" want="" f
+  local from="" name="" b id cur latest mver rel="" want="" f rsha
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --from) [[ $# -ge 2 ]] || die "--from needs a value"; from="$2"; shift 2 ;;
@@ -764,6 +767,17 @@ cmd_restore() {
     f="$(manifest_file "${rel}")"
     images_present "${f}" "${rel}"
     use_release "${rel}"
+    # The compose file (and roles.sql) of THIS checkout must be the ones the release was built with. Starting the images of an OLDER release with the compose
+    # file of a NEWER commit (other command-line flags, mounts, groups) leaves a project that never becomes healthy, after it has been partly created. So a
+    # rollback is run from a checkout of the release's own commit. When that commit is not in this clone the check cannot be made and says so.
+    rsha="$(release_commit "${rel}")"
+    if [[ -n "${rsha}" ]] && git -C "${root}" cat-file -e "${rsha}^{commit}" 2>/dev/null; then
+      for b in "${runtime_files[@]}"; do
+        git -C "${root}" show "${rsha}:${b}" | cmp -s - "${root}/${b}" || die "${b} of this checkout is not the one release ${rel} was built with (commit ${rsha}): starting those images with it would not come up healthy. Nothing was created. Check out that commit first (git checkout ${rsha}, clean tree) and run restore from there"
+      done
+    else
+      echo "lab-install: WARNING: commit ${rsha:-of release ${rel}} is not in this clone: cannot check that this checkout's compose file is the one the release was built with" >&2
+    fi
   else
     # Compatibility path (documented): a backup made before release manifests, with images tagged by hand. No manifest is checked; the images are
     # whatever carries the tag, compared with the ids the backup recorded (a warning when they differ).

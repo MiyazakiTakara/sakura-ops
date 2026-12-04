@@ -11,6 +11,15 @@
 //	labapi cookie -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   log in and assert the session cookie attributes
 //	labapi origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F   a login with a foreign Origin must be refused
 //
+// The upgrade drill (scripts/lab-upgrade-drill.sh) adds the enrollment of a real agent and a read of its connection (same common flags):
+//
+//	labapi addhost    -alias A [-env lab|prod|...] -state F        create a host, record its id in F
+//	labapi invite     -state HOSTFILE -invite F -token-file T      issue an invite for that host: id to F, the one-time token to T (0600, never printed)
+//	labapi approve    -state ANY -invite F -fingerprint FP         approve the invite with the fingerprint the agent printed
+//	labapi enrollment -state ANY -invite F -want STATE             the invite is in STATE (prints it); exit 1 otherwise
+//	labapi invites    -state HOSTFILE -invite F -want STATE        the invite is listed for its host in STATE
+//	labapi online     -state HOSTFILE                              prints "status=S epoch=N"; exit 1 unless the host's agent is online
+//
 // It never prints the password, the session cookie or the CSRF token.
 package main
 
@@ -41,7 +50,8 @@ const (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost" && args[0] != "flood") {
+	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost" && args[0] != "flood" &&
+		args[0] != "invite" && args[0] != "approve" && args[0] != "enrollment" && args[0] != "invites" && args[0] != "online") {
 		fmt.Fprintln(stderr, "usage: labapi seed|verify|cookie|origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F")
 		return 2
 	}
@@ -55,6 +65,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	count := fs.Int("n", 8, "flood: number of wrong-password login attempts")
 	alias := fs.String("alias", hostAlias, "host alias used by verify and addhost")
 	state := fs.String("state", "", "file where seed records the id of the host it created and verify reads it")
+	hostEnv := fs.String("env", "prod", "addhost: environment of the new host")
+	inviteFile := fs.String("invite", "", "invite, approve, enrollment, invites: file holding the invite id")
+	tokenFile := fs.String("token-file", "", "invite: file (created 0600) for the one-time token")
+	fingerprint := fs.String("fingerprint", "", "approve: the fingerprint the agent printed")
+	want := fs.String("want", "", "enrollment, invites: the expected invite state")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *origin == "" || *caFile == "" || *user == "" || *pwFile == "" || *state == "" {
 		return 2
 	}
@@ -100,7 +115,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "cookie":
 		err = cookieFlags(c, stdout)
 	case "addhost":
-		err = addHost(ctx, c, pw, *alias, *state, stdout)
+		err = addHost(ctx, c, pw, *alias, *hostEnv, *state, stdout)
+	case "invite":
+		err = invite(ctx, c, pw, *state, *inviteFile, *tokenFile, stdout)
+	case "approve":
+		err = approve(ctx, c, pw, *inviteFile, *fingerprint, stdout)
+	case "enrollment":
+		err = enrollment(ctx, c, *inviteFile, *want, stdout)
+	case "invites":
+		err = invites(ctx, c, *state, *inviteFile, *want, stdout)
+	case "online":
+		err = online(ctx, c, *state, stdout)
 	default:
 		err = verify(ctx, c, *alias, *state, stdout)
 	}
@@ -314,11 +339,11 @@ func seed(ctx context.Context, c *client, pw, statePath string, out io.Writer) e
 }
 
 // addHost creates one more (prod, inactive) host and records its id in the state file.
-func addHost(ctx context.Context, c *client, pw, alias, statePath string, out io.Writer) error {
+func addHost(ctx context.Context, c *client, pw, alias, env, statePath string, out io.Writer) error {
 	if err := c.reauth(ctx, pw); err != nil {
 		return err
 	}
-	r, err := c.do(ctx, http.MethodPost, "/api/v1/hosts", map[string]any{"alias": alias, "env": "prod", "tags": []string{"lab-ci"}})
+	r, err := c.do(ctx, http.MethodPost, "/api/v1/hosts", map[string]any{"alias": alias, "env": env, "tags": []string{"lab-ci"}})
 	if err != nil {
 		return err
 	}
