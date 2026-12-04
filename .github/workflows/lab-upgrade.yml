@@ -1,0 +1,66 @@
+name: Lab Upgrade Drill
+
+# Pull requests only: no push, schedule or manual trigger, no secrets, no deploy, no registry. Installs the release the owner installed on the lab VM
+# (deployment/compose/upgrade-baseline.txt) with THAT commit's own scripts, seeds state (administrator, host, invites, a real enrolled agent), then runs
+# the documented update to the commit under test with the same state and secrets directories and checks that nothing was lost, no secret changed and
+# no new one is needed, and that the documented rollback restores the old release (scripts/lab-upgrade-drill.sh, docs/dev/lab-deploy.md "Upgrading from
+# 99142e7"). Keys and passwords are generated for this run only on the disposable runner. LAB ONLY; a real homelab VM is NOT RUN here.
+# NOT a required check (owner decision pending).
+on:
+  pull_request:
+    branches:
+      - v2/native-agent-blueprint
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-upgrade-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab-upgrade-drill:
+    name: Lab Upgrade Drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the baseline commit must be in the clone
+      - name: Scratch paths (outside the workspace)
+        run: |
+          {
+            echo "LAB_WORK=${RUNNER_TEMP}/lab-upgrade-work"
+            echo "SAKURAOPS_LAB_SECRETS_DIR=${RUNNER_TEMP}/lab-upgrade-secrets"
+            echo "SAKURAOPS_LAB_STATE_DIR=${RUNNER_TEMP}/lab-upgrade-state"
+          } >> "${GITHUB_ENV}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: ShellCheck
+        run: shellcheck scripts/lab-upgrade-drill.sh scripts/lab-install.sh
+      - name: Docker Engine version (at least 28.0, printed in the log)
+        run: scripts/lab-compose-check.sh preflight
+      - name: Install the baseline, seed, update to this commit, assert, roll back
+        run: |
+          mkdir "${LAB_WORK}"
+          scripts/lab-upgrade-drill.sh
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          for p in sakuraops-lab sakuraops-labrb; do
+            docker ps -a --filter "label=com.docker.compose.project=${p}" --format '{{.Names}} {{.Status}}'
+            for c in $(docker ps -a -q --filter "label=com.docker.compose.project=${p}"); do
+              echo "--- $(docker inspect --format '{{.Name}}' "${c}")"
+              docker logs --tail 40 "${c}" 2>&1 | sed 's/enr_[A-Za-z0-9_-]*/enr_REDACTED/g'
+            done
+          done
+      - name: Tear down and remove the volumes (ephemeral CI runner only)
+        if: always()
+        run: |
+          export SAKURAOPS_LAB_TAG=000000000000
+          for p in sakuraops-labrb sakuraops-lab; do
+            docker compose --env-file /dev/null -f deployment/compose/compose.lab.yaml -p "${p}" down -v --remove-orphans || true
+          done
+          sudo rm -rf "${SAKURAOPS_LAB_SECRETS_DIR}" "${SAKURAOPS_LAB_STATE_DIR}" "${LAB_WORK}"
