@@ -616,7 +616,7 @@ func TestEffectiveConfigSourcesAndScope(t *testing.T) {
 	}
 	eff := decode[apitypes.EffectiveConfig](t, r)
 	profSrc := func(s apitypes.EffectiveSource) bool {
-		return s.Kind == "profile" && s.ProfileSlug != nil && *s.ProfileSlug == "linux-basic" && s.ProfileVersion != nil && *s.ProfileVersion == 1
+		return s.Kind == "profile" && s.ProfileSlug != nil && *s.ProfileSlug == "linux-basic" && s.ProfileVersion != nil && *s.ProfileVersion == 2
 	}
 	if eff.HostId != h1.Id || eff.HostState != "pending" || eff.Profile == nil || eff.Profile.Slug != "linux-basic" ||
 		eff.Settings.DiskWarnPercent.Value != 80 || !profSrc(eff.Settings.DiskWarnPercent.Source) ||
