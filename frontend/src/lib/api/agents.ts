@@ -28,6 +28,9 @@ export interface AgentConnection {
 	status: 'online' | 'offline' | 'frozen';
 	lastHeartbeatAt?: string;
 	lastCloseReason?: string;
+	/** Why the gateway last refused this agent's Hello, and when (renewal and certificate failures show up here). */
+	lastRejectReason?: string;
+	lastRejectAt?: string;
 }
 
 export interface AgentIdentity {
@@ -92,7 +95,9 @@ function toConnection(v: unknown): AgentConnection | undefined {
 	return {
 		status: v.status,
 		...(typeof v.last_heartbeat_at === 'string' ? { lastHeartbeatAt: v.last_heartbeat_at } : {}),
-		...(typeof v.last_close_reason === 'string' ? { lastCloseReason: v.last_close_reason } : {})
+		...(typeof v.last_close_reason === 'string' ? { lastCloseReason: v.last_close_reason } : {}),
+		...(typeof v.last_reject_reason === 'string' ? { lastRejectReason: v.last_reject_reason } : {}),
+		...(typeof v.last_reject_at === 'string' ? { lastRejectAt: v.last_reject_at } : {})
 	};
 }
 

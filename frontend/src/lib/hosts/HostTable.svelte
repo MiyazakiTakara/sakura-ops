@@ -3,10 +3,20 @@
 	// same markup serves 360 px. Groups are only those the server returned for this caller.
 	import type { Host } from '../api/hosts';
 	import EnvBadge from './EnvBadge.svelte';
+	import { REASON_LABEL, type AttentionReason } from '../dashboard/attention';
 	import { NO_GROUPS, NO_TAGS } from './model';
 	import StateBadge from './StateBadge.svelte';
 
-	let { hosts, caption }: { hosts: readonly Host[]; caption: string } = $props();
+	let {
+		hosts,
+		caption,
+		reasons
+	}: {
+		hosts: readonly Host[];
+		caption: string;
+		/** Attention reasons per host; the column is shown only when given (attention filter). */
+		reasons?: ReadonlyMap<string, ReadonlySet<AttentionReason>>;
+	} = $props();
 </script>
 
 <div class="hs-table-wrap">
@@ -19,6 +29,7 @@
 				<th scope="col">Stan</th>
 				<th scope="col">Grupy</th>
 				<th scope="col">Tagi</th>
+				{#if reasons}<th scope="col">Wymaga uwagi</th>{/if}
 			</tr>
 		</thead>
 		<tbody>
@@ -41,6 +52,11 @@
 							</ul>
 						{/if}
 					</td>
+					{#if reasons}
+						<td data-label="Wymaga uwagi">
+							{[...(reasons.get(h.id) ?? [])].map((r) => REASON_LABEL[r]).join('; ')}
+						</td>
+					{/if}
 				</tr>
 			{/each}
 		</tbody>
