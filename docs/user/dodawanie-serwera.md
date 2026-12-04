@@ -32,19 +32,24 @@ Dla dodawania serwera z innej maszyny potrzebujesz dodatkowo (decyzje właścici
 Pliki publiczne, które potem kopiujesz na serwer, leżą w `/srv/sakuraops-lab/secrets/public/` (nie są tajne):
 `enroll-server-ca.crt` (CA endpointu rejestracji) i `gateway-server-ca.crt` (CA bramy).
 
-Co wskazuje wartości dla polecenia hosta (publiczne, nigdy tajne):
+**Polecenie dla serwera składa za ciebie kreator.** `scripts/lab-install.sh` (`install`, `update`, `start`) zapisuje przed startem hubu publiczny plik
+`/srv/sakuraops-lab/secrets/public/enrollment-info.json` z wartości, które instalacja już zna, a hub czyta go przy starcie. Nie wymaga to żadnego ręcznego kroku, także po
+aktualizacji z `99142e7`. Skąd co pochodzi (szczegóły: docs/dev/lab-deploy.md, „Enrollment information for the wizard”):
 
-* **Adres rejestracji:** `https://lab-hub.example.internal:8444`
-* **Adres i nazwa TLS bramy:** `lab-hub.example.internal:8443` i `lab-hub.example.internal`
-* **Klucz podpisu poleceń (`--trust-key ID=HEX`):** klucz publiczny podpisującego hubu. Identyfikator leży w `public/signer-key-id.txt`; część `HEX` wypisuje
-  `sakuraops-signer pubkey -key /srv/sakuraops-lab/secrets/signer_key` (wynik: `key_id=...` i `public_key_hex=...`; plik klucza jest `0400` i należy do uid podpisującego,
-  więc wymaga `sudo`; polecenie wypisuje **tylko część publiczną**; binarkę zbudujesz `go build ./cmd/sakuraops-signer` z checkoutu tej samej wersji).
-  Skopiuj wartość z konsoli hubu na serwer kanałem niezależnym od panelu.
+* **Adres rejestracji** `https://ADRES:8444` i **adres bramy** `ADRES:8443`: ADRES to `SAKURAOPS_LAB_AGENT_HOST`, jeśli go ustawisz (nazwa, która jest w **obu** certyfikatach, np. `lab-hub.example.internal`),
+  w przeciwnym razie adres z `SAKURAOPS_LAB_ENROLL_BIND` / `SAKURAOPS_LAB_GATEWAY_BIND`, a bez LAN opt-in `127.0.0.1`. Ustaw go w tej samej powłoce, w której uruchamiasz `lab-install.sh`:
+  `export SAKURAOPS_LAB_AGENT_HOST=lab-hub.example.internal`.
+* **Nazwa TLS bramy** (`--gateway-server-name`): pierwsza nazwa DNS z certyfikatu bramy (`public/gateway-server.crt`).
+* **Klucz podpisu poleceń** (`--trust-key ID=HEX`): `public/signer-public-key.txt` (linie `key_id=` i `public_key_hex=`). W nowej instalacji zapisuje go `lab-secrets.sh`; przy
+  aktualizacji starej instalacji `lab-install.sh` odczytuje go z **istniejącego** klucza (klucza nie zmienia ani nie kopiuje). Do wglądu: `cat /srv/sakuraops-lab/secrets/public/signer-public-key.txt`.
+* **Najniższa wersja** `--min-version`: domyślnie `0.2.0-alpha.1` (dolna granica przeciw cofnięciu wersji; twoje podpisane wydanie musi być nie niższe). Zmiana: `export SAKURAOPS_LAB_MIN_VERSION=0.2.0`.
+* **Klucz wydania i skrót weryfikatora** (`--release-key-id`, `--verifier-sha256`): zostaną dodane do polecenia, gdy je podasz raz:
+  `export SAKURAOPS_LAB_RELEASE_KEY_ID=rel-ed25519:...` i `export SAKURAOPS_LAB_VERIFIER_SHA256=...` przy kolejnym `lab-install.sh update`/`start`; później plik je zachowuje.
+  Bez nich polecenie ich nie zawiera, a instalator tylko wypisze, co znalazł (porównaj z kopią właściciela wydania).
 
-> **Ograniczenie, które dotyczy twojego labu (do poprawki, patrz PR #31/NEXT-029):** `compose.lab.yaml` nie przekazuje hubowi `-enrollment-info-file`, więc kreator na labowym
-> Compose **nie zna** tych wartości. Zamiast polecenia pokaże listę brakujących wartości („Polecenie instalacji jest niepełne: hub nie ma skonfigurowanych wartości (...)”). Nigdy
-> nie pokazuje polecenia „na pół”. Dopóki to się nie zmieni, **złóż polecenie ręcznie** według sekcji 5 (te same opcje, te same wartości); identyfikator zaproszenia pokaże
-> terminal skr (`enrollment list`), a identyfikator serwera jest w adresie kreatora (`/servers/add?host=...`).
+Jeśli czegoś nie dało się ustalić (np. brak `openssl` na hubie), kreator pokaże listę brakujących wartości zamiast polecenia „na pół” oraz identyfikatory `--host-id` i `--invite-id`, a
+resztę wpisz ręcznie według sekcji 5. Pełny plik zobaczysz przez `cat /srv/sakuraops-lab/secrets/public/enrollment-info.json` (same wartości publiczne). Nazwa w adresie musi być w certyfikatach:
+gdy kreator podaje adres, którego certyfikat nie zawiera, rejestracja skończy się błędem TLS (sekcja 6, „zły CA”), a rozwiązaniem jest `SAKURAOPS_LAB_AGENT_HOST` z nazwą z certyfikatu.
 
 ## 2. Kreator „Dodaj serwer”
 

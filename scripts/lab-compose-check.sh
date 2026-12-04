@@ -502,6 +502,9 @@ step_front() {
   check_not "plain HTTP is not served on 8080 (the hub publishes nothing)" curl -sS --max-time 5 "http://127.0.0.1:8080/healthz"
   if out="$(labapi cookie -state "${work}/state" 2>&1)"; then ok "login over the TLS front: ${out}"; else bad "login over the TLS front: ${out}"; fi
   if out="$(labapi origin -state "${work}/state" 2>&1)"; then ok "${out}"; else bad "foreign origin: ${out}"; fi
+  # NEXT-029b: the wizard has everything for the host command on a fresh install (the public file written by lab-install.sh, the signer's key from lab-secrets.sh).
+  if out="$(labapi enrollconfig -state "${work}/state" -want "$(tr -d '\n' <"${secdir}/public/signer-key-id.txt")" 2>&1)"; then ok "the wizard's configuration is complete: ${out}"; else bad "the wizard's configuration is not complete: ${out}"; fi
+  check "the hub container mounts the public enrollment file read-only" bash -c 'docker inspect --format "{{range .Mounts}}{{.Destination}}|{{.RW}}{{println}}{{end}}" "$1" | grep -qx "/etc/sakuraops-enrollment-info.json|false"' _ "$(cid hub)"
   # One client is limited by the front, another still logs in. Two long-lived containers on the front's network have two different addresses
   # (host-side clients all look alike behind Docker's published port, so they cannot show this). The hub sees one address (the front's).
   CGO_ENABLED=0 go build -o "${work}/labapi-static" ./test/labdeploy/labapi

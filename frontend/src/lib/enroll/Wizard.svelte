@@ -334,6 +334,10 @@
 							-enrollment-info-file
 						</code>); nie pokazuję polecenia z lukami.
 					</p>
+					<p data-testid="cmd-ids">
+						Do polecenia złożonego ręcznie według instrukcji: <code>--host-id {store.host?.id}</code>
+						i <code>--invite-id {view.invite?.id}</code>.
+					</p>
 				{/if}
 				{#each commands.notes as n (n)}
 					<p class="acc-notice warn" data-testid="cmd-note">{n}</p>
