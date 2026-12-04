@@ -98,7 +98,7 @@ The agent package uninstall (NEXT-024) leaves the state directory (key, journal,
 `next/025-enroll-script`) and are not touched here. **Order for a decommissioned server:** (1) de-enrol in the hub (**Wyrejestruj agenta** or `agent revoke`): access is revoked centrally
 at once and the live stream closes within the recheck window; (2) uninstall the package on the host; (3) remove the state directory deliberately (it holds the private key). If the host is
 unreachable, step 1 alone is the state "central access revoked, local removal unconfirmed" (docs/05); the key on the machine is then useless to anyone (the registry refuses its
-certificates). Uninstalling first leaves a working identity on a machine nobody manages: do not.
+certificates). This matches [enroll-script.md](enroll-script.md): `sakuraops-enroll.sh --uninstall` keeps the state and reminds the operator that the host is still enrolled centrally and must be de-enrolled in the panel; `--uninstall --purge` additionally deletes the key. Doing the hub step first is the recommended order, and the reminder covers the reverse. Uninstalling first leaves a working identity on a machine nobody manages: do not.
 
 ## UI and skr
 
