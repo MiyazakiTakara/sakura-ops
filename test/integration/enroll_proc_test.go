@@ -35,6 +35,7 @@ func (c *fakeClock) syncToWall() {
 type enrollProc struct {
 	*proc
 	base   string
+	caFile string // the listener's own CA: what an agent pins
 	client *http.Client
 	w      *enrollWorld
 }
@@ -71,7 +72,7 @@ func (w *enrollWorld) startEnrollProcess(t *testing.T, issuerSock string) *enrol
 	if !pool.AppendCertsFromPEM(ca) {
 		t.Fatal("bad CA")
 	}
-	return &enrollProc{proc: p, w: w, base: "https://127.0.0.1:" + port, client: &http.Client{Timeout: 30 * time.Second,
+	return &enrollProc{proc: p, w: w, caFile: filepath.Join(dir, servertls.CAFile), base: "https://127.0.0.1:" + port, client: &http.Client{Timeout: 30 * time.Second,
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
