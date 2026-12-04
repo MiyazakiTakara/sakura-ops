@@ -58,7 +58,9 @@ func TestLabQAAgentRefusesAGatewayFromADifferentCA(t *testing.T) {
 	foreign := foreignServerTLS(t)
 	bad := w.startGateway(t, "-tls-cert", filepath.Join(foreign, "server.crt"), "-tls-key", filepath.Join(foreign, "server.key"))
 	a := w.startAgent(t, cfg)
-	time.Sleep(6 * time.Second) // several attempts of the production backoff (first window 2-10 s)
+	if l := waitRefusedAttempt(t, a); !strings.Contains(l, "certificate signed by unknown authority") {
+		t.Fatalf("the agent refused for another reason: %s", l)
+	}
 	stillRunning(t, a)
 	if n := acceptedStreams(w); n != 0 {
 		t.Fatalf("the agent opened a stream to a gateway it could not verify (%d)", n)
@@ -96,7 +98,9 @@ func TestLabQAGatewayRefusesAnAgentCertificateFromAForeignCA(t *testing.T) {
 	}
 	w.startGateway(t)
 	f := w.startAgent(t, foreignCfg)
-	time.Sleep(6 * time.Second)
+	if l := waitRefusedAttempt(t, f); !strings.Contains(l, "remote error: tls: unknown certificate authority") { // the gateway's own TLS alert: its chain check refused, not a later lookup
+		t.Fatalf("the gateway refused for another reason: %s", l)
+	}
 	stillRunning(t, f)
 	if n := acceptedStreams(w); n != 0 {
 		t.Fatalf("a certificate of a foreign CA was accepted (%d)", n)
@@ -143,7 +147,9 @@ func TestLabQAUnreachableGatewayIsRetriedWithoutListening(t *testing.T) {
 	w := newGWWorld(t)
 	_, cfg := w.agentDir(t, nil)
 	a := w.startAgent(t, cfg) // nothing listens on the gateway port
-	time.Sleep(4 * time.Second)
+	if l := waitRefusedAttempt(t, a); !strings.Contains(l, "connection refused") {
+		t.Fatalf("unexpected reason: %s", l)
+	}
 	stillRunning(t, a)
 	socks, err := labkit.Sockets(a.cmd.Process.Pid)
 	if err != nil {
@@ -309,10 +315,41 @@ func TestLabQAExpiredAndReplayedTokensAgainstTheRealListener(t *testing.T) {
 	if s := w.state(invA.Id); s != "expired" {
 		t.Fatalf("expired invite state %s", s)
 	}
-	all := w.e.scalar(`SELECT coalesce(string_agg(details::text || ' ' || code, ' '), '') FROM sakuraops.audit_events`)
+	// What IS audited: exactly one successful claim (the first one on invite B, none for the expired invite) and, for the expired
+	// invite, the expiry the system recorded.
+	if n := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'enrollment.claim'`); n != 1 {
+		t.Fatalf("%d enrollment.claim rows, want exactly 1", n)
+	}
+	if n := w.e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action = 'enrollment.expire' AND result = 'success'`); n != 1 {
+		t.Fatalf("%d enrollment.expire rows, want exactly 1", n)
+	}
+	all := w.e.scalar(`SELECT coalesce(string_agg(coalesce(details::text, '') || ' ' || coalesce(code, ''), ' '), '') FROM sakuraops.audit_events`)
 	for _, secret := range []string{tokA, tokB} {
 		if strings.Contains(all, secret) || strings.Contains(p.logs.String(), secret) {
 			t.Fatal("a token reached the audit trail or the listener's log")
 		}
 	}
+}
+
+// waitRefusedAttempt polls (bounded) until the agent has logged a failed connection attempt and returns that line, so a negative
+// assertion that follows is made after a refused handshake was actually observed, not after an arbitrary time.
+func waitRefusedAttempt(t *testing.T, p *proc) string {
+	t.Helper()
+	end := time.Now().Add(90 * time.Second)
+	for time.Now().Before(end) {
+		for _, l := range strings.Split(p.logs.String(), "\n") {
+			if strings.Contains(l, "not connected; retrying") {
+				t.Logf("observed: %s", l)
+				return l
+			}
+		}
+		select {
+		case err := <-p.done:
+			p.done <- err
+			t.Fatalf("the agent exited instead of retrying: %v\n%s", err, p.logs.String())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	t.Fatalf("no refused attempt observed in 90 s\n%s", p.logs.String())
+	return ""
 }
