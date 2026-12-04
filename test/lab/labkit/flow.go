@@ -43,7 +43,12 @@ func (c *Client) Publish(ctx context.Context, doc string) error {
 
 // CreatePlan plans slug@1 for the hosts and returns the plan id (the raw answer when it is refused).
 func (c *Client) CreatePlan(ctx context.Context, slug string, hostIDs []string) (string, Resp, error) {
-	r, err := c.Do(ctx, "POST", "/api/v1/plans", map[string]any{"task_slug": slug, "task_version": 1, "targets": map[string]any{"host_ids": hostIDs}})
+	return c.CreatePlanVersion(ctx, slug, 1, hostIDs)
+}
+
+// CreatePlanVersion is CreatePlan for an explicit task version (linux-resources runs as version 2, NEXT-030).
+func (c *Client) CreatePlanVersion(ctx context.Context, slug string, version int, hostIDs []string) (string, Resp, error) {
+	r, err := c.Do(ctx, "POST", "/api/v1/plans", map[string]any{"task_slug": slug, "task_version": version, "targets": map[string]any{"host_ids": hostIDs}})
 	if err != nil || r.Code != 201 {
 		return "", r, err
 	}

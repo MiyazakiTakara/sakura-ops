@@ -278,7 +278,7 @@ test.describe('admin: environment, lifecycle, groups', () => {
 	}) => {
 		const host = await withApi(playwright, baseURL, (api) => makeHost(api));
 		await signIn(page, authCreds(), `/servers/${host.id}`);
-		await expect(page.getByTestId('host-profile')).toContainText('linux-basic@1');
+		await expect(page.getByTestId('host-profile')).toContainText('linux-basic@2');
 	});
 
 	test('retire needs the typed alias; afterwards nothing can change and the list hides it', async ({

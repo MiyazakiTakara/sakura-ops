@@ -37,11 +37,16 @@ func (w *world) runOne(t *testing.T, bound time.Duration, hosts ...labkit.Node) 
 // runSlug is runOne for any task slug (a builtin such as linux-facts, or the lab's own).
 func (w *world) runSlug(t *testing.T, slug string, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
 	t.Helper()
+	return w.runSlugVersion(t, slug, 1, bound, hosts...)
+}
+
+func (w *world) runSlugVersion(t *testing.T, slug string, version int, bound time.Duration, hosts ...labkit.Node) labkit.RunView {
+	t.Helper()
 	ids := make([]string, len(hosts))
 	for i, h := range hosts {
 		ids[i] = h.HostID
 	}
-	plan, r, err := w.op.CreatePlan(w.ctx, slug, ids)
+	plan, r, err := w.op.CreatePlanVersion(w.ctx, slug, version, ids)
 	if err != nil || plan == "" {
 		t.Fatalf("plan: %v %s", err, r)
 	}
@@ -310,7 +315,7 @@ func TestLab(t *testing.T) {
 		// NEXT-030: linux-resources on all 3 real agents. Memory and CPU count are read from the machine here with independent code; disks
 		// depend on the runner's filesystems (a container root is overlay, which is deliberately not evaluated), so the result may be
 		// partial with a stated reason, and then the disk values must be absent, never invented.
-		vr := w.runSlug(t, "linux-resources", 90*time.Second, w.nodes...)
+		vr := w.runSlugVersion(t, "linux-resources", 2, 90*time.Second, w.nodes...)
 		if vr.State != "succeeded" || len(vr.HostRuns) != 3 {
 			t.Fatalf("linux-resources run: %+v", vr)
 		}
