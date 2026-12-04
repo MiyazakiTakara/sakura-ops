@@ -5,7 +5,7 @@ name: Lab Upgrade Drill
 # the documented update to the commit under test with the same state and secrets directories and checks that nothing was lost, no secret changed and
 # no new one is needed, and that the documented rollback restores the old release (scripts/lab-upgrade-drill.sh, docs/dev/lab-deploy.md "Upgrading from
 # 99142e7"). Keys and passwords are generated for this run only on the disposable runner. LAB ONLY; a real homelab VM is NOT RUN here.
-# NOT a required check (owner decision pending).
+# Required check on v2/native-agent-blueprint (owner decision of 2026-12-04, #105).
 on:
   pull_request:
     branches:
