@@ -575,6 +575,82 @@ describe('mutations invalidate polls already in flight', () => {
 	});
 });
 
+describe('a poll that starts while a mutation request is held', () => {
+	/** A requester whose mutation (POST) is held until released, and whose invite listing answers can be held too. */
+	function gatedHub(over: Partial<Hub>) {
+		const { hub, r } = newHub(over);
+		const gate = {
+			holdPost: false,
+			holdList: false,
+			releasePost: () => {},
+			releaseList: () => {}
+		};
+		const gated: Requester = {
+			fetch: async (path, init) => {
+				const method = init?.method ?? 'GET';
+				if (gate.holdPost && method === 'POST' && !path.includes('reauth')) {
+					await new Promise<void>((res) => (gate.releasePost = res));
+				}
+				if (gate.holdList && method === 'GET' && path.startsWith('/api/v1/enrollments?host_id=')) {
+					const answer = await r.fetch(path, init); // what the hub said while the mutation was still pending
+					await new Promise<void>((res) => (gate.releaseList = res));
+					return answer;
+				}
+				return r.fetch(path, init);
+			}
+		};
+		const tm = timers();
+		const store = new WizardStore(gated, new Reauth(gated), {
+			setTimer: tm.setTimer,
+			clearTimer: tm.clearTimer,
+			visible: () => true,
+			now: () => Date.parse('2026-01-01T00:00:00Z')
+		});
+		return { hub, store, gate };
+	}
+	const settle = () => new Promise((res) => setTimeout(res, 0));
+
+	it('revoke: an answer from before the revoke, arriving after it, is dropped', async () => {
+		const { hub, store, gate } = gatedHub({ invite: inv('issued') });
+		await store.init(HID);
+		gate.holdPost = true;
+		const revoking = store.revoke();
+		await settle();
+		gate.holdPost = false;
+		gate.holdList = true;
+		const poll = store.refresh(); // starts while the revoke request is out; reads the invite as still issued
+		await settle();
+		gate.releasePost();
+		expect(await revoking).toBe(true);
+		gate.holdList = false;
+		gate.releaseList();
+		await poll;
+		expect(hub.invite?.state).toBe('revoked');
+		expect(store.invite?.state).toBe('revoked');
+		expect(store.view.stage).toBe('invite');
+		store.stop();
+	});
+	it('issue: an answer from before the invite existed, arriving after it, cannot erase the token', async () => {
+		const { store, gate } = gatedHub({});
+		await store.init(HID);
+		gate.holdPost = true;
+		const issuing = store.issueInvite(900);
+		await settle();
+		gate.holdPost = false;
+		gate.holdList = true;
+		const poll = store.refresh(); // starts while the create request is out: no invite yet
+		await settle();
+		gate.releasePost();
+		await issuing;
+		gate.holdList = false;
+		gate.releaseList();
+		await poll;
+		expect(store.issued?.token).toBe(TOKEN);
+		expect(store.invite?.state).toBe('issued');
+		store.stop();
+	});
+});
+
 describe('configuration', () => {
 	it("keeps the hub's refusal apart from an outage", async () => {
 		const a = make({
