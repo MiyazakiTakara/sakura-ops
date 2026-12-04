@@ -525,6 +525,31 @@ test.describe('release instructions and layout', () => {
 		}
 	});
 
+	test('the approved stage (a 64-digit fingerprint on screen) does not overflow at 320 px (NEXT-029)', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const { host, invite } = await withApi(playwright, baseURL, async (api) => {
+			const host = await makeHost(api);
+			return { host, invite: await makeInvite(api, host.id) };
+		});
+		const fp = fictionalFingerprint();
+		simulateClaim(invite.id, fp);
+		await signIn(page, authCreds(), '/');
+		await page.setViewportSize({ width: 320, height: 700 });
+		await page.goto(`/servers/add?host=${host.id}`);
+		await page.getByTestId('fingerprint-input').fill(consoleFormat(fp));
+		await page.getByTestId('approve').click();
+		await confirmWithPassword(page);
+		await expect(page.getByTestId('approved-fingerprint')).toContainText(`sha256:${fp}`);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow, 'horizontal overflow at 320px').toBeLessThanOrEqual(0);
+		await noViolations(page);
+	});
+
 	test('keyboard only: the host form, the invite and the approval need no pointer', async ({
 		page,
 		playwright,
