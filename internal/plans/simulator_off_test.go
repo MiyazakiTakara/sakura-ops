@@ -75,7 +75,7 @@ func TestSimulatorOffEvaluateAndHostReasons(t *testing.T) {
 		}
 	}
 	// Not a missing adapter: an action that is really unavailable keeps action_unavailable.
-	l.Actions = []string{"linux.resources"}
+	l.Actions = []string{"linux.reboot.status"}
 	if r := Evaluate(p, l, now, task.Availability); r.Reason != ReasonActionUnavailable {
 		t.Errorf("unaccepted adapter: %+v", r)
 	}

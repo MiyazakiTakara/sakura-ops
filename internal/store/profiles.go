@@ -12,6 +12,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/authz"
 	"github.com/MiyazakiTakara/sakura-ops/internal/profiles"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store/dbgen"
+	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
 
 var _ profiles.Store = (*Store)(nil)
@@ -88,7 +89,7 @@ func (s *Store) TaskVersionByDigest(ctx context.Context, digest string) (profile
 	if err != nil {
 		return profiles.TaskInfo{}, err
 	}
-	return profiles.TaskInfo{Slug: r.Slug, Version: int(r.Version), Name: r.Name, Digest: r.Digest, Risk: r.Risk, Actions: r.Actions}, nil
+	return profiles.TaskInfo{Slug: r.Slug, Version: int(r.Version), Name: r.Name, Digest: r.Digest, Risk: r.Risk, Actions: r.Actions, ActionRefs: task.ActionRefsOf(r.Canonical)}, nil
 }
 
 func (s *Store) HostInput(ctx context.Context, v authz.Visibility, id string) (profiles.HostInput, error) {

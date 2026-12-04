@@ -117,6 +117,30 @@ type Facts struct {
 	Stale         bool
 }
 
+// Resources is the last known resource observation of a host (NEXT-030): that of its latest succeeded linux.resources command whose
+// reading was stored (complete or partial). Collected is false (and every other field zero) when none exists. A nil pointer is a value
+// the agent did not read; Status is "ok" (every value read) or "partial" (ErrorCode is the first reason).
+type Resources struct {
+	HostID    string
+	Collected bool
+	Status    string
+	ErrorCode string
+
+	MemTotalBytes, MemAvailableBytes, SwapTotalBytes, SwapUsedBytes *int64
+	Load1Milli, Load5Milli, Load15Milli                             *int64
+	CPUCount                                                        *int32
+	CPUModel                                                        *string
+	UptimeSeconds                                                   *int64
+	DiskMaxUsedPercent, InodeMaxUsedPercent                         *int16
+	DiskMaxUsedMount                                                *string
+	DiskMountsCount                                                 *int32
+
+	ObservedAt time.Time // the agent's clock
+	ReceivedAt time.Time // the hub's clock; freshness is judged on it
+	Stale      bool
+	StaleAfter time.Duration // the TTL used: the host's effective observation_ttl_minutes
+}
+
 // Rev is the pair of revisions a conditional request is checked against.
 type Rev struct{ Metadata, Policy int64 }
 
@@ -182,6 +206,8 @@ type Store interface {
 	GetHost(ctx context.Context, vis authz.Visibility, id string) (Host, error) // admin.ErrNotFound when absent or invisible
 	// GetHostFacts returns the facts of a visible host (Collected false when there are none); admin.ErrNotFound when the host is absent or invisible.
 	GetHostFacts(ctx context.Context, vis authz.Visibility, id string) (Facts, error)
+	// GetHostResources returns the resource observation of a visible host (Collected false when there is none); admin.ErrNotFound when the host is absent or invisible.
+	GetHostResources(ctx context.Context, vis authz.Visibility, id string) (Resources, error)
 	CreateHost(ctx context.Context, c admin.Check, n NewHost, ev auth.AuditEvent) (Host, error)
 	UpdateHost(ctx context.Context, c admin.Check, id string, rev Rev, p Patch, ev auth.AuditEvent) (Host, error)
 	SetEnv(ctx context.Context, c admin.Check, id string, rev Rev, env string, ev auth.AuditEvent) (Host, error)
@@ -410,6 +436,20 @@ func (s *Service) Facts(ctx context.Context, vis authz.Visibility, id string) (F
 		f.Stale = s.cfg.Now().Sub(f.ReceivedAt) > FactsStaleAfter
 	}
 	return f, nil
+}
+
+// Resources returns the last resource observation of a visible host with its freshness judged at the service's clock against ttl (the
+// host's effective observation_ttl_minutes, resolved by the caller). A host outside vis is indistinguishable from a missing one.
+func (s *Service) Resources(ctx context.Context, vis authz.Visibility, id string, ttl time.Duration) (Resources, error) {
+	r, err := s.st.GetHostResources(ctx, vis, id)
+	if err != nil {
+		return Resources{}, err
+	}
+	if r.Collected {
+		r.StaleAfter = ttl
+		r.Stale = s.cfg.Now().Sub(r.ReceivedAt) > ttl
+	}
+	return r, nil
 }
 
 // Create registers a host in the 'pending' state, in no group. Needs enrollment.manage globally.

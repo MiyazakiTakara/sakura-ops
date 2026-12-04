@@ -192,6 +192,8 @@ everything; the GUI only renders what it returns and hides controls the session 
 - **skr.** `hosts [filtr]` (alias prefix, first 50 non-retired rows, says when the list was cut or
   retired hosts were hidden) and `host <alias|UUID>` (card; an alias is resolved through the list
   endpoint, where an exact alias sorts first). Read only; sanitised output; Tab completes the names.
+  `host-resources <alias|UUID>` (NEXT-030, docs/dev/resources.md) prints the last resource observation of the
+  host with its freshness and both times; it only reads and starts no task.
 - **Tests.** Vitest: `api/hosts.test.ts`, `hosts/model.test.ts`, `hosts/listStore.test.ts`,
   `skr/hosts.test.ts`. Playwright: `hosts-auth.spec.ts` (every browser's `-auth` project) and a 360 px
   check in `mobile.spec.ts`.

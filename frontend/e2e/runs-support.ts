@@ -131,6 +131,8 @@ UPDATE sakuraops.agent_connections SET epoch = epoch + 1, action_capabilities = 
 export interface ResultSeam {
 	/** The action the command names (documentation only: the hub does not read it back). */
 	action: string;
+	/** The version the command names (default 1); the resources trigger accepts linux.resources@2 only. */
+	actionVersion?: number;
 	/** The `outputs` of the agent's result, as JSON. */
 	outputs: Record<string, string | number | boolean>;
 	/** Milliseconds between offering the command and its acknowledgement (what the hub measures). */
@@ -148,6 +150,16 @@ export interface ResultSeam {
 		arch: string;
 		uptime: number;
 		bootId: string;
+		receivedAgo?: string;
+	};
+	/**
+	 * Also record the resource observation (what the gateway does for a succeeded linux.resources result). `values` are the table's
+	 * columns (snake_case) and are quoted here; a column that is left out is NULL, as for a partial reading.
+	 */
+	resources?: {
+		status: 'ok' | 'partial';
+		errorCode?: string;
+		values: Record<string, string | number>;
 		receivedAgo?: string;
 	};
 }
@@ -176,6 +188,15 @@ export function driveResult(runId: string, s: ResultSeam): void {
    VALUES (hr.host_id, sr.command_id, '${s.fact.osId}', '${s.fact.osVersion}', '${s.fact.kernel}', '${s.fact.arch}', ${s.fact.uptime}, '${s.fact.bootId}',
            now() - interval '${s.fact.receivedAgo ?? '0 seconds'}', now() - interval '${s.fact.receivedAgo ?? '0 seconds'}');`
 		: '';
+	const rs = s.resources;
+	const rcols = rs ? Object.keys(rs.values) : [];
+	const rq = (v: string | number): string =>
+		typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`;
+	const resources = rs
+		? `INSERT INTO sakuraops.host_resources (host_id, command_id, status, error_code, ${rcols.join(', ')}, observed_at, received_at)
+   VALUES (hr.host_id, sr.command_id, '${rs.status}', ${rs.errorCode ? `'${rs.errorCode}'` : 'NULL'}, ${rcols.map((c) => rq((rs.values as Record<string, string | number>)[c] as string | number)).join(', ')},
+           now() - interval '${rs.receivedAgo ?? '0 seconds'}', now() - interval '${rs.receivedAgo ?? '0 seconds'}');`
+		: '';
 	ownerSql(`
 DO $do$
 DECLARE
@@ -189,7 +210,7 @@ BEGIN
   SELECT digest INTO pd FROM sakuraops.plans WHERE id = hr.plan_id;
   env := jsonb_build_object('command_id', sr.command_id, 'plan_id', hr.plan_id, 'host_id', hr.host_id, 'agent_id', aid, 'step_id', sr.step_id,
     'key_id', 'ed25519:' || repeat('0', 32), 'plan_digest', pd, 'expires_at', to_char(exp AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-    'action_id', '${s.action}', 'action_version', 1, 'timeout_seconds', 10);
+    'action_id', '${s.action}', 'action_version', ${s.actionVersion ?? 1}, 'timeout_seconds', 10);
   envb := convert_to(env::text, 'UTF8');
   INSERT INTO sakuraops.commands (command_id, step_run_id, host_run_id, plan_id, host_id, agent_id, fence, envelope, signature, key_id, envelope_digest, expires_at, created_at)
   VALUES (sr.command_id, sr.id, hr.id, hr.plan_id, hr.host_id, aid, hr.fence, envb, decode(repeat('00', 64), 'hex'), 'ed25519:' || repeat('0', 32),
@@ -203,6 +224,7 @@ BEGIN
   INSERT INTO sakuraops.command_events (command_id, seq, kind, payload, received_at) VALUES (sr.command_id, 2, 'result', '${payload}'::jsonb, now());
   UPDATE sakuraops.commands SET status = '${status}', reason = ${reason}, finished_at = now(), result_seq = 2 WHERE command_id = sr.command_id;
   ${fact}
+  ${resources}
   UPDATE sakuraops.step_runs SET state = '${status}', reason = ${reason}, updated_at = now() WHERE id = sr.id;
   UPDATE sakuraops.host_runs SET state = '${status}', reason = ${reason}, finished_at = now(), lease_owner = NULL, lease_until = NULL WHERE id = hr.id;
   UPDATE sakuraops.runs SET state = '${status}', finished_at = now() WHERE id = '${runId}';

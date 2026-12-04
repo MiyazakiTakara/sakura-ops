@@ -278,7 +278,7 @@ test.describe('admin: environment, lifecycle, groups', () => {
 	}) => {
 		const host = await withApi(playwright, baseURL, (api) => makeHost(api));
 		await signIn(page, authCreds(), `/servers/${host.id}`);
-		await expect(page.getByTestId('host-profile')).toContainText('linux-basic@1');
+		await expect(page.getByTestId('host-profile')).toContainText('linux-basic@2');
 	});
 
 	test('retire needs the typed alias; afterwards nothing can change and the list hides it', async ({
@@ -455,8 +455,8 @@ test.describe('group-scoped viewer', () => {
 			await v.page.getByRole('link', { name: visible.alias }).click();
 			await expect(v.page.getByRole('heading', { level: 1, name: visible.alias })).toBeVisible();
 			await expect(v.page.getByRole('group', { name: 'Akcje serwera' })).toHaveCount(0);
-			// No action buttons. The only button is the read-only "Odśwież" of the facts card (NEXT-022), which writes nothing.
-			await expect(v.page.getByRole('main').getByRole('button')).toHaveCount(1);
+			// No action buttons. The only buttons are the read-only "Odśwież" of the facts card (NEXT-022) and of the resources card (NEXT-030), which write nothing.
+			await expect(v.page.getByRole('main').getByRole('button')).toHaveCount(2);
 			await expect(
 				v.page.getByTestId('host-facts').getByRole('button', { name: 'Odśwież' })
 			).toBeVisible();

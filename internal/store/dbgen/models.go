@@ -251,6 +251,29 @@ type SakuraopsHostGroupMember struct {
 	AddedBy pgtype.UUID
 }
 
+type SakuraopsHostResource struct {
+	HostID              pgtype.UUID
+	CommandID           pgtype.UUID
+	Status              string
+	ErrorCode           pgtype.Text
+	MemTotalBytes       pgtype.Int8
+	MemAvailableBytes   pgtype.Int8
+	SwapTotalBytes      pgtype.Int8
+	SwapUsedBytes       pgtype.Int8
+	Load1Milli          pgtype.Int8
+	Load5Milli          pgtype.Int8
+	Load15Milli         pgtype.Int8
+	CpuCount            pgtype.Int4
+	CpuModel            pgtype.Text
+	UptimeSeconds       pgtype.Int8
+	DiskMaxUsedPercent  pgtype.Int2
+	DiskMaxUsedMount    pgtype.Text
+	DiskMountsCount     pgtype.Int4
+	InodeMaxUsedPercent pgtype.Int2
+	ObservedAt          pgtype.Timestamptz
+	ReceivedAt          pgtype.Timestamptz
+}
+
 type SakuraopsHostRun struct {
 	ID            pgtype.UUID
 	RunID         pgtype.UUID
