@@ -123,6 +123,14 @@ type canonDoc struct {
 	} `json:"steps"`
 }
 
+// refsOrActions prefers the version-qualified references (the stored ids alone cannot tell versions of one action apart).
+func refsOrActions(r VersionRow) []string {
+	if len(r.ActionRefs) > 0 {
+		return r.ActionRefs
+	}
+	return r.Actions
+}
+
 func availability(m task.SimulatorMode, actions []string) Availability {
 	ok, reason := task.AvailabilityFor(m)(actions)
 	if reason == task.ReasonSimulatorDisabled {
@@ -154,7 +162,7 @@ func viewOfCanonical(m task.SimulatorMode, canonical []byte, digest, risk string
 	}
 	v := DefinitionView{
 		Slug: doc.Metadata.ID, Version: doc.Metadata.Version, Name: doc.Metadata.Name, Description: doc.Metadata.Description,
-		Digest: digest, Risk: risk, Capabilities: append([]string{}, caps...), Availability: availability(m, actions),
+		Digest: digest, Risk: risk, Capabilities: append([]string{}, caps...), Availability: availability(m, task.ActionRefsOf(canonical)),
 		Inputs: []InputView{}, Steps: make([]StepView, 0, len(doc.Steps)), Document: full,
 	}
 	names := make([]string, 0, len(doc.Inputs))

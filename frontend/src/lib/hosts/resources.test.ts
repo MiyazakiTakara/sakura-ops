@@ -9,6 +9,7 @@ import {
 	loadText,
 	memoryUsed,
 	MISSING,
+	needsLinuxBasicV2,
 	observationState,
 	partialReason,
 	swapUsed,
@@ -129,5 +130,15 @@ describe('run screen rows of a linux.resources result', () => {
 			'częściowy',
 			'żaden system plików nie podaje liczby i-węzłów (inodes_unsupported)'
 		]);
+	});
+});
+
+describe('a host on an older linux-basic', () => {
+	it('is told it needs linux-basic version 2, and nothing is claimed for other profiles', () => {
+		expect(needsLinuxBasicV2({ slug: 'linux-basic', version: 1 })).toBe(true);
+		expect(needsLinuxBasicV2({ slug: 'linux-basic', version: 2 })).toBe(false);
+		expect(needsLinuxBasicV2({ slug: 'linux-basic', version: 3 })).toBe(false);
+		expect(needsLinuxBasicV2({ slug: 'team-base', version: 1 })).toBe(false);
+		expect(needsLinuxBasicV2(undefined)).toBe(false);
 	});
 });

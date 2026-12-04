@@ -21,10 +21,15 @@
 		timesText,
 		ttlText,
 		uptimeText,
-		MISSING
+		MISSING,
+		needsLinuxBasicV2
 	} from './resources';
 
-	let { auth, hostId }: { auth: AuthStore; hostId: string } = $props();
+	let {
+		auth,
+		hostId,
+		profile
+	}: { auth: AuthStore; hostId: string; profile?: { slug: string; version: number } } = $props();
 
 	// svelte-ignore state_referenced_locally
 	const store = new ResourceStore<HostResources>(async () =>
@@ -60,6 +65,13 @@
 			busy={store.refreshing}
 			onretry={() => store.refresh()}
 		/>
+	{:else if !res.collected && needsLinuxBasicV2(profile)}
+		<p class="acc-lead" data-testid="resources-needs-profile">
+			Ten serwer ma profil <code>{profile?.slug}@{profile?.version}</code>, który nie obejmuje
+			zadania „Sprawdź zasoby”. Wymaga profilu <code>linux-basic</code> w wersji 2: administrator z
+			uprawnieniem zarządzania politykami przypisuje go (z potwierdzeniem hasła) poleceniem API
+			<code>PUT /api/v1/hosts/{hostId}/profile</code>; interfejs nie ma jeszcze tej akcji.
+		</p>
 	{:else if !res.collected}
 		<p class="acc-lead" data-testid="resources-none">
 			Nie zebrano jeszcze zasobów tego serwera. Uruchom zadanie „Sprawdź zasoby” (linux-resources);

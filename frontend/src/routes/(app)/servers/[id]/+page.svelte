@@ -267,7 +267,7 @@
 
 			{#key h.id}<HostFactsCard {auth} hostId={h.id} />{/key}
 
-			{#key h.id}<HostResourcesCard {auth} hostId={h.id} />{/key}
+			{#key h.id}<HostResourcesCard {auth} hostId={h.id} profile={h.profile} />{/key}
 
 			{#if canGroups}
 				{#key h.id}<HostHistory {auth} hostId={h.id} />{/key}

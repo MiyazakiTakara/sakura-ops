@@ -73,3 +73,12 @@ export const timesText = (r: ObservedResources): { observed: string; received: s
 	observed: formatDate(r.observedAt),
 	received: formatDate(r.receivedAt)
 });
+
+/**
+ * The built-in profile `linux-basic` pins `linux-resources` from its version 2; a host still pinned to an older version of it (every host
+ * created before NEXT-030) cannot plan the task, so "run the task" would be a dead end. Only this known case is recognised: for any other
+ * profile the pinned tasks are not known to this card, and nothing is claimed.
+ */
+export function needsLinuxBasicV2(profile: { slug: string; version: number } | undefined): boolean {
+	return profile !== undefined && profile.slug === 'linux-basic' && profile.version < 2;
+}

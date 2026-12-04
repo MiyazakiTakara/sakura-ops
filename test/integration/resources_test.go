@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -90,6 +91,97 @@ func TestResourcesTaskVersion1IsFrozenAndNotPlannableOnANewHost(t *testing.T) {
 	}
 	if n := d.e.count(`SELECT count(*) FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id WHERE p.slug = 'linux-basic'`); n != 2 {
 		t.Errorf("linux-basic versions: %d", n)
+	}
+}
+
+// A host created before NEXT-030 is pinned to linux-basic version 1, which does not pin linux-resources version 2. The documented upgrade is the
+// existing PUT /api/v1/hosts/{id}/profile (policy.manage, reauth, If-Match): until it is made the plan is refused by the profile; afterwards the
+// plan and the run succeed with a real agent and the observation is stored.
+func TestHostOnLinuxBasicV1UpgradesToV2ThenRunsResources(t *testing.T) {
+	d := newDelWorld(t)
+	_, cfg := d.agentDir(t, nil)
+	patchAgentConfig(t, cfg, func(m map[string]any) {
+		m["allow"] = []any{map[string]any{"action_id": "linux.resources", "version": 2}}
+	})
+	gw := d.startGateway(t)
+	ag := d.startAgent(t, cfg)
+	d.waitConn(t, 30*time.Second, "online", status("online"))
+	d.startWorker(t, "w-res-up", nil)
+	defer func() {
+		if t.Failed() {
+			t.Logf("gateway:\n%s\nagent:\n%s", gw.logs.String(), ag.logs.String())
+		}
+	}()
+	admin := d.e.adminSession()
+	v1, v2 := d.e.basicV(admin, 1), d.e.basicV(admin, 2)
+	pin := func(versionID string) apitypes.Host {
+		t.Helper()
+		r := d.e.getHost(admin, d.host.Id)
+		if r.code != 200 {
+			t.Fatalf("host: %d %s", r.code, r.body)
+		}
+		a := d.e.assign(admin, d.host.Id, etag(r), versionID)
+		if a.code != 200 {
+			t.Fatalf("assign: %d %s", a.code, a.body)
+		}
+		return decode[apitypes.Host](t, a)
+	}
+	if h := pin(v1.Id); h.Profile == nil || h.Profile.Version != 1 {
+		t.Fatalf("the host must be on version 1: %+v", h.Profile)
+	}
+	// On version 1 the profile does not pin the task: refused, and no card hint can make it work.
+	if r := d.e.postPlan(d.bob, planBodyV("linux-resources", 2, nil, d.host.Id)); r.code != 422 || r.errCode() != "task_not_in_profile" {
+		t.Fatalf("v2 task on a v1 profile: %d %s", r.code, r.body)
+	}
+	// Version 1 of the task is pinned by that profile but is not runnable: not in the catalog as runnable, and not plannable (no agent has @1).
+	if r := d.e.postPlan(d.bob, planBodyV("linux-resources", 1, nil, d.host.Id)); r.code == 201 {
+		t.Fatalf("task v1 must not be plannable: %s", r.body)
+	}
+	if h := pin(v2.Id); h.Profile == nil || h.Profile.Version != 2 {
+		t.Fatalf("the host must be on version 2: %+v", h.Profile)
+	}
+	run := d.run(d.mustPlanResources().Id)
+	done := d.waitRun(t, run.Id, 60*time.Second, "succeeded", "failed", "partial", "cancelled")
+	if done.State != "succeeded" {
+		t.Fatalf("run %s", done.State)
+	}
+	if n := d.count(`SELECT count(*) FROM sakuraops.host_resources WHERE host_id = $1`, d.host.Id); n != 1 {
+		t.Fatalf("observation rows: %d", n)
+	}
+}
+
+// The catalog is version-aware: linux-resources version 1 (design entry, no agent implements it) is not runnable, version 2 is.
+func TestCatalogShowsLinuxResourcesV1NotRunnable(t *testing.T) {
+	e := newRBACEnv(t, authOpts{})
+	e.give("bob", "viewer", "allow", "")
+	bob := e.mustLogin("bob", bobPW)
+	for v, want := range map[int]bool{1: false, 2: true} {
+		r := e.as(bob, "GET", fmt.Sprintf("/api/v1/tasks/linux-resources/versions/%d", v), nil)
+		if r.code != 200 {
+			t.Fatalf("v%d: %d %s", v, r.code, r.body)
+		}
+		got := decode[apitypes.TaskVersion](t, r).Definition
+		if got.Availability.Runnable != want {
+			t.Errorf("version %d runnable = %v, want %v", v, got.Availability.Runnable, want)
+		}
+	}
+	r := e.as(bob, "GET", "/api/v1/tasks/linux-resources", nil)
+	var tv struct {
+		Versions []struct {
+			Version      int `json:"version"`
+			Availability struct {
+				Runnable bool `json:"runnable"`
+			} `json:"availability"`
+		} `json:"versions"`
+	}
+	_ = json.Unmarshal(r.body, &tv)
+	if len(tv.Versions) != 2 {
+		t.Fatalf("versions: %s", r.body)
+	}
+	for _, v := range tv.Versions {
+		if v.Availability.Runnable != (v.Version == 2) {
+			t.Errorf("version list: %d runnable=%v", v.Version, v.Availability.Runnable)
+		}
 	}
 }
 
@@ -367,6 +459,27 @@ func TestHostResourcesTableInvariantsAndGrants(t *testing.T) {
 	// The control: a succeeded linux.resources command of this host is accepted by the same statement.
 	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, freshResources); err != nil {
 		t.Errorf("a succeeded linux.resources command of this host: %s", describe(err))
+	}
+	// Version rule: a succeeded linux.resources command whose signed envelope names version 1 (the frozen design entry) is refused. The
+	// envelope of factsCmd is rewritten by the owner with the commands triggers off, so that ONLY this trigger can say no.
+	su := d.e.c.superConn(t, d.e.db)
+	rewrite := func(version string) {
+		t.Helper()
+		q := `BEGIN; ALTER TABLE sakuraops.commands DISABLE TRIGGER USER; UPDATE sakuraops.commands SET envelope = convert_to(jsonb_set(jsonb_set(convert_from(envelope, 'UTF8')::jsonb, '{action_id}', '"linux.resources"'), '{action_version}', '` + version + `')::text, 'UTF8') WHERE command_id = '` + factsCmd + `'; ALTER TABLE sakuraops.commands ENABLE TRIGGER USER; COMMIT`
+		if _, err := su.Exec(ctx, q); err != nil {
+			t.Fatal(describe(err))
+		}
+	}
+	rewrite("1")
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, factsCmd); pgCode(err) != "23000" || !strings.Contains(err.Error(), "linux.resources@2") {
+		t.Errorf("a linux.resources@1 command as the source: %v", err)
+	}
+	rewrite("2")
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, factsCmd); err != nil {
+		t.Errorf("the same command naming version 2 is accepted (control): %s", describe(err))
+	}
+	if _, err := gw.Exec(ctx, `UPDATE sakuraops.host_resources SET command_id = $1`, freshResources); err != nil {
+		t.Errorf("back to the real command: %s", describe(err))
 	}
 	// Content and shape rules (each statement alone violates exactly one rule).
 	for name, set := range map[string]string{

@@ -51,7 +51,18 @@ func (m SimulatorMode) Enabled() bool { return m == SimulatorLab }
 // linux.facts) and linux.resources (NEXT-030) are accepted; every other real adapter is added here by the change that ships and
 // tests it, never earlier. The agent's own registry (internal/agent/action) must register exactly
 // the actions accepted here; TestAcceptedActionsMatchTheAgentRegistry keeps the two together.
+//
+// An entry is either a bare action id (a stored `actions` list: any version of the id) or "id@version" (ActionRefsOf: only that version).
+// The reference form is what the catalog and the profile views use, so that linux.resources@1 (a design entry no agent implements) is not
+// shown as runnable while linux.resources@2 is.
 func acceptedAction(id string) bool {
+	if i := strings.LastIndexByte(id, '@'); i > 0 {
+		switch id {
+		case "agent.ping@1", "agent.version@1", "linux.facts@1", "linux.resources@2", SimulatorEchoID + "@1":
+			return true
+		}
+		return false
+	}
 	switch id {
 	case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts", "linux.resources":
 		return true

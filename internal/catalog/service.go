@@ -421,7 +421,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]Summary, string, err
 	out := make([]Summary, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Summary{Slug: r.Slug, Source: r.Source, Name: r.Name, LatestVersion: r.Version, Digest: r.Digest, Risk: r.Risk,
-			Availability: availability(s.cfg.Simulator, r.Actions), Retired: r.Retired, PublishedAt: r.PublishedAt})
+			Availability: availability(s.cfg.Simulator, refsOrActions(r)), Retired: r.Retired, PublishedAt: r.PublishedAt})
 	}
 	return out, next, nil
 }
@@ -436,7 +436,7 @@ func (s *Service) GetTask(ctx context.Context, slug string) (TaskView, error) {
 		Versions: make([]VersionSummary, 0, len(rows))}
 	for _, r := range rows {
 		v.Versions = append(v.Versions, VersionSummary{Version: r.Version, Name: r.Name, Digest: r.Digest, Risk: r.Risk,
-			Capabilities: append([]string{}, r.Capabilities...), Availability: availability(s.cfg.Simulator, r.Actions), PublishedAt: r.PublishedAt, PublishedBy: r.PublishedBy})
+			Capabilities: append([]string{}, r.Capabilities...), Availability: availability(s.cfg.Simulator, refsOrActions(r)), PublishedAt: r.PublishedAt, PublishedBy: r.PublishedBy})
 	}
 	return v, nil
 }

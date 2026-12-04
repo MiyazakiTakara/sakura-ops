@@ -32,9 +32,25 @@ scalars), so it is a contract change for the owner to decide, not part of this P
 `observed_at`, `adapter_id`, `adapter_version`). New published versions of the task and of the profile carry it: `builtin/tasks/linux-resources-v2.yaml`
 (task `linux-resources` version 2, step `linux.resources@2`) and `builtin/profiles/linux-basic-v2.json` (profile `linux-basic` version 2, pinning task
 version 2; a new host gets the latest profile version, an existing host keeps the version it is pinned to until the owner changes it). The agent implements and
-registers `@2` only; the hub stores an observation from `@2` only (gateway, SQL trigger). Consequences, stated plainly: the catalog's availability is by action id
-(`task.Availability`), so task `linux-resources` version 1 also reads as "runnable" in the catalog, but no agent reports `linux.resources@1`, so planning it is refused
-with 424 `capability_missing`; use version 2. Builtin versions are loaded in ascending order per task and profile (`catalog.LoadBuiltins`,
+registers `@2` only; the hub stores an observation from `@2` only (gateway, SQL trigger). Availability is now version-aware and computed only (no published version or stored row changes): the catalog and the profile views derive `id@version` references from
+the stored canonical document (`task.ActionRefsOf`) and accept `linux.resources@2` but not `@1`, so task `linux-resources` version 1 is shown as not runnable
+(`adapter_not_accepted`) and version 2 as runnable. Stored `actions` still list ids only, and the plan, run and signer paths keep their id-level check; for them `@1`
+is refused anyway (no agent reports it: 424 `capability_missing`).
+
+**Upgrade of existing hosts.** A host created before NEXT-030 is pinned to profile `linux-basic` version 1, which does not pin `linux-resources` version 2; nothing moves
+it automatically (a new profile version moves no host). For such a host planning task version 2 is refused with 422 `task_not_in_profile`, and the host card says it
+needs `linux-basic` version 2 (there is no assign dialog in the UI yet). The step, as an administrator with `policy.manage`, after a fresh password confirmation
+(`POST /api/v1/auth/reauth`) and with the host's current `ETag`:
+
+```
+GET  /api/v1/hosts/{id}                      -> note the ETag header
+GET  /api/v1/profiles/linux-basic/versions/2 -> note "id" (the profile version id)
+PUT  /api/v1/hosts/{id}/profile              If-Match: <ETag>
+     {"profile_version_id": "<id of linux-basic version 2>"}
+```
+
+The call bumps the host's `policy_rev` and is audited (`host.profile_assign`). Covered by `TestHostOnLinuxBasicV1UpgradesToV2ThenRunsResources` (host on version 1,
+plan refused, assign version 2, plan and run succeed, observation stored). The agent must also list `linux.resources` version 2 in its `allow`. Builtin versions are loaded in ascending order per task and profile (`catalog.LoadBuiltins`,
 `profiles.LoadBuiltins`), because the store refuses a version that is not greater than every published one and `linux-resources-v2.yaml` sorts before
 `linux-resources.yaml` by file name.
 
