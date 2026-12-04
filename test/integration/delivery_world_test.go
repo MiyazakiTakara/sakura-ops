@@ -146,8 +146,11 @@ type lossy struct {
 
 func (l *lossy) MarkOffered(ctx context.Context, agentID, instanceID string, epoch uint64, commandID string, margin time.Duration) (bool, error) {
 	ok, err := l.Commands.MarkOffered(ctx, agentID, instanceID, epoch, commandID, margin)
-	if ok && err == nil && l.offered != nil {
-		l.offeredOnce.Do(func() { close(l.offered) })
+	l.mu.Lock()
+	ch := l.offered
+	l.mu.Unlock()
+	if ok && err == nil && ch != nil {
+		l.offeredOnce.Do(func() { close(ch) })
 	}
 	return ok, err
 }
@@ -166,12 +169,12 @@ func (l *lossy) ApplyAck(ctx context.Context, agentID string, a server.AckReport
 
 func (l *lossy) ApplyEvent(ctx context.Context, agentID string, e server.EventReport) (server.EventOutcome, error) {
 	l.mu.Lock()
-	all, noAck, hold := l.swallowAll, l.noResultAck, l.holdEventsUntilOffer
+	all, noAck, hold, ch := l.swallowAll, l.noResultAck, l.holdEventsUntilOffer, l.offered
 	l.events++
 	l.mu.Unlock()
-	if hold && l.offered != nil {
+	if hold && ch != nil {
 		select {
-		case <-l.offered:
+		case <-ch:
 		case <-ctx.Done():
 			return server.EventOutcome{}, ctx.Err()
 		}
