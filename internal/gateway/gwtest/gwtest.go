@@ -224,7 +224,11 @@ func (c *FakeChecker) Set(serial string, s revocation.Status) {
 }
 
 // SetHost changes the host id the registry reports for an agent (a certificate that names another host than the registry).
-func (c *FakeChecker) SetHost(agentID, hostID string) { c.mu.Lock(); c.hostOf[agentID] = hostID; c.mu.Unlock() }
+func (c *FakeChecker) SetHost(agentID, hostID string) {
+	c.mu.Lock()
+	c.hostOf[agentID] = hostID
+	c.mu.Unlock()
+}
 
 // Fail makes every lookup return an error (a registry outage).
 func (c *FakeChecker) Fail(v bool) { c.mu.Lock(); c.failing = v; c.mu.Unlock() }
