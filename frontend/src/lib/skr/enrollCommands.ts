@@ -9,6 +9,11 @@ import type { SkrContext } from './context';
 import type { CommandOutput, CommandSpec, OutLine } from './registry';
 import { UUID } from './registry';
 import { sanitizeLine } from './text';
+import { toConfig, toEnrollment } from '../api/enrollments';
+import { toHost } from '../api/hosts';
+import { checkAlias } from '../hosts/model';
+import { releaseGuide } from '../enroll/messages';
+import { buildCommands, MISSING_LABEL } from '../enroll/model';
 
 interface Enrollment {
 	id: string;
@@ -161,6 +166,50 @@ function show(e: Enrollment): OutLine[] {
 
 export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 	{
+		path: ['enrollment', 'add-host'],
+		summary:
+			'Krok 1 kreatora „Dodaj serwer”: rejestruje serwer bez agenta (POST /api/v1/hosts). Dalej: enrollment create <serwer>.',
+		args: [
+			{
+				name: 'alias',
+				help: 'alias serwera (litery ASCII, cyfry, kropka, myślnik)',
+				required: true,
+				kind: 'word'
+			}
+		],
+		options: [{ name: 'env', value: 'lab|prod', help: 'środowisko (domyślnie lab)' }],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const alias = checkAlias(a.alias as string);
+			if (!alias.ok) return bad(alias.message);
+			const env = a.env ?? 'lab';
+			if (env !== 'lab' && env !== 'prod') return bad('--env: lab albo prod.');
+			const r = await apiPost(
+				ctx,
+				'/api/v1/hosts',
+				{ alias: alias.value, description: '', env, tags: [] },
+				toHost
+			);
+			if (!r.ok) {
+				if (r.kind === 'api' && r.status === 409 && r.code === 'alias_taken')
+					return bad('Ten alias jest już zajęty (aliasy są zajęte na stałe).');
+				return refusal('enrollment add-host', r);
+			}
+			return ok(
+				[
+					{ text: 'Serwer zarejestrowany (oczekuje na agenta).', tone: 'ok' },
+					kv('Identyfikator serwera:', r.data.id),
+					kv('Alias:', r.data.alias),
+					kv('Środowisko:', r.data.env),
+					{ text: `Dalej: enrollment create ${r.data.id}`, tone: 'muted' }
+				],
+				'Serwer zarejestrowany.'
+			);
+		}
+	},
+	{
 		path: ['enrollment', 'create'],
 		summary:
 			'Wystawia jednorazowe zaproszenie do rejestracji agenta dla serwera (POST /api/v1/enrollments). Token jest pokazany RAZ.',
@@ -197,7 +246,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 						tone: 'warn'
 					},
 					{
-						text: 'Na serwerze: sakuraops-agent enroll -config ... -controller ... -controller-ca ... -invite-id <identyfikator> -token-file <plik>',
+						text: `Polecenie dla serwera (bez tokenu) pokaże: enrollment command ${r.data.enrollment.id}`,
 						tone: 'muted'
 					}
 				],
@@ -247,6 +296,81 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 			return ok(
 				show(r.data),
 				`Zgłoszenie: ${ENROLLMENT_STATE_LABEL[r.data.state] ?? r.data.state}.`
+			);
+		}
+	},
+	{
+		path: ['enrollment', 'command'],
+		summary:
+			'Pokazuje polecenia do uruchomienia na serwerze (najpierw --check, potem instalacja) zbudowane z danych huba (GET /api/v1/enrollment-config). Bez tokenu: instalator prosi o niego na terminalu.',
+		args: [{ name: 'id', help: 'identyfikator zgłoszenia (UUID)', required: true, kind: 'id' }],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const id = (a.id as string).toLowerCase();
+			if (!UUID.test(id)) return BAD_ID;
+			const e = await apiGet(ctx, `/api/v1/enrollments/${id}`, toEnrollment);
+			if (!e.ok) return refusal('enrollment command', e);
+			if (e.data.state !== 'issued')
+				return bad(
+					`To zaproszenie ma stan „${ENROLLMENT_STATE_LABEL[e.data.state] ?? e.data.state}”: polecenie dotyczy tylko zaproszenia czekającego na agenta. Wystaw nowe: enrollment create <serwer>.`
+				);
+			const c = await apiGet(ctx, '/api/v1/enrollment-config', toConfig);
+			if (!c.ok) return refusal('enrollment command', c);
+			const cmd = buildCommands(c.data, e.data.hostId, e.data.id);
+			const lines: OutLine[] = [];
+			const block = (title: string, text: string | null, missing: string[]): void => {
+				lines.push({ text: title, tone: 'ok' });
+				if (text === null) {
+					lines.push({
+						text: `Niepełne: hub nie ma wartości (${missing.map((m) => MISSING_LABEL[m] ?? m).join(', ')}). Nie pokazuję polecenia z lukami.`,
+						tone: 'error'
+					});
+					return;
+				}
+				for (const l of text.split('\n')) lines.push({ text: l });
+			};
+			block('1. Sprawdzenie (niczego nie zmienia):', cmd.check, cmd.missingForCheck);
+			lines.push({ text: '' });
+			block('2. Instalacja i rejestracja:', cmd.install, cmd.missing);
+			lines.push({ text: '' });
+			lines.push({
+				text: 'Token nie jest częścią polecenia: instalator zapyta o niego na terminalu (bez echa). Odcisk klucza odczytaj z konsoli serwera i zatwierdź: enrollment approve <id> <odcisk>.',
+				tone: 'muted'
+			});
+			for (const n of cmd.notes) lines.push({ text: n, tone: 'warn' });
+			return {
+				ok: cmd.install !== null,
+				lines,
+				summary: cmd.install !== null ? 'Polecenia gotowe.' : 'Polecenia niepełne.'
+			};
+		}
+	},
+	{
+		path: ['enrollment', 'release'],
+		summary:
+			'Pokazuje, jak zweryfikować wydanie przed instalacją: identyfikator klucza wydania i skrót weryfikatora z konfiguracji huba albo informację, że ich nie skonfigurowano.',
+		args: [],
+		permission: 'enrollment.manage',
+		needsSession: true,
+		async run(_a, ctx) {
+			if (ctx.host.mode !== 'signed_in') return NEEDS_LOGIN;
+			const c = await apiGet(ctx, '/api/v1/enrollment-config', toConfig);
+			if (!c.ok) return refusal('enrollment release', c);
+			const g = releaseGuide(c.data);
+			const lines: OutLine[] = [
+				{ text: g.keyStatement, tone: g.keyConfigured ? 'ok' : 'warn' },
+				{ text: g.verifierStatement, tone: g.verifierConfigured ? 'ok' : 'warn' },
+				{ text: '' },
+				{ text: 'Na serwerze (nic nie zmieniają):' },
+				...g.commands.map((l): OutLine => ({ text: `  ${l}` })),
+				{ text: '' },
+				...g.compare.map((l): OutLine => ({ text: l, tone: 'muted' }))
+			];
+			return ok(
+				lines,
+				g.keyConfigured ? 'Klucz wydania skonfigurowany.' : 'Brak klucza wydania w konfiguracji.'
 			);
 		}
 	},

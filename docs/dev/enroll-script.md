@@ -186,7 +186,7 @@ The token is read by the agent from the terminal, or from a private copy (0600, 
 
 ## Known limits
 
-* Not a package upgrade tool. No certificate renewal or revoke (NEXT-027). No panel wizard (NEXT-026).
+* Not a package upgrade tool. No certificate renewal or revoke (NEXT-027). The panel wizard that builds this script's command line from the hub's data is [add-server-wizard.md](add-server-wizard.md) (NEXT-026); the script itself is unchanged.
 * The verifier is trusted as given unless `--verifier-sha256` is used.
 * Two administrators or tools running it concurrently are serialised by the lock; another tool editing `/etc/sakuraops` during a run is not defended against beyond the atomic rename.
 * The release directory is copied wholesale (at most 40 files); a large release directory costs disk in `/var/tmp` (the 64 MiB free-space check is a floor, not a computation).

@@ -1203,6 +1203,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/enrollment-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public values the host command of the "Add server" wizard is built from
+         * @description Needs `enrollment.manage` globally; session only. Read-only and additive. Returns what the operator configured in the
+         *     hub's enrollment information file (`-enrollment-info-file`): the enrollment listener URL, the gateway address and TLS name,
+         *     the SHA-256 fingerprints of the two CA certificates the host must pin, the public command-signing keys, the release key id,
+         *     the SHA-256 of the release verifier and the minimum release version. Every value is public and none is a secret (no token,
+         *     no private key, no password). A value that is not configured is ABSENT (never a default, never invented); `missing` names
+         *     what the install command lacks and `command_ready` is true only when nothing is missing. Without the file every value is
+         *     absent. Never cached.
+         */
+        get: operations["getEnrollmentConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/enrollments": {
         parameters: {
             query?: never;
@@ -2308,6 +2334,33 @@ export interface components {
             certificates_revoked: number;
             /** @description The host's policy revision after the bump. */
             host_policy_rev: number;
+        };
+        EnrollmentConfigTrustKey: {
+            key_id: string;
+            /** @description The 32 raw bytes of the Ed25519 public key as lower-case hex. Public. */
+            public_key: string;
+        };
+        EnrollmentConfig: {
+            /** @description Where the host reaches the enrollment listener (`--controller`). */
+            controller_url?: string;
+            /** @description SHA-256 of the CA certificate file the host must pass as `--controller-ca`; compare it with the file on the host. */
+            controller_ca_sha256?: string;
+            /** @description `--gateway-address`. */
+            gateway_address?: string;
+            /** @description `--gateway-server-name`. */
+            gateway_server_name?: string;
+            gateway_ca_sha256?: string;
+            /** @description The command-signing public keys the host pins (`--trust-key ID=HEX`). Absent or empty when not configured. */
+            trust_keys?: components["schemas"]["EnrollmentConfigTrustKey"][];
+            /** @description The release key id (`--release-key-id`). ABSENT before the key ceremony: the panel then says so and does not invent one. */
+            release_key_id?: string;
+            /** @description SHA-256 of the `sakuraops-release` verifier binary (`--verifier-sha256`). Absent when not configured. */
+            verifier_sha256?: string;
+            /** @description The lowest acceptable release version (`--min-version`, anti-downgrade). */
+            min_version?: string;
+            /** @description True only when `missing` is empty. Whether the install command can be shown as complete. */
+            command_ready: boolean;
+            missing: ("controller_url" | "gateway_address" | "gateway_server_name" | "trust_keys" | "min_version")[];
         };
         /**
          * @description `issued` (token not yet used), `claimed` and `pending_verification` (a key was claimed; waiting for the operator),
@@ -5129,6 +5182,29 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getEnrollmentConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configured values, possibly none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentConfig"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

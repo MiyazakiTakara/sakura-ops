@@ -223,6 +223,11 @@
 					<dd data-testid="host-agent">
 						Agent: niezarejestrowany
 						<span class="hs-none">Ten serwer nie ma jeszcze zarejestrowanego agenta.</span>
+						{#if canManage && h.state === 'pending'}
+							<a href="/servers/add?host={encodeURIComponent(h.id)}" data-testid="resume-wizard">
+								Kontynuuj dodawanie (kreator)
+							</a>
+						{/if}
 					</dd>
 					<dt>Profil</dt>
 					<dd data-testid="host-profile">
