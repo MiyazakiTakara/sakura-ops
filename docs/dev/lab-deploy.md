@@ -314,8 +314,11 @@ What the design relies on, and what it does not claim:
 - No image vulnerability scan of the lab images (the existing scan covers `compose.dev.yaml`); no SBOM for them.
 - Not run (NOT RUN): a real Ubuntu 24.04 VM install, a real browser (CI uses a Go client with the same cookie rules), a real agent through the
   gateway with a valid client certificate (the existing gateway tests cover that path, not this deployment), any LAN client or opt-in address, a
-  real L4 proxy and its idle timeouts, an upgrade between two different releases (CI updates to a rebuild of the same source: a real image
-  rebuild and a real backup, but no schema change), a restore from a backup older than the images (the migrations run forward on start).
+  real L4 proxy and its idle timeouts, a restore from a backup older than the images (the migrations run forward on start).
+- An upgrade between two different releases is covered in CI since #128 by the job `Lab Upgrade Drill` (see "Upgrading from 99142e7" below): the release
+  the owner installed, installed with its own scripts on a disposable runner, then the documented update to the commit under test, then the documented
+  rollback. It is **not the owner's VM** (a runner with the same Docker engine requirement, loopback only, a throw-away secrets directory) and it is **not
+  a required check** (owner decision pending); a real VM update is still **NOT RUN**.
 
 ## Release manifests (lab-only image IDs)
 
@@ -496,6 +499,47 @@ release current. It prints the schema version (`sakuraops.goose_db_version`) bef
 shows the versions before and now, the services were not touched and still run the old release, and **restore is the rollback** (below); there is no
 `down` migration.
 
+### Upgrading from 99142e7 (the release installed on the owner's lab VM)
+
+`99142e7e31464e33704fac81c34f74cc0d65e5a6` is the release the owner installed with "First install (exact steps)"; the commit is pinned in one place,
+`deployment/compose/upgrade-baseline.txt`. To move that stack to a newer commit `NEWSHA` of `v2/native-agent-blueprint` (required checks green), run
+"Update to a new commit (exact steps)" above, unchanged:
+
+```
+cd /srv/sakuraops-lab/src && git fetch origin && git checkout NEWSHA && git rev-parse HEAD && git status --porcelain     # the last must print nothing
+export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
+#    For a LAN opt-in also export the SAKURAOPS_LAB_* bind, port and origin variables of "LAN opt-in" in this shell: without them the stack is recreated on loopback.
+scripts/lab-install.sh update --backup-dir /srv/sakuraops-lab/backups --expect-sha NEWSHA
+scripts/lab-install.sh verify --manifest-sha256 THE_NEW_HASH      # the hash `update` printed; store it off the VM
+```
+
+- **No new secret and no manual step.** The set of secret files, the compose variables and `lab-secrets.sh` are the same as in 99142e7 (the `enroll_*` files
+  of part C are already in your secrets directory). Do **not** run `lab-secrets.sh` again. The drill fails with "UPGRADE NEEDS A NEW SECRET" or "MANUAL STEP"
+  if a future commit changes that; if it ever does, this section lists the exact commands.
+- **What changes.** Certificate renewal (NEXT-027) is switched on: the `issuer` container is recreated with `-allowed-uid 10008,10005 -renew-uid 10005`, the
+  `gateway` container is recreated with the group `10011` and the read-only issuer socket directory and `-issuer-socket`, so an enrolled agent can renew its
+  certificate instead of expiring after the issuer's validity (7 days). The other services are recreated from the new images. The database migrates
+  forward: **schema version 28 before** (migration 00028 is the last one in 99142e7) and **the latest migration of NEWSHA after** (30 for 00030 at this
+  writing: `00029_cert_renewal.sql` and `00030_gateway_offer_host_lock.sql`; each later migration raises it; `update` prints both numbers).
+- **What does not change.** The CA, the signer key, the TLS certificates of the three listeners, every secret file (content, mode, owner), the users, hosts,
+  invites, agent identities and certificates, the administrator's password, the old manifest and the old images (kept under their tags). Agents that were
+  enrolled with 99142e7 keep their certificates and reconnect to the new gateway (their stream drops while the gateway restarts).
+- **Rollback.** Not `down -v`. From a checkout of the old commit (`git checkout 99142e7e31464e33704fac81c34f74cc0d65e5a6`) run `restore --from BACKUP
+  --project NEW --release 99142e7e3146 --manifest-sha256 THE_OLD_HASH` as in "Restore and rollback"; the restored project has schema version 28 and
+  everything that existed when the update started. The backup and the old release come from the `update` output.
+- **What CI proves, and what it does not.** The job `Lab Upgrade Drill` (`scripts/lab-upgrade-drill.sh`) does exactly this on a disposable runner: it
+  installs 99142e7 with its own scripts (build, `lab-secrets.sh`, install, bootstrap of the administrator, verify), seeds the administrator, a second user,
+  a host with a published task, an issued invite and a **real agent** (built from 99142e7) that enrolls through the enrollment process, is approved and
+  connects to the gateway; records the database rows, the signer public key, the issuer CA and the three TLS leaf certificates **as the running application
+  reports them**, and the sha256, mode and owner of every secret file; runs the update above with the same directories; and asserts: schema advanced to the
+  latest migration, every recorded row present, the administrator logs in with the old password, the invites are as they were, the identities reported by
+  the application and the secrets are unchanged, the old agent reconnected to the new gateway, the renewal path is enabled (the gateway renews, may not
+  issue; the enrollment process may issue, may not renew), the old manifest and all nine old images retained, the regular `lab-compose-check.sh` steps
+  (health, ports, hardening, secrets, networks, gateway TLS, enrollment) pass on the updated stack; then the rollback drill above into a new project
+  (old schema, old images, a host created after the update is absent). It does **not** prove: the owner's VM, an agent actually renewing (a certificate
+  reaches half of its life only after days; the renewal path is asserted at the issuer's socket and by the real-process integration tests), the browser UI,
+  or a LAN opt-in.
+
 ### Backup
 
 ```
@@ -514,7 +558,12 @@ secret** (0700 directory, 0600 files, never shared, never restored from an untru
 ### Restore and rollback (non-destructive)
 
 ```
-# Roll back to the previous release after a bad update: the backup the update printed, the release it printed (OLD = the 12-character id of the OLD release).
+# Roll back to the previous release after a bad update: the backup the update printed, the release it printed (OLD = the 12-character id of the OLD release,
+# OLDSHA = the full commit the update printed as "git checkout ...").
+# The restore runs from a checkout of the OLD release's own commit: the compose file of a newer commit can have other flags and mounts than the old images
+# understand (a restore from the newer checkout is refused, before anything is created, with exactly this instruction; the same refusal applies when the release's commit is not in this
+# clone, unless you add --skip-commit-check after checking out the matching files yourself).
+cd /srv/sakuraops-lab/src && git checkout OLDSHA && git status --porcelain     # the last must print nothing
 export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state SAKURAOPS_LAB_SECRETS_DIR=/srv/sakuraops-lab/secrets
 docker compose -f deployment/compose/compose.lab.yaml down        # optional; NEVER add -v: the old data volume stays. (Needs SAKURAOPS_LAB_TAG set to any release id.)
 export SAKURAOPS_LAB_PUBLIC_ORIGIN=https://127.0.0.1:19443 SAKURAOPS_LAB_PUBLIC_HOST=127.0.0.1:19443 SAKURAOPS_LAB_FRONT_PORT=19443 SAKURAOPS_LAB_GATEWAY_PORT=19444 SAKURAOPS_LAB_ENROLL_PORT=19447 SAKURAOPS_LAB_FRONT_HUB_PREFIX=10.250.98
@@ -580,8 +629,9 @@ not in the Compose job.
 | Release manifests against the REAL `lab-install.sh` with a fake `docker` and a throw-away git repository: manifest contents, modes, index, printed hash, reuse on a second build, dirty tree and wrong commit refused, state directory rules (inside the repo, relative, 0755, symlink), `verify` (matching, mismatch of a container or a one-shot, moved tag, missing image, wrong offline hash: all stop the stack and remove nothing), edited or loosened manifest, hostile pointer files, `restore --release` guards (unknown release, missing image, moved tag, wrong hash, edited manifest, corrupted dump) with no docker call that creates anything, every one of the ten containers compared (a mutation that skips one fails), a wrong offline hash refused without stopping, per-project pointers, manifests rewritten with a matching index but a missing, duplicated or foreign-tagged entry, an interrupted build explained and not repaired, a build that provably runs in a pristine export (HEAD asserted, temporary directory removed, no worktree left) and the bypasses of the clean-tree check (`.git/info/exclude`, a global excludes file, skip-worktree, assume-unchanged, `status.showUntrackedFiles=no`, a hidden change to a file compose runs), every `compose up`/`run` preceded by the image guard, `.env` ignored and refused, and a static check that the script has no `:local`, `:previous`, `docker tag`, `docker rmi` or unguarded `compose up` | `internal/labdeploy/release_test.go` | no | locally and in CI |
 | Install and bootstrap scripts: usage and refusals without docker (relative or in-repo backup directory, bad project name or tag, restore from a non-backup, bad user name, loose password file), no firewall/package/data-deleting commands in them, the owner table equals `lab-secrets.sh`, owner-provided UI certificate | `internal/labdeploy` | no | locally and in CI |
 | Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with EXACTLY the image IDs of the old release (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, original stack untouched**, the **release manifest** (modes 0700/0600, index hash, git sha, running image IDs equal the manifest, a retagged image, an edited or loosened manifest and a wrong offline hash each refused with the stack stopped and nothing removed, a dirty tree refused, `update` writes a second manifest and keeps the first, `restore --release OLD` starts exactly the old IDs, a manifest with a wrong hash and a missing image are refused), the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
+| Upgrade from the release the owner installed (`deployment/compose/upgrade-baseline.txt`) to the commit under test with the documented update, a real baseline agent, state, identity and secrets comparison, and the rollback drill | `scripts/lab-upgrade-drill.sh`, `test/labdeploy/labinfo`, `test/labdeploy/labapi`, job `Lab Upgrade Drill` (`.github/workflows/lab-upgrade.yml`) | yes | CI only; see the PR for the run |
 
-`Lab Compose` is a required check on `v2/native-agent-blueprint` (owner decision of 2026-12-03). `make lab-deploy-test` runs the docker-free tests and ShellCheck.
+`Lab Compose` is a required check on `v2/native-agent-blueprint` (owner decision of 2026-12-03). `Lab Upgrade Drill` is not (owner decision pending). `make lab-deploy-test` runs the docker-free tests and ShellCheck.
 
 ## Open questions for the owner
 
