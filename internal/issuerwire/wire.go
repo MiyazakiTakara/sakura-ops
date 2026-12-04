@@ -53,8 +53,11 @@ const (
 	CodeCertExpired        = "certificate_expired"
 	CodeRenewalTooEarly    = "renewal_too_early"
 	CodeRenewalKeyMismatch = "renewal_key_mismatch" // a renewal keeps the key; another key means a new enrollment
-	CodeInternal           = "internal_error"
-	maxRefusalCodeLength   = 64
+	// CodeRenewalNotExtending: the successor would not end strictly after the predecessor (the CA expires within the validity, or the validity
+	// was lowered). Not a revocation and not retryable soon: the agent backs off for a long time.
+	CodeRenewalNotExtending = "renewal_not_extending"
+	CodeInternal            = "internal_error"
+	maxRefusalCodeLength    = 64
 )
 
 // ErrFrame is a frame the protocol refuses (too large, empty, truncated).
