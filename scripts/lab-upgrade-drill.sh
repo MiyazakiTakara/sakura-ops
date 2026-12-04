@@ -118,7 +118,7 @@ tls_fp() { # PORT NAME -> the SHA-256 fingerprint of the leaf certificate the li
 }
 # The two PUBLIC files the update itself writes (NEXT-029b: the wizard's host command values and the signer's public key) are not part of "the secrets did
 # not change": they are filtered out of both snapshots and asserted separately after the update (no key, certificate or secret file is among them).
-new_public='public/(enrollment-info\.json|signer-public-key\.txt)'
+new_public='public/(enrollment-info\.json|signer-public-key\.txt|enrollment-agent-host\.txt)'
 secrets_stat() { sudo find "${sec}" -mindepth 1 -printf '%P %y %m %U %G\n' | grep -Ev "^${new_public} " | LC_ALL=C sort; }
 secrets_sha() { sudo sh -c 'cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum' _ "${sec}" | grep -Ev "  \./${new_public}\$"; }
 

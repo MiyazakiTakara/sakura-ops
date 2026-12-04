@@ -179,8 +179,8 @@ func TestEnrollInfoScriptLeavesOutWhatItCannotDeriveAndNeverWritesAValueTheHubRe
 			t.Errorf("a hostile value reached the file: %q in %s", bad, body)
 		}
 	}
-	if info.ControllerURL != "" || info.MinVersion != "" || info.ReleaseKeyID != "" || info.VerifierSHA != "" {
-		t.Errorf("a bad host, version, key id or hash must be left out, not written or guessed: %+v", info)
+	if info.ControllerURL != "https://127.0.0.1:8444" || info.MinVersion != "" || info.ReleaseKeyID != "" || info.VerifierSHA != "" {
+		t.Errorf("a bad host falls back to the loopback default (with a warning); a bad version, key id or hash is left out, not written or guessed: %+v", info)
 	}
 }
 
@@ -236,8 +236,68 @@ func TestLabInstallPreparesTheEnrollmentInfoBeforeEveryStartOfTheHub(t *testing.
 	if mig, prep := strings.Index(upd, "compose run --rm --no-deps migrate"), strings.Index(upd, "prepare_enrollment_info"); mig < 0 || prep < mig {
 		t.Errorf("update must prepare the file AFTER the migrations (migrate=%d prepare=%d)", mig, prep)
 	}
+	// The writability check comes first, so "Nothing was changed" is true: before the backup and the build.
+	if chk, bk := strings.Index(upd, "enrollment_info_target_ok"), strings.Index(upd, "do_backup"); chk < 0 || bk < 0 || chk > bk {
+		t.Errorf("update must check the public directory before the backup (check=%d backup=%d)", chk, bk)
+	}
 	// Never a key, certificate or secret: the only compose run it makes is the signer's public-key command.
 	if !strings.Contains(s, "signer pubkey -key /run/secrets/signer_key") {
 		t.Errorf("the public key must come from the signer's own pubkey command")
+	}
+}
+
+// SAKURAOPS_LAB_AGENT_HOST is kept like the other owner values, and a change is announced (NEXT-029b review).
+func TestEnrollInfoScriptKeepsTheAgentHostAndWarnsWhenItChanges(t *testing.T) {
+	dir, _, _ := publicDir(t, true)
+	load := func() enrollinfo.Info {
+		t.Helper()
+		info, err := enrollinfo.Load(filepath.Join(dir, "public", "enrollment-info.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	if code, out := runEnrollInfo(t, dir, "SAKURAOPS_LAB_AGENT_HOST=lab-hub.example.internal"); code != 0 || strings.Contains(out, "WARNING") {
+		t.Fatalf("first value: exit %d, %s", code, out)
+	}
+	// An update in a shell that does not export it keeps the name; the bind address does not take over.
+	if code, out := runEnrollInfo(t, dir, "SAKURAOPS_LAB_ENROLL_BIND=192.0.2.10"); code != 0 || strings.Contains(out, "WARNING") {
+		t.Fatalf("kept value: exit %d, %s", code, out)
+	}
+	if got := load().ControllerURL; got != "https://lab-hub.example.internal:8444" {
+		t.Errorf("the kept host was lost: %s", got)
+	}
+	// A different value replaces it and says so, naming both.
+	code, out := runEnrollInfo(t, dir, "SAKURAOPS_LAB_AGENT_HOST=other.example.internal")
+	if code != 0 || !strings.Contains(out, "WARNING") || !strings.Contains(out, "lab-hub.example.internal") || !strings.Contains(out, "other.example.internal") {
+		t.Errorf("a changed host must be announced with both names: exit %d, %s", code, out)
+	}
+	if got := load().GatewayAddress; got != "other.example.internal:8443" {
+		t.Errorf("the new host was not used: %s", got)
+	}
+	// A hostile value is ignored with a warning; the kept one is not overwritten by it.
+	if code, out := runEnrollInfo(t, dir, "SAKURAOPS_LAB_AGENT_HOST=x;reboot"); code != 0 || !strings.Contains(out, "WARNING") {
+		t.Errorf("a hostile host must be ignored with a warning: exit %d, %s", code, out)
+	}
+	side, _ := os.ReadFile(filepath.Join(dir, "public", "enrollment-agent-host.txt"))
+	if strings.TrimSpace(string(side)) != "other.example.internal" {
+		t.Errorf("the sidecar holds %q", side)
+	}
+}
+
+// Ports are decimal: 08443 is 8443, never an octal error or a different number, and an overlong or out-of-range one falls back to the default.
+func TestEnrollInfoScriptPortsAreBaseTenAndBounded(t *testing.T) {
+	dir, _, _ := publicDir(t, true)
+	for _, c := range []struct{ env, want string }{{"08443", "127.0.0.1:8443"}, {"09999", "127.0.0.1:9999"}, {"00000", "127.0.0.1:8443"}, {"70000", "127.0.0.1:8443"}, {"99999999999999999999", "127.0.0.1:8443"}, {"80a", "127.0.0.1:8443"}} {
+		if code, out := runEnrollInfo(t, dir, "SAKURAOPS_LAB_GATEWAY_PORT="+c.env, "LC_ALL=tr_TR.UTF-8"); code != 0 {
+			t.Fatalf("%s: exit %d: %s", c.env, code, out)
+		}
+		info, err := enrollinfo.Load(filepath.Join(dir, "public", "enrollment-info.json"))
+		if err != nil {
+			t.Fatalf("%s: the hub would refuse the file: %v", c.env, err)
+		}
+		if info.GatewayAddress != c.want {
+			t.Errorf("port %q: gateway_address %q, want %q", c.env, info.GatewayAddress, c.want)
+		}
 	}
 }

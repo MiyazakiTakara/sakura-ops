@@ -342,13 +342,19 @@ cmd_preflight() {
 # public/signer-public-key.txt gets it from the signer image's own `pubkey` command, which reads the existing key and prints its public half only.
 # Whatever cannot be derived is left out and the wizard then says so; this function only fails when the file cannot exist at all (the bind mount would turn
 # into a directory and the hub would refuse to start), and then BEFORE anything was changed. "if-missing" (restore) leaves an existing file alone.
+# enrollment_info_target_ok: the hub's file can be written (checked at the START of update, so "Nothing was changed" is true).
+enrollment_info_target_ok() {
+  local pub="${SAKURAOPS_LAB_SECRETS_DIR}/public" out="${SAKURAOPS_LAB_SECRETS_DIR}/public/enrollment-info.json"
+  [[ -d "${pub}" && -w "${pub}" ]] || die "${pub} is not writable by this user: the hub needs ${out} (public values only). Nothing was changed"
+  if [[ -e "${out}" || -L "${out}" ]] && [[ ! -f "${out}" || -L "${out}" ]]; then die "${out} exists and is not a regular file; remove it (it only holds public values). Nothing was changed"; fi
+}
+
 prepare_enrollment_info() {
   local pub out pk
   pub="${SAKURAOPS_LAB_SECRETS_DIR}/public"
   out="${pub}/enrollment-info.json"
   if [[ "${1:-}" == if-missing && -f "${out}" && ! -L "${out}" ]]; then return 0; fi
-  [[ -d "${pub}" && -w "${pub}" ]] || die "${pub} is not writable by this user: the hub needs ${out} (public values only). Nothing was changed"
-  if [[ -e "${out}" || -L "${out}" ]] && [[ ! -f "${out}" || -L "${out}" ]]; then die "${out} exists and is not a regular file; remove it (it only holds public values). Nothing was changed"; fi
+  enrollment_info_target_ok
   if [[ ! -s "${pub}/signer-public-key.txt" ]]; then
     guard_images
     if pk="$(compose run --rm --no-deps -T signer pubkey -key /run/secrets/signer_key 2>/dev/null)" \
@@ -732,6 +738,7 @@ cmd_update() {
   d="$(parse_backup_dir "${args[@]}")"
   check_backup_root "${d}"
   cmd_preflight
+  enrollment_info_target_ok
   load_current
   old="${release}"
   oldsha="$(release_commit "${old}")"

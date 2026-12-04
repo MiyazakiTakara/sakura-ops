@@ -22,6 +22,7 @@
 set -euo pipefail
 set +x
 umask 022
+export LC_ALL=C # regex classes and sort order do not depend on the owner's locale
 
 usage() { echo "usage: $0 --secrets-dir ABSOLUTE_DIR [--out ABSOLUTE_FILE]" >&2; exit 2; }
 note() { echo "lab-enroll-info: $*" >&2; }
@@ -47,12 +48,29 @@ verre='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 # The previous file (written by this script, one member per line) keeps the three values an owner gives once.
 prev() { [[ -f "${out}" && ! -L "${out}" ]] && sed -n "s/^  \"$1\": \"\\([^\"]*\\)\",\\{0,1\\}\$/\\1/p" "${out}" | head -n1 || true; }
 
+# SAKURAOPS_LAB_AGENT_HOST is kept like the other owner values: a one-line public sidecar file remembers it, so an update in a shell that does not
+# export it does not silently move the commands back to the bind address. A changed value is announced.
+agent_file="$(dirname -- "${out}")/enrollment-agent-host.txt"
+agent_host="${SAKURAOPS_LAB_AGENT_HOST:-}"
+old_agent=""
+if [[ -f "${agent_file}" && ! -L "${agent_file}" ]]; then old_agent="$(head -n1 "${agent_file}")"; fi
+if [[ -z "${agent_host}" && -n "${old_agent}" ]]; then agent_host="${old_agent}"; fi
+if [[ -n "${agent_host}" && ! "${agent_host}" =~ ${hostre} ]]; then
+  note "WARNING: SAKURAOPS_LAB_AGENT_HOST (or the kept value) is not an acceptable host name; ignored"
+  agent_host=""
+fi
+if [[ -n "${agent_host}" && "${agent_host}" != "${old_agent}" ]]; then
+  [[ -z "${old_agent}" ]] || note "WARNING: the host name agents use changed from ${old_agent} to ${agent_host}; hosts that were given the old commands still point at ${old_agent}"
+  printf '%s\n' "${agent_host}" >"${agent_file}.tmp" && chmod 0644 "${agent_file}.tmp" && mv -f -- "${agent_file}.tmp" "${agent_file}"
+fi
+
 lanhost() { # NAME_OF_BIND_VARIABLE -> the host agents use
-  local v="${SAKURAOPS_LAB_AGENT_HOST:-}" b="${!1:-}"
+  local v="${agent_host}" b="${!1:-}"
   if [[ -n "${v}" ]]; then echo "${v}"; elif [[ -n "${b}" && "${b}" != 127.* ]]; then echo "${b}"; else echo 127.0.0.1; fi
 }
 port() { # VALUE DEFAULT
-  if [[ "$1" =~ ${portre} && "$1" -ge 1 && "$1" -le 65535 ]]; then echo "$1"; else echo "$2"; fi
+  # base 10 on purpose: 08080 is not octal; the length is bounded by portre so nothing can wrap around
+  if [[ "$1" =~ ${portre} ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); then echo "$((10#$1))"; else echo "$2"; fi
 }
 
 members=()

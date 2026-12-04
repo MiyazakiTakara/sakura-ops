@@ -611,11 +611,13 @@ the hub as `/etc/sakuraops-enrollment-info.json` (`internal/labdeploy` pins the 
 
 The host name in the URL must be a name or address that the **certificates carry** (`lab-secrets.sh --gateway-name/--enroll-name`); the script cannot know it,
 so it uses the address the listeners are published on. When you reach the hub by a DNS name that is in both certificates, `export SAKURAOPS_LAB_AGENT_HOST=NAME`
-in the shell that runs `lab-install.sh`. Invalid values are dropped, never written (the hub refuses to start on a bad file, and the values reach a root command
+in the shell that runs `lab-install.sh`; the name is remembered in `public/enrollment-agent-host.txt` (one public line), so a later `update` in a shell without the variable keeps it, and a changed name prints a WARNING naming both (delete that file to go back to the bind address). Invalid values are dropped, never written (the hub refuses to start on a bad file, and the values reach a root command
 line). The file is rewritten on every `install`, `update` and `start`; export the variables again, or rely on the kept values above.
 Checked by `internal/labdeploy/enrollinfo_script_test.go` (the hub's own parser accepts the output, hostile values are dropped, owner values are kept), by
 `scripts/lab-compose-check.sh` (a complete command on a fresh install) and by the Lab Upgrade Drill (a complete command after updating a 99142e7 stack).
 **NOT RUN:** the owner's VM and a LAN name.
+
+**Legacy `restore --tag TAG`** (backups from before release manifests): the images carry hand-made tags and the checkout's compose file passes the hub `-enrollment-info-file`, which images older than the wizard (#123) do not know. Run that restore from the checkout whose commit built those tagged images (its compose file has no such flag), as the manual alternative in "Restore and rollback" says.
 
 ## Part C: the enrollment process (issue #99)
 
