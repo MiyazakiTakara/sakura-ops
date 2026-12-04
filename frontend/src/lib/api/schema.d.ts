@@ -474,8 +474,8 @@ export interface paths {
         /**
          * Status of the hub and its dependencies
          * @description Any signed-in user. Real values only: the build of this binary, the database check that
-         *     `/readyz` also uses, whether local login is configured, and the server time. Components that
-         *     do not exist yet (agents, SSH gateway, scheduler) are not listed. Never cached.
+         *     `/readyz` also uses, whether local login is configured, and the server time. It does not describe agents,
+         *     enrollments or runs (those have their own endpoints) and lists no component it cannot measure. Never cached.
          */
         get: operations["getServiceStatus"];
         put?: never;
@@ -2053,9 +2053,15 @@ export interface components {
              */
             time: string;
             hub: {
-                /** @description Release version, `dev` for a build without one. */
+                /**
+                 * @description Release version, `dev` for a build without one. The lab images built by `scripts/lab-install.sh build` report
+                 *     `lab-<first 12 hex characters of the commit>`.
+                 */
                 version: string;
-                /** @description VCS revision recorded by the Go toolchain; omitted when the build had none. */
+                /**
+                 * @description Source revision, at most 12 characters: the exact commit the lab image was built from (injected by the lab build, which
+                 *     verifies it against the release manifest) or the VCS revision recorded by the Go toolchain; omitted when the build had none.
+                 */
                 commit?: string;
                 /** @description The working tree was dirty at build time; omitted when unknown. */
                 modified?: boolean;
