@@ -1309,6 +1309,24 @@ func (e ListAuditParamsResult) Valid() bool {
 	}
 }
 
+// Defines values for ExportRunParamsFormat.
+const (
+	ExportRunParamsFormatCsv  ExportRunParamsFormat = "csv"
+	ExportRunParamsFormatJson ExportRunParamsFormat = "json"
+)
+
+// Valid indicates whether the value is a known member of the ExportRunParamsFormat enum.
+func (e ExportRunParamsFormat) Valid() bool {
+	switch e {
+	case ExportRunParamsFormatCsv:
+		return true
+	case ExportRunParamsFormatJson:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListTasksParamsSource.
 const (
 	ListTasksParamsSourceBuiltin ListTasksParamsSource = "builtin"
@@ -2627,6 +2645,48 @@ type RunEventStepStatus struct {
 	StepId string       `json:"step_id"`
 }
 
+// RunExport Sanitized results of one run (NEXT-034). Hosts are named by alias; ids, signed bytes and agent identities are not part of it.
+type RunExport struct {
+	// Counts Host runs per state.
+	Counts     map[string]int `json:"counts"`
+	CreatedAt  time.Time      `json:"created_at"`
+	FinishedAt *time.Time     `json:"finished_at,omitempty"`
+	Hosts      []struct {
+		FinishedAt *time.Time `json:"finished_at,omitempty"`
+		Host       string     `json:"host"`
+		Reason     *string    `json:"reason,omitempty"`
+		StartedAt  *time.Time `json:"started_at,omitempty"`
+
+		// State `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
+		// `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the
+		// plan went stale; `reason` says why).
+		State HostRunState `json:"state"`
+		Steps []struct {
+			Code       *string            `json:"code,omitempty"`
+			Effect     *string            `json:"effect,omitempty"`
+			ObservedAt *time.Time         `json:"observed_at,omitempty"`
+			Outcome    *string            `json:"outcome,omitempty"`
+			Outputs    *map[string]string `json:"outputs,omitempty"`
+			Reason     *string            `json:"reason,omitempty"`
+			Rejected   *string            `json:"rejected,omitempty"`
+			State      StepRunState       `json:"state"`
+			Step       string             `json:"step"`
+		} `json:"steps"`
+	} `json:"hosts"`
+
+	// RunId UUID, lower-case canonical form.
+	RunId     UUID       `json:"run_id"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State `queued` until the worker starts it; `running` while a host run is unfinished; then terminal: `succeeded` (every host
+	// succeeded), `cancelled` (every host cancelled), `partial` (some succeeded, some did not), `failed` (none succeeded).
+	// `blocked`, `failed` and `unknown` host runs count as not succeeded.
+	State RunState `json:"state"`
+
+	// Task `<slug>@<version>`.
+	Task string `json:"task"`
+}
+
 // RunHost defines model for RunHost.
 type RunHost struct {
 	CurrentStep int        `json:"current_step"`
@@ -3482,6 +3542,27 @@ type CancelRunParams struct {
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
 
+// ExportRunParams defines parameters for ExportRun.
+type ExportRunParams struct {
+	// Format `json` (default) or `csv`; anything else is 400.
+	Format *ExportRunParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+}
+
+// ExportRunParamsFormat defines parameters for ExportRun.
+type ExportRunParamsFormat string
+
+// RetryRunJSONBody defines body for RetryRun for application/json ContentType.
+type RetryRunJSONBody = map[string]any
+
+// RetryRunParams defines parameters for RetryRun.
+type RetryRunParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+
+	// IdempotencyKey Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // PatchSettingsParams defines parameters for PatchSettings.
 type PatchSettingsParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -3659,6 +3740,9 @@ type CreatePlanJSONRequestBody = CreatePlanRequest
 
 // CreateRunJSONRequestBody defines body for CreateRun for application/json ContentType.
 type CreateRunJSONRequestBody = CreateRunJSONBody
+
+// RetryRunJSONRequestBody defines body for RetryRun for application/json ContentType.
+type RetryRunJSONRequestBody = RetryRunJSONBody
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = PatchSettingsRequest

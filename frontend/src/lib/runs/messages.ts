@@ -233,7 +233,8 @@ export type RunContext =
 	| 'run_create'
 	| 'run_read'
 	| 'runs_list'
-	| 'run_cancel';
+	| 'run_cancel'
+	| 'run_retry';
 
 /** Text for a failed plan or run call. */
 export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
@@ -298,6 +299,12 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 			return 'Za dużo otwartych podglądów na żywo. Zamknij któryś i spróbuj ponownie.';
 		case 'integrity_error':
 			return 'Hub odmówił pokazania planu: zapisane dane nie przeszły kontroli integralności. Zgłoś to administratorowi.';
+		case 'run_not_finished':
+			return 'Uruchomienie jeszcze się nie zakończyło. Ponowić można dopiero zakończone uruchomienie.';
+		case 'nothing_to_retry':
+			return 'Żaden serwer nie zakończył się błędem ani nie był niedostępny, więc nie ma czego ponawiać.';
+		case 'retry_not_read_only':
+			return 'Ponawiać można tylko uruchomienia zadań tylko do odczytu (klasa D0).';
 		case 'not_found':
 			return 'Nie znaleziono: obiekt nie istnieje albo nie masz do niego dostępu.';
 		case 'no_targets':
@@ -308,6 +315,9 @@ export function runFailureMessage(f: ApiFailure, ctx: RunContext): string {
 	}
 	if (f.status === 403 && f.code === 'forbidden' && ctx === 'run_cancel') {
 		return 'Brak uprawnień: anulowanie własnego uruchomienia wymaga run.cancel.own, cudzego run.cancel.any, na każdym serwerze uruchomienia. To decyzja serwera.';
+	}
+	if (f.status === 403 && f.code === 'forbidden' && ctx === 'run_retry') {
+		return 'Brak uprawnień: ponowienie wymaga uprawnienia run.plan na każdym ponawianym serwerze. To decyzja serwera.';
 	}
 	if (f.status === 403 && f.code === 'forbidden') {
 		return ctx === 'plan_create' || ctx === 'run_create'
@@ -330,5 +340,6 @@ const WORK: Record<RunContext, string> = {
 	run_create: 'uruchomić planu',
 	run_read: 'wczytać uruchomienia',
 	runs_list: 'wczytać listy uruchomień',
-	run_cancel: 'anulować uruchomienia'
+	run_cancel: 'anulować uruchomienia',
+	run_retry: 'ponowić uruchomienia'
 };

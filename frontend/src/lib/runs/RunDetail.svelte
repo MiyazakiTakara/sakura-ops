@@ -24,6 +24,8 @@
 	import { planPath } from './model';
 	import { adapterText, observedText, outputRows, rejectedLabel } from './results';
 	import { HostNames } from './names.svelte';
+	import BatchSummary from './BatchSummary.svelte';
+	import { filterHosts, type HostFilter } from './batch';
 
 	let { auth, id }: { auth: AuthStore; id: string } = $props();
 
@@ -34,6 +36,7 @@
 	let cancelling = $state(false);
 	let confirming = $state(false);
 	let said = $state<string | null>(null);
+	let hostFilter = $state<HostFilter>('all');
 
 	const run = $derived(live.run);
 	const stale = $derived(live.state.kind === 'stale' ? live.state : null);
@@ -170,7 +173,9 @@
 					</p>{/if}
 			</section>
 
-			{#each run.hostRuns ?? [] as h (h.hostId)}
+			<BatchSummary {auth} {run} hostName={hostNames.name} bind:filter={hostFilter} />
+
+			{#each filterHosts(run.hostRuns ?? [], hostFilter) as h (h.hostId)}
 				<section
 					class="hs-card"
 					aria-labelledby="rh-{h.hostId}"
@@ -286,8 +291,6 @@
 						</table>
 					</div>
 				</section>
-			{:else}
-				<p class="hs-none">To uruchomienie nie ma serwerów.</p>
 			{/each}
 		{/if}
 	</div>

@@ -26,6 +26,7 @@ func (s *server) registerRuns(mux *http.ServeMux) {
 	s.route(mux, "/api/v1/runs/{run_id}", ep(http.MethodGet, read, s.getRun))
 	// Cancel: the gate needs host.read in some scope (like reading); run.cancel.own / run.cancel.any are decided per target in the store.
 	s.route(mux, "/api/v1/runs/{run_id}/cancel", ep(http.MethodPost, read, s.cancelRun))
+	s.registerRunBatch(mux)
 }
 
 func toAPIRun(r runs.Run) apitypes.Run {

@@ -45,6 +45,8 @@ export const ACTION_LABEL: Record<string, string> = {
 	'agent.freeze_clear': 'Zdjęcie blokady agenta',
 	'run.create': 'Uruchomienie zadania',
 	'run.cancel': 'Anulowanie uruchomienia',
+	'run.retry': 'Ponowienie nieudanych serwerów uruchomienia',
+	'run.export': 'Eksport wyników uruchomienia',
 	'audit.prune': 'Usunięcie starej historii audytu',
 	'enrollment.create': 'Wystawienie zaproszenia do rejestracji agenta',
 	'enrollment.claim': 'Zgłoszenie klucza przez agenta (użycie zaproszenia)',

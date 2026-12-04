@@ -30,7 +30,8 @@ form) is not in the list and never leaves the service.
 | `task.import/draft_update/draft_delete/publish/retire` | task catalog | `slug`, `version`, `digest`, `risk`, `draft`, `copy_of` |
 | `plan.create`, `plan.cancel` | plans | `plan_digest`, `task` |
 | `agent.identity_create/cert_issue/revoke/freeze_clear` | agent identities | `agent_id`, `host_id`, `reason`, `certificates_revoked`, `cause`, `freeze_reason` |
-| `run.create`, `run.cancel` | reserved by NEXT-018a (migration 00015); accepted by the CHECK | `run_id`, `plan_id` |
+| `run.create`, `run.cancel` | runs | `run_id`, `plan_id` |
+| `run.retry`, `run.export` | batch results (NEXT-034, migration 00032) | `run_id`, `new_run_id`, `plan_id`, `hosts`, `format` |
 | `audit.prune` | retention run (written before the delete, same transaction) | `count`, `denied_count`, `cutoff`, `denied_cutoff`, `older_than_days` |
 
 The action list is a database CHECK (the latest migration is the union of all earlier ones); the UI labels every action in
