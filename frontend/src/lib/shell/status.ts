@@ -93,6 +93,13 @@ export function explainReadiness(code: string): Explanation {
 	}
 }
 
+/** Release identification as the hub reports it: the version and the commit it was built from. Nothing is filled in when unknown. */
+export function releaseText(h: { version: string; commit?: string; modified?: boolean }): string {
+	const mod = h.modified ? ', zmodyfikowane drzewo' : '';
+	if (h.commit) return `${h.version} (commit ${h.commit}${mod})`;
+	return h.version === 'dev' ? 'dev (build bez numeru wydania, commit nieznany)' : h.version;
+}
+
 /** Local time of day, 24 h, for "last checked" text. */
 export function formatTime(at: number): string {
 	const d = new Date(at);

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { explainReadiness, formatTime, type RowState } from './status';
+	import { explainReadiness, formatTime, releaseText, type RowState } from './status';
 	import { STATUS_KEY, type StatusStore } from './statusStore.svelte';
 
 	import type { ServiceStatus } from '../api/settings';
@@ -99,9 +99,7 @@
 	};
 
 	function facts(d: ServiceStatus): string[] {
-		const build = d.hub.commit
-			? `${d.hub.version} (${d.hub.commit}${d.hub.modified ? ', zmodyfikowane drzewo' : ''})`
-			: d.hub.version;
+		const build = releaseText(d.hub);
 		const schema =
 			d.database.schema_version === undefined
 				? ''
@@ -181,8 +179,8 @@
 	</div>
 	<p class="muted">
 		Dane z endpointów <code>/healthz</code>, <code>/readyz</code>{#if store.hub}{' '}i
-			<code>/api/v1/status</code>{/if}. Odświeżane co 30 s. Agenci, bramka SSH i harmonogramy
-		jeszcze nie istnieją w tej wersji, więc nie są tu wymienione.
+			<code>/api/v1/status</code>{/if}. Odświeżane co 30 s. Panel opisuje tylko proces huba i jego
+		bazę danych; stan agentów i serwerów jest w sekcji „Wymaga uwagi” oraz w Serwerach.
 	</p>
 	<ul class="rows">
 		{#each rows as r (r.id)}

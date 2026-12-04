@@ -51,6 +51,7 @@ Go (hub, agent, worker, gateway, signer, opcjonalny CLI), Svelte 5 + TypeScript 
 | [24. Aktualizacje](docs/24-updates.md) | Audyt, zmiany, okna |
 | [25. Backlog](docs/25-backlog.md) | Pakiety PR i zależności |
 | [ADR](docs/adr/README.md) | Rejestr decyzji architektonicznych (ADR-0001, ADR-0002: Accepted) |
+| [Dodawanie serwera (instrukcja operatora)](docs/user/dodawanie-serwera.md) | Kreator „Dodaj serwer”, pliki na hoście, weryfikacja wydania, rejestracja, rozwiązywanie problemów, odwołanie i ponowna instalacja. **LAB ONLY; prawdziwa VM i pomiar czasu NOT RUN** ([protokół](docs/dev/manual-qa-add-host-timing.md)) |
 | [Dev setup](docs/dev/README.md) | Środowisko deweloperskie, `make check`, spike P01 (po angielsku) |
 | [Lokalne logowanie i RBAC](docs/dev/auth.md) | Bootstrap admina z TTY, sesje, CSRF, throttle, tryby cookie, role i scope grup, reauth, break-glass (po angielsku) |
 | [Schema v1](schemas/sakura-task-v1.schema.json) | Projekt walidacji struktury |

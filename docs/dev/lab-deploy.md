@@ -318,7 +318,7 @@ What the design relies on, and what it does not claim:
 - An upgrade between two different releases is covered in CI since #128 by the job `Lab Upgrade Drill` (see "Upgrading from 99142e7" below): the release
   the owner installed, installed with its own scripts on a disposable runner, then the documented update to the commit under test, then the documented
   rollback. It is **not the owner's VM** (a runner with the same Docker engine requirement, loopback only, a throw-away secrets directory) and it is **not
-  a required check** (owner decision pending); a real VM update is still **NOT RUN**.
+  a substitute for the VM** (it is a required check since 2026-12-04, owner decision on #105); a real VM update is still **NOT RUN**.
 
 ## Release manifests (lab-only image IDs)
 
@@ -345,6 +345,14 @@ were built from one named commit, and a difference is noticed and stops the stac
   sha256 and the script **prints it: store it off the VM**. The index line is written first, then the manifest (an atomic `mv -n`): a crash between the two
   leaves an index line without a file, which the next build detects and refuses with the recovery ("delete that one line from the index; the images stay"),
   never the reverse. A manifest is never rewritten: building the same commit again reuses the recorded images (a rebuild would give different IDs).
+- **Release identification in the binaries (NEXT-033).** `build` writes one line `<git sha 40> lab-<sha 12>` to `.lab-build-id` in the temporary
+  pristine export (after it was asserted clean; the file is not in the repository). `hub.Dockerfile` and `lab.Dockerfile` copy it when present,
+  validate it (40 hex, `lab-` + the first 12 of the same commit) and pass it to the Go linker as `-X .../internal/buildinfo.Version=lab-<sha12>` and
+  `.Commit=<sha40>` for every binary of the images (only hub, gateway and enroll import `internal/buildinfo`, so only they keep the values); no network, no clock. Without the file (CI scan, dev builds) the binaries report `dev`.
+  After the build `lab-install.sh` reads the hub, gateway and enroll binaries out of their images (`docker create` + `docker cp`, the temporary container is removed by
+  its own id) and **refuses to write the manifest** when one of them does not contain the commit. The hub reports both in `GET /api/v1/status`
+  (`hub.version`, `hub.commit`, the commit shortened to 12 characters) and the dashboard shows them under "Stan instancji". The image IDs of the
+  manifest are unchanged in meaning: they are still the IDs of what was built, now of an image that also carries its own commit.
 - **Current release.** A pointer file in the state directory holds one release id (12 hex characters): `current` for the default project,
   `current.<project>` for another (a restored project is promoted by its own pointer, never by moving the default one). It must be a private regular file
   (never a symlink) that names a release with a manifest; anything else is refused.
@@ -631,7 +639,7 @@ not in the Compose job.
 | Clean start, health, readiness, loopback-only ports (`ss` and `docker port` and a connect on the runner's own address), hardening (inspect and `/proc/PID/status`), per-service secrets (mounts, reads with the service uid, ownership), network isolation (with controls), gateway certificate (right CA, wrong CA, wrong name, TLS 1.2) and **passthrough** (the gateway's own certificate is presented, rogue or missing client certificate gets a TLS alert), the **TLS front** (HTTPS UI, HSTS, hub headers, TLS versions, wrong Host 421, wrong Origin 403, plain HTTP closed, `__Host-` cookie with Secure/HttpOnly/SameSite=Strict), **bootstrap once** (second attempt exit 4, bad password files exit 3, no password in any output), simulator off and no lab seam, restart and down/up keep data, **install preflight refusals, update with backup, restore drill into a second project with EXACTLY the image IDs of the old release (point in time), refusal to overwrite a project, a changed dump or volume tar refused (corruption check), a backup newer than the images refused, port/origin checks, schema version printed before and after, original stack untouched**, the **release manifest** (modes 0700/0600, index hash, git sha, running image IDs equal the manifest, a retagged image, an edited or loosened manifest and a wrong offline hash each refused with the stack stopped and nothing removed, a dirty tree refused, `update` writes a second manifest and keeps the first, `restore --release OLD` starts exactly the old IDs, a manifest with a wrong hash and a missing image are refused), the **per-client limiter** (client A gets 5 wrong logins through and then 429 from the front, client B on another address still logs in, A stays limited), **password-file safety** (symlink and other-owner files refused), missing secret, empty signer key, wrong DB password, role limits | `scripts/lab-compose-check.sh`, job `Lab Compose` (`.github/workflows/lab-compose.yml`) | yes | CI only; see the PR for the run |
 | Upgrade from the release the owner installed (`deployment/compose/upgrade-baseline.txt`) to the commit under test with the documented update, a real baseline agent, state, identity and secrets comparison, and the rollback drill | `scripts/lab-upgrade-drill.sh`, `test/labdeploy/labinfo`, `test/labdeploy/labapi`, job `Lab Upgrade Drill` (`.github/workflows/lab-upgrade.yml`) | yes | CI only; see the PR for the run |
 
-`Lab Compose` is a required check on `v2/native-agent-blueprint` (owner decision of 2026-12-03). `Lab Upgrade Drill` is not (owner decision pending). `make lab-deploy-test` runs the docker-free tests and ShellCheck.
+`Lab Compose` is a required check on `v2/native-agent-blueprint` (owner decision of 2026-12-03). `Lab Upgrade Drill` is required since 2026-12-04 (owner decision on #105). `make lab-deploy-test` runs the docker-free tests and ShellCheck.
 
 ## Open questions for the owner
 
