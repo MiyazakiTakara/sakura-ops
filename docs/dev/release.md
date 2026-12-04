@@ -209,6 +209,8 @@ because they became obsolete (see [licence-exceptions.md](licence-exceptions.md)
 
 ## Installer requirements (NEXT-025)
 
+Implemented by `deployment/enroll/sakuraops-enroll.sh` (docs/dev/enroll-script.md), which does exactly what follows.
+
 `Verify` returns file paths, so verification and use are separate steps. The installer must copy the downloaded files into a fresh
 root-owned 0700 directory, verify inside that copy, and run `dpkg`/`rpm` on the same copy; never verify in a directory another user can write.
 

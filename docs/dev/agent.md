@@ -7,7 +7,7 @@ Design: docs/13-agent-protocol.md, docs/dev/signing.md, docs/05-enrollment.md ("
 **What exists:** the logic that decides whether a signed command may run, runs the one simulator action, and remembers everything durably.
 Since NEXT-022 three real D0 adapters exist (`agent.ping`, `agent.version`, `linux.facts`: see "Actions" and docs/dev/facts.md).
 **What does not:** no listener, ever (since NEXT-017b the agent dials the gateway outbound only, docs/dev/gateway.md), no enrollment (P08; since NEXT-017a the agent can generate its key and CSR and verify a certificate it was given: docs/dev/issuer.md), no other real adapters (P10),
-no installer (NEXT-025) or update; since NEXT-024 the agent ships as a signed deb/rpm with a hardened unit and a skeleton configuration (docs/dev/release.md, ADR-0004); no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
+no update; the installer is `deployment/enroll/sakuraops-enroll.sh` (NEXT-025, docs/dev/enroll-script.md); since NEXT-024 the agent ships as a signed deb/rpm with a hardened unit and a skeleton configuration (docs/dev/release.md, ADR-0004); no SSH. `run` starts the core and idles. A guard test keeps `net`, `net/http`, `os/exec` and every hub package out of the binary.
 
 ## Binary
 

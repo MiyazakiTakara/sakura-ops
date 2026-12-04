@@ -100,7 +100,7 @@ own visibility, reads the same endpoint and prints the same fields, sanitised li
 ## The agent's allow-list stays explicit
 
 An absent allow-list still allows nothing (docs/dev/agent.md). **`linux.resources` version 1 must be added to `allow` explicitly**, like the three NEXT-022
-actions. This change does not touch `deployment/package/agent/agent.json`, the installer or the enroll script (`next/025-enroll-script`), which write only
+actions. This change does not touch `deployment/package/agent/agent.json`, the installer or the enroll script (`deployment/enroll/sakuraops-enroll.sh`, merged with NEXT-025), which write only
 `agent.ping`, `agent.version` and `linux.facts` today: that edit is part of the later P10 integration. Until it is made, an installed agent reports no
 `linux.resources@1` in Hello and the hub refuses to plan the task for its hosts (424 `capability_missing`, docs/dev/capabilities.md); the lab agents and the
 integration tests list it. The systemd unit's hardening was not changed: `ProcSubset` is not set (the unit already needs `/proc/uptime`), and `statfs` on a

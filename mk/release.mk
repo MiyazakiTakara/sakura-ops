@@ -12,13 +12,15 @@ release-tool:
 release-test:
 	SAKURAOPS_RELEASE_BUILD_TESTS=1 $(GO) test -race -count=1 ./internal/release/... ./cmd/sakuraops-release/...
 
-## package-scripts-test: the maintainer scripts against stub getent, useradd and systemctl (no account is created).
+## package-scripts-test: the maintainer scripts against stub getent, useradd and systemctl, and the installer script (NEXT-025) against stub package managers, systemctl and agent (nothing is installed).
 package-scripts-test:
 	sh scripts/package-scripts_test.sh
+	sh scripts/enroll-script_test.sh
 
-## package-shellcheck: ShellCheck for the package scripts and the CI scripts of this feature.
+## package-shellcheck: ShellCheck for the package scripts, the installer script and the CI scripts of this feature.
 package-shellcheck:
 	shellcheck -s sh deployment/package/agent/scripts/*.sh scripts/package-scripts_test.sh scripts/package-container-check.sh scripts/package-openssl-check.sh
+	shellcheck -s sh deployment/enroll/sakuraops-enroll.sh scripts/enroll-script_test.sh scripts/enroll-script-container-check.sh
 	shellcheck -s bash scripts/package-ci.sh scripts/release-build.sh scripts/package-contents-check.sh
 
 ## package-ci: build, sign (ephemeral key), verify, inspect and install in disposable containers (needs docker, openssl 3, dpkg-deb).
