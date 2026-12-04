@@ -421,6 +421,29 @@ base_images() {
 # The Go version DECLARED by the pinned build image's name in the Dockerfile (a comment next to the digest); it is not read from the image.
 go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/docker/lab.Dockerfile" | head -n1; }
 
+# verify_build_identity SHA40 SHA12: the binaries that report their build (hub, gateway, enroll: they import internal/buildinfo; the linker drops
+# the -X values from binaries that do not, so those cannot and need not carry it) contain exactly the commit of the manifest. It reads the
+# binary with docker create/cp; nothing is started or pulled.
+verify_build_identity() {
+  local sha40="$1" sha12="$2" s bin cx n
+  for s in "${img_services[@]}"; do
+    case "${s}" in hub|gateway|enroll) ;; *) continue ;; esac
+    case "${s}" in
+      hub) bin=/sakuraops-server ;;
+      *) bin="/sakuraops-${s}" ;;
+    esac
+    cx="$(docker create "sakuraops-lab-${s}:${sha12}")" || die "cannot create a container of sakuraops-lab-${s}:${sha12} to read its build identity"
+    # grep -c reads the whole stream: grep -q would close the pipe early and, under pipefail, fail the pipeline even on a match
+    n="$(docker cp "${cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -acF -e "${sha40}" || true)"
+    if [[ "${n:-0}" -lt 1 ]]; then
+      docker rm -f "${cx}" >/dev/null 2>&1 || true
+      die "image sakuraops-lab-${s}:${sha12}: the binary ${bin} does not carry the commit ${sha40} (build identity not injected)"
+    fi
+    docker rm -f "${cx}" >/dev/null 2>&1 || true
+  done
+  note "hub, gateway and enroll carry the commit ${sha40} and the release id lab-${sha12}"
+}
+
 # cmd_build [--expect-sha SHA] -> sets release, prints the manifest sha256
 do_build() {
   local expect="$1" both sha40 sha12 f idx s id tmp h first bi
@@ -444,7 +467,11 @@ do_build() {
   make_export "${sha40}"
   [[ -n "$(go_version "${export_dir}")" ]] || die "cannot read the Go version from deployment/docker/lab.Dockerfile"
   note "building the images from a pristine export of commit ${sha40} (tag ${sha12}); the base images are pinned by digest in the Dockerfiles"
+  # Release identification (NEXT-033): the exact commit and the release id go into the binaries as -X flags (see the Dockerfiles; they
+  # read this one line). Written into the temporary export AFTER it was asserted pristine; it is not part of the repository.
+  printf '%s lab-%s\n' "${sha40}" "${sha12}" >"${export_dir}/.lab-build-id"
   with_build_env compose_in "${export_dir}" build
+  verify_build_identity "${sha40}" "${sha12}"
   local -A ids=()
   for s in "${img_services[@]}"; do
     id="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${s}:${sha12}")"

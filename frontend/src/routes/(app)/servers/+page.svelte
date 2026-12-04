@@ -22,21 +22,37 @@
 		visibleHosts,
 		type HostFilters as Filters
 	} from '../../../lib/hosts/model';
+	import { reasonsByHost, REASON_LABEL } from '../../../lib/dashboard/attention';
+	import { DashboardStore } from '../../../lib/dashboard/store.svelte';
 	import NotAvailable from '../../../lib/shell/NotAvailable.svelte';
 	import ResourceNotice from '../../../lib/shell/ResourceNotice.svelte';
 	import StaleBanner from '../../../lib/shell/StaleBanner.svelte';
 
 	const auth = getContext<AuthStore>(AUTH_KEY);
 	const list = new HostList(auth, NO_FILTERS);
+	// Read only when the "Wymaga uwagi" filter is set: the same reads as the dashboard, so the filter matches it.
+	const dash = new DashboardStore(auth, () => auth.hasGlobal('enrollment.manage'));
 
 	const filters = $derived(parseFilters(page.url.searchParams));
 	const key = $derived(toSearch(filters));
 	const canAdd = $derived(auth.hasGlobal('enrollment.manage'));
 	const data = $derived(dataOf(list.state));
-	const shown = $derived(data ? visibleHosts(data.items, filters) : []);
+	const reasons = $derived(reasonsByHost(dash.items));
+	const shown = $derived.by(() => {
+		const v = data ? visibleHosts(data.items, filters) : [];
+		const want = filters.attention;
+		return want ? v.filter((h) => reasons.get(h.id)?.has(want)) : v;
+	});
+	const attentionReady = $derived(
+		filters.attention === '' || (dash.hosts.kind !== 'loading' && !dash.refreshing)
+	);
 	const stale = $derived(list.state.kind === 'stale' ? list.state : null);
 
 	let groups = $state<Group[]>([]);
+
+	$effect(() => {
+		if (filters.attention !== '' && auth.state === 'signed_in') untrack(() => void dash.load());
+	});
 
 	$effect(() => {
 		void key;
@@ -100,6 +116,25 @@
 					onretry={() => list.refresh()}
 				/>
 			{:else}
+				{#if filters.attention !== ''}
+					{#if !attentionReady}
+						<p class="acc-notice" role="status" data-testid="attention-filter-loading">
+							Sprawdzanie powodów „{REASON_LABEL[filters.attention]}”…
+						</p>
+					{:else if dash.hosts.kind === 'refused' || dash.hosts.kind === 'unreachable' || dash.hosts.kind === 'forbidden'}
+						<p class="acc-notice err" role="alert" data-testid="attention-filter-error">
+							Nie udało się sprawdzić powodów uwagi, więc filtr „Wymaga uwagi” nie jest wiarygodny.
+							<button type="button" class="acc-btn acc-btn-sm" onclick={() => dash.load()}>
+								Spróbuj ponownie
+							</button>
+						</p>
+					{:else}
+						<p class="acc-lead" data-testid="attention-filter-note">
+							Filtr: {REASON_LABEL[filters.attention]}. Powody liczone z tych samych odczytów co
+							Pulpit (ograniczonych do pierwszych serwerów, gdy jest ich bardzo dużo).
+						</p>
+					{/if}
+				{/if}
 				<p class="hs-count" role="status" data-testid="hosts-count">
 					Wyświetlono: {shown.length}
 					{shown.length === 1 ? 'serwer' : 'serwerów'}{data.next ? '. Są kolejne strony.' : '.'}
@@ -131,6 +166,7 @@
 				{:else}
 					<HostTable
 						hosts={shown}
+						reasons={filters.attention !== '' ? reasons : undefined}
 						caption="Serwery widoczne dla Twojego konta, alfabetycznie po aliasie"
 					/>
 				{/if}
