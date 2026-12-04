@@ -435,14 +435,9 @@ func (q *Queries) LookupAgentCertificate(ctx context.Context, arg LookupAgentCer
 }
 
 const revokeAgentCertificateChain = `-- name: RevokeAgentCertificateChain :execrows
-WITH RECURSIVE chain AS (
-    SELECT c.issuer_key_id, c.serial FROM sakuraops.agent_certificates c WHERE c.agent_id = $3 AND c.serial = $4
-  UNION
-    SELECT n.issuer_key_id, n.serial FROM sakuraops.agent_certificates n
-    JOIN chain ON n.renewed_from_issuer_key_id = chain.issuer_key_id AND n.renewed_from_serial = chain.serial
-)
 UPDATE sakuraops.agent_certificates u SET revoked_at = $1, revoked_reason = $2::text
-FROM chain WHERE u.issuer_key_id = chain.issuer_key_id AND u.serial = chain.serial AND u.revoked_at IS NULL
+WHERE u.agent_id = $3 AND u.revoked_at IS NULL
+  AND u.key_fingerprint = (SELECT c.key_fingerprint FROM sakuraops.agent_certificates c WHERE c.agent_id = $3 AND c.serial = $4 LIMIT 1)
 `
 
 type RevokeAgentCertificateChainParams struct {
@@ -452,8 +447,10 @@ type RevokeAgentCertificateChainParams struct {
 	Serial  string
 }
 
-// Revoke one certificate and every renewal descended from it (they carry the same key). Already revoked rows are not touched (a revocation
-// is final). The caller holds the host and identity row locks, so no renewal can be inserted concurrently.
+// Revoke every still-valid certificate of the agent that carries the SAME KEY as the certificate with this serial: its ancestors and its
+// descendants (a renewal re-certifies the key, so a holder of the key and any one of them must not keep access; NEXT-027 review F1). Already
+// revoked rows are not touched (a revocation is final). The caller holds the host and identity row locks, so no renewal can be inserted
+// concurrently. A key is certified for one agent only (partial unique index), so the lineage never crosses agents.
 func (q *Queries) RevokeAgentCertificateChain(ctx context.Context, arg RevokeAgentCertificateChainParams) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAgentCertificateChain,
 		arg.At,

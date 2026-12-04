@@ -271,8 +271,8 @@ func validSerial(s string) bool {
 	return true
 }
 
-// RevokeCertificate revokes one certificate (and the renewals made from it: they carry the same key) without ending the identity: the agent
-// keeps any certificate that is not in that chain, and an agent that presented a revoked one is refused at its next handshake or recheck. For a
+// RevokeCertificate revokes every certificate of the agent that carries the same key as the named one (ancestors and renewals) without ending the identity:
+// an agent that presented a revoked one is refused at its next handshake or recheck. For a
 // compromised key use Revoke (the whole identity). Needs enrollment.manage globally, a fresh password confirmation and a reason code.
 func (s *Service) RevokeCertificate(ctx context.Context, a admin.Actor, agentID, serial, reason string) (CertRevokeResult, error) {
 	const action = "agent.cert_revoke"

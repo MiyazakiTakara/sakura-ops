@@ -79,7 +79,7 @@
 			if (res.ok) {
 				ondone(
 					oneCert
-						? `Unieważniono certyfikat ${serial} (razem z odnowieniami: ${res.data.certificatesRevoked}). Tożsamość agenta pozostaje aktywna.`
+						? `Unieważniono certyfikaty tego klucza (${res.data.certificatesRevoked}), w tym ${serial}. Tożsamość agenta pozostaje aktywna.`
 						: `Agent serwera ${alias} został wyrejestrowany: tożsamość i ${res.data.certificatesRevoked} certyfikatów unieważniono. Ponowna instalacja wymaga nowego zaproszenia i nowego klucza.`
 				);
 				return;
@@ -103,9 +103,11 @@
 		{#if problem}<ActionError message={problem} {requestId} bind:el={alertEl} />{/if}
 		{#if oneCert}
 			<p class="acc-notice warn" data-testid="cert-revoke-warning">
-				Certyfikat <code>{serial}</code> i odnowienia wykonane z niego (mają ten sam klucz) przestaną
-				być przyjmowane; otwarte połączenie z tym certyfikatem zostanie zamknięte w ciągu kilku sekund.
-				Tożsamość agenta pozostaje aktywna i agent może połączyć się innym certyfikatem. Przy ujawnionym
+				Unieważnienie obejmuje WSZYSTKIE certyfikaty tego klucza (ten <code>{serial}</code>, jego
+				odnowienia i certyfikaty, z których powstał): odnowienie nie zmienia klucza, więc nie da się
+				unieważnić jednego i zostawić drugiego. Otwarte połączenia z tymi certyfikatami zostaną
+				zamknięte w ciągu kilku sekund. Tożsamość agenta pozostaje aktywna, ale agent bez ważnego
+				certyfikatu nie połączy się, dopóki nie zostanie zarejestrowany ponownie. Przy ujawnionym
 				kluczu wyrejestruj agenta.
 			</p>
 		{:else}

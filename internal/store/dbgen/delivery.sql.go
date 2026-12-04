@@ -161,7 +161,9 @@ func (q *Queries) GatewayLockCommand(ctx context.Context, commandID pgtype.UUID)
 const gatewayLockOfferContext = `-- name: GatewayLockOfferContext :one
 SELECT c.command_id, c.host_id, c.status, c.envelope,
        a.epoch, a.gateway_instance_id, a.stream_open, a.state AS connection_state, a.action_capabilities, a.capabilities_reported_at,
-       COALESCE(i.state = 'active', false)::boolean AS identity_active
+       COALESCE(i.state = 'active', false)::boolean AS identity_active,
+       -- NEXT-027 F4: the host state under FOR SHARE (migration 00030): an offer never races a suspension or retirement.
+       COALESCE(sakuraops.gateway_host_state_for_offer(c.host_id), '')::text AS host_state
 FROM sakuraops.commands c
 JOIN sakuraops.agent_connections a ON a.agent_id = c.agent_id
 LEFT JOIN sakuraops.agent_identities i ON i.id = c.agent_id
@@ -187,6 +189,7 @@ type GatewayLockOfferContextRow struct {
 	ActionCapabilities     []string
 	CapabilitiesReportedAt pgtype.Timestamptz
 	IdentityActive         bool
+	HostState              string
 }
 
 // The state a delivery decision rests on, read under locks (issue #106): the command row FOR UPDATE and the agent's connection row
@@ -209,6 +212,7 @@ func (q *Queries) GatewayLockOfferContext(ctx context.Context, arg GatewayLockOf
 		&i.ActionCapabilities,
 		&i.CapabilitiesReportedAt,
 		&i.IdentityActive,
+		&i.HostState,
 	)
 	return i, err
 }

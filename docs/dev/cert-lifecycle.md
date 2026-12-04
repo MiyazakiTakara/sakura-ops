@@ -10,7 +10,7 @@ docs/dev/issuer.md, docs/dev/gateway.md, docs/dev/enrollment.md. **Lab only**; n
 
 | Question | Decision | Why |
 | --- | --- | --- |
-| Which path renews? | The agent's **existing mTLS session** with the gateway: one unary call `AgentHub.Renew` on the same listener (additive RPC and two additive messages; no change to `Connect`, no minor bump). | The caller is the certificate of the TLS handshake, which the gateway already verifies and looks up. The unauthenticated enrollment listener never renews. An older gateway answers `Unimplemented`; the agent reports `renewal_unsupported` and keeps working. |
+| Which path renews? | A **new mTLS connection that presents the agent's current certificate** (not the unauthenticated enrollment path): one unary call `AgentHub.Renew` on the same listener (additive RPC and two additive messages; no change to `Connect`, no minor bump). | The caller is the certificate of the TLS handshake, which the gateway already verifies and looks up. The unauthenticated enrollment listener never renews. An older gateway answers `Unimplemented`; the agent reports `renewal_unsupported` and keeps working. |
 | Same key or new key? | **Same key**, proved by a CSR signed with it. | (1) A thief of the gateway, or of a CSR, obtains certificates that are useless without the private key; with a new key the issuer would have to trust the relay for *which* key to bind, and a compromised relay could substitute its own. (2) No two-file switch on the host (key + certificate) to crash in the middle of; only the certificate file is replaced, atomically. (3) The key never leaves the host either way. Cost: key hygiene comes from the validity (7 days), not from rotating the key; a compromised key is handled by **revoking the identity** and re-enrolling with a new key (reinstall below). |
 | What does the old certificate do? | **Stays valid until its own expiry** (not revoked by the renewal). | A revocation after the switch would need either an issuer or gateway write path to certificates (today: the issuer can neither revoke nor un-revoke, the gateway cannot write) or a confirmation protocol that can strand an agent when the reply is lost. With the same key the old certificate gives a key holder nothing the new one does not. The number of live certificates per agent is bounded: renewal is allowed from half of the certificate's life, once per certificate. An operator ends any of them at once (`agent revoke`, `agent cert-revoke`, below). |
 | Who asks the issuer? | The **gateway** (a new issuer peer uid), with the minimum grants. | It is the process that holds the verified session. The hub and the worker are not involved. The enrollment uid gets **no** renewal power, and the gateway uid gets **no** issuance power. |
@@ -41,7 +41,7 @@ agent (key K, cert C)                gateway (uid G)                            
   `env_not_allowed`, `renewal_key_mismatch`, `renewal_too_early`, `op_not_allowed` (wrong peer uid or wrong operation for it), `invalid_csr`, `key_type_not_allowed`.
   A repeat for a certificate that was already renewed returns the same successor (a lost reply costs nothing; the chain does not branch); a revoked successor is not
   handed out again.
-* **Peers.** `sakuraops-issuer serve -renew-uid G` (a subset of `-allowed-uid`, disjoint from `-direct-uid`). A renewal peer may only `renew`; every other allowed uid
+* **Peers.** `sakuraops-issuer serve -renew-uid G` (a subset of `-allowed-uid`, disjoint from `-direct-uid`). A renewal peer may only `renew` (`info` is refused too); every other allowed uid
   (the enrollment process, the lab helper) is refused `renew` with `op_not_allowed`. Renewal is off unless `-renew-uid` is given. The gateway reaches the issuer with
   `-issuer-socket PATH`; without it `AgentHub.Renew` is `Unimplemented`. Nothing about the gateway's database role changes (`TestRoleGrantMatrix` is exact).
 * **Deployment (not enabled by default anywhere).** Renewal needs the gateway's uid in the issuer's `-renew-uid` and the issuer's socket reachable from the gateway (`-issuer-socket`). The
@@ -66,9 +66,9 @@ agent (key K, cert C)                gateway (uid G)                            
 
 ## Revoke (admin)
 
-* **One certificate:** `POST /api/v1/agents/{agent_id}/certificates/{serial}/revoke {"reason"}` (and `agent cert-revoke` in skr, the **Unieważnij** button on the server card).
-  Revokes the certificate **and every renewal descended from it** (same key; a recursive statement under the host and identity locks, so a concurrent renewal is either included
-  or refused), leaves the identity active, bumps the host's `policy_rev`, audits `agent.cert_revoke` (agent, host, serial, reason, count). 404 for an unknown agent, a hidden
+* **The key's certificates:** `POST /api/v1/agents/{agent_id}/certificates/{serial}/revoke {"reason"}` (and `agent cert-revoke` in skr, the **Unieważnij** button on the server card).
+  Revokes **every unrevoked certificate of the agent with the same key** as the named one: ancestors **and** descendants (review F1: a renewal re-certifies the key, so revoking a renewal while its
+  ancestor stays valid would leave a key thief with access). One statement under the host and identity locks, so a concurrent renewal is either included or refused, leaves the identity active, bumps the host's `policy_rev`, audits `agent.cert_revoke` (agent, host, serial, reason, count). 404 for an unknown agent, a hidden
   host or a serial the agent does not have; 409 `already_revoked` (revoked identity, or nothing left to revoke).
 * **The identity:** `POST /api/v1/agents/{agent_id}/revoke` (existing, #87): identity terminal, all certificates revoked, `policy_rev` bumped, `agent.revoke`. For a compromised key.
 * Both need `enrollment.manage` globally, a fresh password confirmation, session only (no token), CSRF; the server authorises, the UI only hints.

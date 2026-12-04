@@ -194,13 +194,13 @@ func TestRenewalDatabaseGuards(t *testing.T) {
 	// Copy the shape of the predecessor row with other values, as a forging issuer process would insert it.
 	ins := func(label, agent, host, fp, fromIssuer, fromSerial string) error {
 		_, err := iss.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der, renewed_from_issuer_key_id, renewed_from_serial)
-			SELECT issuer_key_id, $1, $2::uuid, $3::uuid, $4, not_before, not_after, cert_der, $5, $6 FROM sakuraops.agent_certificates WHERE serial = $7`,
+			SELECT issuer_key_id, $1, $2::uuid, $3::uuid, $4, not_before, not_after + interval '1 day', cert_der, $5, $6 FROM sakuraops.agent_certificates WHERE serial = $7`,
 			label, agent, host, fp, fromIssuer, fromSerial, cert.Serial)
 		return err
 	}
 	ser := func(c string) string { return strings.Repeat(c, 32) }
 	// Another agent's certificate as the predecessor.
-	if err := ins(ser("1"), oid.AgentId, hOther.Id, ag.fp, oc.IssuerKeyID, oc.Serial); pgCode(err) != "23514" || !strings.Contains(describe(err), "needs an unrevoked predecessor") {
+	if err := ins(ser("1"), oid.AgentId, hOther.Id, ag.fp, oc.IssuerKeyID, oc.Serial); pgCode(err) != "23514" || !strings.Contains(describe(err), "needs an unrevoked, unexpired predecessor") {
 		t.Errorf("a renewal of another agent's key: %v", describe(err))
 	}
 	// Right agent, other key.
@@ -221,6 +221,29 @@ func TestRenewalDatabaseGuards(t *testing.T) {
 	}
 	if err := ins(ser("6"), cert.AgentId, cert.HostId, ag.fp, cert.IssuerKeyId, cert.Serial); pgCode(err) != "23505" {
 		t.Errorf("a second successor: %v", describe(err))
+	}
+	// Review F5: the predecessor must be unexpired and the renewal must end later, whoever inserts it (the half-life rule is the issuer's policy).
+	su0 := e.c.superConn(t, e.db)
+	plain := func(serial, fp, nb, na string) {
+		t.Helper()
+		if _, err := su0.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der)
+			SELECT issuer_key_id, $1, agent_id, host_id, $2, `+nb+`, `+na+`, cert_der FROM sakuraops.agent_certificates WHERE serial = $3`, serial, fp, cert.Serial); err != nil {
+			t.Fatalf("seed %s: %v", serial, describe(err))
+		}
+	}
+	plain(ser("a"), "sha256:"+strings.Repeat("c", 64), "now() - interval '2 days'", "now() - interval '1 minute'")
+	if _, err := iss.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der, renewed_from_issuer_key_id, renewed_from_serial)
+		SELECT issuer_key_id, $1, agent_id, host_id, key_fingerprint, now() - interval '1 minute', now() + interval '3 days', cert_der, issuer_key_id, serial FROM sakuraops.agent_certificates WHERE serial = $2`, ser("b"), ser("a")); pgCode(err) != "23514" {
+		t.Errorf("a renewal of an EXPIRED predecessor: %v", describe(err))
+	}
+	plain(ser("c"), "sha256:"+strings.Repeat("d", 64), "now() - interval '1 hour'", "now() + interval '2 days'")
+	if _, err := iss.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der, renewed_from_issuer_key_id, renewed_from_serial)
+		SELECT issuer_key_id, $1, agent_id, host_id, key_fingerprint, now() - interval '1 minute', not_after, cert_der, issuer_key_id, serial FROM sakuraops.agent_certificates WHERE serial = $2`, ser("e"), ser("c")); pgCode(err) != "23514" {
+		t.Errorf("a renewal that does not end later: %v", describe(err))
+	}
+	if _, err := iss.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der, renewed_from_issuer_key_id, renewed_from_serial)
+		SELECT issuer_key_id, $1, agent_id, host_id, key_fingerprint, now() - interval '1 minute', not_after + interval '1 hour', cert_der, issuer_key_id, serial FROM sakuraops.agent_certificates WHERE serial = $2`, ser("f"), ser("c")); err != nil {
+		t.Errorf("a renewal of an unexpired predecessor that ends later (any age: policy is the issuer's): %v", describe(err))
 	}
 	// The same key may not be issued twice WITHOUT a predecessor.
 	if _, err := iss.Exec(ctx, `INSERT INTO sakuraops.agent_certificates (issuer_key_id, serial, agent_id, host_id, key_fingerprint, not_before, not_after, cert_der)
@@ -309,20 +332,17 @@ func TestRevokeOneCertificateRevokesItsRenewalsAndAudits(t *testing.T) {
 		t.Fatal("a refused request changed something")
 	}
 
-	// The revocation: the certificate AND its renewals; the predecessor and the identity stay.
+	// The revocation takes the whole lineage of the key (ancestors and descendants: C, C1 and C2); the identity stays active (review F1).
 	a = e.adminSession()
 	r := e.revokeCert(a, cert.AgentId, c1.Serial, "key_compromise")
 	if r.code != 200 {
 		t.Fatalf("%d %s", r.code, r.body)
 	}
 	res := decode[apitypes.RevokeAgentCertificateResult](t, r)
-	if res.CertificatesRevoked != 2 || res.Serial != c1.Serial || res.HostPolicyRev != int(before)+1 {
+	if res.CertificatesRevoked != 3 || res.Serial != c1.Serial || res.HostPolicyRev != int(before)+1 {
 		t.Fatalf("%+v", res)
 	}
-	if status(cert.Serial) != revocation.Good {
-		t.Fatal("the predecessor was revoked")
-	}
-	for _, s := range []string{c1.Serial, c2.Serial} {
+	for _, s := range []string{cert.Serial, c1.Serial, c2.Serial} {
 		if status(s) != revocation.CertRevoked {
 			t.Fatalf("%s is not refused: %s", s, status(s))
 		}
@@ -335,7 +355,7 @@ func TestRevokeOneCertificateRevokesItsRenewalsAndAudits(t *testing.T) {
 	}
 	var found bool
 	for _, row := range e.audit("agent.cert_revoke") {
-		if row.Action == "agent.cert_revoke" && row.Result == "success" && hasAll(row.Details, cert.AgentId, h.Id, c1.Serial, "key_compromise", `"certificates_revoked": "2"`) {
+		if row.Action == "agent.cert_revoke" && row.Result == "success" && hasAll(row.Details, cert.AgentId, h.Id, c1.Serial, "key_compromise", `"certificates_revoked": "3"`) {
 			found = true
 		}
 	}
@@ -486,8 +506,11 @@ func (ie *issuerEnv) newRenewSocket(t *testing.T) string {
 	return sock
 }
 
-func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *testing.T) {
-	w := newGWWorld(t)
+// renewedWorld starts a real gateway (with the issuer's renewal socket) and a real agent whose first certificate is old enough to be renewed, and
+// waits until the agent has renewed over its connection. The agent's LIVE stream still presents the first certificate.
+func renewedWorld(t *testing.T) (w *gwWorld, files *agentFiles, cfg string, gw, ag *proc, newSerial string) {
+	t.Helper()
+	w = newGWWorld(t)
 	// The agent's first certificate was issued 41 minutes ago with one hour of validity: past two thirds of its life, so the real agent renews.
 	old, err := issuer.New(w.ie.ca, issuersql.New(openIssuer(t, w.e.c, w.e.db)), issuer.Config{Validity: time.Hour, DirectUIDs: []uint32{7},
 		Now: func() time.Time { return time.Now().Add(-41 * time.Minute) }})
@@ -498,9 +521,9 @@ func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *t
 		got, err := old.Issue(ctx, 7, agentID, csr)
 		return issuerwire.Issued{CertPEM: string(got.CertPEM), ChainPEM: string(got.ChainPEM), Serial: got.Serial, IssuerKeyID: got.IssuerKeyID, NotBefore: got.NotBefore, NotAfter: got.NotAfter}, err
 	}
-	files, cfg := w.agentDir(t, nil)
-	gw := w.startGateway(t, "-issuer-socket", w.ie.newRenewSocket(t))
-	ag := w.startAgent(t, cfg)
+	files, cfg = w.agentDir(t, nil)
+	gw = w.startGateway(t, "-issuer-socket", w.ie.newRenewSocket(t))
+	ag = w.startAgent(t, cfg)
 	defer func() {
 		if t.Failed() {
 			t.Logf("gateway:\n%s\nagent:\n%s", gw.logs.String(), ag.logs.String())
@@ -508,9 +531,8 @@ func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *t
 	}()
 	w.waitConn(t, 30*time.Second, "online", status("online"))
 
-	// The agent renews by itself (within its 30 s jitter), over the session it already has: no enrollment path, no new key.
+	// The agent renews by itself (within its 30 s jitter), over a new mTLS connection presenting its current certificate: no enrollment path, no new key.
 	deadline := time.Now().Add(90 * time.Second)
-	var newSerial string
 	for time.Now().Before(deadline) {
 		b, _ := os.ReadFile(files.cert)
 		if c, err := agentident.ParseCertPEM(b); err == nil {
@@ -536,11 +558,17 @@ func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *t
 	if !strings.Contains(gw.logs.String(), "certificate renewed") {
 		t.Fatalf("the gateway did not log the renewal\n%s", gw.logs.String())
 	}
+	return
+}
+
+func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *testing.T) {
+	w, files, cfg, gw, ag, newSerial := renewedWorld(t)
+	_ = files
 	// The stream in use survives (old certificate valid); a restarted agent presents the renewed one.
 	ag.stop()
 	ag = w.startAgent(t, cfg)
 	w.waitConn(t, 30*time.Second, "online with the renewed certificate", func(c map[string]any) bool { return c["status"] == "online" })
-	deadline = time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for w.e.scalar(`SELECT cert_serial FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId) != newSerial && time.Now().Before(deadline) {
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -570,6 +598,31 @@ func TestLabAgentRenewsItsCertificateOverTheGatewayAndRevocationDisconnects(t *t
 		if strings.Contains(logs, "PRIVATE") || strings.Contains(logs, w.e.c.gwPW) {
 			t.Fatal("secret material in a log")
 		}
+	}
+	ag.stop()
+	gw.stop()
+}
+
+// NEXT-027 review F1: revoking the RENEWAL takes the whole lineage of the key, so a stream that still presents the ORIGINAL certificate is closed
+// within the recheck window (a key thief holding the key and the old certificate gets nothing).
+func TestLabRevokingARenewalClosesTheStreamPresentingTheOriginalCertificate(t *testing.T) {
+	w, files, _, gw, ag, newSerial := renewedWorld(t)
+	if got := w.e.scalar(`SELECT cert_serial FROM sakuraops.agent_connections WHERE agent_id = $1`, w.id.AgentId); got != files.serial {
+		t.Fatalf("the live stream must still present the original certificate, got %s", got)
+	}
+	t0 := time.Now()
+	if r := w.e.revokeCert(w.a, w.id.AgentId, newSerial, "key_compromise"); r.code != 200 {
+		t.Fatalf("revoke: %d %s", r.code, r.body)
+	}
+	got := w.waitConn(t, 10*time.Second, "offline after revoking the renewal", status("offline"))
+	if got["last_close_reason"] != "certificate_revoked" {
+		t.Fatalf("close reason %v", got["last_close_reason"])
+	}
+	if took := time.Since(t0); took > 4*time.Second {
+		t.Fatalf("the stream of the ancestor outlived the revocation by %s", took)
+	}
+	if w.e.scalar(`SELECT (revoked_at IS NOT NULL)::text FROM sakuraops.agent_certificates WHERE serial = $1`, files.serial) != "true" {
+		t.Fatal("the ancestor was not revoked")
 	}
 	ag.stop()
 	gw.stop()

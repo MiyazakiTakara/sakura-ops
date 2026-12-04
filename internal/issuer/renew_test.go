@@ -223,6 +223,13 @@ func TestRenewalPeerCannotIssueAndRenewalNeedsConfiguration(t *testing.T) {
 	}
 }
 
+func TestRenewalPeerIsIdentifiedForInfoRefusal(t *testing.T) {
+	r := newRenewEnv(t)
+	if !r.svc.IsRenewPeer(renewUID) || r.svc.IsRenewPeer(directUID) || r.svc.IsRenewPeer(enrollUID) {
+		t.Fatal("only the renewal uid is a renewal peer (the server refuses it `info`)")
+	}
+}
+
 func TestRenewalIsNotALoop(t *testing.T) {
 	r := newRenewEnv(t)
 	r.halfLife()

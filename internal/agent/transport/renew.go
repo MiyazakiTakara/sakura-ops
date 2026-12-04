@@ -14,7 +14,7 @@ import (
 )
 
 // Renewal is the agent's certificate renewal (NEXT-027). The agent keeps its key: it signs a new certificate request with it and the gateway
-// relays the request, over the agent's existing mutual-TLS session, to the issuer, which binds it to the serial of the certificate the agent
+// relays the request, over a new mutual-TLS connection that presents the agent's current certificate, to the issuer, which binds it to the serial of the certificate the agent
 // presented. The new certificate is verified and installed atomically; the stream in use keeps its old certificate until that expires or the
 // connection ends, and the next connection presents the new one.
 type Renewal struct {

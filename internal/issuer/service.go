@@ -161,6 +161,9 @@ func New(ca Signer, st Store, cfg Config) (*Service, error) {
 	return &Service{ca: ca, st: st, cfg: cfg}, nil
 }
 
+// IsRenewPeer reports whether uid is a renewal peer (the gateway): it may renew and do nothing else, `info` included.
+func (s *Service) IsRenewPeer(uid uint32) bool { return slices.Contains(s.cfg.RenewUIDs, uid) }
+
 // IssuerKeyID of the CA.
 func (s *Service) IssuerKeyID() string { return s.ca.IssuerKeyID() }
 

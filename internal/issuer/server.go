@@ -183,6 +183,10 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	if req.Op == issuerwire.OpInfo {
+		if s.svc.IsRenewPeer(uid) { // a renewal peer does exactly one thing (review F6)
+			s.reply(conn, issuerwire.Reply{Code: issuerwire.CodeOpNotAllowed})
+			return
+		}
 		s.reply(conn, issuerwire.Reply{OK: true, IssuerKeyID: s.svc.IssuerKeyID(), ChainPEM: string(s.svc.CAPEM())})
 		return
 	}

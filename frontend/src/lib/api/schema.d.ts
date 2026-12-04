@@ -1189,9 +1189,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke one certificate of an agent (and its renewals)
+         * Revoke the certificates of one key of an agent
          * @description Needs `enrollment.manage` globally, the host to be readable by the caller (404 otherwise) and a fresh password
-         *     confirmation; session only. Revokes the certificate AND every renewal made from it (they carry the same key), leaves the
+         *     confirmation; session only. Revokes EVERY still-valid certificate of the agent that carries the same key as the named one (its ancestors and its renewals: a renewal re-certifies the same key, so none may stay valid), leaves the
          *     identity active and bumps the host's `policy_rev`; audited as `agent.cert_revoke` with the serial. The gateway refuses the
          *     certificate at its next lookup and closes a stream that presented it (the recheck window, 5 s by default); the agent
          *     can still connect with a certificate that is not in that chain. A key that is compromised needs `revokeAgent` (the whole

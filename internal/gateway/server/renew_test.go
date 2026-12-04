@@ -164,3 +164,39 @@ func TestRenewRelaysTheIssuersRefusalCodeAndOnlyThat(t *testing.T) {
 		t.Fatalf("%v %v", rep, err)
 	}
 }
+
+// Review F3: the registry is consulted again INSIDE Renew. The connection is established while the certificate is good; the certificate is
+// revoked (or the registry's host differs) after the handshake and before the call on the same connection: the gateway must refuse, and the
+// issuer must never be asked.
+func TestRenewRechecksTheRegistryOnAnEstablishedConnection(t *testing.T) {
+	for name, change := range map[string]func(r *rig, a *testpki.Agent){
+		"revoked after the handshake": func(r *rig, a *testpki.Agent) { r.chk.Set(a.Serial, revocation.CertRevoked) },
+		"registry names another host": func(r *rig, a *testpki.Agent) { r.chk.SetHost(agentA, hostB) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRenewer{}
+			r := newRig(t, withRenewer(f))
+			a := r.agent(agentA, hostA)
+			cc, err := grpc.NewClient(r.addr, grpc.WithTransportCredentials(credentials.NewTLS(r.tlsConf(a))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cc.Close()
+			cc.Connect()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for s := cc.GetState(); s.String() != "READY"; s = cc.GetState() {
+				if !cc.WaitForStateChange(ctx, s) {
+					t.Fatalf("the connection did not become ready (%s)", s)
+				}
+			}
+			change(r, a)
+			if _, err := pb.NewAgentHubClient(cc).Renew(ctx, &pb.RenewRequest{CsrPem: []byte("csr")}); status.Code(err) != codes.Unauthenticated {
+				t.Fatalf("a changed registry verdict must refuse the call on the open connection: %v", err)
+			}
+			if len(f.seen()) != 0 {
+				t.Fatal("the issuer was asked")
+			}
+		})
+	}
+}

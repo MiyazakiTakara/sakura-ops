@@ -13,6 +13,9 @@
 --                    every row that is not a renewal. A renewal row carries its predecessor's fingerprint (trigger), and the root of
 --                    every chain is an issuance, so a fingerprint still belongs to exactly one agent.
 --
+-- The database enforces what must hold whoever inserts: predecessor unrevoked AND unexpired, new certificate ends later. The half-life rule (renew only from half of
+-- the predecessor's life) is policy of the issuer (internal/issuer: renewal_too_early), deliberately not a trigger.
+--
 -- No new grant: the issuer keeps SELECT, INSERT on the table (TestRoleGrantMatrix is unchanged), the hub keeps UPDATE (revoked_at,
 -- revoked_reason); nobody can write the new columns after the insert.
 
@@ -43,6 +46,7 @@ DECLARE
     ph uuid;
     pf text;
     pr timestamptz;
+    pna timestamptz;
 BEGIN
     IF TG_OP = 'DELETE' OR TG_OP = 'TRUNCATE' THEN
         RAISE EXCEPTION 'agent certificates are never deleted' USING ERRCODE = '23514', CONSTRAINT = 'agent_certificates_no_delete';
@@ -65,10 +69,11 @@ BEGIN
         IF NEW.renewed_from_serial IS NOT NULL THEN
             -- A renewal: the direct successor of an unrevoked certificate of the same agent, host and key. The row lock makes a
             -- revocation of the predecessor either happen before (this insert is refused) or wait for this transaction.
-            SELECT agent_id, host_id, key_fingerprint, revoked_at INTO pa, ph, pf, pr FROM sakuraops.agent_certificates
+            SELECT agent_id, host_id, key_fingerprint, revoked_at, not_after INTO pa, ph, pf, pr, pna FROM sakuraops.agent_certificates
              WHERE issuer_key_id = NEW.renewed_from_issuer_key_id AND serial = NEW.renewed_from_serial FOR SHARE;
-            IF NOT FOUND OR pa <> NEW.agent_id OR ph <> NEW.host_id OR pf <> NEW.key_fingerprint OR pr IS NOT NULL THEN
-                RAISE EXCEPTION 'a renewal needs an unrevoked predecessor of the same agent, host and key' USING ERRCODE = '23514', CONSTRAINT = 'agent_certificates_renewal_predecessor';
+            IF NOT FOUND OR pa <> NEW.agent_id OR ph <> NEW.host_id OR pf <> NEW.key_fingerprint OR pr IS NOT NULL
+               OR pna <= now() OR NEW.not_after <= pna THEN
+                RAISE EXCEPTION 'a renewal needs an unrevoked, unexpired predecessor of the same agent, host and key and must end later' USING ERRCODE = '23514', CONSTRAINT = 'agent_certificates_renewal_predecessor';
             END IF;
         END IF;
         RETURN NEW;

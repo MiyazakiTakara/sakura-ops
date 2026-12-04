@@ -50,7 +50,7 @@ type AgentHubClient interface {
 	// Connect is the single long-lived stream. The first frame from the agent MUST be Hello
 	// (within the handshake deadline); the hub answers with ServerHello.
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentMessage, HubMessage], error)
-	// Renew (NEXT-027, additive) certifies the SAME key again, over the agent's existing mutual-TLS session: the caller is the certificate
+	// Renew (NEXT-027, additive) certifies the SAME key again, over a new mutual-TLS connection that presents the agent's current certificate: the caller is the certificate
 	// presented in the handshake, never a field of the request. The gateway verifies and re-checks that certificate in the registry, then asks
 	// the issuer (which binds the request to that certificate's serial, key, identity and state). Not a stream; no Hello is needed.
 	Renew(ctx context.Context, in *RenewRequest, opts ...grpc.CallOption) (*RenewReply, error)
@@ -96,7 +96,7 @@ type AgentHubServer interface {
 	// Connect is the single long-lived stream. The first frame from the agent MUST be Hello
 	// (within the handshake deadline); the hub answers with ServerHello.
 	Connect(grpc.BidiStreamingServer[AgentMessage, HubMessage]) error
-	// Renew (NEXT-027, additive) certifies the SAME key again, over the agent's existing mutual-TLS session: the caller is the certificate
+	// Renew (NEXT-027, additive) certifies the SAME key again, over a new mutual-TLS connection that presents the agent's current certificate: the caller is the certificate
 	// presented in the handshake, never a field of the request. The gateway verifies and re-checks that certificate in the registry, then asks
 	// the issuer (which binds the request to that certificate's serial, key, identity and state). Not a stream; no Hello is needed.
 	Renew(context.Context, *RenewRequest) (*RenewReply, error)

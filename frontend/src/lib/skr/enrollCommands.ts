@@ -379,7 +379,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 	{
 		path: ['agent', 'cert-revoke'],
 		summary:
-			'Unieważnia JEDEN certyfikat agenta razem z jego odnowieniami (mają ten sam klucz); tożsamość pozostaje aktywna (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj agent revoke. Pyta o potwierdzenie.',
+			'Unieważnia certyfikaty KLUCZA, do którego należy podany certyfikat (jego poprzedników i odnowienia: odnowienie nie zmienia klucza); tożsamość pozostaje aktywna (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj agent revoke. Pyta o potwierdzenie.',
 		args: [
 			{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' },
 			{
@@ -409,7 +409,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
 			if (
 				!(await ctx.confirm(
-					'Unieważnić ten certyfikat i jego odnowienia? Otwarte połączenie z nim zostanie zamknięte. Wpisz „tak”, aby potwierdzić.'
+					'Unieważnić wszystkie certyfikaty tego klucza (ten, jego poprzedniki i odnowienia)? Otwarte połączenie z nim zostanie zamknięte. Wpisz „tak”, aby potwierdzić.'
 				))
 			)
 				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');

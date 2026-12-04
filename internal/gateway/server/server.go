@@ -51,7 +51,7 @@ type Config struct {
 	// Commands is the queue of signed commands (NEXT-018b): when set, the stream delivers them and ingests what the agent
 	// reports, durably, before every ResultAck. It replaces Sink; with neither, reports are validated and dropped.
 	Commands Commands
-	// Renewer, when set, enables AgentHub.Renew (NEXT-027): the certificate renewal of an agent over its own mTLS session. Without it the
+	// Renewer, when set, enables AgentHub.Renew (NEXT-027): the certificate renewal of an agent over a new mTLS connection presenting its current certificate. Without it the
 	// call is Unimplemented.
 	Renewer Renewer
 
