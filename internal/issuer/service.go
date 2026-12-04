@@ -335,7 +335,8 @@ func mapStoreErr(err error) error {
 	case errors.Is(err, ErrHostState):
 		return refuse(issuerwire.CodeHostNotEligible)
 	case errors.Is(err, ErrRenewalPredecessor):
-		return refuse(issuerwire.CodeCertRevoked)
+		// The guard also covers an expired or not-later predecessor, so this is not necessarily a revocation (review L1).
+		return refuse(issuerwire.CodeInternal)
 	}
 	return err
 }
@@ -461,6 +462,10 @@ func (s *Service) renewOnce(ctx context.Context, peerUID uint32, agentID string,
 		}
 		if now.Sub(t.NotBefore)*2 < t.NotAfter.Sub(t.NotBefore) {
 			return refuse(issuerwire.CodeRenewalTooEarly)
+		}
+		// Never sign a certificate the database guard would discard: the successor must end strictly after the predecessor (review L1).
+		if !notAfter.After(t.NotAfter) {
+			return refuse(issuerwire.CodeRenewalNotExtending)
 		}
 		out, err = s.mint(ctx, tx, peerUID, agentID, t.HostID, pub, fp, n.Bytes(), now, notBefore, notAfter, &Ref{IssuerKeyID: certIssuerKeyID, Serial: certSerial})
 		return err

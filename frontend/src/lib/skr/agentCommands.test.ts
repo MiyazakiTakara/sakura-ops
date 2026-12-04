@@ -53,6 +53,16 @@ describe('agent lifecycle commands (NEXT-027)', () => {
 		expect(text(c)).toContain('Nic nie zmieniono');
 	});
 
+	it('cert-revoke tells the truth: the whole key lineage goes, recovery is de-enrol then reinstall', async () => {
+		const { s, asked } = make(() => json(200, { certificates_revoked: 1 }), false);
+		await run(s, `agent cert-revoke ${AGENT} ${SERIAL}`);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toContain('poprzedniki i odnowienia');
+		expect(asked[0]).toContain('wyrejestruj agenta');
+		expect(asked[0]).toContain('zainstaluj agenta od nowa');
+		expect(asked[0]).not.toContain('zostanie zarejestrowany ponownie');
+	});
+
 	it('revoke sends the reason and reports what the server revoked', async () => {
 		const { s, calls } = make((_p, body) => {
 			expect(JSON.parse(body)).toEqual({ reason: 'key_compromise' });

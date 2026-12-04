@@ -119,6 +119,10 @@ func (c *Client) renewLoop(ctx context.Context) {
 			wait = check
 		case errors.As(err, &ref) && ref.Code == "renewal_too_early":
 			wait = check
+		case errors.As(err, &ref) && ref.Code == "renewal_not_extending":
+			// The CA ends too soon (or the validity was lowered): retrying cannot help until the operator acts; look again at the normal interval.
+			c.log.Warn("certificate renewal would not extend the certificate (the CA expires too soon or the validity is too short); not retrying quickly", "retry_in", check.String())
+			wait = check
 		case errors.As(err, &ref) && ref.Code == "renewal_unsupported":
 			// A gateway without an issuer socket (or an older one): nothing to retry quickly; look again at the normal interval.
 			c.log.Warn("this gateway does not renew certificates; the certificate will expire unless renewal is enabled or the agent is enrolled again", "retry_in", check.String())

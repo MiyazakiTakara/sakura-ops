@@ -38,7 +38,10 @@ agent (key K, cert C)                gateway (uid G)                            
 * **Issuer binding (the analogue of issue #99 F1 for enrollment).** In the same transaction as the insert the issuer checks everything above. Refusal codes:
   `certificate_not_found` (unknown serial and another agent's serial look the same: no serial oracle), `certificate_revoked`, `certificate_expired`,
   `identity_revoked`, `host_not_eligible` (retired; a **suspended** host may renew, because a suspension is not a revocation and resume must find a working identity),
-  `env_not_allowed`, `renewal_key_mismatch`, `renewal_too_early`, `op_not_allowed` (wrong peer uid or wrong operation for it), `invalid_csr`, `key_type_not_allowed`.
+  `env_not_allowed`, `renewal_key_mismatch`, `renewal_too_early`, `renewal_not_extending`, `op_not_allowed` (wrong peer uid or wrong operation for it), `invalid_csr`, `key_type_not_allowed`.
+  `renewal_not_extending` (review L1): the successor would not end strictly after the predecessor (the CA expires within the validity, so the predecessor was already clamped to the CA's end, or `-validity`
+  was lowered). The issuer refuses it **before signing**; the agent treats it like `renewal_too_early` and looks again at the normal check interval instead of retrying every minute. The database guard's
+  rejection of a predecessor (revoked in a race, expired, not later) is reported as a neutral `internal_error`, never as `certificate_revoked`. The code is a string in the issuer wire protocol and in `RenewReply.code` (no enum, no proto number change).
   A repeat for a certificate that was already renewed returns the same successor (a lost reply costs nothing; the chain does not branch); a revoked successor is not
   handed out again.
 * **Peers.** `sakuraops-issuer serve -renew-uid G` (a subset of `-allowed-uid`, disjoint from `-direct-uid`). A renewal peer may only `renew` (`info` is refused too); every other allowed uid
@@ -70,6 +73,10 @@ agent (key K, cert C)                gateway (uid G)                            
   Revokes **every unrevoked certificate of the agent with the same key** as the named one: ancestors **and** descendants (review F1: a renewal re-certifies the key, so revoking a renewal while its
   ancestor stays valid would leave a key thief with access). One statement under the host and identity locks, so a concurrent renewal is either included or refused, leaves the identity active, bumps the host's `policy_rev`, audits `agent.cert_revoke` (agent, host, serial, reason, count). 404 for an unknown agent, a hidden
   host or a serial the agent does not have; 409 `already_revoked` (revoked identity, or nothing left to revoke).
+* **No recovery in place (review L2).** All certificates of an agent share one key, so a certificate revoke removes the agent's only credential: the identity stays `active`, but the issuer
+  will not certify that key again (`key_reused`; `issue` needs an approved, not-yet-issued enrollment) and a new invite is refused while the identity is active (`identity_exists`).
+  Recovery is **de-enrol (`agent revoke`, Wyrejestruj agenta), then reinstall and enrol again** with a new invite and a new key. The dialog (`AgentRevokeDialog`), the `agent cert-revoke`
+  confirmation and the OpenAPI description say this; the server semantics are unchanged.
 * **The identity:** `POST /api/v1/agents/{agent_id}/revoke` (existing, #87): identity terminal, all certificates revoked, `policy_rev` bumped, `agent.revoke`. For a compromised key.
 * Both need `enrollment.manage` globally, a fresh password confirmation, session only (no token), CSRF; the server authorises, the UI only hints.
 * **Effect on a live agent:** the gateway rechecks every open stream every `-recheck-interval` (default 5 s, at most 30 s; no cache) and closes it with

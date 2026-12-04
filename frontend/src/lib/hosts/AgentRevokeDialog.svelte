@@ -15,6 +15,7 @@
 	} from '../api/agents';
 	import type { AuthStore } from '../auth/store.svelte';
 	import ActionError from './ActionError.svelte';
+	import { CERT_REVOKE_EFFECT, CERT_REVOKE_RECOVERY } from './certRevokeText';
 
 	let {
 		auth,
@@ -103,12 +104,12 @@
 		{#if problem}<ActionError message={problem} {requestId} bind:el={alertEl} />{/if}
 		{#if oneCert}
 			<p class="acc-notice warn" data-testid="cert-revoke-warning">
-				Unieważnienie obejmuje WSZYSTKIE certyfikaty tego klucza (ten <code>{serial}</code>, jego
-				odnowienia i certyfikaty, z których powstał): odnowienie nie zmienia klucza, więc nie da się
-				unieważnić jednego i zostawić drugiego. Otwarte połączenia z tymi certyfikatami zostaną
-				zamknięte w ciągu kilku sekund. Tożsamość agenta pozostaje aktywna, ale agent bez ważnego
-				certyfikatu nie połączy się, dopóki nie zostanie zarejestrowany ponownie. Przy ujawnionym
-				kluczu wyrejestruj agenta.
+				Unieważnienie obejmuje całą linię tego klucza: ten certyfikat <code>{serial}</code>, jego
+				odnowienia i certyfikaty, z których powstał. Odnowienie nie zmienia klucza, więc nie da się
+				unieważnić jednego i zostawić pozostałych. {CERT_REVOKE_EFFECT}
+			</p>
+			<p class="acc-notice warn" data-testid="cert-revoke-recovery">
+				{CERT_REVOKE_RECOVERY} Przy ujawnionym kluczu od razu wyrejestruj agenta.
 			</p>
 		{:else}
 			<p class="acc-notice warn" data-testid="agent-revoke-warning">
