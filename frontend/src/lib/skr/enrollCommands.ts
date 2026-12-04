@@ -9,6 +9,7 @@ import type { SkrContext } from './context';
 import type { CommandOutput, CommandSpec, OutLine } from './registry';
 import { UUID } from './registry';
 import { sanitizeLine } from './text';
+import { CERT_REVOKE_CONFIRM } from '../hosts/certRevokeText';
 import { toConfig, toEnrollment } from '../api/enrollments';
 import { toHost } from '../api/hosts';
 import { checkAlias } from '../hosts/model';
@@ -503,7 +504,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 	{
 		path: ['agent', 'cert-revoke'],
 		summary:
-			'Unieważnia certyfikaty KLUCZA, do którego należy podany certyfikat (jego poprzedników i odnowienia: odnowienie nie zmienia klucza); tożsamość pozostaje aktywna (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj agent revoke. Pyta o potwierdzenie.',
+			'Unieważnia certyfikaty KLUCZA, do którego należy podany certyfikat (jego poprzedników i odnowienia: odnowienie nie zmienia klucza); tożsamość pozostaje aktywna, ale bez ważnego certyfikatu; odzyskanie wymaga agent revoke i ponownej instalacji (POST /api/v1/agents/{id}/certificates/{serial}/revoke). Przy ujawnionym kluczu użyj od razu agent revoke. Pyta o potwierdzenie.',
 		args: [
 			{ name: 'agent', help: 'identyfikator agenta (UUID)', required: true, kind: 'id' },
 			{
@@ -531,11 +532,7 @@ export const ENROLL_SPECS: CommandSpec<SkrContext>[] = [
 			const reason = a.reason ?? 'other';
 			if (!(REASONS as readonly string[]).includes(reason))
 				return bad(`--reason: jeden z ${REASONS.join(', ')}.`);
-			if (
-				!(await ctx.confirm(
-					'Unieważnić wszystkie certyfikaty tego klucza (ten, jego poprzedniki i odnowienia)? Otwarte połączenie z nim zostanie zamknięte. Wpisz „tak”, aby potwierdzić.'
-				))
-			)
+			if (!(await ctx.confirm(CERT_REVOKE_CONFIRM)))
 				return ok([{ text: 'Anulowano polecenie. Nic nie zmieniono.' }], 'Nic nie zmieniono.');
 			const r = await apiPost(
 				ctx,
