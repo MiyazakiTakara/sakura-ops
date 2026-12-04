@@ -17,6 +17,40 @@ func dir(t *testing.T) string {
 	return d
 }
 
+// Replace (NEXT-027) swaps an existing regular file atomically, leaves no temporary file, and refuses a missing file or a symlink.
+func TestReplaceSwapsAnExistingFileOnly(t *testing.T) {
+	d := dir(t)
+	p := filepath.Join(d, "c")
+	if err := Replace(p, []byte("new"), 0o644); err == nil {
+		t.Fatal("replaced a file that does not exist")
+	}
+	if err := WriteNew(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(p, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("%q", b)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o644 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(d); len(ents) != 1 {
+		t.Fatalf("temporary files left behind: %v", ents)
+	}
+	l := filepath.Join(d, "link")
+	if err := os.Symlink(p, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := Replace(l, []byte("x"), 0o644); err == nil {
+		t.Fatal("replaced through a symlink")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatal("the target of the symlink changed")
+	}
+}
+
 func TestWriteNewNeverOverwritesAndSetsTheMode(t *testing.T) {
 	d := dir(t)
 	p := filepath.Join(d, "k")

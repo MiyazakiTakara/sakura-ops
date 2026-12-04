@@ -133,6 +133,11 @@ func (c *Commands) MarkOffered(ctx context.Context, agentID, instanceID string, 
 			(row.Status != server.StatusReady && row.Status != server.StatusOffered) {
 			return nil // the stream does not own the agent, or the command moved on: the original fence, nothing marked
 		}
+		// NEXT-027 F4: the host state was read under FOR SHARE in the same statement: a suspended or retired host is never offered anything,
+		// not even in the window before the stream's next recheck. Work the agent already acked or runs is not stopped (cancels still go out).
+		if row.HostState != "active" && row.HostState != "pending" {
+			return nil
+		}
 		// The stored envelope is the signer's output (checked by the commands trigger when it was stored); only the action is read, and
 		// the gateway links no signing package (it holds no key and verifies nothing: the agent does). Unreadable: fail closed, no offer.
 		var cl struct {

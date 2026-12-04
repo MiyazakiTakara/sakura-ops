@@ -13,6 +13,7 @@
 	import { AUTH_KEY, type AuthStore } from '../../../../lib/auth/store.svelte';
 	import { toCallResult } from '../../../../lib/hosts/adapt';
 	import HostHistory from '../../../../lib/audit/HostHistory.svelte';
+	import AgentCard from '../../../../lib/hosts/AgentCard.svelte';
 	import EditHostDialog from '../../../../lib/hosts/EditHostDialog.svelte';
 	import EnvBadge from '../../../../lib/hosts/EnvBadge.svelte';
 	import EnvDialog from '../../../../lib/hosts/EnvDialog.svelte';
@@ -219,11 +220,6 @@
 								Powód: {REASON_LABEL[h.stateReason]}
 							</span>{/if}
 					</dd>
-					<dt>Agent</dt>
-					<dd data-testid="host-agent">
-						Agent: niezarejestrowany
-						<span class="hs-none">Ten serwer nie ma jeszcze zarejestrowanego agenta.</span>
-					</dd>
 					<dt>Profil</dt>
 					<dd data-testid="host-profile">
 						{#if h.profile}
@@ -257,6 +253,15 @@
 					{/if}
 				</dl>
 			</section>
+
+			{#key h.id}<AgentCard
+					{auth}
+					{reauth}
+					hostId={h.id}
+					alias={h.alias}
+					canManage={canManage && h.state !== 'retired'}
+					onstatus={(m) => void say(m)}
+				/>{/key}
 
 			{#key h.id}<HostFactsCard {auth} hostId={h.id} />{/key}
 

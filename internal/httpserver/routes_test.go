@@ -100,6 +100,7 @@ func TestRouteTableIsDeclared(t *testing.T) {
 		"POST /api/v1/enrollments/{enrollment_id}/revoke enrollment.manage reauth",
 		"POST /api/v1/agents/{agent_id}/clear-freeze enrollment.manage reauth",
 		"POST /api/v1/agents/{agent_id}/revoke enrollment.manage reauth",
+		"POST /api/v1/agents/{agent_id}/certificates/{serial}/revoke enrollment.manage reauth",
 		"POST /api/v1/hosts/{host_id}/suspend enrollment.manage reauth",
 		"POST /api/v1/hosts/{host_id}/resume enrollment.manage reauth",
 		"POST /api/v1/hosts/{host_id}/retire enrollment.manage reauth",
