@@ -37,7 +37,7 @@ WHERE v.digest = $1;
 SELECT COALESCE(max(version), 0)::integer AS version FROM sakuraops.task_versions WHERE task_id = $1;
 
 -- name: ListTaskVersions :many
-SELECT v.version, v.name, v.digest, v.risk, v.capabilities, v.actions, v.published_at, v.published_by
+SELECT v.version, v.name, v.digest, v.canonical, v.risk, v.capabilities, v.actions, v.published_at, v.published_by
 FROM sakuraops.task_versions v
 JOIN sakuraops.tasks t ON t.id = v.task_id
 WHERE t.slug = $1
@@ -46,10 +46,10 @@ ORDER BY v.version DESC;
 -- name: ListCatalog :many
 -- One row per task with its latest published version. The filters are part of the query so that
 -- ordering, paging and the next-page decision only involve matching tasks.
-SELECT t.slug, t.source, t.retired_at, v.version, v.name, v.digest, v.risk, v.actions, v.published_at
+SELECT t.slug, t.source, t.retired_at, v.version, v.name, v.digest, v.canonical, v.risk, v.actions, v.published_at
 FROM sakuraops.tasks t
 JOIN LATERAL (
-    SELECT version, name, digest, risk, actions, published_at
+    SELECT version, name, digest, canonical, risk, actions, published_at
     FROM sakuraops.task_versions WHERE task_id = t.id
     ORDER BY version DESC LIMIT 1
 ) v ON true

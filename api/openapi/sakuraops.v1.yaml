@@ -1085,6 +1085,40 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/resources:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [hosts]
+      operationId: getHostResources
+      summary: Last resource observation of one host
+      description: |
+        Memory, swap, load, CPUs, uptime and disk and inode use of the host's real local filesystems, as reported by its latest
+        succeeded `linux.resources` command (NEXT-030, read-only D0). Same visibility as `getHost`: a host the caller may not read,
+        or that does not exist, or a malformed id, answers 404 `not_found`. A readable host with no observation yet answers 200
+        with `collected: false` and nothing else (no fake values). `status` is `ok` (every value was read) or `partial` (the agent
+        could not read some values: they are absent and `error_code` is the first reason). `stale` is true when the hub stored the
+        result more than `stale_after_seconds` ago (the hub's clock); `stale_after_seconds` is the host's effective
+        `observation_ttl_minutes` (`getEffectiveConfig`). `observed_at` is the agent's clock; `uptime_seconds` is the uptime at
+        `observed_at`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The observation, or a body with `collected` false.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostResources"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/hosts/{host_id}/env:
     parameters:
       - $ref: "#/components/parameters/HostId"
@@ -4420,6 +4454,110 @@ components:
         stale_after_seconds:
           type: integer
           description: The age after which facts are stale (86400).
+    HostResources:
+      type: object
+      additionalProperties: false
+      required: [host_id, collected]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        collected:
+          type: boolean
+          description: False when no linux.resources command of this host has produced a stored reading yet; then no other member is present.
+        status:
+          type: string
+          enum: [ok, partial]
+          description: "`ok`: every value was read. `partial`: some were not; they are absent (never guessed) and `error_code` says why."
+        error_code:
+          type: string
+          description: The first reason a value is missing (a stable code such as `meminfo_unavailable`, `loadavg_malformed`, `disk_unreadable`, `mounts_truncated`, `inodes_unsupported`). Absent when `status` is `ok`.
+        mem_total_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+          description: Physical memory in bytes (MemTotal).
+        mem_available_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: Memory available for new work in bytes (MemAvailable).
+        swap_total_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: Swap size in bytes (0 means none).
+        swap_used_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: Swap in use in bytes.
+        load1_milli:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: 1 minute load average times 1000.
+        load5_milli:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: 5 minute load average times 1000.
+        load15_milli:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10000000
+          description: 15 minute load average times 1000.
+        cpu_count:
+          type: integer
+          minimum: 1
+          maximum: 65536
+        cpu_model:
+          type: string
+          description: The first `model name` of the CPU, or the string `unknown` when the kernel does not provide one.
+        uptime_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 3153600000
+          description: Uptime at `observed_at`, in seconds.
+        disk_max_used_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Use of the fullest real local filesystem, rounded up (as df).
+        disk_max_used_mount:
+          type: string
+          description: The mount point of that filesystem.
+        disk_mounts_count:
+          type: integer
+          minimum: 1
+          maximum: 64
+          description: The number of distinct real local filesystems evaluated (pseudo, image and network filesystems are skipped by an explicit allowlist).
+        inode_max_used_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Inode use of the fullest filesystem that reports an inode table; absent when none does.
+        observed_at:
+          type: string
+          format: date-time
+          description: The agent's clock when it read the values.
+        received_at:
+          type: string
+          format: date-time
+          description: The hub's clock when it stored the result.
+        stale:
+          type: boolean
+          description: True when `received_at` is older than `stale_after_seconds`.
+        stale_after_seconds:
+          type: integer
+          description: The host's effective `observation_ttl_minutes`, in seconds.
     HostPage:
       type: object
       additionalProperties: false

@@ -354,6 +354,12 @@ func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.Even
 						return err
 					}
 				}
+				// The resource observation of a host (NEXT-030): same rule as the facts, and a partial reading is kept as such.
+				if n > 0 && e.Resources != nil && e.Final.Status == server.StatusSucceeded {
+					if _, err = q.GatewayUpsertHostResources(ctx, resourcesParams(cmd.HostID, cid, e.Resources)); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		h, err := q.GatewayHighestContiguousSeq(ctx, cid)
@@ -395,4 +401,38 @@ func validCode(s string) bool {
 // notifyWorker signals the worker that a command changed (after the commit; polling remains the source of truth).
 func (c *Commands) notifyWorker(ctx context.Context) {
 	_ = c.st.ReadCommitted(ctx, func(t *store.Tx) error { return t.Queries().GatewayNotifyWorker(ctx) })
+}
+
+func resourcesParams(host, cmd pgtype.UUID, r *server.HostResources) dbgen.GatewayUpsertHostResourcesParams {
+	i8 := func(p *int64) pgtype.Int8 {
+		if p == nil {
+			return pgtype.Int8{}
+		}
+		return pgtype.Int8{Int64: *p, Valid: true}
+	}
+	i4 := func(p *int32) pgtype.Int4 {
+		if p == nil {
+			return pgtype.Int4{}
+		}
+		return pgtype.Int4{Int32: *p, Valid: true}
+	}
+	i2 := func(p *int16) pgtype.Int2 {
+		if p == nil {
+			return pgtype.Int2{}
+		}
+		return pgtype.Int2{Int16: *p, Valid: true}
+	}
+	txt := func(p *string) pgtype.Text {
+		if p == nil {
+			return pgtype.Text{}
+		}
+		return pgtype.Text{String: *p, Valid: true}
+	}
+	return dbgen.GatewayUpsertHostResourcesParams{HostID: host, CommandID: cmd, Status: r.Status,
+		ErrorCode:     pgtype.Text{String: r.ErrorCode, Valid: r.ErrorCode != ""},
+		MemTotalBytes: i8(r.MemTotalBytes), MemAvailableBytes: i8(r.MemAvailableBytes), SwapTotalBytes: i8(r.SwapTotalBytes), SwapUsedBytes: i8(r.SwapUsedBytes),
+		Load1Milli: i8(r.Load1Milli), Load5Milli: i8(r.Load5Milli), Load15Milli: i8(r.Load15Milli), CpuCount: i4(r.CPUCount), CpuModel: txt(r.CPUModel),
+		UptimeSeconds: i8(r.UptimeSeconds), DiskMaxUsedPercent: i2(r.DiskMaxUsedPercent), DiskMaxUsedMount: txt(r.DiskMaxUsedMount),
+		DiskMountsCount: i4(r.DiskMountsCount), InodeMaxUsedPercent: i2(r.InodeMaxUsedPercent),
+		ObservedAt: pgtype.Timestamptz{Time: r.ObservedAt, Valid: true}}
 }

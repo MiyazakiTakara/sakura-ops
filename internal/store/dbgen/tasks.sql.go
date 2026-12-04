@@ -341,10 +341,10 @@ func (q *Queries) LatestTaskVersionNumber(ctx context.Context, taskID pgtype.UUI
 }
 
 const listCatalog = `-- name: ListCatalog :many
-SELECT t.slug, t.source, t.retired_at, v.version, v.name, v.digest, v.risk, v.actions, v.published_at
+SELECT t.slug, t.source, t.retired_at, v.version, v.name, v.digest, v.canonical, v.risk, v.actions, v.published_at
 FROM sakuraops.tasks t
 JOIN LATERAL (
-    SELECT version, name, digest, risk, actions, published_at
+    SELECT version, name, digest, canonical, risk, actions, published_at
     FROM sakuraops.task_versions WHERE task_id = t.id
     ORDER BY version DESC LIMIT 1
 ) v ON true
@@ -373,6 +373,7 @@ type ListCatalogRow struct {
 	Version     int32
 	Name        string
 	Digest      string
+	Canonical   []byte
 	Risk        string
 	Actions     []string
 	PublishedAt pgtype.Timestamptz
@@ -403,6 +404,7 @@ func (q *Queries) ListCatalog(ctx context.Context, arg ListCatalogParams) ([]Lis
 			&i.Version,
 			&i.Name,
 			&i.Digest,
+			&i.Canonical,
 			&i.Risk,
 			&i.Actions,
 			&i.PublishedAt,
@@ -457,7 +459,7 @@ func (q *Queries) ListTaskDrafts(ctx context.Context, ownerID pgtype.UUID) ([]Sa
 }
 
 const listTaskVersions = `-- name: ListTaskVersions :many
-SELECT v.version, v.name, v.digest, v.risk, v.capabilities, v.actions, v.published_at, v.published_by
+SELECT v.version, v.name, v.digest, v.canonical, v.risk, v.capabilities, v.actions, v.published_at, v.published_by
 FROM sakuraops.task_versions v
 JOIN sakuraops.tasks t ON t.id = v.task_id
 WHERE t.slug = $1
@@ -468,6 +470,7 @@ type ListTaskVersionsRow struct {
 	Version      int32
 	Name         string
 	Digest       string
+	Canonical    []byte
 	Risk         string
 	Capabilities []string
 	Actions      []string
@@ -488,6 +491,7 @@ func (q *Queries) ListTaskVersions(ctx context.Context, slug string) ([]ListTask
 			&i.Version,
 			&i.Name,
 			&i.Digest,
+			&i.Canonical,
 			&i.Risk,
 			&i.Capabilities,
 			&i.Actions,

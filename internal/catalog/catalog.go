@@ -134,9 +134,11 @@ type VersionRow struct {
 	Risk         string
 	Capabilities []string
 	Actions      []string
-	Canonical    []byte
-	PublishedBy  string // empty for builtin
-	PublishedAt  time.Time
+	// ActionRefs are the "id@version" references of the steps (computed from the canonical bytes by the store); availability uses them.
+	ActionRefs  []string
+	Canonical   []byte
+	PublishedBy string // empty for builtin
+	PublishedAt time.Time
 }
 
 // ListFilter selects catalog rows.

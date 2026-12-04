@@ -112,6 +112,8 @@ type TaskInfo struct {
 	Digest  string
 	Risk    string
 	Actions []string
+	// ActionRefs are "id@version" references of the steps; availability prefers them (see task.ActionRefsOf).
+	ActionRefs []string
 }
 
 // HostInput is what the effective configuration of a host is computed from.
@@ -215,6 +217,13 @@ func LoadBuiltins(docs map[string][]byte, tasks []*task.Definition) ([]*Definiti
 		seen[key] = true
 		out = append(out, def)
 	}
+	// Ascending versions per profile, whatever the file names sort to (see catalog.LoadBuiltins).
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Slug != out[j].Slug {
+			return out[i].Slug < out[j].Slug
+		}
+		return out[i].Version < out[j].Version
+	})
 	return out, nil
 }
 
@@ -520,7 +529,7 @@ func (s *Service) Effective(ctx context.Context, vis authz.Visibility, hostID st
 			}
 			return Effective{}, err
 		}
-		runnable, reason := task.AvailabilityFor(s.cfg.Simulator)(ti.Actions)
+		runnable, reason := task.AvailabilityFor(s.cfg.Simulator)(refsOrActions(ti))
 		blockedBy := ""
 		if reason == task.ReasonSimulatorDisabled {
 			// The API keeps its reason vocabulary (additive-only contract): the switch is a separate field.
@@ -533,4 +542,12 @@ func (s *Service) Effective(ctx context.Context, vis authz.Visibility, hostID st
 			Runnable: runnable, Reason: reason, BlockedBy: blockedBy})
 	}
 	return out, nil
+}
+
+// refsOrActions prefers the version-qualified references (a stored ids list cannot tell versions of one action apart).
+func refsOrActions(ti TaskInfo) []string {
+	if len(ti.ActionRefs) > 0 {
+		return ti.ActionRefs
+	}
+	return ti.Actions
 }

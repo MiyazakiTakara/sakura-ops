@@ -508,6 +508,24 @@ func (e HostReason) Valid() bool {
 	}
 }
 
+// Defines values for HostResourcesStatus.
+const (
+	HostResourcesStatusOk      HostResourcesStatus = "ok"
+	HostResourcesStatusPartial HostResourcesStatus = "partial"
+)
+
+// Valid indicates whether the value is a known member of the HostResourcesStatus enum.
+func (e HostResourcesStatus) Valid() bool {
+	switch e {
+	case HostResourcesStatusOk:
+		return true
+	case HostResourcesStatusPartial:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HostRunState.
 const (
 	HostRunStateBlocked   HostRunState = "blocked"
@@ -2060,6 +2078,76 @@ type HostReasonRequest struct {
 	// Reason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
 	Reason HostReason `json:"reason"`
 }
+
+// HostResources defines model for HostResources.
+type HostResources struct {
+	// Collected False when no linux.resources command of this host has produced a stored reading yet; then no other member is present.
+	Collected bool `json:"collected"`
+	CpuCount  *int `json:"cpu_count,omitempty"`
+
+	// CpuModel The first `model name` of the CPU, or the string `unknown` when the kernel does not provide one.
+	CpuModel *string `json:"cpu_model,omitempty"`
+
+	// DiskMaxUsedMount The mount point of that filesystem.
+	DiskMaxUsedMount *string `json:"disk_max_used_mount,omitempty"`
+
+	// DiskMaxUsedPercent Use of the fullest real local filesystem, rounded up (as df).
+	DiskMaxUsedPercent *int `json:"disk_max_used_percent,omitempty"`
+
+	// DiskMountsCount The number of distinct real local filesystems evaluated (pseudo, image and network filesystems are skipped by an explicit allowlist).
+	DiskMountsCount *int `json:"disk_mounts_count,omitempty"`
+
+	// ErrorCode The first reason a value is missing (a stable code such as `meminfo_unavailable`, `loadavg_malformed`, `disk_unreadable`, `mounts_truncated`, `inodes_unsupported`). Absent when `status` is `ok`.
+	ErrorCode *string `json:"error_code,omitempty"`
+
+	// HostId UUID, lower-case canonical form.
+	HostId UUID `json:"host_id"`
+
+	// InodeMaxUsedPercent Inode use of the fullest filesystem that reports an inode table; absent when none does.
+	InodeMaxUsedPercent *int `json:"inode_max_used_percent,omitempty"`
+
+	// Load15Milli 15 minute load average times 1000.
+	Load15Milli *int64 `json:"load15_milli,omitempty"`
+
+	// Load1Milli 1 minute load average times 1000.
+	Load1Milli *int64 `json:"load1_milli,omitempty"`
+
+	// Load5Milli 5 minute load average times 1000.
+	Load5Milli *int64 `json:"load5_milli,omitempty"`
+
+	// MemAvailableBytes Memory available for new work in bytes (MemAvailable).
+	MemAvailableBytes *int64 `json:"mem_available_bytes,omitempty"`
+
+	// MemTotalBytes Physical memory in bytes (MemTotal).
+	MemTotalBytes *int64 `json:"mem_total_bytes,omitempty"`
+
+	// ObservedAt The agent's clock when it read the values.
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+
+	// ReceivedAt The hub's clock when it stored the result.
+	ReceivedAt *time.Time `json:"received_at,omitempty"`
+
+	// Stale True when `received_at` is older than `stale_after_seconds`.
+	Stale *bool `json:"stale,omitempty"`
+
+	// StaleAfterSeconds The host's effective `observation_ttl_minutes`, in seconds.
+	StaleAfterSeconds *int `json:"stale_after_seconds,omitempty"`
+
+	// Status `ok`: every value was read. `partial`: some were not; they are absent (never guessed) and `error_code` says why.
+	Status *HostResourcesStatus `json:"status,omitempty"`
+
+	// SwapTotalBytes Swap size in bytes (0 means none).
+	SwapTotalBytes *int64 `json:"swap_total_bytes,omitempty"`
+
+	// SwapUsedBytes Swap in use in bytes.
+	SwapUsedBytes *int64 `json:"swap_used_bytes,omitempty"`
+
+	// UptimeSeconds Uptime at `observed_at`, in seconds.
+	UptimeSeconds *int64 `json:"uptime_seconds,omitempty"`
+}
+
+// HostResourcesStatus `ok`: every value was read. `partial`: some were not; they are absent (never guessed) and `error_code` says why.
+type HostResourcesStatus string
 
 // HostRunState `queued` (waits for the worker and for the host: one running host run per host), `running`, terminal `succeeded`,
 // `failed`, `cancelled`, `unknown` (never becomes success), `blocked` (refused before any command was delivered, e.g. the

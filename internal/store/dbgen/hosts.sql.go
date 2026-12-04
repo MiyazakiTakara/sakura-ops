@@ -238,6 +238,82 @@ func (q *Queries) GetVisibleHostFacts(ctx context.Context, arg GetVisibleHostFac
 	return i, err
 }
 
+const getVisibleHostResources = `-- name: GetVisibleHostResources :one
+SELECT r.host_id, r.status, r.error_code, r.mem_total_bytes, r.mem_available_bytes, r.swap_total_bytes, r.swap_used_bytes, r.load1_milli,
+       r.load5_milli, r.load15_milli, r.cpu_count, r.cpu_model, r.uptime_seconds, r.disk_max_used_percent, r.disk_max_used_mount,
+       r.disk_mounts_count, r.inode_max_used_percent, r.observed_at, r.received_at
+FROM sakuraops.host_resources r
+WHERE r.host_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($2::uuid[]))
+  AND ($3::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($4::uuid[])))
+`
+
+type GetVisibleHostResourcesParams struct {
+	ID            pgtype.UUID
+	ExceptGroups  []pgtype.UUID
+	AllGroups     bool
+	AllowedGroups []pgtype.UUID
+}
+
+type GetVisibleHostResourcesRow struct {
+	HostID              pgtype.UUID
+	Status              string
+	ErrorCode           pgtype.Text
+	MemTotalBytes       pgtype.Int8
+	MemAvailableBytes   pgtype.Int8
+	SwapTotalBytes      pgtype.Int8
+	SwapUsedBytes       pgtype.Int8
+	Load1Milli          pgtype.Int8
+	Load5Milli          pgtype.Int8
+	Load15Milli         pgtype.Int8
+	CpuCount            pgtype.Int4
+	CpuModel            pgtype.Text
+	UptimeSeconds       pgtype.Int8
+	DiskMaxUsedPercent  pgtype.Int2
+	DiskMaxUsedMount    pgtype.Text
+	DiskMountsCount     pgtype.Int4
+	InodeMaxUsedPercent pgtype.Int2
+	ObservedAt          pgtype.Timestamptz
+	ReceivedAt          pgtype.Timestamptz
+}
+
+// The last resource observation of a host the caller may read (same visibility as GetVisibleHost); no row = no such visible host OR no
+// observation yet, which the caller tells apart with GetVisibleHost.
+func (q *Queries) GetVisibleHostResources(ctx context.Context, arg GetVisibleHostResourcesParams) (GetVisibleHostResourcesRow, error) {
+	row := q.db.QueryRow(ctx, getVisibleHostResources,
+		arg.ID,
+		arg.ExceptGroups,
+		arg.AllGroups,
+		arg.AllowedGroups,
+	)
+	var i GetVisibleHostResourcesRow
+	err := row.Scan(
+		&i.HostID,
+		&i.Status,
+		&i.ErrorCode,
+		&i.MemTotalBytes,
+		&i.MemAvailableBytes,
+		&i.SwapTotalBytes,
+		&i.SwapUsedBytes,
+		&i.Load1Milli,
+		&i.Load5Milli,
+		&i.Load15Milli,
+		&i.CpuCount,
+		&i.CpuModel,
+		&i.UptimeSeconds,
+		&i.DiskMaxUsedPercent,
+		&i.DiskMaxUsedMount,
+		&i.DiskMountsCount,
+		&i.InodeMaxUsedPercent,
+		&i.ObservedAt,
+		&i.ReceivedAt,
+	)
+	return i, err
+}
+
 const insertHost = `-- name: InsertHost :one
 INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by, profile_version_id)
 VALUES ($1, $2, $3, $4, $5, $5, $6,

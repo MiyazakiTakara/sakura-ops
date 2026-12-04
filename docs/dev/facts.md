@@ -8,8 +8,8 @@ UI: `frontend/src/lib/runs/results.ts`, `RunDetail.svelte`, `frontend/src/lib/ho
 
 **What exists:** three real D0 actions run end to end (hub, worker, signer, gateway, agent): `agent.ping@1` and `agent.version@1` (adapter
 `agent-native`) and `linux.facts@1` (adapter `linux-common`), their builtin tasks `agent-ping`, `agent-version` and `linux-facts`, typed
-results in `GET /runs/{id}`, and the last known facts of a host in `GET /hosts/{id}/facts`. **What does not:** the other 15 builtin tasks have no
-adapter and stay non-runnable; no real-distribution VM test was run (NOT RUN, docs/16); no profile-driven freshness of facts.
+results in `GET /runs/{id}`, and the last known facts of a host in `GET /hosts/{id}/facts`. **What does not:** the other builtin tasks have no
+adapter and stay non-runnable (NEXT-030 later added `linux.resources@2`; `@1` stays a frozen design entry, docs/dev/resources.md); no real-distribution VM test was run (NOT RUN, docs/16); no profile-driven freshness of facts.
 
 ## Which actions are runnable
 

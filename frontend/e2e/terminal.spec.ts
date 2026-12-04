@@ -222,7 +222,8 @@ test.describe('skr terminal input', () => {
 		await expect.poll(() => lastLine(page)).toBe('skr > x');
 		await page.keyboard.press('Control+U');
 		await page.keyboard.press('Tab'); // empty line: every command
-		await expect.poll(() => outputText(page)).toContain('whoami');
+		// The list wraps at the terminal width, which can split a name across two rows: join the rows before looking.
+		await expect.poll(async () => (await outputText(page)).replace(/\n/g, '')).toContain('whoami');
 	});
 
 	test('Ctrl+L clears the screen locally', async ({ page }) => {

@@ -11,6 +11,19 @@ export const OUTPUT_LABEL: Record<string, string> = {
 	arch: 'Architektura',
 	uptime_seconds: 'Czas działania',
 	boot_id: 'Identyfikator rozruchu',
+	mem_total_bytes: 'Pamięć RAM',
+	mem_available_bytes: 'Pamięć dostępna',
+	swap_total_bytes: 'Swap (rozmiar)',
+	swap_used_bytes: 'Swap (użyty)',
+	load1_milli: 'Obciążenie 1 min',
+	load5_milli: 'Obciążenie 5 min',
+	load15_milli: 'Obciążenie 15 min',
+	cpu_count: 'Procesory (liczba)',
+	cpu_model: 'Model procesora',
+	disk_max_used_percent: 'Najbardziej zapełniony dysk',
+	disk_max_used_mount: 'Punkt montowania tego dysku',
+	disk_mounts_count: 'Sprawdzone systemy plików',
+	inode_max_used_percent: 'Największe użycie i-węzłów',
 	agent_version: 'Wersja agenta',
 	build: 'Kompilacja agenta',
 	protocol_compatible: 'Zgodność protokołu',
@@ -27,6 +40,19 @@ const ORDER = [
 	'arch',
 	'uptime_seconds',
 	'boot_id',
+	'mem_total_bytes',
+	'mem_available_bytes',
+	'swap_total_bytes',
+	'swap_used_bytes',
+	'load1_milli',
+	'load5_milli',
+	'load15_milli',
+	'cpu_count',
+	'cpu_model',
+	'disk_max_used_percent',
+	'disk_max_used_mount',
+	'disk_mounts_count',
+	'inode_max_used_percent',
 	'agent_version',
 	'build',
 	'protocol_compatible',
@@ -56,6 +82,20 @@ export const ERROR_CODE_LABEL: Record<string, string> = {
 	uptime_unparseable: 'czasu działania nie da się odczytać',
 	boot_id_unavailable: 'brak identyfikatora rozruchu',
 	boot_id_invalid: 'identyfikator rozruchu ma niepoprawny format',
+	meminfo_unavailable: 'nie można odczytać /proc/meminfo',
+	meminfo_malformed: '/proc/meminfo ma niepoprawną zawartość',
+	mem_available_unsupported: 'jądro nie podaje dostępnej pamięci (MemAvailable)',
+	swap_unsupported: 'jądro nie podaje informacji o swapie',
+	loadavg_unavailable: 'nie można odczytać /proc/loadavg',
+	loadavg_malformed: '/proc/loadavg ma niepoprawną zawartość',
+	cpu_count_unavailable: 'nie można policzyć procesorów (/proc/stat)',
+	mountinfo_unavailable: 'nie można odczytać listy zamontowanych systemów plików',
+	mountinfo_malformed: 'część wpisów listy systemów plików była niepoprawna i została pominięta',
+	mounts_truncated: 'lista systemów plików jest zbyt długa; sprawdzono tylko jej początek',
+	disk_unreadable: 'nie można odczytać użycia części systemów plików',
+	disk_stat_invalid: 'system plików zwrócił niespójne dane o użyciu',
+	no_local_filesystems: 'nie znaleziono lokalnych systemów plików do sprawdzenia',
+	inodes_unsupported: 'żaden system plików nie podaje liczby i-węzłów',
 	protocol_unknown: 'agent nie zna jeszcze wyniku negocjacji protokołu',
 	build_unknown: 'kompilacja bez informacji o rewizji'
 };
@@ -84,6 +124,24 @@ export function errorCodeLabel(code: string): string {
 	return ERROR_CODE_LABEL[code] ?? 'odczyt niepełny';
 }
 
+/** Binary units, one decimal: 8589934592 -> "8,0 GiB". */
+export function formatBytes(n: number): string {
+	if (!Number.isFinite(n) || n < 0) return '—';
+	const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+	let v = n;
+	let i = 0;
+	while (v >= 1024 && i < units.length - 1) {
+		v /= 1024;
+		i++;
+	}
+	return i === 0 ? `${n} B` : `${v.toFixed(1).replace('.', ',')} ${units[i]}`;
+}
+
+/** 520 -> "0,52". */
+export function formatLoad(milli: number): string {
+	return Number.isFinite(milli) && milli >= 0 ? (milli / 1000).toFixed(2).replace('.', ',') : '—';
+}
+
 /** 93784 -> "1 d 2 h 3 min"; under a minute "42 s". */
 export function formatUptime(totalSeconds: number): string {
 	if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return '—';
@@ -109,6 +167,18 @@ function valueText(k: string, v: OutputValue): { text: string; code: boolean } {
 	switch (k) {
 		case 'uptime_seconds':
 			return { text: typeof v === 'number' ? formatUptime(v) : String(v), code: false };
+		case 'mem_total_bytes':
+		case 'mem_available_bytes':
+		case 'swap_total_bytes':
+		case 'swap_used_bytes':
+			return { text: typeof v === 'number' ? formatBytes(v) : String(v), code: false };
+		case 'load1_milli':
+		case 'load5_milli':
+		case 'load15_milli':
+			return { text: typeof v === 'number' ? formatLoad(v) : String(v), code: false };
+		case 'disk_max_used_percent':
+		case 'inode_max_used_percent':
+			return { text: typeof v === 'number' ? `${v}%` : String(v), code: false };
 		case 'protocol_compatible':
 			return { text: v === true ? 'tak' : v === false ? 'nie' : String(v), code: false };
 		case 'changed':

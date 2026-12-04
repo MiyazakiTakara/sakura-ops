@@ -84,7 +84,7 @@ func TestRealAdaptersLocalPolicy(t *testing.T) {
 		t.Fatalf("timeout above the contract's 30 s: %v", a)
 	}
 	// Actions without an adapter in this release are unsupported even when named in the signed command.
-	if a, _, _ := f.offer(func(c *signing.Command) { c.ActionID = "linux.resources"; c.Params = map[string]any{} }); a.Status != AckRejected || a.Code != CodeActionUnsupport {
+	if a, _, _ := f.offer(func(c *signing.Command) { c.ActionID = "linux.reboot.status"; c.Params = map[string]any{} }); a.Status != AckRejected || a.Code != CodeActionUnsupport {
 		t.Fatalf("no adapter: %v", a)
 	}
 	caps := f.core.Capabilities()
