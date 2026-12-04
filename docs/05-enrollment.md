@@ -4,7 +4,9 @@
 
 Jedno zaproszenie w panelu i jedno uruchomienie zweryfikowanego skryptu na hoście Linux przez administratora. Bez SSH key do automatyzacji, bez Ansible, bez ręcznego YAML, bez nowych portów nasłuchu agenta. Host musi móc dotrzeć do zatwierdzonego kontrolera po HTTPS. Agent jest jawnie instalowaną usługą, widoczną w systemd, z lokalnymi logami i procedurą usunięcia. Podstawowy profil diagnostyczny nie-root. Zdalny SSH w przeglądarce włączany odrębnie. Instalator agenta tylko dla Linux; nie instaluje klienta operatora.
 
-## Kontrakt skryptu (jeszcze nie zaimplementowany)
+## Kontrakt skryptu (zaimplementowany w NEXT-025 dla labu; instrukcja i stan testów: [docs/dev/enroll-script.md](dev/enroll-script.md))
+
+**Stan NEXT-025:** skrypt `deployment/enroll/sakuraops-enroll.sh` (POSIX sh) ma `--check`, token z promptu skryptu (bez echa; agent nie dostaje terminala roota) lub `--token-file`, `--yes`, `--resume`, `--install-only`, `--uninstall` oraz `--purge` z potwierdzeniem `purge-HOSTID`, idempotencję, rollback, `restorecon` bez zmiany trybu SELinux i kody wyjścia 0-8 poniżej (dodany kod 1: błąd z rollbackiem lub stanem do wznowienia). Weryfikacja wydania: lokalny katalog + weryfikator `sakuraops-release` z przypiętym kluczem; **skrypt niczego nie pobiera** (wariant https z przypiętym hashem odrzucony, uzasadnienie w docs/dev/enroll-script.md). Przetestowany na stubach i w kontenerach CI (ubuntu:24.04, oraclelinux:8); **NOT RUN: prawdziwa VM, systemd, SELinux enforcing, pełne zakończone enrollment przez skrypt**. Poniższy tekst to oryginalny kontrakt; opcji `--non-interactive` odpowiada `--yes` z `--token-file`.
 
 Nazwa: sakuraops-enroll.sh. Dystrybucja z wersjonowanego release, panel podaje URL, digest i podpis z kluczem publicznym zaufanym niezależnie od pobieranego pliku. Zamiast curl | sudo bash pobierz, zweryfikuj, uruchom. Fikcyjna domena .example:
 
