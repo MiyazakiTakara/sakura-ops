@@ -2,7 +2,7 @@
 
 Code: `internal/agent/action/resources.go` (the adapter), `internal/task/builtin_contracts.go` (the contract), `internal/task/availability.go` (accepted
 actions), `internal/gateway/server/resources.go` and `resultcheck.go` (ingestion), `internal/gateway/sqlstore/commands.go` (the write),
-`internal/hosts` + `internal/store/hosts.go` + `internal/httpserver/hosts.go` (read, freshness), migration `00029_host_resources.sql`.
+`internal/hosts` + `internal/store/hosts.go` + `internal/httpserver/hosts.go` (read, freshness), migration `00031_host_resources.sql`.
 Contract: `api/openapi/sakuraops.v1.yaml` (`HostResources`, `getHostResources`). UI: `frontend/src/lib/hosts/HostResourcesCard.svelte`,
 `frontend/src/lib/api/hostResources.ts`, `frontend/src/lib/hosts/resources.ts`, skr `host-resources` (`frontend/src/lib/skr/resourceCommands.ts`), and the
 typed outputs on the run screen and in `run-status` (`frontend/src/lib/runs/results.ts`).
@@ -159,7 +159,7 @@ cancel between reads and between `statfs` calls; `usedPercent` rounding and 64-b
 the action/version/outcome gate), integration `test/integration/resources_test.go` (a real agent process reads this machine's `/proc`: memory and CPU count
 equal the test's own reading; effective TTL and staleness on the hub's clock; 404 matrix and 401; plan refused 424 when the agent did not report the action,
 the agent's own `action_not_allowed`; partial readings stored and shown as partial; late and failed results change nothing; table CHECKs, trigger and grants;
-upgrade 00028 to 00029 with the privilege matrix diff limited to the new table), `role_grants.golden`. UI: Vitest (`hostResources.test.ts`, `resources.test.ts`,
+upgrade 00030 to 00031 with the privilege matrix diff limited to the new table), `role_grants.golden`. UI: Vitest (`hostResources.test.ts`, `resources.test.ts`,
 `resourceCommands.test.ts`, the Go/UI error-code drift test in `results.test.ts`), Playwright `e2e/resources-auth.spec.ts` (owner-SQL seam, none/fresh/stale/partial/
 forbidden, axe, skr). Lab: `TestLab/builtin_d0_linux_resources_through_the_full_path` (3 real agents, values compared with the runner's own `/proc`). Mutation
 check: `resources_statfs_test.go` (mount ID pin against an independent reading of mountinfo, fdinfo parser fixtures, the `openat` walk directly: positive and symlink in the last, middle and dangling positions, dot components, a made-up device, shadowed `/home` fixture); removing the pseudo-filesystem filter, the dedup by device, the 64-filesystem bound, the round-up and the statfs gate each fail the unit tests (see the PR).

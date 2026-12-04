@@ -442,23 +442,23 @@ func TestHostResourcesOkShapeIsExact(t *testing.T) {
 	}
 }
 
-// Upgrade: 00029 applies on top of 00028 alone (forward only), changes no existing table, is idempotent, and its grants are the ones the
+// Upgrade: 00031 applies on top of 00030 alone (forward only), changes no existing table, is idempotent, and its grants are the ones the
 // golden file pins.
-func TestMigration00029Upgrade(t *testing.T) {
+func TestMigration00031Upgrade(t *testing.T) {
 	c := sharedPG
 	db := c.newDB(t)
 	ctx := context.Background()
-	if _, err := newRunner(t, c, db, migrationsUpTo(t, 28)).Up(ctx); err != nil {
+	if _, err := newRunner(t, c, db, migrationsUpTo(t, 30)).Up(ctx); err != nil {
 		t.Fatal(err)
 	}
 	su := c.superConn(t, db)
 	if _, err := su.Exec(ctx, `SELECT 1 FROM sakuraops.host_resources`); pgCode(err) != "42P01" {
-		t.Fatalf("host_resources must not exist before 00029: %v", err)
+		t.Fatalf("host_resources must not exist before 00031: %v", err)
 	}
 	before := grantMatrix(t, c, db)
-	applied, err := newRunner(t, c, db, migrationsUpTo(t, 29)).Up(ctx)
-	if err != nil || len(applied) != 1 || applied[0].Version != 29 {
-		t.Fatalf("upgrade must apply only 00029: %v %v", applied, err)
+	applied, err := newRunner(t, c, db, migrationsUpTo(t, 31)).Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Version != 31 {
+		t.Fatalf("upgrade must apply only 00031: %v %v", applied, err)
 	}
 	after := grantMatrix(t, c, db)
 	// Exactly the lines about the new table and its guard function are new: nothing existing was widened or changed.
@@ -468,19 +468,19 @@ func TestMigration00029Upgrade(t *testing.T) {
 	}
 	for _, l := range strings.Split(after, "\n") {
 		if !old[l] && !strings.Contains(l, "host_resources") {
-			t.Errorf("00029 changed an existing line of the privilege matrix: %q", l)
+			t.Errorf("00031 changed an existing line of the privilege matrix: %q", l)
 		}
 	}
 	for l := range old {
 		if !strings.Contains(after, l) {
-			t.Errorf("00029 removed a line of the privilege matrix: %q", l)
+			t.Errorf("00031 removed a line of the privilege matrix: %q", l)
 		}
 	}
 	app := mustConnect(t, c.appDSN(db))
 	if _, err := app.Exec(ctx, `SELECT count(*) FROM sakuraops.host_resources`); err != nil {
 		t.Fatalf("the hub reads the new table: %s", describe(err))
 	}
-	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 29)).Up(ctx); err != nil || len(applied) != 0 {
+	if applied, err := newRunner(t, c, db, migrationsUpTo(t, 31)).Up(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("second up: %v %v", applied, err)
 	}
 }
