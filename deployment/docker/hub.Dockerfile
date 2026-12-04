@@ -23,8 +23,20 @@ COPY db/ ./db/
 COPY schemas/ ./schemas/
 COPY builtin/ ./builtin/
 COPY --from=web /src/frontend/build/ ./internal/webui/dist/
-RUN go build -trimpath -ldflags='-s -w' -o /out/sakuraops-server ./cmd/sakuraops-server \
- && go build -trimpath -ldflags='-s -w' -o /out/sakuraops-migrate ./cmd/sakuraops-migrate
+# Release identification (NEXT-033): same optional one-line file as lab.Dockerfile ("<git sha 40> lab-<sha 12>", written by scripts/lab-install.sh
+# build); without it the binaries report "dev" (CI and dev builds).
+COPY go.mod .lab-build-id* /buildid/
+RUN set -eu; \
+    ldx='-s -w'; \
+    if [ -f /buildid/.lab-build-id ]; then \
+      read -r bcommit bversion < /buildid/.lab-build-id; \
+      printf '%s' "${bcommit}" | grep -Eq '^[0-9a-f]{40}$'; \
+      printf '%s' "${bversion}" | grep -Eq '^lab-[0-9a-f]{12}$'; \
+      [ "${bversion}" = "lab-$(printf '%s' "${bcommit}" | cut -c1-12)" ]; \
+      ldx="${ldx} -X github.com/MiyazakiTakara/sakura-ops/internal/buildinfo.Version=${bversion} -X github.com/MiyazakiTakara/sakura-ops/internal/buildinfo.Commit=${bcommit}"; \
+    fi; \
+    go build -trimpath -ldflags="${ldx}" -o /out/sakuraops-server ./cmd/sakuraops-server; \
+    go build -trimpath -ldflags="${ldx}" -o /out/sakuraops-migrate ./cmd/sakuraops-migrate
 
 # --- Stage 3a: one-shot migrator (target "migrator"): only sakuraops-migrate, no hub, no UI ---
 # gcr.io/distroless/static-debian13:nonroot

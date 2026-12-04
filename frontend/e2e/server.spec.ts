@@ -41,6 +41,16 @@ test.describe('root and server behaviour', () => {
 				})
 			})
 		);
+		// The dashboard's "Wymaga uwagi" reads hosts and runs, which also answer 503 without a database.
+		for (const glob of ['**/api/v1/hosts?*', '**/api/v1/runs?*']) {
+			await page.route(glob, (route) =>
+				route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ items: [] })
+				})
+			);
+		}
 		await page.goto('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Pulpit' })).toBeVisible();
 		await page.waitForLoadState('networkidle');

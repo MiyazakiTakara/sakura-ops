@@ -4,6 +4,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import type { Group } from '../api/admin';
 	import { HOST_ENVS, HOST_STATES } from '../api/hosts';
+	import { HOST_REASONS_FOR_FILTER, REASON_LABEL } from '../dashboard/attention';
 	import {
 		anyFilter,
 		checkAliasPrefix,
@@ -84,7 +85,7 @@
 		dirty = { q: false, tag: false };
 		qError = null;
 		tagError = null;
-		emit({ state: '', env: '', group: '', tag: '', q: '', retired: false });
+		emit({ state: '', env: '', group: '', tag: '', q: '', attention: '', retired: false });
 	}
 
 	function commitText(): void {
@@ -111,7 +112,10 @@
 		};
 	}
 
-	function setSelect<K extends 'state' | 'env' | 'group'>(key: K, value: string): void {
+	function setSelect<K extends 'state' | 'env' | 'group' | 'attention'>(
+		key: K,
+		value: string
+	): void {
 		clearTimeout(timer);
 		emit({ ...base(), [key]: value } as HostFilters);
 	}
@@ -167,6 +171,18 @@
 		>
 			<option value="">Wszystkie</option>
 			{#each HOST_ENVS as s (s)}<option value={s}>{ENV_LABEL[s]}</option>{/each}
+		</select>
+	</div>
+	<div class="hs-field">
+		<label for="hf-attention">Wymaga uwagi</label>
+		<select
+			id="hf-attention"
+			class="acc-input"
+			value={filters.attention}
+			onchange={(e) => setSelect('attention', e.currentTarget.value)}
+		>
+			<option value="">Wszystkie</option>
+			{#each HOST_REASONS_FOR_FILTER as r (r)}<option value={r}>{REASON_LABEL[r]}</option>{/each}
 		</select>
 	</div>
 	{#if groups.length > 0 || filters.group}

@@ -32,6 +32,14 @@ case "$1" in
   version) echo 28.1.0 ;;
   info) echo '[]' ;;
   volume) exit 1 ;;
+  create) echo "cx-${last}" ;;
+  cp)
+    # docker cp CONTAINER:PATH - : a tar stream with one "binary" that holds the commit the build was given
+    td="$(mktemp -d)"
+    { if [[ -f "${FAKE_DOCKER_LOG}.buildid" ]]; then cat "${FAKE_DOCKER_LOG}.buildid"; fi; echo "binary of ${2}"; } >"${td}/bin"
+    tar -cf - -C "${td}" bin
+    rm -rf "${td}" ;;
+  rm) exit 0 ;;
   image)
     if [[ "${FAKE_MISSING:-}" == "${last}" ]]; then exit 1; fi
     if [[ -n "${FAKE_RETAG:-}" && "${last}" == "sakuraops-lab-${FAKE_RETAG}:"* ]]; then imgid "moved-${last}"; else imgid "${last}"; fi ;;
@@ -49,7 +57,9 @@ case "$1" in
       version) echo 2.30.0 ;;
       build)
         d="$(dirname "$(dirname "$(dirname "${cfile}")")")"
-        echo "BUILD dir=${d} head=$(git -C "${d}" rev-parse HEAD) files=$(ls -A "${d}" | tr '\n' ' ')" >>"${FAKE_DOCKER_LOG:-/dev/null}" ;;
+        echo "BUILD dir=${d} head=$(git -C "${d}" rev-parse HEAD) files=$(ls -A "${d}" | tr '\n' ' ')" >>"${FAKE_DOCKER_LOG:-/dev/null}"
+        # the build identity file the Dockerfiles read (NEXT-033); FAKE_NOID simulates a build that did not inject it
+        if [[ -z "${FAKE_NOID:-}" && -f "${d}/.lab-build-id" ]]; then cp "${d}/.lab-build-id" "${FAKE_DOCKER_LOG}.buildid"; else rm -f "${FAKE_DOCKER_LOG}.buildid"; fi ;;
       ps) echo "c-${last}" ;;
       *) exit 0 ;;
     esac ;;
@@ -688,6 +698,10 @@ func TestInstallScriptReleaseModelIsStatic(t *testing.T) {
 			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
+			// the one container this script creates itself, to read a binary's build identity (verify_build_identity), is removed again
+			if banned == "docker rm " && strings.Contains(line, `docker rm -f "${cx}"`) {
+				continue
+			}
 			if strings.Contains(line, banned) {
 				t.Errorf("lab-install.sh:%d contains %q: %s", i+1, banned, strings.TrimSpace(line))
 			}
@@ -703,5 +717,27 @@ func TestInstallScriptReleaseModelIsStatic(t *testing.T) {
 		if strings.Contains(line, "compose up") && !strings.Contains(line, "--no-build") && !strings.HasPrefix(strings.TrimSpace(line), "#") && !strings.Contains(line, "note ") && !strings.Contains(line, "die ") {
 			t.Errorf("lab-install.sh:%d starts services without --no-build: %s", i+1, strings.TrimSpace(line))
 		}
+	}
+}
+
+// NEXT-033: the build writes the release identity into the export, and refuses images whose binaries do not carry the manifest's commit.
+func TestBuildInjectsAndVerifiesTheIdentity(t *testing.T) {
+	e := newReleaseEnv(t)
+	e.build(t)
+	full := e.git("rev-parse", "HEAD")
+	b, err := os.ReadFile(e.log + ".buildid")
+	if err != nil || strings.TrimSpace(string(b)) != full+" lab-"+full[:12] {
+		t.Errorf("the identity file given to the build is %q (%v), want %q", b, err, full+" lab-"+full[:12])
+	}
+}
+
+func TestBuildRefusesImagesWithoutTheIdentity(t *testing.T) {
+	e := newReleaseEnv(t)
+	code, out := e.run([]string{"FAKE_NOID=1"}, "build")
+	if code == 0 || !strings.Contains(out, "does not carry the commit") {
+		t.Fatalf("a build whose binaries lack the commit was accepted: %d %s", code, out)
+	}
+	if _, err := os.Stat(e.manifest(e.sha12())); err == nil {
+		t.Error("a manifest was written for an image without the build identity")
 	}
 }
