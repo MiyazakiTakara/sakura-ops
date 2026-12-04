@@ -419,6 +419,27 @@ base_images() {
 # The Go version DECLARED by the pinned build image's name in the Dockerfile (a comment next to the digest); it is not read from the image.
 go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/docker/lab.Dockerfile" | head -n1; }
 
+# verify_build_identity SHA40 SHA12: every service binary in the freshly built images carries exactly the commit and the release id of the
+# manifest (the -X values are plain strings in the binary). It reads the binary with docker create/cp; nothing is started or pulled.
+# postgres is the stock database image with our ownership, it has no SakuraOps binary.
+verify_build_identity() {
+  local sha40="$1" sha12="$2" s bin cx
+  for s in "${img_services[@]}"; do
+    [[ "${s}" == postgres ]] && continue
+    case "${s}" in
+      hub) bin=/sakuraops-server ;;
+      *) bin="/sakuraops-${s}" ;;
+    esac
+    cx="$(docker create "sakuraops-lab-${s}:${sha12}")" || die "cannot create a container of sakuraops-lab-${s}:${sha12} to read its build identity"
+    if ! docker cp "${cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -aqF -e "${sha40}"; then
+      docker rm -f "${cx}" >/dev/null 2>&1 || true
+      die "image sakuraops-lab-${s}:${sha12}: the binary ${bin} does not carry the commit ${sha40} (build identity not injected)"
+    fi
+    docker rm -f "${cx}" >/dev/null 2>&1 || true
+  done
+  note "every service binary carries the commit ${sha40} and the release id lab-${sha12}"
+}
+
 # cmd_build [--expect-sha SHA] -> sets release, prints the manifest sha256
 do_build() {
   local expect="$1" both sha40 sha12 f idx s id tmp h first bi
@@ -442,7 +463,11 @@ do_build() {
   make_export "${sha40}"
   [[ -n "$(go_version "${export_dir}")" ]] || die "cannot read the Go version from deployment/docker/lab.Dockerfile"
   note "building the images from a pristine export of commit ${sha40} (tag ${sha12}); the base images are pinned by digest in the Dockerfiles"
+  # Release identification (NEXT-033): the exact commit and the release id go into the binaries as -X flags (see the Dockerfiles; they
+  # read this one line). Written into the temporary export AFTER it was asserted pristine; it is not part of the repository.
+  printf '%s lab-%s\n' "${sha40}" "${sha12}" >"${export_dir}/.lab-build-id"
   with_build_env compose_in "${export_dir}" build
+  verify_build_identity "${sha40}" "${sha12}"
   local -A ids=()
   for s in "${img_services[@]}"; do
     id="$(docker image inspect --format '{{.Id}}' "sakuraops-lab-${s}:${sha12}")"

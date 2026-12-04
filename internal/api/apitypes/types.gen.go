@@ -2656,14 +2656,16 @@ type ServiceStatus struct {
 		Status        ServiceStatusDatabaseStatus `json:"status"`
 	} `json:"database"`
 	Hub struct {
-		// Commit VCS revision recorded by the Go toolchain; omitted when the build had none.
+		// Commit Source revision, at most 12 characters: the exact commit the lab image was built from (injected by the lab build, which
+		// verifies it against the release manifest) or the VCS revision recorded by the Go toolchain; omitted when the build had none.
 		Commit    *string `json:"commit,omitempty"`
 		GoVersion *string `json:"go_version,omitempty"`
 
 		// Modified The working tree was dirty at build time; omitted when unknown.
 		Modified *bool `json:"modified,omitempty"`
 
-		// Version Release version, `dev` for a build without one.
+		// Version Release version, `dev` for a build without one. The lab images built by `scripts/lab-install.sh build` report
+		// `lab-<first 12 hex characters of the commit>`.
 		Version string `json:"version"`
 	} `json:"hub"`
 
