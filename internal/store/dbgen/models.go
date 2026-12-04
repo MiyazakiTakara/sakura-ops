@@ -9,17 +9,19 @@ import (
 )
 
 type SakuraopsAgentCertificate struct {
-	IssuerKeyID    string
-	Serial         string
-	AgentID        pgtype.UUID
-	HostID         pgtype.UUID
-	KeyFingerprint string
-	NotBefore      pgtype.Timestamptz
-	NotAfter       pgtype.Timestamptz
-	IssuedAt       pgtype.Timestamptz
-	CertDer        []byte
-	RevokedAt      pgtype.Timestamptz
-	RevokedReason  pgtype.Text
+	IssuerKeyID            string
+	Serial                 string
+	AgentID                pgtype.UUID
+	HostID                 pgtype.UUID
+	KeyFingerprint         string
+	NotBefore              pgtype.Timestamptz
+	NotAfter               pgtype.Timestamptz
+	IssuedAt               pgtype.Timestamptz
+	CertDer                []byte
+	RevokedAt              pgtype.Timestamptz
+	RevokedReason          pgtype.Text
+	RenewedFromIssuerKeyID pgtype.Text
+	RenewedFromSerial      pgtype.Text
 }
 
 type SakuraopsAgentConnection struct {

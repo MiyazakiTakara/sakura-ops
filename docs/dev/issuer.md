@@ -10,7 +10,7 @@ docs/13-agent-protocol.md ("Tożsamość i handshake"), docs/20-threat-model.md,
 **What exists:** a separate issuer process that holds the lab CA key and certifies an agent's public key; the identity and certificate tables; revocation that
 survives restarts and is the same for every replica; the verification library; the agent's key and CSR generation and its identity check at start.
 **What does not:** no gateway and no mTLS listener (NEXT-017b: Hello, heartbeat, reconnect, closing open streams on revoke), no enrollment (P08: invite, CSR claim over
-HTTPS, approval UI, install), no production use, no rotation of an agent certificate (P08: the agent asks again with a new key), no CRL/OCSP (the registry is the
+HTTPS, approval UI, install), no production use, no rotation of the agent's KEY (renewal of the certificate with the same key: NEXT-027, [cert-lifecycle.md](cert-lifecycle.md)), no CRL/OCSP (the registry is the
 list), no HSM, no container for the issuer in the dev Compose stack. Real certificates for real hosts are never issued by this lab issuer.
 
 ## Trust model in one picture
@@ -82,7 +82,7 @@ DNS names or another subject yields a certificate identical in shape; tested). `
 ## The issuer process
 
 ```
-sakuraops-issuer serve -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-validity 168h] [-envs lab[,prod]]
+sakuraops-issuer serve -ca-dir DIR -database-url-file PATH -socket PATH -allowed-uid N[,M] [-direct-uid N[,M]] [-renew-uid N[,M]] [-validity 168h] [-envs lab[,prod]]
 sakuraops-issuer request -socket PATH -agent-id UUID -csr FILE -out CERTFILE   # client: lab helper, goes through the socket
 sakuraops-issuer info -socket PATH                                             # client: the CA certificate and issuer key id
 ```
@@ -97,14 +97,15 @@ types are `invalid_request`):
 | --- | --- | --- |
 | `issue` | `agent_id`, `csr_pem` | `{ok, cert_pem, chain_pem, serial, issuer_key_id, not_before, not_after}` |
 | `info` | none | `{ok, issuer_key_id, chain_pem}` (the CA certificate) |
+| `renew` | `agent_id`, `csr_pem`, `cert_issuer_key_id`, `cert_serial` | as `issue`. **NEXT-027**: only a `-renew-uid` peer (the gateway) may call it and it may call nothing else; bound to the presented certificate's serial, key and identity, see [cert-lifecycle.md](cert-lifecycle.md) |
 
 A refusal is `{ok:false, code}`: `invalid_request`, `agent_not_found`, `identity_revoked`, `host_not_eligible` (host not pending/active: retired or suspended),
 `env_not_allowed`, `invalid_csr`, `key_type_not_allowed`, `key_reused`, `internal_error` (never a database message).
 
 **Why it is not an issuance oracle.** The caller cannot choose a name, host, validity, serial, extension or key usage; the only inputs that reach the certificate are the key (proved
 by the CSR signature) and the identity row the database holds. An allowed caller can obtain certificates only for **existing, active identities** whose host is `pending` or `active`
-and in an allowed environment (**`lab` only by default**; `-envs lab,prod` is an explicit operator decision, not made here). A key is **never certified twice** (unique key
-fingerprint, across all agents): a lost response means a new key and request (`key_reused` otherwise); the idempotent claim belongs to P08's enrollment attempt. Concurrency
+and in an allowed environment (**`lab` only by default**; `-envs lab,prod` is an explicit operator decision, not made here). A key is **never issued twice** (unique key
+fingerprint over non-renewal rows, across all agents; a renewal re-certifies the same key of the same agent): a lost response means a new key and request (`key_reused` otherwise); the idempotent claim belongs to P08's enrollment attempt. Concurrency
 and a revoke that wins the race are settled by the database (next section). Refusals are logged (code and, when well-formed, the agent id; never the CSR) and **not**
 journalled, so a caller cannot grow the database with refusals; every issuance is journalled.
 
@@ -113,7 +114,7 @@ journalled, so a caller cannot grow the database with refusals; every issuance i
 * `agent_identities`: `id` (= agent id), `host_id` (immutable, trigger), `state` `active|revoked` (terminal), created/revoked columns, `revoked_reason` from the closed vocabulary
   `key_compromise, host_compromise, decommissioned, replaced, registered_in_error, other`. **One active identity per host** (partial unique index); a host that is not `pending`/`active`
   gets none (trigger). No DELETE, no TRUNCATE, for any role.
-* `agent_certificates`: key `(issuer_key_id, serial)`; `agent_id`, `host_id` (composite foreign key to the identity's own host), `key_fingerprint` UNIQUE, `not_before/after` (<= 30 days),
+* `agent_certificates` (**00029**: `renewed_from_*` and the partial unique key fingerprint, see cert-lifecycle.md): key `(issuer_key_id, serial)`; `agent_id`, `host_id` (composite foreign key to the identity's own host), `key_fingerprint` UNIQUE, `not_before/after` (<= 30 days),
   `cert_der` (public), `revoked_at/revoked_reason` (both or neither). **Append-only except the revocation pair, once**: a trigger refuses any change of another column, any change of a
   revoked row, DELETE and TRUNCATE.
 * `issuer_journal`: the issuer's own append-only trail (certificate digest, key fingerprint, validity, **peer uid**); an insert trigger checks it against its certificate row. Like

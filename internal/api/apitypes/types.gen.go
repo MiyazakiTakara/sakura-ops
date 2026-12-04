@@ -2312,6 +2312,19 @@ type ResetPasswordRequest struct {
 	NewPassword        string `json:"new_password"`
 }
 
+// RevokeAgentCertificateResult defines model for RevokeAgentCertificateResult.
+type RevokeAgentCertificateResult struct {
+	// AgentId UUID, lower-case canonical form.
+	AgentId UUID `json:"agent_id"`
+
+	// CertificatesRevoked How many still-valid certificates this call revoked (the certificate and its renewals).
+	CertificatesRevoked int `json:"certificates_revoked"`
+
+	// HostPolicyRev The host's policy revision after the bump.
+	HostPolicyRev int    `json:"host_policy_rev"`
+	Serial        string `json:"serial"`
+}
+
 // RevokeAgentRequest defines model for RevokeAgentRequest.
 type RevokeAgentRequest struct {
 	// Reason Fixed vocabulary, not free text, so an audit row never holds pasted secrets.
@@ -3042,6 +3055,12 @@ type Unauthenticated = Error
 // cross-scope data. `field_errors` is omitted when no field-level error exists.
 type Unavailable = Error
 
+// RevokeAgentCertificateParams defines parameters for RevokeAgentCertificate.
+type RevokeAgentCertificateParams struct {
+	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
 // ClearAgentFreezeParams defines parameters for ClearAgentFreeze.
 type ClearAgentFreezeParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
@@ -3431,6 +3450,9 @@ type UnlockUserParams struct {
 	// XCSRFToken CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session.
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
+
+// RevokeAgentCertificateJSONRequestBody defines body for RevokeAgentCertificate for application/json ContentType.
+type RevokeAgentCertificateJSONRequestBody = RevokeAgentRequest
 
 // RevokeAgentJSONRequestBody defines body for RevokeAgent for application/json ContentType.
 type RevokeAgentJSONRequestBody = RevokeAgentRequest

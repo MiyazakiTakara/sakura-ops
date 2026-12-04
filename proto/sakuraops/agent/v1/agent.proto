@@ -28,6 +28,27 @@ service AgentHub {
   // Connect is the single long-lived stream. The first frame from the agent MUST be Hello
   // (within the handshake deadline); the hub answers with ServerHello.
   rpc Connect(stream AgentMessage) returns (stream HubMessage);
+
+  // Renew (NEXT-027, additive) certifies the SAME key again, over a new mutual-TLS connection that presents the agent's current certificate: the caller is the certificate
+  // presented in the handshake, never a field of the request. The gateway verifies and re-checks that certificate in the registry, then asks
+  // the issuer (which binds the request to that certificate's serial, key, identity and state). Not a stream; no Hello is needed.
+  rpc Renew(RenewRequest) returns (RenewReply);
+}
+
+// RenewRequest carries a certificate request (PEM, at most 8 KiB) made with the key of the certificate the agent presented in the TLS
+// handshake: only its public key and its signature (proof of possession) count; subject, names and extensions are ignored by the issuer.
+message RenewRequest {
+  bytes csr_pem = 1;
+}
+
+// RenewReply is the answer. On `ok` the certificate is the new leaf (PEM; the agent already pins the CA bundle). On a refusal `code` is a stable
+// machine code (renewal_too_early, certificate_revoked, certificate_expired, certificate_not_found, identity_revoked, host_not_eligible,
+// env_not_allowed, renewal_key_mismatch, invalid_csr, key_type_not_allowed, renewal_unavailable): no free text, no detail from the host.
+message RenewReply {
+  bool ok = 1;
+  string code = 2;
+  bytes certificate_pem = 3;
+  google.protobuf.Timestamp not_after = 4;
 }
 
 // ProtocolVersion is carried in every envelope. A different major is incompatible.

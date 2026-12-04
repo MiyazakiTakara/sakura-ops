@@ -94,6 +94,7 @@ func (q *Queries) CountEnrollmentMismatch(ctx context.Context, arg CountEnrollme
 const findAgentCertificateByKey = `-- name: FindAgentCertificateByKey :one
 SELECT issuer_key_id, serial, not_before, not_after, cert_der, revoked_at
 FROM sakuraops.agent_certificates WHERE agent_id = $1 AND key_fingerprint = $2
+ORDER BY not_before, serial LIMIT 1
 `
 
 type FindAgentCertificateByKeyParams struct {
@@ -110,6 +111,7 @@ type FindAgentCertificateByKeyRow struct {
 	RevokedAt   pgtype.Timestamptz
 }
 
+// The enrollment certificate: later rows with this key are renewals (NEXT-027).
 func (q *Queries) FindAgentCertificateByKey(ctx context.Context, arg FindAgentCertificateByKeyParams) (FindAgentCertificateByKeyRow, error) {
 	row := q.db.QueryRow(ctx, findAgentCertificateByKey, arg.AgentID, arg.KeyFingerprint)
 	var i FindAgentCertificateByKeyRow

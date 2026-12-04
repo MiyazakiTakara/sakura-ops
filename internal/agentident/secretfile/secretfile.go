@@ -26,6 +26,15 @@ var (
 // directory, is synced, and hard-linked to path (the link fails when path exists); then the temporary name is removed. The
 // parent directory must exist and must not be group- or world-writable.
 func WriteNew(path string, data []byte, perm os.FileMode) error {
+	return write(path, data, perm, false)
+}
+
+// Replace atomically replaces the regular file at path (which must exist, and must not be a symbolic link) with data: the same private temporary
+// file and sync as WriteNew, then rename(2) over the old name, so a reader sees the old or the new content and never a partial file, and a crash
+// leaves the old file. It is the agent's way to install a renewed certificate (NEXT-027); never used for a key.
+func Replace(path string, data []byte, perm os.FileMode) error { return write(path, data, perm, true) }
+
+func write(path string, data []byte, perm os.FileMode, replace bool) error {
 	dir := filepath.Dir(path)
 	di, err := os.Stat(dir)
 	if err != nil || !di.IsDir() {
@@ -34,7 +43,11 @@ func WriteNew(path string, data []byte, perm os.FileMode) error {
 	if di.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("secretfile: directory %q is group- or world-writable", dir)
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if st, err := os.Lstat(path); replace {
+		if err != nil || !st.Mode().IsRegular() {
+			return errors.New("secretfile: the file to replace is missing or is not a regular file")
+		}
+	} else if err == nil {
 		return ErrExist
 	}
 	var tmp string
@@ -71,6 +84,16 @@ func WriteNew(path string, data []byte, perm os.FileMode) error {
 	}
 	if err := f.Close(); err != nil {
 		return err
+	}
+	if replace {
+		if err := os.Rename(tmp, path); err != nil {
+			return fmt.Errorf("secretfile: replace: %w", err)
+		}
+		if d, err := os.Open(dir); err == nil {
+			_ = d.Sync()
+			_ = d.Close()
+		}
+		return nil
 	}
 	if err := os.Link(tmp, path); err != nil {
 		if errors.Is(err, os.ErrExist) {
