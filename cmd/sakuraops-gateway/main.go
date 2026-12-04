@@ -5,7 +5,7 @@
 //	sakuraops-gateway version
 //	sakuraops-gateway init-tls -out-dir DIR -name NAME[,NAME...] [-valid-days N]      (lab: server CA + certificate, CA key discarded)
 //	sakuraops-gateway serve -listen ADDR -tls-cert F -tls-key F -client-ca F -database-url-file F -instance-id ID
-//	                        [-heartbeat-interval 30s] [-recheck-interval 5s] [-probe-timeout 3s] [-max-streams N] [-max-connection-age 24h]
+//	                        [-issuer-socket PATH] [-heartbeat-interval 30s] [-recheck-interval 5s] [-probe-timeout 3s] [-max-streams N] [-max-connection-age 24h]
 //
 // serve refuses to start (exit 3) when it runs as root, when the server key is group- or world-accessible or not owned by the
 // current user, when the server certificate is not valid or does not match its key, when the agent CA bundle is not a clean
@@ -26,6 +26,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +38,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/server"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/servertls"
 	"github.com/MiyazakiTakara/sakura-ops/internal/gateway/sqlstore"
+	"github.com/MiyazakiTakara/sakura-ops/internal/issuerwire"
 	"github.com/MiyazakiTakara/sakura-ops/internal/store"
 	"github.com/MiyazakiTakara/sakura-ops/internal/task"
 )
@@ -115,6 +117,7 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 	urlFile := fs.String("database-url-file", "", "file with the DSN of the sakuraops_gateway role")
 	instance := fs.String("instance-id", "", "stable unique id of this gateway instance ([a-z0-9][a-z0-9._-]{0,63})")
 	simFlag := fs.String("simulator", "off", "off or lab: whether a simulator command may be offered to an agent (default off; the hub, worker and signer must agree)")
+	issuerSocket := fs.String("issuer-socket", "", "optional absolute path of the issuer's Unix socket: enables certificate renewal over the agent's mTLS session (NEXT-027). The gateway's uid must be one of the issuer's -renew-uid; without this flag AgentHub.Renew is Unimplemented")
 	hb := fs.Duration("heartbeat-interval", server.DefaultHeartbeatInterval, "heartbeat interval advertised to agents (1s..45s); offline after three intervals")
 	recheck := fs.Duration("recheck-interval", server.DefaultRecheckInterval, "how often every open stream's certificate is looked up again (1s..30s): the upper bound of the revocation latency")
 	probe := fs.Duration("probe-timeout", server.DefaultProbeTimeout, "how long an older stream of the same key has to answer a liveness probe before it is closed and fenced (100ms..10s)")
@@ -182,7 +185,15 @@ func serve(args []string, stderr io.Writer, euid func() int) int {
 		fmt.Fprintln(stderr, "serve:", err)
 		return exitConfig
 	}
-	srv, err := server.New(server.Config{Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st, sqlstore.WithSimulator(simMode)), ServerCert: cert, InstanceID: *instance, Logger: log,
+	var renewer server.Renewer
+	if *issuerSocket != "" {
+		if !filepath.IsAbs(*issuerSocket) {
+			fmt.Fprintln(stderr, "serve: -issuer-socket must be an absolute path")
+			return exitUsage
+		}
+		renewer = issuerRenewer{c: issuerwire.Client{Socket: *issuerSocket}}
+	}
+	srv, err := server.New(server.Config{Renewer: renewer, Roots: roots, Checker: checker, State: sqlstore.New(st), Commands: sqlstore.NewCommands(st, sqlstore.WithSimulator(simMode)), ServerCert: cert, InstanceID: *instance, Logger: log,
 		HeartbeatInterval: *hb, OfflineAfter: 3 * *hb, RecheckInterval: *recheck, ProbeTimeout: *probe, MaxStreams: *maxStreams, MaxConnectionAge: *maxAge})
 	if err != nil {
 		fmt.Fprintln(stderr, "serve:", err)

@@ -110,6 +110,13 @@ There is no push channel from the hub to the gateway: the hub commits a revocati
 the gateway stateless and every replica consistent; the price is the recheck interval. A suspended host is not revoked: the stream
 stays and the (lab) dispatcher refuses to send tasks to a suspended host.
 
+## Certificate renewal (`AgentHub.Renew`, NEXT-027)
+
+A unary call on the same mTLS listener (additive RPC; `Connect` is unchanged). The caller is the handshake certificate (re-verified and looked up again); the request carries only a CSR;
+the gateway asks the issuer (`-issuer-socket`, the gateway's uid is the issuer's `-renew-uid`) with the presented certificate's agent id, issuer key id and serial. Per-agent minimum gap 5 s,
+8 issuer calls in flight, CSR at most 8 KiB, fixed refusal codes (never the issuer's error text). Without `-issuer-socket` the call is `Unimplemented`. The gateway links the issuer wire client
+only (`TestGatewayLinksNoHubOrKeyCode`). Design and limits: [cert-lifecycle.md](cert-lifecycle.md).
+
 ## Hello, versions, identity
 
 `Hello` carries `agent_id` and `host_id` (field 8, added in this change; additive) which are only CHECKED against the certificate and

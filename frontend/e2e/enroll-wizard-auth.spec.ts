@@ -391,13 +391,29 @@ test.describe('negative cases', () => {
 		await expect(page.getByTestId('invite-token')).toBeVisible();
 	});
 
-	test('the host card links a pending host back to the wizard, and only a pending one', async ({
+	test('the host card links a pending host back to the wizard, but not an active host with an active agent', async ({
 		page,
 		playwright,
 		baseURL
 	}) => {
-		const host = await withApi(playwright, baseURL, makeHost);
-		await signIn(page, authCreds(), `/servers/${host.id}`);
+		const { host, active } = await withApi(playwright, baseURL, async (api) => {
+			const host = await makeHost(api);
+			const active = await makeHost(api);
+			const invite = await makeInvite(api, active.id);
+			const fp = fictionalFingerprint();
+			simulateClaim(invite.id, fp);
+			await api.reauth();
+			const ap = await api.send('POST', `/api/v1/enrollments/${invite.id}/approve`, {
+				fingerprint: consoleFormat(fp)
+			});
+			if (ap.status() !== 200) throw new Error(`approve failed: ${ap.status()}`);
+			simulateConnection(active.id, true);
+			return { host, active };
+		});
+		await signIn(page, authCreds(), `/servers/${active.id}`);
+		await expect(page.getByTestId('host-agent')).toBeVisible();
+		await expect(page.getByTestId('resume-wizard')).toHaveCount(0);
+		await page.goto(`/servers/${host.id}`);
 		const link = page.getByTestId('resume-wizard');
 		await expect(link).toBeVisible();
 		await expect(link).toHaveAttribute('href', `/servers/add?host=${host.id}`);

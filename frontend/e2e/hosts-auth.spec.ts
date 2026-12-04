@@ -237,6 +237,40 @@ test.describe('admin: environment, lifecycle, groups', () => {
 		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
 	});
 
+	test('de-enrol: the agent card needs a reason and the typed alias, then shows the history (NEXT-027)', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const host = await withApi(playwright, baseURL, async (api) => {
+			const h = await makeHost(api);
+			await api.reauth();
+			const r = await api.send('POST', `/api/v1/hosts/${h.id}/agent-identity`);
+			if (r.status() !== 201) throw new Error(`create identity failed: ${r.status()}`);
+			return h;
+		});
+		await signIn(page, authCreds(), `/servers/${host.id}`);
+		const card = page.getByTestId('host-agent');
+		await expect(card).toContainText('jeszcze się nie połączył');
+		await card.getByRole('button', { name: 'Wyrejestruj agenta' }).click();
+		const dlg = dialog(page, 'Wyrejestruj agenta');
+		const go = dlg.getByRole('button', { name: 'Wyrejestruj agenta' });
+		// Both the reason and the alias are required; nothing is sent before.
+		await expect(go).toBeDisabled();
+		await dlg.getByLabel(/Wpisz alias serwera/).fill(host.alias);
+		await go.click();
+		await expect(dlg).toContainText('Wybierz powód z listy');
+		await dlg.getByLabel('Powód').selectOption('decommissioned');
+		await go.click();
+		await confirmWithPassword(page);
+		await expect(dlg).toHaveCount(0);
+		await expect(page.getByTestId('host-status')).toContainText('został wyrejestrowany');
+		await expect(card).toContainText('Agent: niezarejestrowany');
+		await expect(page.getByTestId('agent-history')).toHaveCount(1);
+		// The host stays on the list of servers and can get a new invite (reinstall): its state is unchanged.
+		await expect(page.getByText('oczekuje na agenta').first()).toBeVisible();
+	});
+
 	test('a new host shows its default profile on the card', async ({
 		page,
 		playwright,

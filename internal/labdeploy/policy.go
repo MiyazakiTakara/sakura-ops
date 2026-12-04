@@ -51,7 +51,7 @@ func portAllowed(service, p string) bool {
 }
 
 // socketGroup: the one supplementary group a service may join (the group of the Unix socket it connects to).
-var socketGroup = map[string]string{"worker": "10010", "enroll": "10011"}
+var socketGroup = map[string]string{"worker": "10010", "enroll": "10011", "gateway": "10011"}
 
 var namedVolumes = map[string]bool{"pgdata": true, "signer_run": true, "issuer_run": true}
 
@@ -71,6 +71,7 @@ var allowedVolumes = map[string][]string{
 	"worker":       {"signer_run:/run/sakuraops/signer:ro"},
 	"issuer":       {"issuer_run:/run/sakuraops/issuer"},
 	"enroll":       {"issuer_run:/run/sakuraops/issuer:ro"}, // connect to the issuer socket only (read-only mount)
+	"gateway":      {"issuer_run:/run/sakuraops/issuer:ro"}, // NEXT-027: renewal peer; connect only (read-only mount)
 	"db-bootstrap": {"../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro"},
 }
 
@@ -207,7 +208,7 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		// Supplementary groups: the worker joins the signer socket group, the enrollment process the issuer socket group, nobody else any.
 		wantGroup, mayJoin := socketGroup[name]
 		if g := strList(s["group_add"]); len(g) > 0 && !(mayJoin && len(g) == 1 && g[0] == wantGroup) {
-			bad("service %s: group_add %v is not allowed (only the worker: %s, the enrollment process: %s)", name, g, socketGroup["worker"], socketGroup["enroll"])
+			bad("service %s: group_add %v is not allowed (only the worker: %s, the enrollment process: %s, the gateway: %s)", name, g, socketGroup["worker"], socketGroup["enroll"], socketGroup["gateway"])
 		}
 		for _, g := range strList(s["group_add"]) {
 			if g == "0" || g == "root" || !digitsOnly.MatchString(g) {
@@ -324,6 +325,13 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		}
 		if name == "enroll" {
 			checkEnrollArgs(strList(s["command"]), strList(s["entrypoint"]), bad)
+		}
+		if name == "gateway" {
+			checkPinnedFlags("gateway", strList(s["command"]), strList(s["entrypoint"]), map[string]string{"-issuer-socket": "/run/sakuraops/issuer/issuer.sock"}, bad)
+		}
+		if name == "issuer" {
+			// NEXT-027: exactly two peers, the enrollment process (issue, bound) and the gateway (renew only); nobody else, nobody direct.
+			checkPinnedFlags("issuer", strList(s["command"]), strList(s["entrypoint"]), map[string]string{"-allowed-uid": "10008,10005", "-renew-uid": "10005"}, bad)
 		}
 		// The issuer binds its peers to approved enrollment attempts (issue #99 review F1): no uid of the deployment is a direct uid.
 		if name == "issuer" && contains(strList(s["command"]), "-direct-uid") {

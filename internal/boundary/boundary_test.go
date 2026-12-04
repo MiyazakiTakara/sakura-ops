@@ -320,7 +320,7 @@ func TestGatewayLinksNoHubOrKeyCode(t *testing.T) {
 		t.Fatalf("suspiciously small dependency list: %d", len(gw))
 	}
 	for _, f := range []string{"internal/httpserver", "internal/webui", "internal/signer", "internal/signer/sqlstore", "internal/signing/signkey", "internal/signerclient",
-		"internal/signing", "internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore", "internal/issuerwire", "internal/agentident/agentkey",
+		"internal/signing", "internal/issuer", "internal/issuer/cakey", "internal/issuer/sqlstore", "internal/agentident/agentkey",
 		"internal/agent/core", "internal/agent/transport", "internal/agent/action", "internal/agent/journal", "internal/agent/config",
 		"cmd/sakuraops-server", "cmd/sakuraops-signer", "cmd/sakuraops-issuer", "cmd/sakuraops-agent", "internal/gateway/testpki", "internal/gateway/gwtest"} {
 		if gw[mod+f] {
@@ -329,6 +329,10 @@ func TestGatewayLinksNoHubOrKeyCode(t *testing.T) {
 	}
 	if gw["os/exec"] {
 		t.Error("the gateway links os/exec")
+	}
+	// NEXT-027: the gateway relays a renewal to the issuer through the wire client (no key, no issuance logic), as the enrollment process does.
+	if !gw[mod+"internal/issuerwire"] {
+		t.Error("the gateway no longer links internal/issuerwire: renewal is out of date")
 	}
 }
 

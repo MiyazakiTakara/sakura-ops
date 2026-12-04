@@ -41,6 +41,7 @@ export const ACTION_LABEL: Record<string, string> = {
 	'agent.identity_create': 'Utworzenie tożsamości agenta',
 	'agent.cert_issue': 'Wydanie certyfikatu agenta',
 	'agent.revoke': 'Unieważnienie tożsamości agenta',
+	'agent.cert_revoke': 'Unieważnienie certyfikatu agenta',
 	'agent.freeze_clear': 'Zdjęcie blokady agenta',
 	'run.create': 'Uruchomienie zadania',
 	'run.cancel': 'Anulowanie uruchomienia',

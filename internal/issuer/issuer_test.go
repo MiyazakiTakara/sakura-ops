@@ -44,7 +44,9 @@ type memStore struct {
 	ids   map[string]Identity
 	recs  []Record
 	binds map[string]Binding
-	fail  error
+	// revoked: serials revoked individually (the real database also cascades).
+	revoked map[string]bool
+	fail    error
 }
 
 func (m *memStore) InTx(ctx context.Context, fn func(Tx) error) error {
@@ -76,10 +78,36 @@ func (t *memTx) Binding(_ context.Context, id string) (Binding, bool, error) {
 	return b, ok, nil
 }
 
+func (t *memTx) all() []Record { return append(append([]Record{}, t.m.recs...), t.pending...) }
+
+func (t *memTx) RenewTarget(_ context.Context, issuerKeyID, serial string) (RenewTarget, bool, error) {
+	for _, x := range t.all() {
+		if x.IssuerKeyID == issuerKeyID && x.Serial == serial {
+			id := t.m.ids[x.AgentID]
+			return RenewTarget{AgentID: x.AgentID, HostID: x.HostID, KeyFingerprint: x.KeyFingerprint, NotBefore: x.NotBefore, NotAfter: x.NotAfter,
+				Revoked: t.m.revoked[x.Serial], IdentityState: id.State, HostState: id.HostState, Env: id.HostEnv}, true, nil
+		}
+	}
+	return RenewTarget{}, false, nil
+}
+
+func (t *memTx) Successor(_ context.Context, issuerKeyID, serial string) (Successor, bool, error) {
+	for _, x := range t.all() {
+		if x.RenewedFrom != nil && x.RenewedFrom.IssuerKeyID == issuerKeyID && x.RenewedFrom.Serial == serial {
+			return Successor{IssuerKeyID: x.IssuerKeyID, Serial: x.Serial, KeyFingerprint: x.KeyFingerprint, NotBefore: x.NotBefore, NotAfter: x.NotAfter,
+				CertDER: x.CertDER, Revoked: t.m.revoked[x.Serial]}, true, nil
+		}
+	}
+	return Successor{}, false, nil
+}
+
 func (t *memTx) Insert(_ context.Context, r Record) error {
-	for _, x := range append(append([]Record{}, t.m.recs...), t.pending...) {
-		if x.KeyFingerprint == r.KeyFingerprint {
+	for _, x := range t.all() {
+		if x.KeyFingerprint == r.KeyFingerprint && r.RenewedFrom == nil && x.RenewedFrom == nil {
 			return ErrKeyReused
+		}
+		if r.RenewedFrom != nil && x.RenewedFrom != nil && *x.RenewedFrom == *r.RenewedFrom {
+			return ErrRenewalRace
 		}
 		if x.IssuerKeyID == r.IssuerKeyID && x.Serial == r.Serial {
 			return ErrSerialConflict
