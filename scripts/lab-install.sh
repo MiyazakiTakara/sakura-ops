@@ -1039,7 +1039,8 @@ cmd_rekey_server_tls() {
   note "new enrollment CA sha256 (public/enroll-server-ca.crt): $(sha "${pub}/enroll-server-ca.crt")"
 
   # The hub reads the enrollment information at start and its file is bind-mounted: after the new file (the CA hashes changed) the hub is recreated too.
-  "${root}/scripts/lab-enroll-info.sh" --secrets-dir "${secdir}" || note "could not write the enrollment information"
+  "${root}/scripts/lab-enroll-info.sh" --secrets-dir "${secdir}" \
+    || die "could not write the enrollment information with the new CA hashes; services were NOT recreated (they still serve the old certificates). Fix the cause and run lab-enroll-info.sh, or put back the files from ${bk}"
   if [[ "${rk_chown}" == 1 && -f "${pub}/enrollment-info.json" ]]; then chown "${owner_uid}:${owner_uid}" "${pub}/enrollment-info.json"; fi
   recreate+=(hub)
   guard_images
