@@ -22,8 +22,8 @@ func TestBuiltinRegistryCoversEveryShippedAction(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 18 {
-		t.Errorf("expected the 18 catalog actions in the corpus, found %d", len(seen))
+	if len(seen) != 20 {
+		t.Errorf("expected the 18 catalog actions plus linux.status and linux.updates.status in the corpus, found %d", len(seen))
 	}
 	if _, ok := reg.Lookup(SimulatorEchoID, 1); !ok {
 		t.Error("simulator echo must be registered")
@@ -38,7 +38,7 @@ func TestBuiltinRiskClassesFollowTheCatalog(t *testing.T) {
 		"linux.reboot.status": RiskD1, "linux.updates.refresh": RiskD1,
 		"linux.updates.security": RiskZ2, "linux.updates.selected": RiskZ2, "linux.services.reload": RiskZ2,
 		"linux.services.restart": RiskZ2, "linux.services.start_stop": RiskZ2, "linux.reboot": RiskZ2,
-		"linux.config.deploy": RiskZ2, SimulatorEchoID: RiskD0,
+		"linux.config.deploy": RiskZ2, SimulatorEchoID: RiskD0, "linux.status": RiskD0, "linux.updates.status": RiskD0,
 	}
 	reg := BuiltinRegistry()
 	for id, r := range want {

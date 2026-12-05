@@ -603,6 +603,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts/{host_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Last service, package, reboot and update-audit observations of one host
+         * @description Two independent observations (NEXT-031, NEXT-032, read-only D0, docs/dev/status.md): `system` from the latest succeeded
+         *     `linux.status` command (running systemd services, package manager and installed package count, reboot state) and `updates`
+         *     from the latest succeeded `linux.updates.status` command (cache-only update audit; apt or dnf caches are never refreshed).
+         *     Same visibility as `getHost`: a host the caller may not read, or that does not exist, or a malformed id, answers 404
+         *     `not_found`. Each part has `collected: false` and nothing else until its command has produced a stored reading. A value
+         *     the agent could not determine is absent and its `*_state` says `unsupported` or `unknown` (never 0); `error_code` is the
+         *     first reason. `stale` and `stale_after_seconds` follow the host's effective `observation_ttl_minutes`, judged on the hub's clock.
+         */
+        get: operations["getHostStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/hosts/{host_id}/env": {
         parameters: {
             query?: never;
@@ -2275,6 +2303,63 @@ export interface components {
             /** @description True when `received_at` is older than `stale_after_seconds`. */
             stale?: boolean;
             /** @description The age after which facts are stale (86400). */
+            stale_after_seconds?: number;
+        };
+        HostStatus: {
+            host_id: components["schemas"]["UUID"];
+            system: components["schemas"]["HostStatusSystem"];
+            updates: components["schemas"]["HostStatusUpdates"];
+        };
+        HostStatusSystem: {
+            /** @description False when no linux.status command of this host has produced a stored reading yet; then no other member is present. */
+            collected: boolean;
+            /** @enum {string} */
+            status?: "ok" | "partial";
+            /** @description The first reason a part is unsupported or unknown (a stable code such as `rpm_count_unsupported`, `cgroup_v2_unavailable`, `reboot_unsupported_rpm`). Absent when `status` is `ok`. */
+            error_code?: string;
+            /** @enum {string} */
+            services_state?: "ok" | "unsupported" | "unknown";
+            /** @description Number of systemd service units with a live process (cgroup v2). Failed units are not reported (they need the systemd manager). */
+            services_running_count?: number;
+            /** @enum {string} */
+            pkg_manager?: "dpkg" | "rpm" | "none";
+            /** @enum {string} */
+            packages_state?: "ok" | "unsupported" | "unknown";
+            packages_installed_count?: number;
+            /** @enum {string} */
+            reboot_state?: "required" | "not_required" | "unknown";
+            /** Format: date-time */
+            observed_at?: string;
+            /** Format: date-time */
+            received_at?: string;
+            stale?: boolean;
+            stale_after_seconds?: number;
+        };
+        HostStatusUpdates: {
+            /** @description False when no linux.updates.status command of this host has produced a stored reading yet; then no other member is present. */
+            collected: boolean;
+            /** @enum {string} */
+            status?: "ok" | "partial";
+            /** @description Why the counts are unknown (`apt_lists_missing`, `apt_lists_compressed`, `dnf_cache_missing`, `rpm_db_unreadable`, ...). */
+            error_code?: string;
+            /** @enum {string} */
+            updates_source?: "apt" | "dnf" | "none";
+            /** @enum {string} */
+            updates_state?: "ok" | "unknown";
+            /** @description Installed packages with a newer version in the apt cache. Absent unless `updates_state` is `ok`. Pins and holds are not modelled. */
+            upgradable_count?: number;
+            /** @description Of those, packages whose newest version comes from a security archive. */
+            security_count?: number;
+            /**
+             * Format: int64
+             * @description Age of the package cache (apt update stamp or newest list file; dnf repomd.xml), at `observed_at`. Absent when no cache was found.
+             */
+            cache_age_seconds?: number;
+            /** Format: date-time */
+            observed_at?: string;
+            /** Format: date-time */
+            received_at?: string;
+            stale?: boolean;
             stale_after_seconds?: number;
         };
         HostResources: {
@@ -4410,6 +4495,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HostResources"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getHostStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host_id: components["parameters"]["HostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The observations; each part may have `collected` false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostStatus"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

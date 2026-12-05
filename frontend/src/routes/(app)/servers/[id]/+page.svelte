@@ -19,6 +19,7 @@
 	import EnvDialog from '../../../../lib/hosts/EnvDialog.svelte';
 	import HostFactsCard from '../../../../lib/hosts/HostFactsCard.svelte';
 	import HostResourcesCard from '../../../../lib/hosts/HostResourcesCard.svelte';
+	import HostStatusCard from '../../../../lib/hosts/HostStatusCard.svelte';
 	import GroupsDialog from '../../../../lib/hosts/GroupsDialog.svelte';
 	import '../../../../lib/hosts/hosts.css';
 	import LifecycleDialog from '../../../../lib/hosts/LifecycleDialog.svelte';
@@ -268,6 +269,8 @@
 			{#key h.id}<HostFactsCard {auth} hostId={h.id} />{/key}
 
 			{#key h.id}<HostResourcesCard {auth} hostId={h.id} profile={h.profile} />{/key}
+
+			{#key h.id}<HostStatusCard {auth} hostId={h.id} profile={h.profile} />{/key}
 
 			{#if canGroups}
 				{#key h.id}<HostHistory {auth} hostId={h.id} />{/key}

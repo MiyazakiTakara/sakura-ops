@@ -104,6 +104,8 @@ func DefaultWith(o Options) Registry {
 		{Contract: get("agent.version"), AdapterID: nativeAdapter, AdapterVersion: nativeAdapterVer, Impl: ImplFunc(o.version)},
 		{Contract: get("linux.facts"), AdapterID: linuxFactsAdapter, AdapterVersion: linuxFactsAdapterVer, Impl: ImplFunc(o.sources().Facts)},
 		{Contract: getV("linux.resources", 2), AdapterID: linuxProcfsAdapter, AdapterVersion: linuxProcfsAdapterVer, Impl: ImplFunc(o.sources().Resources)},
+		{Contract: get("linux.status"), AdapterID: linuxStatusAdapter, AdapterVersion: linuxStatusAdapterVer, Impl: ImplFunc(o.sources().Status)},
+		{Contract: get("linux.updates.status"), AdapterID: linuxUpdatesAdapter, AdapterVersion: linuxUpdatesAdapterVer, Impl: ImplFunc(o.sources().Updates)},
 	}
 	if o.Simulator {
 		// Opt-in only (agent.json "simulator": true): without it the adapter does not exist in this process.

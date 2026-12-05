@@ -292,9 +292,38 @@ type SakuraopsHostRun struct {
 	FinishedAt    pgtype.Timestamptz
 }
 
+type SakuraopsHostStatus struct {
+	HostID                 pgtype.UUID
+	CommandID              pgtype.UUID
+	Status                 string
+	ErrorCode              pgtype.Text
+	ServicesState          string
+	ServicesRunningCount   pgtype.Int4
+	PkgManager             string
+	PackagesState          string
+	PackagesInstalledCount pgtype.Int4
+	RebootState            string
+	ObservedAt             pgtype.Timestamptz
+	ReceivedAt             pgtype.Timestamptz
+}
+
 type SakuraopsHostTag struct {
 	HostID pgtype.UUID
 	Tag    string
+}
+
+type SakuraopsHostUpdate struct {
+	HostID          pgtype.UUID
+	CommandID       pgtype.UUID
+	Status          string
+	ErrorCode       pgtype.Text
+	UpdatesSource   string
+	UpdatesState    string
+	UpgradableCount pgtype.Int4
+	SecurityCount   pgtype.Int4
+	CacheAgeSeconds pgtype.Int8
+	ObservedAt      pgtype.Timestamptz
+	ReceivedAt      pgtype.Timestamptz
 }
 
 // Singleton row (id is always true) with typed instance configuration; see docs/22-data-model.md.

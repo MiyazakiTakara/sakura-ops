@@ -1119,6 +1119,39 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/hosts/{host_id}/status:
+    parameters:
+      - $ref: "#/components/parameters/HostId"
+    get:
+      tags: [hosts]
+      operationId: getHostStatus
+      summary: Last service, package, reboot and update-audit observations of one host
+      description: |
+        Two independent observations (NEXT-031, NEXT-032, read-only D0, docs/dev/status.md): `system` from the latest succeeded
+        `linux.status` command (running systemd services, package manager and installed package count, reboot state) and `updates`
+        from the latest succeeded `linux.updates.status` command (cache-only update audit; apt or dnf caches are never refreshed).
+        Same visibility as `getHost`: a host the caller may not read, or that does not exist, or a malformed id, answers 404
+        `not_found`. Each part has `collected: false` and nothing else until its command has produced a stored reading. A value
+        the agent could not determine is absent and its `*_state` says `unsupported` or `unknown` (never 0); `error_code` is the
+        first reason. `stale` and `stale_after_seconds` follow the host's effective `observation_ttl_minutes`, judged on the hub's clock.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        "200":
+          description: The observations; each part may have `collected` false.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostStatus"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/hosts/{host_id}/env:
     parameters:
       - $ref: "#/components/parameters/HostId"
@@ -4458,6 +4491,108 @@ components:
         stale_after_seconds:
           type: integer
           description: The age after which facts are stale (86400).
+    HostStatus:
+      type: object
+      additionalProperties: false
+      required: [host_id, system, updates]
+      properties:
+        host_id:
+          $ref: "#/components/schemas/UUID"
+        system:
+          $ref: "#/components/schemas/HostStatusSystem"
+        updates:
+          $ref: "#/components/schemas/HostStatusUpdates"
+    HostStatusSystem:
+      type: object
+      additionalProperties: false
+      required: [collected]
+      properties:
+        collected:
+          type: boolean
+          description: False when no linux.status command of this host has produced a stored reading yet; then no other member is present.
+        status:
+          type: string
+          enum: [ok, partial]
+        error_code:
+          type: string
+          description: The first reason a part is unsupported or unknown (a stable code such as `rpm_count_unsupported`, `cgroup_v2_unavailable`, `reboot_unsupported_rpm`). Absent when `status` is `ok`.
+        services_state:
+          type: string
+          enum: [ok, unsupported, unknown]
+        services_running_count:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          description: Number of systemd service units with a live process (cgroup v2). Failed units are not reported (they need the systemd manager).
+        pkg_manager:
+          type: string
+          enum: [dpkg, rpm, none]
+        packages_state:
+          type: string
+          enum: [ok, unsupported, unknown]
+        packages_installed_count:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        reboot_state:
+          type: string
+          enum: [required, not_required, unknown]
+        observed_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+        stale_after_seconds:
+          type: integer
+    HostStatusUpdates:
+      type: object
+      additionalProperties: false
+      required: [collected]
+      properties:
+        collected:
+          type: boolean
+          description: False when no linux.updates.status command of this host has produced a stored reading yet; then no other member is present.
+        status:
+          type: string
+          enum: [ok, partial]
+        error_code:
+          type: string
+          description: Why the counts are unknown (`apt_lists_missing`, `apt_lists_compressed`, `dnf_cache_missing`, `rpm_db_unreadable`, ...).
+        updates_source:
+          type: string
+          enum: [apt, dnf, none]
+        updates_state:
+          type: string
+          enum: [ok, unknown]
+        upgradable_count:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Installed packages with a newer version in the apt cache. Absent unless `updates_state` is `ok`. Pins and holds are not modelled.
+        security_count:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Of those, packages whose newest version comes from a security archive.
+        cache_age_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 315360000
+          description: Age of the package cache (apt update stamp or newest list file; dnf repomd.xml), at `observed_at`. Absent when no cache was found.
+        observed_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+        stale_after_seconds:
+          type: integer
     HostResources:
       type: object
       additionalProperties: false

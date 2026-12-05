@@ -129,17 +129,17 @@ func TestEmbeddedBuiltinProfilesAreInsideTheReservedNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// linux-basic v1 is the published version of the first release (it pins linux-resources v1); v2 pins linux-resources v2 (NEXT-030).
-	if len(defs) == 2 && (defs[0].Version != 1 || defs[1].Version != 2) {
+	if len(defs) == 3 && (defs[0].Version != 1 || defs[1].Version != 2 || defs[2].Version != 3) {
 		t.Errorf("profile versions must be ordered ascending for the store, got %d then %d", defs[0].Version, defs[1].Version)
 	}
 	byVersion := map[int]*Definition{}
 	for _, d := range defs {
-		if d.Slug != "linux-basic" || len(d.Tasks) != 5 {
+		if d.Slug != "linux-basic" || len(d.Tasks) != 5+map[int]int{1: 0, 2: 0, 3: 1}[d.Version] {
 			t.Fatalf("linux-basic: %+v", d)
 		}
 		byVersion[d.Version] = d
 	}
-	if len(defs) != 2 || byVersion[1] == nil || byVersion[2] == nil {
+	if len(defs) != 3 || byVersion[1] == nil || byVersion[2] == nil || byVersion[3] == nil {
 		t.Fatalf("linux-basic versions: %+v", defs)
 	}
 	pinned := func(d *Definition) int {
@@ -150,7 +150,7 @@ func TestEmbeddedBuiltinProfilesAreInsideTheReservedNamespace(t *testing.T) {
 		}
 		return 0
 	}
-	if pinned(byVersion[1]) != 1 || pinned(byVersion[2]) != 2 {
+	if pinned(byVersion[1]) != 1 || pinned(byVersion[2]) != 2 || pinned(byVersion[3]) != 2 {
 		t.Errorf("linux-resources pins: v1 -> %d, v2 -> %d", pinned(byVersion[1]), pinned(byVersion[2]))
 	}
 	for _, d := range defs {

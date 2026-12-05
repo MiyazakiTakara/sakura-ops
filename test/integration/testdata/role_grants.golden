@@ -32,7 +32,11 @@ acl relation sakuraops.host_resources [r] sakuraops_app: SELECT
 acl relation sakuraops.host_resources [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.host_runs [r] sakuraops_worker: SELECT
+acl relation sakuraops.host_status [r] sakuraops_app: SELECT
+acl relation sakuraops.host_status [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.host_tags [r] sakuraops_app: DELETE INSERT SELECT
+acl relation sakuraops.host_updates [r] sakuraops_app: SELECT
+acl relation sakuraops.host_updates [r] sakuraops_gateway: INSERT SELECT
 acl relation sakuraops.hosts [r] sakuraops_app: INSERT SELECT
 acl relation sakuraops.instance_settings [r] sakuraops_app: SELECT UPDATE
 acl relation sakuraops.issuer_journal [r] sakuraops_app: SELECT
@@ -94,6 +98,7 @@ function sakuraops.enrollment_on_host_change() owner=sakuraops_migrator security
 function sakuraops.enrollment_on_identity_revoked() owner=sakuraops_migrator security_definer=false config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.gateway_host_state_for_offer(uuid) owner=sakuraops_migrator security_definer=true config=[search_path=sakuraops, pg_catalog] public_execute=false execute=[sakuraops_gateway,sakuraops_migrator]
 function sakuraops.host_facts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
+function sakuraops.host_observation_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_resources_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.host_runs_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=false execute=[sakuraops_migrator]
 function sakuraops.hosts_guard() owner=sakuraops_migrator security_definer=false config=[] public_execute=true execute=[sakuraops_app,sakuraops_enroll,sakuraops_gateway,sakuraops_issuer,sakuraops_migrator,sakuraops_signer,sakuraops_worker]
@@ -132,7 +137,9 @@ owner host_group_members: sakuraops_migrator
 owner host_groups: sakuraops_migrator
 owner host_resources: sakuraops_migrator
 owner host_runs: sakuraops_migrator
+owner host_status: sakuraops_migrator
 owner host_tags: sakuraops_migrator
+owner host_updates: sakuraops_migrator
 owner hosts: sakuraops_migrator
 owner instance_settings: sakuraops_migrator
 owner issuer_journal: sakuraops_migrator
@@ -210,8 +217,14 @@ relation host_resources [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUN
 relation host_runs [r] sakuraops_app: SELECT INSERT
 relation host_runs [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_runs [r] sakuraops_worker: SELECT UPDATE(attempts,current_step,fence,finished_at,lease_owner,lease_until,next_attempt_at,reason,started_at,state)
+relation host_status [r] sakuraops_app: SELECT
+relation host_status [r] sakuraops_gateway: SELECT INSERT UPDATE(command_id,error_code,observed_at,packages_installed_count,packages_state,pkg_manager,reboot_state,received_at,services_running_count,services_state,status)
+relation host_status [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation host_tags [r] sakuraops_app: SELECT INSERT DELETE
 relation host_tags [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
+relation host_updates [r] sakuraops_app: SELECT
+relation host_updates [r] sakuraops_gateway: SELECT INSERT UPDATE(cache_age_seconds,command_id,error_code,observed_at,received_at,security_count,status,updates_source,updates_state,upgradable_count)
+relation host_updates [r] sakuraops_migrator: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER
 relation hosts [r] sakuraops_app: SELECT INSERT UPDATE(alias,alias_norm,description,env,metadata_rev,policy_rev,profile_version_id,retired_at,retired_by,state,state_reason,suspended_from,updated_at)
 relation hosts [r] sakuraops_gateway: SELECT(id,state)
 relation hosts [r] sakuraops_issuer: SELECT(env,id,state)

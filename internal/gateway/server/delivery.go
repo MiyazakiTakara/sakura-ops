@@ -98,6 +98,9 @@ type EventReport struct {
 	// Resources is set when the result is a succeeded linux.resources command with a plausible, well-formed reading (ok or partial; see
 	// resourcesFrom): the store records it as the host's last resource observation in the transaction that finishes the command.
 	Resources *HostResources
+	// Status and Updates are the NEXT-031/032 observations (see statusFrom, updatesFrom).
+	Status  *HostStatus
+	Updates *HostUpdates
 	// DeadlineSecs is timeout_seconds + DeadlineGrace of the command, used when a `started` event moves it to running.
 	DeadlineSecs int
 }

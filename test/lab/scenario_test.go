@@ -366,6 +366,123 @@ func TestLab(t *testing.T) {
 		}
 	})
 
+	t.Run("builtin_d0_linux_status_and_updates_through_the_full_path", func(t *testing.T) {
+		// NEXT-031/032: linux-status and linux-updates-status on all 3 real agents. Expected values come from the runner read with
+		// independent code; services_running_count moves with the machine, so it is checked for presence and for equality with the
+		// hub's stored observation, not against a second racy count.
+		rs := readRunnerStatus(t)
+		wantStatus, wantCode := "ok", ""
+		if !rs.cgroupV2 {
+			wantStatus, wantCode = "partial", "cgroup_v2_unavailable"
+		} else if !rs.servicesDir {
+			wantStatus, wantCode = "partial", "cgroup_unreadable"
+		} else if !rs.dpkg {
+			wantStatus, wantCode = "partial", "package_manager_unknown"
+		}
+		vs := w.runSlug(t, "linux-status", 90*time.Second, w.nodes...)
+		vu := w.runSlug(t, "linux-updates-status", 90*time.Second, w.nodes...)
+		for _, v := range []labkit.RunView{vs, vu} {
+			if v.State != "succeeded" || len(v.HostRuns) != 3 {
+				t.Fatalf("run: %+v", v)
+			}
+		}
+		results := func(v labkit.RunView) map[string]map[string]any {
+			m := map[string]map[string]any{}
+			for _, h := range v.HostRuns {
+				if len(h.Steps) != 1 || h.Steps[0].Result == nil {
+					t.Fatalf("host %s: no typed result: %+v", h.HostID, h.Steps)
+				}
+				r := h.Steps[0].Result
+				if r.Outcome != "succeeded" || r.Effect != "none" || r.Rejected != "" {
+					t.Fatalf("host %s: %+v", h.HostID, r)
+				}
+				m[h.HostID] = r.Outputs
+			}
+			return m
+		}
+		sOut, uOut := results(vs), results(vu)
+		for _, n := range w.nodes {
+			o, u := sOut[n.HostID], uOut[n.HostID]
+			if o["adapter_id"] != "linux-status" || o["status"] != wantStatus || o["error_code"] != wantCode {
+				t.Errorf("host %s: linux.status %v, want %s %q", n.HostID, o, wantStatus, wantCode)
+			}
+			if rs.cgroupV2 && rs.servicesDir {
+				if o["services_state"] != "ok" || o["services_running_count"] == nil {
+					t.Errorf("host %s: services: %v", n.HostID, o)
+				}
+			}
+			if rs.dpkg {
+				if o["pkg_manager"] != "dpkg" || o["packages_state"] != "ok" || o["packages_installed_count"] != float64(rs.packages) || o["reboot_state"] != rs.reboot {
+					t.Errorf("host %s: packages/reboot %v, the runner says dpkg %d %s", n.HostID, o, rs.packages, rs.reboot)
+				}
+			}
+			// linux.updates.status: apt lists present => ok with counts; otherwise partial with the exact reason, and no counts.
+			switch {
+			case !rs.dpkg:
+				if u["updates_source"] == "apt" || u["status"] != "partial" || u["updates_state"] != "unknown" || u["upgradable_count"] != nil {
+					t.Errorf("host %s: updates without dpkg: %v", n.HostID, u)
+				}
+			case rs.aptListFiles > 0:
+				up, _ := u["upgradable_count"].(float64)
+				sec, _ := u["security_count"].(float64)
+				if u["updates_source"] != "apt" || u["status"] != "ok" || u["updates_state"] != "ok" || u["upgradable_count"] == nil || sec > up {
+					t.Errorf("host %s: updates with apt lists: %v", n.HostID, u)
+				}
+			default:
+				code := "apt_lists_missing"
+				if rs.aptCompressed {
+					code = "apt_lists_compressed"
+				}
+				if u["updates_source"] != "apt" || u["status"] != "partial" || u["error_code"] != code || u["upgradable_count"] != nil || u["security_count"] != nil {
+					t.Errorf("host %s: updates, want partial %s without counts: %v", n.HostID, code, u)
+				}
+			}
+			r2, err := w.op.Do(w.ctx, "GET", "/api/v1/hosts/"+n.HostID+"/status", nil)
+			if err != nil || r2.Code != 200 {
+				t.Fatalf("status of %s: %v %s", n.HostID, err, r2)
+			}
+			var got struct {
+				System struct {
+					Collected bool     `json:"collected"`
+					Status    string   `json:"status"`
+					Code      string   `json:"error_code"`
+					Services  *float64 `json:"services_running_count"`
+					Packages  *float64 `json:"packages_installed_count"`
+					Reboot    string   `json:"reboot_state"`
+					Stale     bool     `json:"stale"`
+					Received  string   `json:"received_at"`
+				} `json:"system"`
+				Updates struct {
+					Collected  bool     `json:"collected"`
+					Status     string   `json:"status"`
+					Code       string   `json:"error_code"`
+					Upgradable *float64 `json:"upgradable_count"`
+					Security   *float64 `json:"security_count"`
+					Stale      bool     `json:"stale"`
+					Received   string   `json:"received_at"`
+				} `json:"updates"`
+			}
+			if err := r2.JSON(&got); err != nil {
+				t.Fatalf("status of %s: %v %s", n.HostID, err, r2)
+			}
+			gs, gu := got.System, got.Updates
+			if !gs.Collected || gs.Stale || gs.Received == "" || gs.Status != o["status"] || gs.Code != wantCode ||
+				gs.Reboot != o["reboot_state"] || !sameCount(gs.Services, o["services_running_count"]) || !sameCount(gs.Packages, o["packages_installed_count"]) {
+				t.Errorf("host %s: stored system %+v differs from the run %v", n.HostID, gs, o)
+			}
+			if !gu.Collected || gu.Stale || gu.Received == "" || gu.Status != u["status"] || gu.Code != u["error_code"] ||
+				!sameCount(gu.Upgradable, u["upgradable_count"]) || !sameCount(gu.Security, u["security_count"]) {
+				t.Errorf("host %s: stored updates %+v differs from the run %v", n.HostID, gu, u)
+			}
+		}
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.host_status`); n != 3 {
+			t.Fatalf("host_status rows: %d, want 3", n)
+		}
+		if n := int64Of(t, `SELECT count(*) FROM sakuraops.host_updates`); n != 3 {
+			t.Fatalf("host_updates rows: %d, want 3", n)
+		}
+	})
+
 	t.Run("network_boundary_and_no_root_real_processes", func(t *testing.T) { checkBoundary(t, nil) })
 
 	t.Run("rbac_negatives", func(t *testing.T) {
@@ -814,4 +931,13 @@ func checkBoundary(t *testing.T, extra map[string]int) {
 	for _, p := range append(rep.Problems, files.Problems...) {
 		t.Error("FAIL  " + p)
 	}
+}
+
+// sameCount compares an optional stored count with an optional run output (both absent, or equal).
+func sameCount(stored *float64, out any) bool {
+	v, ok := out.(float64)
+	if !ok {
+		return stored == nil && out == nil
+	}
+	return stored != nil && *stored == v
 }

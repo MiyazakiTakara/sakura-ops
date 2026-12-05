@@ -24,6 +24,17 @@ export const OUTPUT_LABEL: Record<string, string> = {
 	disk_max_used_mount: 'Punkt montowania tego dysku',
 	disk_mounts_count: 'Sprawdzone systemy plików',
 	inode_max_used_percent: 'Największe użycie i-węzłów',
+	services_state: 'Usługi (stan odczytu)',
+	services_running_count: 'Działające usługi',
+	pkg_manager: 'Menedżer pakietów',
+	packages_state: 'Pakiety (stan odczytu)',
+	packages_installed_count: 'Zainstalowane pakiety',
+	reboot_state: 'Restart systemu',
+	updates_source: 'Źródło aktualizacji',
+	updates_state: 'Aktualizacje (stan odczytu)',
+	upgradable_count: 'Pakiety do aktualizacji',
+	security_count: 'W tym bezpieczeństwa',
+	cache_age_seconds: 'Wiek pamięci podręcznej',
 	agent_version: 'Wersja agenta',
 	build: 'Kompilacja agenta',
 	protocol_compatible: 'Zgodność protokołu',
@@ -53,6 +64,17 @@ const ORDER = [
 	'disk_max_used_mount',
 	'disk_mounts_count',
 	'inode_max_used_percent',
+	'services_state',
+	'services_running_count',
+	'pkg_manager',
+	'packages_state',
+	'packages_installed_count',
+	'reboot_state',
+	'updates_source',
+	'updates_state',
+	'upgradable_count',
+	'security_count',
+	'cache_age_seconds',
 	'agent_version',
 	'build',
 	'protocol_compatible',
@@ -96,6 +118,22 @@ export const ERROR_CODE_LABEL: Record<string, string> = {
 	disk_stat_invalid: 'system plików zwrócił niespójne dane o użyciu',
 	no_local_filesystems: 'nie znaleziono lokalnych systemów plików do sprawdzenia',
 	inodes_unsupported: 'żaden system plików nie podaje liczby i-węzłów',
+	cgroup_v2_unavailable: 'system nie ma hierarchii cgroup v2; liczby usług nie da się odczytać',
+	cgroup_unreadable: 'nie można odczytać drzewa cgroup usług',
+	dpkg_status_unreadable: 'nie można odczytać bazy dpkg',
+	dpkg_status_malformed: 'baza dpkg ma niepoprawną zawartość',
+	rpm_count_unsupported: 'liczby pakietów rpm nie da się odczytać bez uruchamiania rpm',
+	package_manager_unknown: 'nie rozpoznano menedżera pakietów',
+	reboot_unsupported_rpm:
+		'potrzeby restartu w rodzinie RHEL nie da się sprawdzić bez uruchamiania procesu',
+	reboot_unreadable: 'nie można sprawdzić pliku wymagającego restartu',
+	apt_lists_missing: 'brak list pakietów apt w pamięci podręcznej',
+	apt_lists_compressed: 'listy pakietów apt są skompresowane; nie są odczytywane',
+	apt_lists_unreadable: 'nie można odczytać list pakietów apt',
+	apt_lists_too_large: 'listy pakietów apt przekraczają dopuszczalny rozmiar',
+	dnf_cache_missing: 'brak pamięci podręcznej dnf',
+	rpm_db_unreadable:
+		'liczby aktualizacji nie da się wyznaczyć bez bazy rpm (podano tylko wiek pamięci podręcznej)',
 	protocol_unknown: 'agent nie zna jeszcze wyniku negocjacji protokołu',
 	build_unknown: 'kompilacja bez informacji o rewizji'
 };
@@ -176,6 +214,8 @@ function valueText(k: string, v: OutputValue): { text: string; code: boolean } {
 		case 'load5_milli':
 		case 'load15_milli':
 			return { text: typeof v === 'number' ? formatLoad(v) : String(v), code: false };
+		case 'cache_age_seconds':
+			return { text: typeof v === 'number' ? formatUptime(v) : String(v), code: false };
 		case 'disk_max_used_percent':
 		case 'inode_max_used_percent':
 			return { text: typeof v === 'number' ? `${v}%` : String(v), code: false };

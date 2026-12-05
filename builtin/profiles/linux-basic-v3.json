@@ -1,0 +1,27 @@
+{
+  "apiVersion": "sakuraops/v1",
+  "kind": "Profile",
+  "metadata": {
+    "id": "linux-basic",
+    "version": 3,
+    "name": "Linux Basic",
+    "description": "Read-only D0 diagnostics for a Linux host."
+  },
+  "defaults": {
+    "disk_warn_percent": 80,
+    "disk_crit_percent": 90,
+    "load_warn_per_cpu": 2,
+    "observation_ttl_minutes": 60
+  },
+  "policy": {
+    "max_risk": "D0"
+  },
+  "tasks": [
+    {"id": "agent-ping", "version": 1},
+    {"id": "linux-facts", "version": 1},
+    {"id": "linux-resources", "version": 2},
+    {"id": "linux-status", "version": 1},
+    {"id": "linux-updates-status", "version": 1},
+    {"id": "agent-version", "version": 1}
+  ]
+}

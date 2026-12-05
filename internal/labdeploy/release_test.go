@@ -61,6 +61,7 @@ case "$1" in
         # the build identity file the Dockerfiles read (NEXT-033); FAKE_NOID simulates a build that did not inject it
         if [[ -z "${FAKE_NOID:-}" && -f "${d}/.lab-build-id" ]]; then cp "${d}/.lab-build-id" "${FAKE_DOCKER_LOG}.buildid"; else rm -f "${FAKE_DOCKER_LOG}.buildid"; fi ;;
       ps) echo "c-${last}" ;;
+      exec) case "$*" in *agent_identities*) echo "${FAKE_ACTIVE:-0}" ;; esac ;;
       *) exit 0 ;;
     esac ;;
   *) exit 0 ;;
@@ -71,7 +72,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 	t.Helper()
 	base := t.TempDir()
 	e := &releaseEnv{t: t, repo: filepath.Join(base, "repo"), state: filepath.Join(base, "state"), bin: filepath.Join(base, "bin"), log: filepath.Join(base, "docker.log")}
-	for _, d := range []string{"scripts", "deployment/docker", "deployment/compose", "db/bootstrap", e.bin} {
+	for _, d := range []string{"scripts/lib", "deployment/docker", "deployment/compose", "db/bootstrap", e.bin} {
 		if err := os.MkdirAll(filepath.Join(e.repo, d), 0o755); err != nil && d != e.bin {
 			t.Fatal(err)
 		}
@@ -79,7 +80,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 	if err := os.MkdirAll(e.bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"scripts/lab-install.sh", "deployment/docker/lab.Dockerfile", "deployment/docker/hub.Dockerfile", "deployment/docker/postgres.Dockerfile", "deployment/compose/compose.lab.yaml", "db/bootstrap/roles.sql"} {
+	for _, f := range []string{"scripts/lab-install.sh", "scripts/lab-enroll-info.sh", "scripts/lib/lab-tls.sh", "deployment/docker/lab.Dockerfile", "deployment/docker/hub.Dockerfile", "deployment/docker/postgres.Dockerfile", "deployment/compose/compose.lab.yaml", "db/bootstrap/roles.sql"} {
 		b, err := os.ReadFile(filepath.Join("../..", f))
 		if err != nil {
 			t.Fatal(err)
