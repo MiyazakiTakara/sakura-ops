@@ -116,8 +116,11 @@ tls_fp() { # PORT NAME -> the SHA-256 fingerprint of the leaf certificate the li
   [[ -n "${out}" ]] || die "no certificate from 127.0.0.1:$1"
   echo "${out}"
 }
-secrets_stat() { sudo find "${sec}" -mindepth 1 -printf '%P %y %m %U %G\n' | LC_ALL=C sort; }
-secrets_sha() { sudo sh -c 'cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum' _ "${sec}"; }
+# The two PUBLIC files the update itself writes (NEXT-029b: the wizard's host command values and the signer's public key) are not part of "the secrets did
+# not change": they are filtered out of both snapshots and asserted separately after the update (no key, certificate or secret file is among them).
+new_public='public/(enrollment-info\.json|signer-public-key\.txt|enrollment-agent-host\.txt)'
+secrets_stat() { sudo find "${sec}" -mindepth 1 -printf '%P %y %m %U %G\n' | grep -Ev "^${new_public} " | LC_ALL=C sort; }
+secrets_sha() { sudo sh -c 'cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum' _ "${sec}" | grep -Ev "  \./${new_public}\$"; }
 
 snap_sql="select 'goose '||version_id from sakuraops.goose_db_version where is_applied
  union all select 'users '||id||' '||username from sakuraops.users
@@ -319,6 +322,13 @@ else
   bad "a secret or public file changed:"
   LC_ALL=C comm -3 "${work}/snap-before/secrets.sha" "${work}/snap-after/secrets.sha" | awk '{print $2}' | sort -u >&2
 fi
+# NEXT-029b: the owner's first enrollment needs no manual step. The update wrote the public wizard values from what the old install already had and read
+# the signer's public half from the EXISTING key (the identity check above proves the key itself did not change); the hub serves a complete command.
+check "the update wrote public/enrollment-info.json and public/signer-public-key.txt (public files, readable by the hub's uid)" bash -c 'test -s "$1/public/enrollment-info.json" && test -s "$1/public/signer-public-key.txt" && [ "$(stat -c %a "$1/public/enrollment-info.json")" = 644 ]' _ "${sec}"
+expect "public/signer-public-key.txt is the key the running signer reports (key_id and public_key_hex)" "$(cat "${sec}/public/signer-public-key.txt")" "$(grep -E '^(key_id|public_key_hex)=' "${work}/snap-after/app.txt")"
+check "the wizard's configuration endpoint returns a COMPLETE host command after the update (command_ready, nothing missing, the signer's key pinned)" \
+  api labapi enrollconfig -state "${work}/host_seed" -want "$(sed -n 's/^key_id=//p' "${sec}/public/signer-public-key.txt")"
+check "the hub container mounts the public file read-only" bash -c 'docker inspect --format "{{range .Mounts}}{{.Destination}}|{{.RW}}{{println}}{{end}}" "$1" | grep -qx "/etc/sakuraops-enrollment-info.json|false"' _ "$(svc_container "${proj}" hub)"
 # The old agent (built from the baseline, certificate from the baseline's issuer) is served by the NEW gateway.
 epoch_after=""
 online_out=""

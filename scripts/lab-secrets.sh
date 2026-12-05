@@ -23,7 +23,8 @@
 # (db-bootstrap, which runs as the postgres uid, sets the role passwords); <role>_database_url for migrator 10007, app 10002,
 # signer 10004, issuer 10006, gateway 10005, worker 10003, enroll 10008 (the separate enrollment process); signer_key 10004; issuer_ca_key and issuer_ca_crt 10006;
 # gateway_tls_key, gateway_tls_crt and gateway_client_ca 10005; enroll_tls_key and enroll_tls_crt 10008 (its own listener certificate, never the gateway's); front_tls_key and front_tls_crt 10009 (the TLS front). public/ (0755, owned by the invoking user) holds public material
-# only: issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt (to pin in agents), signer-key-id.txt.
+# only: issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt (to pin in agents), signer-key-id.txt and signer-public-key.txt (key_id= and
+# public_key_hex=: the command-signing key a host pins with --trust-key ID=HEX; public). scripts/lab-install.sh also writes public/enrollment-info.json (the wizard's host command).
 set -euo pipefail
 set +x
 umask 077
@@ -210,6 +211,7 @@ unset pw
 tool signer keygen -out "${stage}/signer.key" >"${stage}/signer.out"
 place "${stage}/signer.key" signer_key "${UID_SIGNER}" "${GID_SIGNER}"
 sed -n 's/^key_id=//p' "${stage}/signer.out" >"${dir}/public/signer-key-id.txt"
+grep -E '^(key_id|public_key_hex)=' "${stage}/signer.out" >"${dir}/public/signer-public-key.txt"
 
 tool issuer init-ca -out-dir "${stage}/issuer-ca" -valid-days 365 >/dev/null
 place "${stage}/issuer-ca/ca.key" issuer_ca_key "${UID_ISSUER}" "${GID_ISSUER}"

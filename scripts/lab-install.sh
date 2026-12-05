@@ -336,6 +336,42 @@ cmd_preflight() {
   note "preflight passed"
 }
 
+# prepare_enrollment_info [if-missing]: the PUBLIC file the hub reads for the "Dodaj serwer" wizard (-enrollment-info-file, compose.lab.yaml mounts exactly
+# this file read-only), written by scripts/lab-enroll-info.sh into <secrets>/public/enrollment-info.json. It is derived from what already exists (the
+# published addresses, the public certificates, the signer's public key): no key, certificate or secret is created or changed. An existing install that has no
+# public/signer-public-key.txt gets it from the signer image's own `pubkey` command, which reads the existing key and prints its public half only.
+# Whatever cannot be derived is left out and the wizard then says so; this function only fails when the file cannot exist at all (the bind mount would turn
+# into a directory and the hub would refuse to start), and then BEFORE anything was changed. "if-missing" (restore) leaves an existing file alone.
+# enrollment_info_target_ok: the hub's file can be written (checked at the START of update, so "Nothing was changed" is true).
+enrollment_info_target_ok() {
+  local pub="${SAKURAOPS_LAB_SECRETS_DIR}/public" out="${SAKURAOPS_LAB_SECRETS_DIR}/public/enrollment-info.json"
+  [[ -d "${pub}" && -w "${pub}" ]] || die "${pub} is not writable by this user: the hub needs ${out} (public values only). Nothing was changed"
+  if [[ -e "${out}" || -L "${out}" ]] && [[ ! -f "${out}" || -L "${out}" ]]; then die "${out} exists and is not a regular file; remove it (it only holds public values). Nothing was changed"; fi
+}
+
+prepare_enrollment_info() {
+  local pub out pk
+  pub="${SAKURAOPS_LAB_SECRETS_DIR}/public"
+  out="${pub}/enrollment-info.json"
+  if [[ "${1:-}" == if-missing && -f "${out}" && ! -L "${out}" ]]; then return 0; fi
+  enrollment_info_target_ok
+  if [[ ! -s "${pub}/signer-public-key.txt" ]]; then
+    guard_images
+    if pk="$(compose run --rm --no-deps -T signer pubkey -key /run/secrets/signer_key 2>/dev/null)" \
+      && [[ "$(grep -cE '^key_id=ed25519:[0-9a-f]{32}$' <<<"${pk}")" == 1 && "$(grep -cE '^public_key_hex=[0-9a-f]{64}$' <<<"${pk}")" == 1 ]]; then
+      grep -E '^(key_id|public_key_hex)=' <<<"${pk}" >"${pub}/signer-public-key.txt.new" && chmod 0644 "${pub}/signer-public-key.txt.new" && mv -f -- "${pub}/signer-public-key.txt.new" "${pub}/signer-public-key.txt"
+      note "wrote ${pub}/signer-public-key.txt (the public half of the existing signer key; the key itself was not touched)"
+    else
+      rm -f -- "${pub}/signer-public-key.txt.new"
+      note "could not read the signer's public key: the wizard will say the command-signing key is missing (docs/dev/lab-deploy.md)"
+    fi
+  fi
+  "${root}/scripts/lab-enroll-info.sh" --secrets-dir "${SAKURAOPS_LAB_SECRETS_DIR}" || note "could not write the enrollment information; the hub starts without values"
+  if [[ ! -f "${out}" ]]; then
+    if printf '{}\n' >"${out}"; then chmod 0644 "${out}"; else die "cannot create ${out}. Nothing was changed"; fi
+  fi
+}
+
 skip_enroll=0 # set by restore for a backup or release that predates the enrollment process
 wait_healthy() {
   local s state bad=0
@@ -553,6 +589,8 @@ cmd_install() {
     [[ "${cur}" == "${release}" ]] || die "release ${cur} is already current; this checkout is ${release}: use 'update' (it takes a backup first)"
   fi
   guard_images
+  prepare_enrollment_info
+  guard_images
   compose up -d --no-build --wait --wait-timeout 300
   wait_healthy || die "the stack did not become healthy; see: docker compose -f ${compose_file} ps / logs (nothing was removed)"
   verify_running "$(manifest_file "${release}")"
@@ -611,6 +649,8 @@ cmd_start() {
   if [[ -n "${expect}" ]]; then
     [[ "${expect}" =~ ^[0-9a-f]{7,40}$ && "$(sed -n 's/^  "git_sha": "\([0-9a-f]*\)",$/\1/p' "$(manifest_file "${cur}")")" == "${expect}"* ]] || die "the current release ${cur} was not built from ${expect}"
   fi
+  guard_images
+  prepare_enrollment_info
   guard_images
   compose up -d --no-build --wait --wait-timeout 300
   wait_healthy || die "the stack did not become healthy; see: docker compose -f ${compose_file} -p $(proj_name) ps / logs (nothing was removed)"
@@ -725,6 +765,7 @@ cmd_update() {
   d="$(parse_backup_dir "${args[@]}")"
   check_backup_root "${d}"
   cmd_preflight
+  enrollment_info_target_ok
   load_current
   old="${release}"
   oldsha="$(release_commit "${old}")"
@@ -753,6 +794,8 @@ cmd_update() {
   }
   after="$(schema_version)"
   note "schema version after the migrations: ${after:-unknown} (before: ${before:-unknown})"
+  guard_images
+  prepare_enrollment_info
   guard_images
   compose up -d --no-build --wait --wait-timeout 300
   wait_healthy || die "the updated stack is not healthy. Backup: ${b}. Roll back from a checkout of the old release's commit (git checkout ${oldsha}) with: $0 restore --from ${b} --project NEWNAME --release ${old}"
@@ -845,6 +888,7 @@ cmd_restore() {
   if (( cur > latest )); then
     die "the backup's schema version (${cur}) is newer than the migrations of release ${release} (${latest}): refusing to start those images. Restore with the release that wrote the backup. The new project ${name} was left stopped for inspection (nothing deleted)"
   fi
+  prepare_enrollment_info if-missing
   if [[ "${skip_enroll}" == 1 ]]; then
     if [[ -n "${rel}" ]]; then guard_images; fi
     compose up -d --no-build --wait --wait-timeout 300 postgres hub front signer issuer gateway worker

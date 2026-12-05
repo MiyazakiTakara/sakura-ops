@@ -51,7 +51,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "seed" && args[0] != "verify" && args[0] != "cookie" && args[0] != "origin" && args[0] != "addhost" && args[0] != "flood" &&
-		args[0] != "invite" && args[0] != "approve" && args[0] != "enrollment" && args[0] != "invites" && args[0] != "online") {
+		args[0] != "invite" && args[0] != "approve" && args[0] != "enrollment" && args[0] != "invites" && args[0] != "online" && args[0] != "enrollconfig") {
 		fmt.Fprintln(stderr, "usage: labapi seed|verify|cookie|origin -addr HOST:PORT -origin URL -ca F -user NAME -password-file F -state F")
 		return 2
 	}
@@ -69,7 +69,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	inviteFile := fs.String("invite", "", "invite, approve, enrollment, invites: file holding the invite id")
 	tokenFile := fs.String("token-file", "", "invite: file (created 0600) for the one-time token")
 	fingerprint := fs.String("fingerprint", "", "approve: the fingerprint the agent printed")
-	want := fs.String("want", "", "enrollment, invites: the expected invite state")
+	want := fs.String("want", "", "enrollment, invites: the expected invite state; enrollconfig: the key id the command must pin")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *origin == "" || *caFile == "" || *user == "" || *pwFile == "" || *state == "" {
 		return 2
 	}
@@ -126,6 +126,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = invites(ctx, c, *state, *inviteFile, *want, stdout)
 	case "online":
 		err = online(ctx, c, *state, stdout)
+	case "enrollconfig":
+		err = enrollConfig(ctx, c, *want, stdout)
 	default:
 		err = verify(ctx, c, *alias, *state, stdout)
 	}
