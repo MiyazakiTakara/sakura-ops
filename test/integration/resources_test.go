@@ -89,7 +89,7 @@ func TestResourcesTaskVersion1IsFrozenAndNotPlannableOnANewHost(t *testing.T) {
 	if v := d.e.count(`SELECT count(*) FROM sakuraops.task_versions v JOIN sakuraops.tasks t ON t.id = v.task_id WHERE t.slug = 'linux-resources' AND v.version IN (1, 2)`); v != 2 {
 		t.Errorf("both builtin versions must be stored: %d", v)
 	}
-	if n := d.e.count(`SELECT count(*) FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id WHERE p.slug = 'linux-basic'`); n != 2 {
+	if n := d.e.count(`SELECT count(*) FROM sakuraops.profile_versions v JOIN sakuraops.profiles p ON p.id = v.profile_id WHERE p.slug = 'linux-basic'`); n != 3 {
 		t.Errorf("linux-basic versions: %d", n)
 	}
 }

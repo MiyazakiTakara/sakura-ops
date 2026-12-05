@@ -145,7 +145,7 @@ const invalid = (page: Page) => page.getByTestId('validation-bad');
 // ---------------------------------------------------------------------------------------------
 
 test.describe('catalog', () => {
-	test('18 builtins: the 4 with an adapter are available, the other 14 say they are not, filters in the URL', async ({
+	test('20 builtins: the 6 with an adapter are available, the other 14 say they are not, filters in the URL', async ({
 		page
 	}) => {
 		await signIn(page, authCreds(), '/tasks');
@@ -157,16 +157,18 @@ test.describe('catalog', () => {
 		await page.getByLabel('Źródło', { exact: true }).selectOption('builtin');
 		await expect(page).toHaveURL(/source=builtin/);
 		const rows = page.getByTestId('task-row');
-		await expect(rows).toHaveCount(18);
-		await expect(page.getByTestId('tasks-count')).toContainText('Wyświetlono: 18');
+		await expect(rows).toHaveCount(20);
+		await expect(page.getByTestId('tasks-count')).toContainText('Wyświetlono: 20');
 		// NEXT-022 and NEXT-030: exactly agent-ping, agent-version, linux-facts and linux-resources have an adapter; every other row says it is unavailable in words.
 		await expect(page.locator('[data-runnable="no"]')).toHaveCount(14);
-		await expect(page.locator('[data-runnable="yes"]')).toHaveCount(4);
+		await expect(page.locator('[data-runnable="yes"]')).toHaveCount(6);
 		for (const name of [
 			'Sprawdź połączenie',
 			'Sprawdź wersję agenta',
 			'Informacje o systemie',
-			'Sprawdź zasoby'
+			'Sprawdź zasoby',
+			'Sprawdź usługi, pakiety i restart',
+			'Sprawdź aktualizacje z pamięci podręcznej'
 		]) {
 			await expect(rows.filter({ hasText: name }).locator('[data-runnable]')).toHaveAttribute(
 				'data-runnable',
@@ -796,7 +798,7 @@ test.describe('who can do what', () => {
 			});
 			await signIn(page, u, '/tasks');
 			await page.getByLabel('Źródło', { exact: true }).selectOption('builtin');
-			await expect(page.getByTestId('task-row')).toHaveCount(18);
+			await expect(page.getByTestId('task-row')).toHaveCount(20);
 			await expect(page.getByRole('link', { name: 'Nowe zadanie' })).toHaveCount(0);
 			await expect(page.getByRole('link', { name: 'Moje szkice' })).toHaveCount(0);
 

@@ -583,6 +583,165 @@ func (e HostState) Valid() bool {
 	}
 }
 
+// Defines values for HostStatusSystemPackagesState.
+const (
+	HostStatusSystemPackagesStateOk          HostStatusSystemPackagesState = "ok"
+	HostStatusSystemPackagesStateUnknown     HostStatusSystemPackagesState = "unknown"
+	HostStatusSystemPackagesStateUnsupported HostStatusSystemPackagesState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusSystemPackagesState enum.
+func (e HostStatusSystemPackagesState) Valid() bool {
+	switch e {
+	case HostStatusSystemPackagesStateOk:
+		return true
+	case HostStatusSystemPackagesStateUnknown:
+		return true
+	case HostStatusSystemPackagesStateUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusSystemPkgManager.
+const (
+	HostStatusSystemPkgManagerDpkg HostStatusSystemPkgManager = "dpkg"
+	HostStatusSystemPkgManagerNone HostStatusSystemPkgManager = "none"
+	HostStatusSystemPkgManagerRpm  HostStatusSystemPkgManager = "rpm"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusSystemPkgManager enum.
+func (e HostStatusSystemPkgManager) Valid() bool {
+	switch e {
+	case HostStatusSystemPkgManagerDpkg:
+		return true
+	case HostStatusSystemPkgManagerNone:
+		return true
+	case HostStatusSystemPkgManagerRpm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusSystemRebootState.
+const (
+	HostStatusSystemRebootStateNotRequired HostStatusSystemRebootState = "not_required"
+	HostStatusSystemRebootStateRequired    HostStatusSystemRebootState = "required"
+	HostStatusSystemRebootStateUnknown     HostStatusSystemRebootState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusSystemRebootState enum.
+func (e HostStatusSystemRebootState) Valid() bool {
+	switch e {
+	case HostStatusSystemRebootStateNotRequired:
+		return true
+	case HostStatusSystemRebootStateRequired:
+		return true
+	case HostStatusSystemRebootStateUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusSystemServicesState.
+const (
+	HostStatusSystemServicesStateOk          HostStatusSystemServicesState = "ok"
+	HostStatusSystemServicesStateUnknown     HostStatusSystemServicesState = "unknown"
+	HostStatusSystemServicesStateUnsupported HostStatusSystemServicesState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusSystemServicesState enum.
+func (e HostStatusSystemServicesState) Valid() bool {
+	switch e {
+	case HostStatusSystemServicesStateOk:
+		return true
+	case HostStatusSystemServicesStateUnknown:
+		return true
+	case HostStatusSystemServicesStateUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusSystemStatus.
+const (
+	HostStatusSystemStatusOk      HostStatusSystemStatus = "ok"
+	HostStatusSystemStatusPartial HostStatusSystemStatus = "partial"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusSystemStatus enum.
+func (e HostStatusSystemStatus) Valid() bool {
+	switch e {
+	case HostStatusSystemStatusOk:
+		return true
+	case HostStatusSystemStatusPartial:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusUpdatesStatus.
+const (
+	HostStatusUpdatesStatusOk      HostStatusUpdatesStatus = "ok"
+	HostStatusUpdatesStatusPartial HostStatusUpdatesStatus = "partial"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusUpdatesStatus enum.
+func (e HostStatusUpdatesStatus) Valid() bool {
+	switch e {
+	case HostStatusUpdatesStatusOk:
+		return true
+	case HostStatusUpdatesStatusPartial:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusUpdatesUpdatesSource.
+const (
+	HostStatusUpdatesUpdatesSourceApt  HostStatusUpdatesUpdatesSource = "apt"
+	HostStatusUpdatesUpdatesSourceDnf  HostStatusUpdatesUpdatesSource = "dnf"
+	HostStatusUpdatesUpdatesSourceNone HostStatusUpdatesUpdatesSource = "none"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusUpdatesUpdatesSource enum.
+func (e HostStatusUpdatesUpdatesSource) Valid() bool {
+	switch e {
+	case HostStatusUpdatesUpdatesSourceApt:
+		return true
+	case HostStatusUpdatesUpdatesSourceDnf:
+		return true
+	case HostStatusUpdatesUpdatesSourceNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostStatusUpdatesUpdatesState.
+const (
+	HostStatusUpdatesUpdatesStateOk      HostStatusUpdatesUpdatesState = "ok"
+	HostStatusUpdatesUpdatesStateUnknown HostStatusUpdatesUpdatesState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the HostStatusUpdatesUpdatesState enum.
+func (e HostStatusUpdatesUpdatesState) Valid() bool {
+	switch e {
+	case HostStatusUpdatesUpdatesStateOk:
+		return true
+	case HostStatusUpdatesUpdatesStateUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Permission.
 const (
 	EnrollmentManage Permission = "enrollment.manage"
@@ -2157,6 +2316,85 @@ type HostRunState string
 // HostState `pending`: registered, no agent yet. `active` is reached only by enrollment (a later gate; no endpoint
 // sets it). `suspended` is reversible. `retired` is terminal.
 type HostState string
+
+// HostStatus defines model for HostStatus.
+type HostStatus struct {
+	// HostId UUID, lower-case canonical form.
+	HostId  UUID              `json:"host_id"`
+	System  HostStatusSystem  `json:"system"`
+	Updates HostStatusUpdates `json:"updates"`
+}
+
+// HostStatusSystem defines model for HostStatusSystem.
+type HostStatusSystem struct {
+	// Collected False when no linux.status command of this host has produced a stored reading yet; then no other member is present.
+	Collected bool `json:"collected"`
+
+	// ErrorCode The first reason a part is unsupported or unknown (a stable code such as `rpm_count_unsupported`, `cgroup_v2_unavailable`, `reboot_unsupported_rpm`). Absent when `status` is `ok`.
+	ErrorCode              *string                        `json:"error_code,omitempty"`
+	ObservedAt             *time.Time                     `json:"observed_at,omitempty"`
+	PackagesInstalledCount *int                           `json:"packages_installed_count,omitempty"`
+	PackagesState          *HostStatusSystemPackagesState `json:"packages_state,omitempty"`
+	PkgManager             *HostStatusSystemPkgManager    `json:"pkg_manager,omitempty"`
+	RebootState            *HostStatusSystemRebootState   `json:"reboot_state,omitempty"`
+	ReceivedAt             *time.Time                     `json:"received_at,omitempty"`
+
+	// ServicesRunningCount Number of systemd service units with a live process (cgroup v2). Failed units are not reported (they need the systemd manager).
+	ServicesRunningCount *int                           `json:"services_running_count,omitempty"`
+	ServicesState        *HostStatusSystemServicesState `json:"services_state,omitempty"`
+	Stale                *bool                          `json:"stale,omitempty"`
+	StaleAfterSeconds    *int                           `json:"stale_after_seconds,omitempty"`
+	Status               *HostStatusSystemStatus        `json:"status,omitempty"`
+}
+
+// HostStatusSystemPackagesState defines model for HostStatusSystem.PackagesState.
+type HostStatusSystemPackagesState string
+
+// HostStatusSystemPkgManager defines model for HostStatusSystem.PkgManager.
+type HostStatusSystemPkgManager string
+
+// HostStatusSystemRebootState defines model for HostStatusSystem.RebootState.
+type HostStatusSystemRebootState string
+
+// HostStatusSystemServicesState defines model for HostStatusSystem.ServicesState.
+type HostStatusSystemServicesState string
+
+// HostStatusSystemStatus defines model for HostStatusSystem.Status.
+type HostStatusSystemStatus string
+
+// HostStatusUpdates defines model for HostStatusUpdates.
+type HostStatusUpdates struct {
+	// CacheAgeSeconds Age of the package cache (apt update stamp or newest list file; dnf repomd.xml), at `observed_at`. Absent when no cache was found.
+	CacheAgeSeconds *int64 `json:"cache_age_seconds,omitempty"`
+
+	// Collected False when no linux.updates.status command of this host has produced a stored reading yet; then no other member is present.
+	Collected bool `json:"collected"`
+
+	// ErrorCode Why the counts are unknown (`apt_lists_missing`, `apt_lists_compressed`, `dnf_cache_missing`, `rpm_db_unreadable`, ...).
+	ErrorCode  *string    `json:"error_code,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+	ReceivedAt *time.Time `json:"received_at,omitempty"`
+
+	// SecurityCount Of those, packages whose newest version comes from a security archive.
+	SecurityCount     *int                            `json:"security_count,omitempty"`
+	Stale             *bool                           `json:"stale,omitempty"`
+	StaleAfterSeconds *int                            `json:"stale_after_seconds,omitempty"`
+	Status            *HostStatusUpdatesStatus        `json:"status,omitempty"`
+	UpdatesSource     *HostStatusUpdatesUpdatesSource `json:"updates_source,omitempty"`
+	UpdatesState      *HostStatusUpdatesUpdatesState  `json:"updates_state,omitempty"`
+
+	// UpgradableCount Installed packages with a newer version in the apt cache. Absent unless `updates_state` is `ok`. Pins and holds are not modelled.
+	UpgradableCount *int `json:"upgradable_count,omitempty"`
+}
+
+// HostStatusUpdatesStatus defines model for HostStatusUpdates.Status.
+type HostStatusUpdatesStatus string
+
+// HostStatusUpdatesUpdatesSource defines model for HostStatusUpdates.UpdatesSource.
+type HostStatusUpdatesUpdatesSource string
+
+// HostStatusUpdatesUpdatesState defines model for HostStatusUpdates.UpdatesState.
+type HostStatusUpdatesUpdatesState string
 
 // InstanceSettings defines model for InstanceSettings.
 type InstanceSettings struct {

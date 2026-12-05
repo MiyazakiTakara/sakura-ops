@@ -360,6 +360,17 @@ func (c *Commands) ApplyEvent(ctx context.Context, agentID string, e server.Even
 						return err
 					}
 				}
+				// The status and update-audit observations (NEXT-031/032): same rule.
+				if n > 0 && e.Status != nil && e.Final.Status == server.StatusSucceeded {
+					if _, err = q.GatewayUpsertHostStatus(ctx, statusParams(cmd.HostID, cid, e.Status)); err != nil {
+						return err
+					}
+				}
+				if n > 0 && e.Updates != nil && e.Final.Status == server.StatusSucceeded {
+					if _, err = q.GatewayUpsertHostUpdates(ctx, updatesParams(cmd.HostID, cid, e.Updates)); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		h, err := q.GatewayHighestContiguousSeq(ctx, cid)
@@ -435,4 +446,30 @@ func resourcesParams(host, cmd pgtype.UUID, r *server.HostResources) dbgen.Gatew
 		UptimeSeconds: i8(r.UptimeSeconds), DiskMaxUsedPercent: i2(r.DiskMaxUsedPercent), DiskMaxUsedMount: txt(r.DiskMaxUsedMount),
 		DiskMountsCount: i4(r.DiskMountsCount), InodeMaxUsedPercent: i2(r.InodeMaxUsedPercent),
 		ObservedAt: pgtype.Timestamptz{Time: r.ObservedAt, Valid: true}}
+}
+
+func i4p(p *int32) pgtype.Int4 {
+	if p == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: *p, Valid: true}
+}
+
+func statusParams(host, cmd pgtype.UUID, s *server.HostStatus) dbgen.GatewayUpsertHostStatusParams {
+	return dbgen.GatewayUpsertHostStatusParams{HostID: host, CommandID: cmd, Status: s.Status,
+		ErrorCode:     pgtype.Text{String: s.ErrorCode, Valid: s.ErrorCode != ""},
+		ServicesState: s.ServicesState, ServicesRunningCount: i4p(s.ServicesRunning), PkgManager: s.PkgManager,
+		PackagesState: s.PackagesState, PackagesInstalledCount: i4p(s.PackagesInstalled), RebootState: s.RebootState,
+		ObservedAt: pgtype.Timestamptz{Time: s.ObservedAt, Valid: true}}
+}
+
+func updatesParams(host, cmd pgtype.UUID, u *server.HostUpdates) dbgen.GatewayUpsertHostUpdatesParams {
+	age := pgtype.Int8{}
+	if u.CacheAgeSeconds != nil {
+		age = pgtype.Int8{Int64: *u.CacheAgeSeconds, Valid: true}
+	}
+	return dbgen.GatewayUpsertHostUpdatesParams{HostID: host, CommandID: cmd, Status: u.Status,
+		ErrorCode:     pgtype.Text{String: u.ErrorCode, Valid: u.ErrorCode != ""},
+		UpdatesSource: u.Source, UpdatesState: u.State, UpgradableCount: i4p(u.Upgradable), SecurityCount: i4p(u.Security),
+		CacheAgeSeconds: age, ObservedAt: pgtype.Timestamptz{Time: u.ObservedAt, Valid: true}}
 }

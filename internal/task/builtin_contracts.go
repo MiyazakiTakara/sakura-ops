@@ -75,6 +75,17 @@ func BuiltinContracts() []ActionContract {
 				OutputSpec{"disk_max_used_percent", TypeInteger}, OutputSpec{"disk_max_used_mount", TypeString},
 				OutputSpec{"disk_mounts_count", TypeInteger}, OutputSpec{"inode_max_used_percent", TypeInteger}),
 			Capabilities: []string{"linux.resources"}, Timeout: 30 * time.Second, Adapters: []string{"linux-procfs"}},
+		// linux.status@1 (NEXT-031) and linux.updates.status@1 (NEXT-032): parameterless D0 observations read from files only (docs/dev/status.md).
+		// New ids, so @1 is their first version; the older design entries below (services.status, updates.audit, ...) take parameters and stay untouched.
+		{ID: "linux.status", Version: 1, Title: "Services, packages and reboot status", Risk: RiskD0,
+			Outputs: out(OutputSpec{"services_state", TypeString}, OutputSpec{"services_running_count", TypeInteger},
+				OutputSpec{"pkg_manager", TypeString}, OutputSpec{"packages_state", TypeString}, OutputSpec{"packages_installed_count", TypeInteger},
+				OutputSpec{"reboot_state", TypeString}),
+			Capabilities: []string{"linux.status"}, Timeout: 30 * time.Second, Adapters: []string{"linux-status"}},
+		{ID: "linux.updates.status", Version: 1, Title: "Cached update audit", Risk: RiskD0,
+			Outputs: out(OutputSpec{"updates_source", TypeString}, OutputSpec{"updates_state", TypeString}, OutputSpec{"upgradable_count", TypeInteger},
+				OutputSpec{"security_count", TypeInteger}, OutputSpec{"cache_age_seconds", TypeInteger}),
+			Capabilities: []string{"linux.updates.status"}, Timeout: 2 * m, Adapters: []string{"linux-updates"}},
 		{ID: "linux.services.status", Version: 1, Title: "Service status", Risk: RiskD0,
 			Params:       []ParamSpec{list("service_ids", 32, 128)},
 			Outputs:      out(OutputSpec{"active_count", TypeInteger}, OutputSpec{"failed_count", TypeInteger}, OutputSpec{"unknown_count", TypeInteger}),

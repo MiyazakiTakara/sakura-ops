@@ -14,14 +14,14 @@ func TestAvailabilityOnlyAcceptedAdaptersAreRunnable(t *testing.T) {
 			t.Errorf("%s = %v %q, want runnable", id, ok, reason)
 		}
 	}
-	if ok, _ := lab([]string{"agent.ping", "agent.version", "linux.facts", "linux.resources", SimulatorEchoID}); !ok {
+	if ok, _ := lab([]string{"agent.ping", "agent.version", "linux.facts", "linux.resources", "linux.status", "linux.updates.status", SimulatorEchoID}); !ok {
 		t.Error("all accepted actions together must be runnable")
 	}
 	// Every other registered action is described but has no accepted adapter (14 of them).
 	n := 0
 	for _, c := range BuiltinContracts() {
 		switch c.ID {
-		case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts", "linux.resources":
+		case SimulatorEchoID, "agent.ping", "agent.version", "linux.facts", "linux.resources", "linux.status", "linux.updates.status":
 			continue
 		}
 		n++
