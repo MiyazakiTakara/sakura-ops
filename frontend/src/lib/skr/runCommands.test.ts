@@ -630,7 +630,11 @@ describe('completion and help', () => {
 			'run-watch',
 			'runs'
 		]);
-		expect((await complete('plan', registry))?.candidates).toEqual(['plan', 'plans']);
+		expect((await complete('plan', registry))?.candidates).toEqual([
+			'plan',
+			'plan-cancel',
+			'plans'
+		]);
 		expect((await complete('plan echo --', registry))?.candidates).toEqual([
 			'--host',
 			'--input',

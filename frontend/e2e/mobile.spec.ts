@@ -192,7 +192,7 @@ test.describe('phone, touch only', () => {
 		await page.goto('/tasks?source=builtin');
 		await expect(page.getByRole('heading', { level: 1, name: 'Zadania' })).toBeVisible();
 		const rows = page.getByTestId('task-row');
-		await expect(rows).toHaveCount(18);
+		await expect(rows).toHaveCount(20);
 		await noOverflow(page);
 		const head = await page.locator('thead').boundingBox();
 		expect(head === null || head.height <= 1).toBe(true); // stacked rows, no header row

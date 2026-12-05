@@ -73,6 +73,8 @@ var allowedVolumes = map[string][]string{
 	"enroll":       {"issuer_run:/run/sakuraops/issuer:ro"}, // connect to the issuer socket only (read-only mount)
 	"gateway":      {"issuer_run:/run/sakuraops/issuer:ro"}, // NEXT-027: renewal peer; connect only (read-only mount)
 	"db-bootstrap": {"../../db/bootstrap/roles.sql:/bootstrap/roles.sql:ro"},
+	// The hub reads ONE public file (the wizard's host command values): written by scripts/lab-enroll-info.sh, mounted read-only.
+	"hub": {"${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json:ro"},
 }
 
 // Keys that must never appear on a service (any of them widens the container's reach).
@@ -325,6 +327,10 @@ func CheckCompose(raw []byte, secretOwners map[string]int) []string {
 		}
 		if name == "enroll" {
 			checkEnrollArgs(strList(s["command"]), strList(s["entrypoint"]), bad)
+		}
+		if name == "hub" {
+			// The wizard's public values: one file, the path the read-only mount provides (a different path would read nothing, or something else).
+			checkPinnedFlags("hub", strList(s["command"]), strList(s["entrypoint"]), map[string]string{"-enrollment-info-file": "/etc/sakuraops-enrollment-info.json"}, bad)
 		}
 		if name == "gateway" {
 			checkPinnedFlags("gateway", strList(s["command"]), strList(s["entrypoint"]), map[string]string{"-issuer-socket": "/run/sakuraops/issuer/issuer.sock"}, bad)

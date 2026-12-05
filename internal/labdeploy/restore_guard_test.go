@@ -2,6 +2,7 @@ package labdeploy
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,6 +88,13 @@ func TestRestoreComparesTheComposeFileWithTheReleaseCommit(t *testing.T) {
 	// The release's commit is not in this clone: refused (fails closed), allowed with the explicit override.
 	e2 := newReleaseEnv(t)
 	e2.git("commit", "-q", "--amend", "--allow-empty", "-m", "a different first commit")
+	// e2 has the same files as e: created within the same second its first commit has the SAME id as the release commit, and the amend keeps the
+	// old object (reflog). Drop it, so the release commit is really absent from this clone.
+	e2.git("reflog", "expire", "--expire=now", "--all")
+	e2.git("gc", "-q", "--prune=now")
+	if c := exec.Command("git", "-C", e2.repo, "cat-file", "-e", sha+"^{commit}"); c.Run() == nil {
+		t.Fatalf("test setup: release commit %s is still in the second clone", sha)
+	}
 	if err := os.MkdirAll(e2.state, 0o700); err != nil {
 		t.Fatal(err)
 	}

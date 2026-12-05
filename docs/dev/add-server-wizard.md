@@ -113,5 +113,5 @@ There is no SSE endpoint for enrollments; polling is what exists.
 * No profile choice in stage 1: the hub pins the default profile (`linux-basic`) when the host is created and the wizard shows what it pinned (`profil linux-basic@1`). Only the builtin profile exists (docs/21-profiles.md), so there is nothing to choose; changing it later is `PUT /hosts/{id}/profile` (`policy.manage`, `If-Match`) and the panel has no profile client yet.
 * No group selection (a separate `rbac.manage` action on the host card).
 * No "first facts" without a `linux.facts` run: the card says there are none and the wizard starts no task.
-* The lab Compose files do not pass `-enrollment-info-file` yet (a follow-up of #105 part C; the file is public data, so it can be a plain mount).
+* The lab Compose stack passes `-enrollment-info-file` since NEXT-029b: `scripts/lab-install.sh` writes `secrets/public/enrollment-info.json` and the hub mounts it read-only (docs/dev/lab-deploy.md "Enrollment information for the wizard"). When the hub has no usable values (no file, or a value that could not be derived) the command stage shows what is missing together with the host and invite ids (`--host-id`, `--invite-id`) for a command put together by hand.
 * A real host through the wizard, a screen reader and a physical device are **NOT RUN** (docs/dev/manual-qa.md rows 11 and 12).

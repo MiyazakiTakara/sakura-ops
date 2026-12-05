@@ -42,10 +42,10 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 	t.Parallel()
 	_, defs := builtinDefs(t)
 	// 18 task ids; linux-resources has two published versions (1: declared by the first release, never runnable; 2: NEXT-030).
-	if len(defs) != 19 {
-		t.Fatalf("got %d builtin definitions, want 19 (18 ids, linux-resources twice)", len(defs))
+	if len(defs) != 21 {
+		t.Fatalf("got %d builtin definitions, want 21 (18 ids + linux-status + linux-updates-status, linux-resources twice)", len(defs))
 	}
-	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true, "linux-resources": true} // NEXT-022, NEXT-030
+	runnable := map[string]bool{"agent-ping": true, "agent-version": true, "linux-facts": true, "linux-resources": true, "linux-status": true, "linux-updates-status": true} // NEXT-022, NEXT-030, NEXT-031/032
 	n := 0
 	for _, d := range defs {
 		ok, reason := task.Availability(d.Task.Actions())
@@ -60,8 +60,8 @@ func TestAllEighteenBuiltinsLoad(t *testing.T) {
 			n++
 		}
 	}
-	if n != 5 {
-		t.Errorf("%d runnable builtin versions, want exactly 5 (linux-resources v1 and v2 share an action id)", n)
+	if n != 7 {
+		t.Errorf("%d runnable builtin versions, want exactly 7 (linux-resources v1 and v2 share an action id; linux-status and linux-updates-status are NEXT-031/032)", n)
 	}
 }
 

@@ -314,6 +314,119 @@ func (q *Queries) GetVisibleHostResources(ctx context.Context, arg GetVisibleHos
 	return i, err
 }
 
+const getVisibleHostStatus = `-- name: GetVisibleHostStatus :one
+SELECT r.host_id, r.status, r.error_code, r.services_state, r.services_running_count, r.pkg_manager, r.packages_state, r.packages_installed_count,
+       r.reboot_state, r.observed_at, r.received_at
+FROM sakuraops.host_status r
+WHERE r.host_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($2::uuid[]))
+  AND ($3::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($4::uuid[])))
+`
+
+type GetVisibleHostStatusParams struct {
+	ID            pgtype.UUID
+	ExceptGroups  []pgtype.UUID
+	AllGroups     bool
+	AllowedGroups []pgtype.UUID
+}
+
+type GetVisibleHostStatusRow struct {
+	HostID                 pgtype.UUID
+	Status                 string
+	ErrorCode              pgtype.Text
+	ServicesState          string
+	ServicesRunningCount   pgtype.Int4
+	PkgManager             string
+	PackagesState          string
+	PackagesInstalledCount pgtype.Int4
+	RebootState            string
+	ObservedAt             pgtype.Timestamptz
+	ReceivedAt             pgtype.Timestamptz
+}
+
+// The last status observation of a host the caller may read (visibility as GetVisibleHostResources); no row = none yet.
+func (q *Queries) GetVisibleHostStatus(ctx context.Context, arg GetVisibleHostStatusParams) (GetVisibleHostStatusRow, error) {
+	row := q.db.QueryRow(ctx, getVisibleHostStatus,
+		arg.ID,
+		arg.ExceptGroups,
+		arg.AllGroups,
+		arg.AllowedGroups,
+	)
+	var i GetVisibleHostStatusRow
+	err := row.Scan(
+		&i.HostID,
+		&i.Status,
+		&i.ErrorCode,
+		&i.ServicesState,
+		&i.ServicesRunningCount,
+		&i.PkgManager,
+		&i.PackagesState,
+		&i.PackagesInstalledCount,
+		&i.RebootState,
+		&i.ObservedAt,
+		&i.ReceivedAt,
+	)
+	return i, err
+}
+
+const getVisibleHostUpdates = `-- name: GetVisibleHostUpdates :one
+SELECT r.host_id, r.status, r.error_code, r.updates_source, r.updates_state, r.upgradable_count, r.security_count, r.cache_age_seconds,
+       r.observed_at, r.received_at
+FROM sakuraops.host_updates r
+WHERE r.host_id = $1::uuid
+  AND NOT EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($2::uuid[]))
+  AND ($3::bool
+       OR EXISTS (SELECT 1 FROM sakuraops.host_group_members m
+                  WHERE m.host_id = r.host_id AND m.group_id = ANY($4::uuid[])))
+`
+
+type GetVisibleHostUpdatesParams struct {
+	ID            pgtype.UUID
+	ExceptGroups  []pgtype.UUID
+	AllGroups     bool
+	AllowedGroups []pgtype.UUID
+}
+
+type GetVisibleHostUpdatesRow struct {
+	HostID          pgtype.UUID
+	Status          string
+	ErrorCode       pgtype.Text
+	UpdatesSource   string
+	UpdatesState    string
+	UpgradableCount pgtype.Int4
+	SecurityCount   pgtype.Int4
+	CacheAgeSeconds pgtype.Int8
+	ObservedAt      pgtype.Timestamptz
+	ReceivedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetVisibleHostUpdates(ctx context.Context, arg GetVisibleHostUpdatesParams) (GetVisibleHostUpdatesRow, error) {
+	row := q.db.QueryRow(ctx, getVisibleHostUpdates,
+		arg.ID,
+		arg.ExceptGroups,
+		arg.AllGroups,
+		arg.AllowedGroups,
+	)
+	var i GetVisibleHostUpdatesRow
+	err := row.Scan(
+		&i.HostID,
+		&i.Status,
+		&i.ErrorCode,
+		&i.UpdatesSource,
+		&i.UpdatesState,
+		&i.UpgradableCount,
+		&i.SecurityCount,
+		&i.CacheAgeSeconds,
+		&i.ObservedAt,
+		&i.ReceivedAt,
+	)
+	return i, err
+}
+
 const insertHost = `-- name: InsertHost :one
 INSERT INTO sakuraops.hosts (alias, alias_norm, description, env, created_at, updated_at, created_by, profile_version_id)
 VALUES ($1, $2, $3, $4, $5, $5, $6,

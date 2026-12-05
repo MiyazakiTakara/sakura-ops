@@ -224,6 +224,60 @@ func (s *Store) GetHostResources(ctx context.Context, v authz.Visibility, id str
 		ObservedAt: tsOut(r.ObservedAt), ReceivedAt: tsOut(r.ReceivedAt)}, nil
 }
 
+// GetHostStatus implements hosts.Store: the status and update observations of a host the caller may read.
+func (s *Store) GetHostStatus(ctx context.Context, v authz.Visibility, id string) (hosts.HostStatusReport, error) {
+	hid, err := parseUUID(id)
+	if err != nil || !hid.Valid {
+		return hosts.HostStatusReport{}, admin.ErrNotFound
+	}
+	allowed, except, err := visArgs(v)
+	if err != nil {
+		return hosts.HostStatusReport{}, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return hosts.HostStatusReport{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if _, err := q.GetVisibleHost(ctx, dbgen.GetVisibleHostParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return hosts.HostStatusReport{}, admin.ErrNotFound
+		}
+		return hosts.HostStatusReport{}, err
+	}
+	rep := hosts.HostStatusReport{HostID: hid.String()}
+	i4 := func(p pgtype.Int4) *int32 {
+		if !p.Valid {
+			return nil
+		}
+		return &p.Int32
+	}
+	st, err := q.GetVisibleHostStatus(ctx, dbgen.GetVisibleHostStatusParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed})
+	switch {
+	case err == nil:
+		rep.System = hosts.StatusObs{Collected: true, Status: st.Status, ErrorCode: st.ErrorCode.String, ServicesState: st.ServicesState,
+			PkgManager: st.PkgManager, PackagesState: st.PackagesState, RebootState: st.RebootState, ServicesRunning: i4(st.ServicesRunningCount),
+			PackagesInstalled: i4(st.PackagesInstalledCount), ObservedAt: tsOut(st.ObservedAt), ReceivedAt: tsOut(st.ReceivedAt)}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return hosts.HostStatusReport{}, err
+	}
+	up, err := q.GetVisibleHostUpdates(ctx, dbgen.GetVisibleHostUpdatesParams{ID: hid, AllGroups: v.All, ExceptGroups: except, AllowedGroups: allowed})
+	switch {
+	case err == nil:
+		var age *int64
+		if up.CacheAgeSeconds.Valid {
+			age = &up.CacheAgeSeconds.Int64
+		}
+		rep.Updates = hosts.UpdatesObs{Collected: true, Status: up.Status, ErrorCode: up.ErrorCode.String, Source: up.UpdatesSource, State: up.UpdatesState,
+			Upgradable: i4(up.UpgradableCount), Security: i4(up.SecurityCount), CacheAgeSeconds: age,
+			ObservedAt: tsOut(up.ObservedAt), ReceivedAt: tsOut(up.ReceivedAt)}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return hosts.HostStatusReport{}, err
+	}
+	return rep, nil
+}
+
 // lockHost locks the host row and applies the actor's own read decision: a host the actor may not
 // read (a deny of any of its groups, or no grant reaching it) is as absent as a missing one.
 func lockHost(ctx context.Context, q *dbgen.Queries, sub authz.Subject, hid pgtype.UUID) (dbgen.GetHostForUpdateRow, error) {

@@ -141,6 +141,37 @@ type Resources struct {
 	StaleAfter time.Duration // the TTL used: the host's effective observation_ttl_minutes
 }
 
+// StatusObs is the last linux.status observation of a host (NEXT-031). Collected is false (every other field zero) when none exists. A nil
+// count is a value the agent could not determine; the matching *State says unsupported or unknown.
+type StatusObs struct {
+	Collected                                bool
+	Status, ErrorCode                        string
+	ServicesState, PkgManager, PackagesState string
+	RebootState                              string
+	ServicesRunning, PackagesInstalled       *int32
+	ObservedAt, ReceivedAt                   time.Time
+	Stale                                    bool
+	StaleAfter                               time.Duration
+}
+
+// UpdatesObs is the last linux.updates.status observation of a host (NEXT-032), cache-only.
+type UpdatesObs struct {
+	Collected                        bool
+	Status, ErrorCode, Source, State string
+	Upgradable, Security             *int32
+	CacheAgeSeconds                  *int64
+	ObservedAt, ReceivedAt           time.Time
+	Stale                            bool
+	StaleAfter                       time.Duration
+}
+
+// HostStatusReport is both observations of one host.
+type HostStatusReport struct {
+	HostID  string
+	System  StatusObs
+	Updates UpdatesObs
+}
+
 // Rev is the pair of revisions a conditional request is checked against.
 type Rev struct{ Metadata, Policy int64 }
 
@@ -208,6 +239,8 @@ type Store interface {
 	GetHostFacts(ctx context.Context, vis authz.Visibility, id string) (Facts, error)
 	// GetHostResources returns the resource observation of a visible host (Collected false when there is none); admin.ErrNotFound when the host is absent or invisible.
 	GetHostResources(ctx context.Context, vis authz.Visibility, id string) (Resources, error)
+	// GetHostStatus returns the status and update observations of a visible host (each with Collected false when absent); admin.ErrNotFound when the host is absent or invisible.
+	GetHostStatus(ctx context.Context, vis authz.Visibility, id string) (HostStatusReport, error)
 	CreateHost(ctx context.Context, c admin.Check, n NewHost, ev auth.AuditEvent) (Host, error)
 	UpdateHost(ctx context.Context, c admin.Check, id string, rev Rev, p Patch, ev auth.AuditEvent) (Host, error)
 	SetEnv(ctx context.Context, c admin.Check, id string, rev Rev, env string, ev auth.AuditEvent) (Host, error)
@@ -448,6 +481,22 @@ func (s *Service) Resources(ctx context.Context, vis authz.Visibility, id string
 	if r.Collected {
 		r.StaleAfter = ttl
 		r.Stale = s.cfg.Now().Sub(r.ReceivedAt) > ttl
+	}
+	return r, nil
+}
+
+// Status returns the status and update observations of a visible host with freshness judged at the service's clock against ttl.
+func (s *Service) Status(ctx context.Context, vis authz.Visibility, id string, ttl time.Duration) (HostStatusReport, error) {
+	r, err := s.st.GetHostStatus(ctx, vis, id)
+	if err != nil {
+		return HostStatusReport{}, err
+	}
+	now := s.cfg.Now()
+	if r.System.Collected {
+		r.System.StaleAfter, r.System.Stale = ttl, now.Sub(r.System.ReceivedAt) > ttl
+	}
+	if r.Updates.Collected {
+		r.Updates.StaleAfter, r.Updates.Stale = ttl, now.Sub(r.Updates.ReceivedAt) > ttl
 	}
 	return r, nil
 }

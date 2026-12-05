@@ -320,6 +320,28 @@ What the design relies on, and what it does not claim:
   rollback. It is **not the owner's VM** (a runner with the same Docker engine requirement, loopback only, a throw-away secrets directory) and it is **not
   a substitute for the VM** (it is a required check since 2026-12-04, owner decision on #105); a real VM update is still **NOT RUN**.
 
+## Changing the names in the server certificates
+
+The gateway, enrollment and (lab-made) UI certificates come from `sakuraops-gateway init-tls`: a per-listener lab CA whose key is discarded, so a name cannot be
+added to an existing certificate. To change the names later, make new pairs:
+
+```bash
+sudo -E scripts/lab-install.sh rekey-server-tls --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --state-dir "$SAKURAOPS_LAB_STATE_DIR" \
+  --gateway-name lab-hub.example.internal,192.0.2.10 --enroll-name lab-hub.example.internal,192.0.2.10 [--front-name NAMES] [--i-know-agents-must-repin]
+openssl x509 -in "$SAKURAOPS_LAB_SECRETS_DIR/public/gateway-server.crt" -noout -ext subjectAltName
+```
+
+* **What changes:** `gateway_tls_key/crt` and `enroll_tls_key/crt` (and `front_tls_key/crt` only with `--front-name`, and only when this install generated the UI certificate:
+  an owner-provided one is refused and never touched), `public/gateway-server.crt`, `gateway-server-ca.crt`, `enroll-server-ca.crt` (`front-ca.crt`), and
+  `public/enrollment-info.json` (its CA hashes). The names you give are added to the defaults (`gateway.lab.invalid`/`enroll.lab.invalid`/`localhost`, `127.0.0.1`).
+  The gateway, enrollment service, the hub (it reads the wizard file at start) and, if rekeyed, the front are recreated; the replaced files are first copied (0400, directory 0700)
+  to `<state-dir>.rekey-backups/<timestamp>-<pid>/` and every file is replaced atomically.
+* **What does not change:** the issuer CA and its key, the signer key, the database secrets and every other file (a test compares them byte for byte).
+* **Agents:** the server CAs change, so every enrolled agent pins a CA that no longer signs the server and must be re-enrolled/re-pinned. The command refuses, changing nothing,
+  while any agent identity is `active` unless you pass `--i-know-agents-must-repin`. If the UI certificate was rekeyed, import `public/front-ca.crt` into the browser again.
+* It needs root (`sudo -E`, so the `SAKURAOPS_LAB_*` bind and port variables of a LAN opt-in are kept), a healthy stack, and the running images equal to the current manifest.
+  Names follow the `lab-secrets.sh` rule (DNS names or IP addresses, comma separated). Nothing is rolled back automatically: on a failure the message names the backup directory.
+
 ## Release manifests (lab-only image IDs)
 
 **LAB ONLY. Not a release process, not signed, no registry, no keys.** What it gives the owner on the VM: the stack that runs is exactly the images that
@@ -426,7 +448,7 @@ export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state
 scripts/lab-install.sh build --expect-sha SHA
 #    -> prints "manifest sha256: ...". STORE THAT VALUE OFF THIS VM now (see the list at the end).
 
-# 4. DECIDE THE NAMES NOW, before creating the secrets (certificates carry them and cannot be edited later):
+# 4. DECIDE THE NAMES NOW, before creating the secrets (certificates carry them; to change them later see "Changing the names in the server certificates", which makes agents re-enroll):
 #    - Only this VM, through an SSH tunnel: the defaults are right, add nothing.
 #    - Reached by name or address on your LAN: add --gateway-name NAME,IP --enroll-name NAME,IP --front-name NAME,IP (DNS names and/or IP addresses,
 #      comma separated, no spaces), or bring your own UI certificate with --front-cert chain.pem --front-key key.pem.
@@ -524,6 +546,11 @@ scripts/lab-install.sh verify --manifest-sha256 THE_NEW_HASH      # the hash `up
 - **No new secret and no manual step.** The set of secret files, the compose variables and `lab-secrets.sh` are the same as in 99142e7 (the `enroll_*` files
   of part C are already in your secrets directory). Do **not** run `lab-secrets.sh` again. The drill fails with "UPGRADE NEEDS A NEW SECRET" or "MANUAL STEP"
   if a future commit changes that; if it ever does, this section lists the exact commands.
+- **Wizard host command (NEXT-029b), still no manual step.** `update` (and `install`, `start`) write two PUBLIC files into `secrets/public/` from what the
+  install already has, before the hub starts: `signer-public-key.txt` (`key_id=` and `public_key_hex=`; for a stack made by 99142e7 it is read from the
+  EXISTING signer key by the signer image's own `pubkey` command, which prints the public half only, the key is neither changed nor copied) and
+  `enrollment-info.json` (see "Enrollment information for the wizard" below). The hub mounts the second one read-only. If a value cannot be derived it is
+  left out and the wizard shows the manual path of docs/user/dodawanie-serwera.md instead of a command; the update never fails for that.
 - **What changes.** Certificate renewal (NEXT-027) is switched on: the `issuer` container is recreated with `-allowed-uid 10008,10005 -renew-uid 10005`, the
   `gateway` container is recreated with the group `10011` and the read-only issuer socket directory and `-issuer-socket`, so an enrolled agent can renew its
   certificate instead of expiring after the issuer's validity (7 days). The other services are recreated from the new images. The database migrates
@@ -594,6 +621,33 @@ runs it). Restored data is the state at the time of the backup: anything created
 `TAG` must name existing local images `sakuraops-lab-<service>:TAG` (for example ones you tagged by hand with `docker tag`); no manifest is checked, the
 script says so in a warning, and the other checks (corruption check, schema version, project must be new) stay. The documented manual alternative is to
 check out the commit that wrote the backup, run `build` for it (a new manifest) and use `--release`.
+
+## Enrollment information for the wizard (NEXT-029b)
+
+The "Dodaj serwer" wizard builds the host command from `GET /api/v1/enrollment-config`, which the hub fills from the file named by `-enrollment-info-file`
+(docs/dev/add-server-wizard.md, `internal/enrollinfo`). In the lab Compose stack that file is `<secrets>/public/enrollment-info.json`, mounted read-only into
+the hub as `/etc/sakuraops-enrollment-info.json` (`internal/labdeploy` pins the flag, the path and the mount). `scripts/lab-install.sh` (`install`, `update`,
+`start`; `restore` only when it is missing) runs `scripts/lab-enroll-info.sh` before the hub starts. It reads public material only and writes no secret:
+
+| Value | Derived from |
+| --- | --- |
+| `controller_url` | `https://HOST:PORT`: HOST is `SAKURAOPS_LAB_AGENT_HOST` if you set it, else `SAKURAOPS_LAB_ENROLL_BIND`, else `127.0.0.1`; PORT is `SAKURAOPS_LAB_ENROLL_PORT` (8444) |
+| `gateway_address` | the same for `SAKURAOPS_LAB_GATEWAY_BIND` and `SAKURAOPS_LAB_GATEWAY_PORT` (8443) |
+| `gateway_server_name` | the first DNS name (else IP) in `public/gateway-server.crt` (needs `openssl`) |
+| `controller_ca_sha256`, `gateway_ca_sha256` | `sha256sum` of `public/enroll-server-ca.crt` and `public/gateway-server-ca.crt` (the wizard asks you to compare with the files on the host) |
+| `trust_keys` | `public/signer-public-key.txt` |
+| `min_version` | `SAKURAOPS_LAB_MIN_VERSION`, else the previous file's, else `0.2.0-alpha.1` (an anti-downgrade floor: your own signed release must be at least this) |
+| `release_key_id`, `verifier_sha256` | `SAKURAOPS_LAB_RELEASE_KEY_ID`, `SAKURAOPS_LAB_VERIFIER_SHA256`, else the previous file's, else left out (the wizard then says the installer will only print them) |
+
+The host name in the URL must be a name or address that the **certificates carry** (`lab-secrets.sh --gateway-name/--enroll-name`); the script cannot know it,
+so it uses the address the listeners are published on. When you reach the hub by a DNS name that is in both certificates, `export SAKURAOPS_LAB_AGENT_HOST=NAME`
+in the shell that runs `lab-install.sh`; the name is remembered in `public/enrollment-agent-host.txt` (one public line), so a later `update` in a shell without the variable keeps it, and a changed name prints a WARNING naming both (delete that file to go back to the bind address). Invalid values are dropped, never written (the hub refuses to start on a bad file, and the values reach a root command
+line). The file is rewritten on every `install`, `update` and `start`; export the variables again, or rely on the kept values above.
+Checked by `internal/labdeploy/enrollinfo_script_test.go` (the hub's own parser accepts the output, hostile values are dropped, owner values are kept), by
+`scripts/lab-compose-check.sh` (a complete command on a fresh install) and by the Lab Upgrade Drill (a complete command after updating a 99142e7 stack).
+**NOT RUN:** the owner's VM and a LAN name.
+
+**Legacy `restore --tag TAG`** (backups from before release manifests): the images carry hand-made tags and the checkout's compose file passes the hub `-enrollment-info-file`, which images older than the wizard (#123) do not know. Run that restore from the checkout whose commit built those tagged images (its compose file has no such flag), as the manual alternative in "Restore and rollback" says.
 
 ## Part C: the enrollment process (issue #99)
 

@@ -181,3 +181,41 @@ func online(ctx context.Context, c *client, hostFile string, out io.Writer) erro
 	}
 	return nil
 }
+
+// enrollConfig reads what the "Dodaj serwer" wizard builds the host command from (GET /api/v1/enrollment-config) and fails unless the command is
+// complete: command_ready, nothing missing, an enrollment URL, a gateway address and name, a minimum version and exactly the command-signing key the
+// drill expects (-want KEY_ID). It prints public values only.
+func enrollConfig(ctx context.Context, c *client, wantKeyID string, out io.Writer) error {
+	r, err := c.do(ctx, http.MethodGet, "/api/v1/enrollment-config", nil)
+	if err != nil {
+		return err
+	}
+	if r.code != http.StatusOK {
+		return fmt.Errorf("get enrollment-config: status %d %s", r.code, r.errCode())
+	}
+	var v struct {
+		CommandReady      bool     `json:"command_ready"`
+		Missing           []string `json:"missing"`
+		ControllerURL     string   `json:"controller_url"`
+		GatewayAddress    string   `json:"gateway_address"`
+		GatewayServerName string   `json:"gateway_server_name"`
+		MinVersion        string   `json:"min_version"`
+		TrustKeys         []struct {
+			KeyID string `json:"key_id"`
+		} `json:"trust_keys"`
+	}
+	if err := json.Unmarshal(r.body, &v); err != nil {
+		return errors.New("the answer is not the configuration document")
+	}
+	fmt.Fprintf(out, "command_ready=%v missing=%v controller=%s gateway=%s name=%s min=%s\n", v.CommandReady, v.Missing, v.ControllerURL, v.GatewayAddress, v.GatewayServerName, v.MinVersion)
+	if !v.CommandReady || len(v.Missing) != 0 {
+		return fmt.Errorf("the host command is not complete (missing %v)", v.Missing)
+	}
+	if v.ControllerURL == "" || v.GatewayAddress == "" || v.GatewayServerName == "" || v.MinVersion == "" {
+		return errors.New("a value of the command is empty")
+	}
+	if len(v.TrustKeys) != 1 || (wantKeyID != "" && v.TrustKeys[0].KeyID != wantKeyID) {
+		return errors.New("the pinned command-signing key is not the signer's key")
+	}
+	return nil
+}

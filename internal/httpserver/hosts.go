@@ -29,6 +29,7 @@ func (s *server) registerHosts(mux *http.ServeMux) {
 		ep(http.MethodPatch, manage, s.updateHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/facts", ep(http.MethodGet, read.Hidden().WithToken(), s.getHostFacts))
 	s.route(mux, "/api/v1/hosts/{host_id}/resources", ep(http.MethodGet, read.Hidden().WithToken().NeedsProfileService(), s.getHostResources))
+	s.route(mux, "/api/v1/hosts/{host_id}/status", ep(http.MethodGet, read.Hidden().WithToken().NeedsProfileService(), s.getHostStatus))
 	s.route(mux, "/api/v1/hosts/{host_id}/env", ep(http.MethodPut, manage.WithReauth(), s.setHostEnv))
 	s.route(mux, "/api/v1/hosts/{host_id}/suspend", ep(http.MethodPost, manage.WithReauth(), s.suspendHost))
 	s.route(mux, "/api/v1/hosts/{host_id}/resume", ep(http.MethodPost, manage.WithReauth(), s.resumeHost))
@@ -280,6 +281,64 @@ func (s *server) getHostResources(w http.ResponseWriter, r *http.Request, p *pri
 		out.InodeMaxUsedPercent = toInt(res.InodeMaxUsedPercent)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// getHostStatus answers the status and update-audit observations of a host (NEXT-031, NEXT-032); freshness as getHostResources.
+func (s *server) getHostStatus(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := hostParam(w, r)
+	if !ok {
+		return
+	}
+	vis := authz.Visible(p.subject(), authz.HostRead)
+	eff, err := s.profiles.Effective(r.Context(), vis, id)
+	if err != nil {
+		s.writeProfileError(w, err)
+		return
+	}
+	ttl := time.Duration(eff.Settings.ObservationTTLMinutes.Value) * time.Minute
+	rep, err := s.hosts.Status(r.Context(), vis, id, ttl)
+	if err != nil {
+		if !errors.Is(err, admin.ErrNotFound) {
+			s.log.Error("host status read failed", "err", store.Describe(err), "request_id", w.Header().Get("X-Request-ID"))
+		}
+		s.writeHostError(w, err)
+		return
+	}
+	out := apitypes.HostStatus{HostId: rep.HostID}
+	sy := rep.System
+	out.System.Collected = sy.Collected
+	if sy.Collected {
+		st, ss, pm, ps, rb := apitypes.HostStatusSystemStatus(sy.Status), apitypes.HostStatusSystemServicesState(sy.ServicesState),
+			apitypes.HostStatusSystemPkgManager(sy.PkgManager), apitypes.HostStatusSystemPackagesState(sy.PackagesState), apitypes.HostStatusSystemRebootState(sy.RebootState)
+		secs := int(sy.StaleAfter.Seconds())
+		out.System.Status, out.System.ServicesState, out.System.PkgManager, out.System.PackagesState, out.System.RebootState = &st, &ss, &pm, &ps, &rb
+		out.System.ObservedAt, out.System.ReceivedAt, out.System.Stale, out.System.StaleAfterSeconds = &sy.ObservedAt, &sy.ReceivedAt, &sy.Stale, &secs
+		out.System.ServicesRunningCount, out.System.PackagesInstalledCount = int32ToInt(sy.ServicesRunning), int32ToInt(sy.PackagesInstalled)
+		if sy.ErrorCode != "" {
+			out.System.ErrorCode = &sy.ErrorCode
+		}
+	}
+	up := rep.Updates
+	out.Updates.Collected = up.Collected
+	if up.Collected {
+		st, src, state := apitypes.HostStatusUpdatesStatus(up.Status), apitypes.HostStatusUpdatesUpdatesSource(up.Source), apitypes.HostStatusUpdatesUpdatesState(up.State)
+		secs := int(up.StaleAfter.Seconds())
+		out.Updates.Status, out.Updates.UpdatesSource, out.Updates.UpdatesState = &st, &src, &state
+		out.Updates.ObservedAt, out.Updates.ReceivedAt, out.Updates.Stale, out.Updates.StaleAfterSeconds = &up.ObservedAt, &up.ReceivedAt, &up.Stale, &secs
+		out.Updates.UpgradableCount, out.Updates.SecurityCount, out.Updates.CacheAgeSeconds = int32ToInt(up.Upgradable), int32ToInt(up.Security), up.CacheAgeSeconds
+		if up.ErrorCode != "" {
+			out.Updates.ErrorCode = &up.ErrorCode
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func int32ToInt(p *int32) *int {
+	if p == nil {
+		return nil
+	}
+	v := int(*p)
+	return &v
 }
 
 func (s *server) createHost(w http.ResponseWriter, r *http.Request, p *principal) {

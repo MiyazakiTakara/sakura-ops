@@ -1,0 +1,11 @@
+apiVersion: "sakuraops/v1"
+kind: "Task"
+metadata:
+  id: "linux-updates-status"
+  version: 1
+  name: "Sprawdź aktualizacje z pamięci podręcznej"
+steps:
+  -
+    id: "main"
+    action: "linux.updates.status"
+    version: 1

@@ -1158,7 +1158,7 @@ func TestRouteTableHostsMutationsAreSessionOnly(t *testing.T) {
 			t.Errorf("%s %s: reads are meant to be available to host.read tokens", rt.Method, rt.Pattern)
 		}
 	}
-	if n != 16 { // NEXT-017a added POST .../agent-identity and GET .../agent; NEXT-022 added GET .../facts; NEXT-030 added GET .../resources
+	if n != 17 { // NEXT-017a added POST .../agent-identity and GET .../agent; NEXT-022 added GET .../facts; NEXT-030 added GET .../resources
 		t.Fatalf("host routes: %d", n)
 	}
 }

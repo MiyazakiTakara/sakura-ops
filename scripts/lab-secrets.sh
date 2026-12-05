@@ -23,7 +23,8 @@
 # (db-bootstrap, which runs as the postgres uid, sets the role passwords); <role>_database_url for migrator 10007, app 10002,
 # signer 10004, issuer 10006, gateway 10005, worker 10003, enroll 10008 (the separate enrollment process); signer_key 10004; issuer_ca_key and issuer_ca_crt 10006;
 # gateway_tls_key, gateway_tls_crt and gateway_client_ca 10005; enroll_tls_key and enroll_tls_crt 10008 (its own listener certificate, never the gateway's); front_tls_key and front_tls_crt 10009 (the TLS front). public/ (0755, owned by the invoking user) holds public material
-# only: issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt (to pin in agents), signer-key-id.txt.
+# only: issuer-ca.crt, gateway-server-ca.crt and enroll-server-ca.crt (to pin in agents), signer-key-id.txt and signer-public-key.txt (key_id= and
+# public_key_hex=: the command-signing key a host pins with --trust-key ID=HEX; public). scripts/lab-install.sh also writes public/enrollment-info.json (the wizard's host command).
 set -euo pipefail
 set +x
 umask 077
@@ -38,9 +39,11 @@ usage() {
   exit 2
 }
 
-gateway_names="gateway.lab.invalid,127.0.0.1"
-enroll_names="enroll.lab.invalid,127.0.0.1"
-front_names="localhost,127.0.0.1"
+# shellcheck source=scripts/lib/lab-tls.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/lab-tls.sh"
+gateway_names="${lab_gateway_default_names}"
+enroll_names="${lab_enroll_default_names}"
+front_names="${lab_front_default_names}"
 front_cert=""
 front_key=""
 bin_dir=""
@@ -66,15 +69,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "${dir}" ]] || usage
 [[ "${dir}" == /* ]] || { echo "lab-secrets: the directory must be an absolute path" >&2; exit 2; }
-if [[ ! "${gateway_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${gateway_names}"; then
   echo "lab-secrets: --gateway-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
-if [[ ! "${enroll_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${enroll_names}"; then
   echo "lab-secrets: --enroll-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
-if [[ ! "${front_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${front_names}"; then
   echo "lab-secrets: --front-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
@@ -148,18 +151,6 @@ if [[ "$(id -u)" == 0 ]]; then
   chown "${tool_uid}:${tool_gid}" "${stage}"
 fi
 
-# tool NAME ARGS...: runs sakuraops-NAME. Paths in ARGS are the same inside and outside the container.
-tool() {
-  local name="$1"
-  shift
-  if [[ -n "${bin_dir}" ]]; then
-    "${bin_dir}/sakuraops-${name}" "$@"
-  else
-    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --user "${tool_uid}:${tool_gid}" -v "${stage}:${stage}" "sakuraops-lab-${name}:${image_tag}" "$@"
-  fi
-}
-
 # place SRC NAME UID [GID]: install SRC as ${dir}/NAME, mode 0400, owned by UID (GID defaults to UID).
 place() {
   local src="$1" name="$2" uid="$3" gid="${4:-$3}"
@@ -210,18 +201,19 @@ unset pw
 tool signer keygen -out "${stage}/signer.key" >"${stage}/signer.out"
 place "${stage}/signer.key" signer_key "${UID_SIGNER}" "${GID_SIGNER}"
 sed -n 's/^key_id=//p' "${stage}/signer.out" >"${dir}/public/signer-key-id.txt"
+grep -E '^(key_id|public_key_hex)=' "${stage}/signer.out" >"${dir}/public/signer-public-key.txt"
 
 tool issuer init-ca -out-dir "${stage}/issuer-ca" -valid-days 365 >/dev/null
 place "${stage}/issuer-ca/ca.key" issuer_ca_key "${UID_ISSUER}" "${GID_ISSUER}"
 place "${stage}/issuer-ca/ca.crt" issuer_ca_crt "${UID_ISSUER}" "${GID_ISSUER}"
 place "${stage}/issuer-ca/ca.crt" gateway_client_ca "${UID_GATEWAY}"
 
-tool gateway init-tls -out-dir "${stage}/gateway-tls" -name "${gateway_names}" -valid-days 90 >/dev/null
+lab_tls_generate "${stage}/gateway-tls" "${gateway_names}"
 place "${stage}/gateway-tls/server.key" gateway_tls_key "${UID_GATEWAY}"
 place "${stage}/gateway-tls/server.crt" gateway_tls_crt "${UID_GATEWAY}"
 
 # The enrollment listener's own certificate (a lab CA whose key is discarded, like the gateway's): the agent pins enroll-server-ca.crt.
-tool gateway init-tls -out-dir "${stage}/enroll-tls" -name "${enroll_names}" -valid-days 90 >/dev/null
+lab_tls_generate "${stage}/enroll-tls" "${enroll_names}"
 place "${stage}/enroll-tls/server.key" enroll_tls_key "${UID_ENROLL}"
 place "${stage}/enroll-tls/server.crt" enroll_tls_crt "${UID_ENROLL}"
 
@@ -232,7 +224,7 @@ if [[ -n "${front_cert}" ]]; then
   place "${front_key}" front_tls_key "${UID_FRONT}"
   front_source="owner-provided"
 else
-  tool gateway init-tls -out-dir "${stage}/front-tls" -name "${front_names}" -valid-days 90 >/dev/null
+  lab_tls_generate "${stage}/front-tls" "${front_names}"
   place "${stage}/front-tls/server.crt" front_tls_crt "${UID_FRONT}"
   place "${stage}/front-tls/server.key" front_tls_key "${UID_FRONT}"
   cat -- "${stage}/front-tls/server-ca.crt" >"${dir}/public/front-ca.crt"

@@ -110,13 +110,13 @@ func TestBuiltinCatalog(t *testing.T) {
 		t.Fatalf("catalog = %d %s", r.code, r.body)
 	}
 	page := decode[apitypes.TaskCatalogPage](t, r)
-	if len(page.Items) != 18 || page.NextCursor != nil {
+	if len(page.Items) != 20 || page.NextCursor != nil {
 		t.Fatalf("catalog has %d items", len(page.Items))
 	}
 	for _, it := range page.Items {
 		// NEXT-022 and NEXT-030: exactly the four tasks whose adapters exist are runnable; the other fourteen stay refused.
 		switch it.Slug {
-		case "agent-ping", "agent-version", "linux-facts", "linux-resources":
+		case "agent-ping", "agent-version", "linux-facts", "linux-resources", "linux-status", "linux-updates-status":
 			if it.Source != "builtin" || !it.Availability.Runnable || it.Availability.Reason != nil || it.Retired {
 				t.Errorf("builtin %s must be published, runnable and not retired: %+v", it.Slug, it)
 			}
@@ -147,7 +147,7 @@ func TestBuiltinCatalog(t *testing.T) {
 		}
 		cursor = *pg.NextCursor
 	}
-	if len(seen) != 18 {
+	if len(seen) != 20 {
 		t.Errorf("paging saw %d tasks", len(seen))
 	}
 
@@ -208,10 +208,10 @@ func TestBuiltinCatalog(t *testing.T) {
 
 	// Syncing again changes nothing.
 	res, err := e.cat.SyncBuiltins(context.Background())
-	if err != nil || res.Inserted != 0 || res.Unchanged != 19 {
+	if err != nil || res.Inserted != 0 || res.Unchanged != 21 {
 		t.Errorf("second sync = %+v %v", res, err)
 	}
-	if n := e.count(`SELECT count(*) FROM sakuraops.task_versions`); n != 19 {
+	if n := e.count(`SELECT count(*) FROM sakuraops.task_versions`); n != 21 {
 		t.Errorf("versions = %d", n)
 	}
 	if n := e.count(`SELECT count(*) FROM sakuraops.audit_events WHERE action LIKE 'task.%'`); n != 0 {

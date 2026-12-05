@@ -41,4 +41,14 @@ RUN set -eux; \
     test "$(id -u postgres)" != 0; \
     test "$(id -g postgres)" != 0
 
+# Security update ahead of the upstream rebuild (added 2026-12-05): Debian security published OpenSSL 3.5.10-1~deb13u1 (HIGH, fixable:
+# CVE-2026-107493, -107494, -107496, -121482, -124709, -84786, -88823, ...) while the pinned base digest (built 2026-11-26) still has 3.5.9.
+# Exact versions only, verified after install; nothing else is upgraded. Remove this step once the pinned base digest contains them.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --only-upgrade \
+        openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1; \
+    rm -rf /var/lib/apt/lists/*; \
+    for p in openssl libssl3t64 openssl-provider-legacy; do test "$(dpkg-query -W -f='${Version}' "$p")" = 3.5.10-1~deb13u1; done
+
 USER postgres

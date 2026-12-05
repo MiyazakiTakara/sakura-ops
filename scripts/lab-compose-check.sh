@@ -3,7 +3,7 @@
 # CI job on a disposable runner; it needs docker, sudo (passwordless), jq, curl, openssl and go. It prints no secret value.
 #
 #   scripts/lab-compose-check.sh STEP
-#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | enroll | simulator | front | persistence | release | lifecycle | repro | negative
+#   STEP: preflight | health | ports | hardening | secrets | networks | gateway-tls | enroll | simulator | front | rekey | persistence | release | lifecycle | repro | negative
 #
 # Environment: SAKURAOPS_LAB_SECRETS_DIR (the directory made by scripts/lab-secrets.sh; the stack is up), LAB_WORK (an existing
 # scratch directory the script may write to; default: a new mktemp directory), SAKURAOPS_LAB_FRONT_PORT / SAKURAOPS_LAB_GATEWAY_PORT / SAKURAOPS_LAB_ENROLL_PORT as
@@ -502,6 +502,9 @@ step_front() {
   check_not "plain HTTP is not served on 8080 (the hub publishes nothing)" curl -sS --max-time 5 "http://127.0.0.1:8080/healthz"
   if out="$(labapi cookie -state "${work}/state" 2>&1)"; then ok "login over the TLS front: ${out}"; else bad "login over the TLS front: ${out}"; fi
   if out="$(labapi origin -state "${work}/state" 2>&1)"; then ok "${out}"; else bad "foreign origin: ${out}"; fi
+  # NEXT-029b: the wizard has everything for the host command on a fresh install (the public file written by lab-install.sh, the signer's key from lab-secrets.sh).
+  if out="$(labapi enrollconfig -state "${work}/state" -want "$(tr -d '\n' <"${secdir}/public/signer-key-id.txt")" 2>&1)"; then ok "the wizard's configuration is complete: ${out}"; else bad "the wizard's configuration is not complete: ${out}"; fi
+  check "the hub container mounts the public enrollment file read-only" bash -c 'docker inspect --format "{{range .Mounts}}{{.Destination}}|{{.RW}}{{println}}{{end}}" "$1" | grep -qx "/etc/sakuraops-enrollment-info.json|false"' _ "$(cid hub)"
   # One client is limited by the front, another still logs in. Two long-lived containers on the front's network have two different addresses
   # (host-side clients all look alike behind Docker's published port, so they cannot show this). The hub sees one address (the front's).
   CGO_ENABLED=0 go build -o "${work}/labapi-static" ./test/labdeploy/labapi
@@ -550,6 +553,30 @@ step_front() {
   # The hub sees no forwarded identity: an X-Forwarded-For from the client changes nothing (the hub ignores it; the front deletes it).
   code="$(fcurl -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Forwarded-Proto: http' /healthz || true)"
   expect "forwarding headers from the client do not break or change the request" "${code}" 200
+}
+
+# rekey-server-tls (NEXT-046L): new names in the gateway and enrollment certificates on the running stack. The issuer CA, the signer key and the database
+# secrets must be byte-identical, the new names must verify on the live listeners, the stack must be healthy and the wizard's configuration complete.
+step_rekey() {
+  local before after f n flag=() out gwn="gw-rekey.lab.invalid" enn="enroll-rekey.lab.invalid" id
+  id="$(tr -d '\n' <"${secdir}/public/signer-key-id.txt")"
+  untouched() { { sudo sha256sum "${secdir}/issuer_ca_key" "${secdir}/issuer_ca_crt" "${secdir}/signer_key" "${secdir}/postgres_password" "${secdir}"/*_database_url "${secdir}"/*_password; sha256sum "${secdir}/public/issuer-ca.crt"; } | sort; }
+  before="$(untouched)"
+  n="$(compose exec -T postgres psql -X -A -t -U sakuraops_admin -d sakuraops -c "select count(*) from sakuraops.agent_identities where state = 'active'" | tr -d '[:space:]')"
+  if [[ "${n}" != 0 ]]; then flag=(--i-know-agents-must-repin); fi
+  if out="$(sudo -E "${root}/scripts/lab-install.sh" rekey-server-tls --secrets-dir "${secdir}" --state-dir "${state_dir}" --gateway-name "${gwn}" --enroll-name "${enn}" "${flag[@]}" 2>&1)"; then ok "rekey-server-tls ran"; else bad "rekey-server-tls failed"; echo "${out}" | tail -15 >&2; return 0; fi
+  after="$(untouched)"
+  expect "the issuer CA, the signer key and the database secrets are byte-identical" "${after}" "${before}"
+  check "the new gateway name is in the certificate" bash -c "openssl x509 -in '${secdir}/public/gateway-server.crt' -noout -ext subjectAltName | grep -q '${gwn}'"
+  f="$(openssl x509 -in "${secdir}/public/gateway-server.crt" -noout -ext subjectAltName | tr -d '\n')"
+  if grep -q 'gateway.lab.invalid' <<<"${f}"; then ok "the default gateway name is kept"; else bad "the default gateway name was lost"; fi
+  out="$(timeout 20 openssl s_client -connect "127.0.0.1:${enroll_port}" -servername "${enn}" -verify_return_error -CAfile "${secdir}/public/enroll-server-ca.crt" -verify_hostname "${enn}" </dev/null 2>&1 || true)"
+  if tls_verified "${out}"; then ok "the enrollment listener verifies for the new name against the new CA"; else bad "the enrollment listener does not verify for the new name"; fi
+  out="$(timeout 20 openssl s_client -connect "127.0.0.1:${gw_port}" -servername "${gwn}" -verify_return_error -CAfile "${secdir}/public/gateway-server-ca.crt" -verify_hostname "${gwn}" </dev/null 2>&1 || true)"
+  if tls_verified "${out}"; then ok "the gateway listener verifies for the new name against the new CA"; else bad "the gateway listener does not verify for the new name"; fi
+  check "the stack is healthy and runs the manifest's images" "${root}/scripts/lab-install.sh" verify
+  if [[ ! -x "${work}/labapi" ]]; then go build -o "${work}/labapi" ./test/labdeploy/labapi; fi
+  if out="$(labapi enrollconfig -state "${work}/state" -want "${id}" 2>&1)"; then ok "the wizard's configuration is still complete: ${out}"; else bad "the wizard's configuration is not complete after the rekey: ${out}"; fi
 }
 
 step_persistence() {
@@ -905,6 +932,7 @@ case "${step}" in
   enroll) step_enroll ;;
   simulator) step_simulator ;;
   front) step_front ;;
+  rekey) step_rekey ;;
   persistence) step_persistence ;;
   release) step_release ;;
   repro) step_repro ;;
