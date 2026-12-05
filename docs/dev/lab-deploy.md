@@ -320,6 +320,28 @@ What the design relies on, and what it does not claim:
   rollback. It is **not the owner's VM** (a runner with the same Docker engine requirement, loopback only, a throw-away secrets directory) and it is **not
   a substitute for the VM** (it is a required check since 2026-12-04, owner decision on #105); a real VM update is still **NOT RUN**.
 
+## Changing the names in the server certificates
+
+The gateway, enrollment and (lab-made) UI certificates come from `sakuraops-gateway init-tls`: a per-listener lab CA whose key is discarded, so a name cannot be
+added to an existing certificate. To change the names later, make new pairs:
+
+```bash
+sudo -E scripts/lab-install.sh rekey-server-tls --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --state-dir "$SAKURAOPS_LAB_STATE_DIR" \
+  --gateway-name lab-hub.example.internal,192.0.2.10 --enroll-name lab-hub.example.internal,192.0.2.10 [--front-name NAMES] [--i-know-agents-must-repin]
+openssl x509 -in "$SAKURAOPS_LAB_SECRETS_DIR/public/gateway-server.crt" -noout -ext subjectAltName
+```
+
+* **What changes:** `gateway_tls_key/crt` and `enroll_tls_key/crt` (and `front_tls_key/crt` only with `--front-name`, and only when this install generated the UI certificate:
+  an owner-provided one is refused and never touched), `public/gateway-server.crt`, `gateway-server-ca.crt`, `enroll-server-ca.crt` (`front-ca.crt`), and
+  `public/enrollment-info.json` (its CA hashes). The names you give are added to the defaults (`gateway.lab.invalid`/`enroll.lab.invalid`/`localhost`, `127.0.0.1`).
+  The gateway, enrollment service, the hub (it reads the wizard file at start) and, if rekeyed, the front are recreated; the replaced files are first copied (0400, directory 0700)
+  to `<state-dir>.rekey-backups/<timestamp>-<pid>/` and every file is replaced atomically.
+* **What does not change:** the issuer CA and its key, the signer key, the database secrets and every other file (a test compares them byte for byte).
+* **Agents:** the server CAs change, so every enrolled agent pins a CA that no longer signs the server and must be re-enrolled/re-pinned. The command refuses, changing nothing,
+  while any agent identity is `active` unless you pass `--i-know-agents-must-repin`. If the UI certificate was rekeyed, import `public/front-ca.crt` into the browser again.
+* It needs root (`sudo -E`, so the `SAKURAOPS_LAB_*` bind and port variables of a LAN opt-in are kept), a healthy stack, and the running images equal to the current manifest.
+  Names follow the `lab-secrets.sh` rule (DNS names or IP addresses, comma separated). Nothing is rolled back automatically: on a failure the message names the backup directory.
+
 ## Release manifests (lab-only image IDs)
 
 **LAB ONLY. Not a release process, not signed, no registry, no keys.** What it gives the owner on the VM: the stack that runs is exactly the images that
@@ -426,7 +448,7 @@ export SAKURAOPS_LAB_STATE_DIR=/srv/sakuraops-lab/state
 scripts/lab-install.sh build --expect-sha SHA
 #    -> prints "manifest sha256: ...". STORE THAT VALUE OFF THIS VM now (see the list at the end).
 
-# 4. DECIDE THE NAMES NOW, before creating the secrets (certificates carry them and cannot be edited later):
+# 4. DECIDE THE NAMES NOW, before creating the secrets (certificates carry them; to change them later see "Changing the names in the server certificates", which makes agents re-enroll):
 #    - Only this VM, through an SSH tunnel: the defaults are right, add nothing.
 #    - Reached by name or address on your LAN: add --gateway-name NAME,IP --enroll-name NAME,IP --front-name NAME,IP (DNS names and/or IP addresses,
 #      comma separated, no spaces), or bring your own UI certificate with --front-cert chain.pem --front-key key.pem.
