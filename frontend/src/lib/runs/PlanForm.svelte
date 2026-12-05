@@ -41,6 +41,24 @@
 		hosts.kind === 'ok' || hosts.kind === 'stale' ? hostChoices(hosts.data, def) : []
 	);
 	const count = $derived(Object.values(chosen).filter(Boolean).length);
+	// Groups of the hosts that can be chosen: one click selects (or clears) all of the group's choosable hosts.
+	const groups = $derived.by(() => {
+		const m = new Map<string, { id: string; name: string; hosts: string[] }>();
+		for (const c of choices) {
+			if (c.disabled) continue;
+			for (const g of c.host.groups) {
+				const e = m.get(g.id) ?? { id: g.id, name: g.name, hosts: [] };
+				e.hosts.push(c.host.id);
+				m.set(g.id, e);
+			}
+		}
+		return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+	});
+	const groupFull = (hs: string[]): boolean => hs.every((id) => chosen[id] === true);
+	function toggleGroup(hs: string[]): void {
+		const on = !groupFull(hs);
+		for (const id of hs) chosen[id] = on;
+	}
 
 	async function loadHosts(): Promise<void> {
 		hosts = LOADING;
@@ -122,6 +140,12 @@
 
 <section class="hs-card" aria-labelledby="pf-h" data-testid="plan-form">
 	<h2 id="pf-h">Zaplanuj</h2>
+	<ol class="acc-hint rn-steps" aria-label="Kroki kreatora" data-testid="plan-steps">
+		<li>Wersja zadania z katalogu (ta strona)</li>
+		<li>Wejścia i serwery albo grupy</li>
+		<li>Plan do przeglądu</li>
+		<li>Uruchomienie i wyniki partii</li>
+	</ol>
 	<p class="acc-lead">
 		Plan zamraża wersję zadania, wartości wejść i listę serwerów. Niczego nie uruchamia: po
 		utworzeniu zobaczysz plan do przeglądu i dopiero tam możesz go uruchomić.
@@ -160,6 +184,23 @@
 			{:else if choices.length === 0}
 				<p data-testid="plan-no-hosts">Brak serwerów, które możesz czytać.</p>
 			{:else}
+				{#if groups.length > 0}
+					<div class="rn-groups" data-testid="plan-groups">
+						<span class="acc-hint">Grupy:</span>
+						{#each groups as g (g.id)}
+							<button
+								type="button"
+								class="acc-btn"
+								disabled={busy}
+								aria-pressed={groupFull(g.hosts)}
+								data-group={g.name}
+								onclick={() => toggleGroup(g.hosts)}
+							>
+								{g.name} ({g.hosts.length})
+							</button>
+						{/each}
+					</div>
+				{/if}
 				<ul>
 					{#each choices as c (c.host.id)}
 						{@const id = `pf-host-${c.host.id}`}

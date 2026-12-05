@@ -3130,6 +3130,119 @@ paths:
           $ref: "#/components/responses/ResourceNotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/runs/{run_id}/retry:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [runs]
+      operationId: retryRun
+      summary: Run again the hosts of a finished read-only run that did not succeed
+      description: |
+        Session only (NEXT-034). Needs `Idempotency-Key` as `createRun` and an empty body or `{}`. The run must be visible as for
+        `getRun` (else 404) and FINISHED (else 409 `run_not_finished`); its task must be read-only, risk D0 (else 422
+        `retry_not_read_only`); at least one host run must be `failed`, `unknown` or `blocked` (else 409 `nothing_to_retry`).
+        Succeeded and cancelled hosts are never run again. The server then freezes a NEW plan of the same task version and the same
+        bound inputs for those hosts only and queues a new run of it, exactly as `createPlan` and `createRun` do: `run.plan` on every
+        retried host, the recheck, capabilities and every other refusal of those two operations apply unchanged and answer with their
+        shapes. The original run is not modified. Audited `run.retry` (success and refusal). 201 means the new run is QUEUED.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "201":
+          description: Queued. `Location` names the new run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          description: |
+            `run_not_finished`, `nothing_to_retry`, or any conflict of `createPlan` / `createRun` (`task_retired`, `plan_limit`,
+            `plan_stale`, `idempotency_conflict`, ...), each with its own shape (the code is always present).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: |
+            `retry_not_read_only`, or any refusal of `createPlan` / `createRun` with its own shape.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "424":
+          $ref: "#/components/responses/RunCapabilityRefused"
+        "423":
+          $ref: "#/components/responses/SimulatorDisabled"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/runs/{run_id}/export:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [runs]
+      operationId: exportRun
+      summary: Sanitized export of the results of one run (CSV or JSON)
+      description: |
+        Session only (NEXT-034). Same access as `getRun` (else 404). The server builds the file: hosts are named by alias (ids are not
+        exported), every text is stripped of control and format characters and bounded, outputs under secret-like names and values that
+        hold a private, loopback or link-local address are replaced, and a CSV cell that starts with `=`, `+`, `-` or `@` is prefixed
+        with `'` (spreadsheet formula injection). Served as an attachment. Audited `run.export` (format, run id). Nothing is stored.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          description: "`json` (default) or `csv`; anything else is 400."
+          schema:
+            type: string
+            enum: [json, csv]
+      responses:
+        "200":
+          description: "The export, served with `Content-Disposition: attachment`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunExport"
+            text/csv:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/runs/{run_id}/events:
     parameters:
       - name: run_id
@@ -6006,6 +6119,80 @@ components:
         reason:
           type: string
           enum: [session_ended, not_visible, forbidden, lifetime, unavailable, shutdown]
+    RunExport:
+      description: Sanitized results of one run (NEXT-034). Hosts are named by alias; ids, signed bytes and agent identities are not part of it.
+      type: object
+      additionalProperties: false
+      required: [run_id, state, task, created_at, counts, hosts]
+      properties:
+        run_id:
+          $ref: "#/components/schemas/UUID"
+        state:
+          $ref: "#/components/schemas/RunState"
+        task:
+          type: string
+          description: "`<slug>@<version>`."
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        counts:
+          type: object
+          description: Host runs per state.
+          additionalProperties:
+            type: integer
+        hosts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [host, state, steps]
+            properties:
+              host:
+                type: string
+              state:
+                $ref: "#/components/schemas/HostRunState"
+              reason:
+                type: string
+              started_at:
+                type: string
+                format: date-time
+              finished_at:
+                type: string
+                format: date-time
+              steps:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [step, state]
+                  properties:
+                    step:
+                      type: string
+                    state:
+                      $ref: "#/components/schemas/StepRunState"
+                    reason:
+                      type: string
+                    outcome:
+                      type: string
+                    effect:
+                      type: string
+                    code:
+                      type: string
+                    rejected:
+                      type: string
+                    observed_at:
+                      type: string
+                      format: date-time
+                    outputs:
+                      type: object
+                      additionalProperties:
+                        type: string
     RunConflictError:
       type: object
       additionalProperties: false
