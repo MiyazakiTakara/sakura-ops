@@ -307,6 +307,18 @@ enroll)
     {
       "action_id": "linux.facts",
       "version": 1
+    },
+    {
+      "action_id": "linux.resources",
+      "version": 2
+    },
+    {
+      "action_id": "linux.status",
+      "version": 1
+    },
+    {
+      "action_id": "linux.updates.status",
+      "version": 1
     }
   ],
   "simulator": false,
@@ -532,8 +544,8 @@ happy() { # happy NAME OSID OSVER SELINUX FORMAT
 	if has "$T/root/etc/sakuraops/agent.json" "\"key_id\": \"$TK_ID\""; then ok "$1: trust key written"; else bad "$1: trust key"; fi
 	if has "$T/root/etc/sakuraops/agent.json" '"simulator": false'; then ok "$1: simulator off"; else bad "$1: simulator"; fi
 	n=$(grep -c '"action_id"' "$T/root/etc/sakuraops/agent.json")
-	expect "$1: exactly the three D0 actions in the allow-list" test "$n" = 3
-	for a in agent.ping agent.version linux.facts; do has "$T/root/etc/sakuraops/agent.json" "\"$a\"" || bad "$1: allow $a missing"; done
+	expect "$1: exactly the six D0 actions in the allow-list" test "$n" = 6
+	for a in agent.ping agent.version linux.facts linux.resources linux.status linux.updates.status; do has "$T/root/etc/sakuraops/agent.json" "\"$a\"" || bad "$1: allow $a missing"; done
 	if has "$T/root/etc/sakuraops/agent.json" '"agent_id": "aaaaaaaa'; then ok "$1: the installed configuration is the enrolled one"; else bad "$1: enrolled config"; fi
 	if has "$T/ctl/agentcalls" "enroll-cfg $T/root/var/lib/sakuraops-agent/.enroll-config.json"; then ok "$1: the agent worked on a private copy in its state directory (it cannot write /etc)"; else bad "$1: staging config"; fi
 	if has "$T/out" "SHA256:abcd efgh"; then ok "$1: the key fingerprint reaches the console"; else bad "$1: fingerprint not shown"; fi

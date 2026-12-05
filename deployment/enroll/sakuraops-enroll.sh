@@ -527,7 +527,7 @@ write_config() { # write_config TARGET: the provisioned, not yet enrolled config
 			[ "$tk_n" -eq 1 ] || printf ',\n'
 			printf '    { "key_id": "%s", "public_key": "%s" }' "$tk_id" "$tk_hex"
 		done
-		printf '\n  ],\n  "allow": [\n    { "action_id": "agent.ping", "version": 1 },\n    { "action_id": "agent.version", "version": 1 },\n    { "action_id": "linux.facts", "version": 1 }\n  ],\n'
+		printf '\n  ],\n  "allow": [\n    { "action_id": "agent.ping", "version": 1 },\n    { "action_id": "agent.version", "version": 1 },\n    { "action_id": "linux.facts", "version": 1 },\n    { "action_id": "linux.resources", "version": 2 },\n    { "action_id": "linux.status", "version": 1 },\n    { "action_id": "linux.updates.status", "version": 1 }\n  ],\n'
 		printf '  "simulator": false,\n  "max_concurrent": 1,\n  "max_skew_seconds": 30\n}\n'
 	} >"$1"
 }
@@ -818,7 +818,7 @@ mode_run() {
 
 	log "plan:"
 	if [ "$installed" = 1 ]; then log "  - package: already installed (${PKG_INSTALLED:-?}); not touched"; else log "  - install $REL_PKG ($REL_VERSION) from the verified local copy with the package manager"; fi
-	if [ "$need_provision" = 1 ]; then log "  - write $CFG: host $OPT_HOST_ID, $N_TRUST trust key(s), exactly agent.ping, agent.version, linux.facts, simulator off"; fi
+	if [ "$need_provision" = 1 ]; then log "  - write $CFG: host $OPT_HOST_ID, $N_TRUST trust key(s), exactly agent.ping, agent.version, linux.facts, linux.resources, linux.status, linux.updates.status (all D0 read-only), simulator off"; fi
 	if [ "$OPT_INSTALL_ONLY" = 0 ]; then
 		log "  - copy the CA files to $ETC (root-owned)"
 		log "  - run 'sakuraops-agent enroll' as $USER_NAME against $OPT_CONTROLLER (pinned CA); the key fingerprint appears on this console"

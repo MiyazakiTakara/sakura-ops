@@ -182,10 +182,10 @@ as_agent "$agent check -config $etc/agent.json" >/tmp/check.out 2>&1 || { cat /t
 grep -qx "host_id: $host" /tmp/check.out || die "host id not in the configuration"
 grep -qx "trusted_key: $tk_id" /tmp/check.out || die "trust key not in the configuration"
 grep -qx 'simulator: false' /tmp/check.out || die "simulator is not off"
-[ "$(grep -c '^allow:' /tmp/check.out)" = 3 ] || die "the allow-list is not exactly three actions"
-for a in agent.ping@1 agent.version@1 linux.facts@1; do grep -qx "allow: $a" /tmp/check.out || die "allow-list lacks $a"; done
+[ "$(grep -c '^allow:' /tmp/check.out)" = 6 ] || die "the allow-list is not exactly six actions"
+for a in agent.ping@1 agent.version@1 linux.facts@1 linux.resources@2 linux.status@1 linux.updates.status@1; do grep -qx "allow: $a" /tmp/check.out || die "allow-list lacks $a"; done
 grep -qx 'enrolled: false' /tmp/check.out || die "unexpected enrolled state"
-pass "the REAL agent accepts the written configuration: host id, trust key, simulator off, exactly agent.ping, agent.version, linux.facts"
+pass "the REAL agent accepts the written configuration: host id, trust key, simulator off, exactly agent.ping, agent.version, linux.facts, linux.resources, linux.status, linux.updates.status"
 if grep -Eq 'systemctl (enable|disable|start|stop|restart)' /tmp/systemctl.log; then cat /tmp/systemctl.log; die "install-only changed systemd"; fi
 pass "install-only enabled and started nothing (only read-only queries and, on rpm, systemd's own daemon-reload file trigger)"
 sum1=$(sha256sum "$etc/agent.json" | cut -d' ' -f1)

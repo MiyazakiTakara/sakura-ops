@@ -134,10 +134,10 @@ pass "the shipped skeleton configuration is refused until the installer provisio
 sed -e "s#\"trust_keys\": \[\]#\"trust_keys\": [{\"key_id\": \"$tk_id\", \"public_key\": \"$tk_pub\"}]#" -e 's#00000000-0000-0000-0000-000000000000#bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb#' "$cfg" >/tmp/valid.json
 chmod 0644 /tmp/valid.json
 as_agent "$agent check -config /tmp/valid.json" >/tmp/valid.out 2>&1 || { cat /tmp/valid.out; die "agent check with a trust key failed"; }
-for a in agent.ping@1 agent.version@1 linux.facts@1; do grep -qx "allow: $a" /tmp/valid.out || die "allow-list lacks $a"; done
-[ "$(grep -c '^allow:' /tmp/valid.out)" = 3 ] || die "allow-list is not exactly the three D0 actions"
+for a in agent.ping@1 agent.version@1 linux.facts@1 linux.resources@2 linux.status@1 linux.updates.status@1; do grep -qx "allow: $a" /tmp/valid.out || die "allow-list lacks $a"; done
+[ "$(grep -c '^allow:' /tmp/valid.out)" = 6 ] || die "allow-list is not exactly the six D0 actions"
 grep -q 'owner and mode 0700 verified' /tmp/valid.out || die "state dir check did not run"
-pass "provisioned with host_id and a trust key the agent accepts the config: exactly agent.ping, agent.version, linux.facts; state dir 0700 owned by the service user"
+pass "provisioned with host_id and a trust key the agent accepts the config: exactly agent.ping, agent.version, linux.facts, linux.resources, linux.status, linux.updates.status; state dir 0700 owned by the service user"
 
 # 4. Re-install and upgrade keep state and local configuration, and start nothing.
 as_agent "echo identity-stand-in >$state/marker"
