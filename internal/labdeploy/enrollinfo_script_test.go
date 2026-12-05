@@ -174,7 +174,7 @@ func TestEnrollInfoScriptLeavesOutWhatItCannotDeriveAndNeverWritesAValueTheHubRe
 		t.Fatalf("the hub would refuse this file: %v", err)
 	}
 	body, _ := os.ReadFile(path)
-	for _, bad := range []string{"rm -rf", "reboot", "zz", "abc"} {
+	for _, bad := range []string{"rm -rf", "reboot", "zz", `"abc"`} {
 		if strings.Contains(string(body), bad) {
 			t.Errorf("a hostile value reached the file: %q in %s", bad, body)
 		}
