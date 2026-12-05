@@ -20,7 +20,7 @@ import (
 	"github.com/MiyazakiTakara/sakura-ops/internal/auth"
 )
 
-// Audit actions of NEXT-034 (migration 00032).
+// Audit actions of NEXT-034 (migration 00033).
 const (
 	ActionRetry  = "run.retry"
 	ActionExport = "run.export"

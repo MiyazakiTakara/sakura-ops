@@ -31,7 +31,7 @@ form) is not in the list and never leaves the service.
 | `plan.create`, `plan.cancel` | plans | `plan_digest`, `task` |
 | `agent.identity_create/cert_issue/revoke/freeze_clear` | agent identities | `agent_id`, `host_id`, `reason`, `certificates_revoked`, `cause`, `freeze_reason` |
 | `run.create`, `run.cancel` | runs | `run_id`, `plan_id` |
-| `run.retry`, `run.export` | batch results (NEXT-034, migration 00032) | `run_id`, `new_run_id`, `plan_id`, `hosts`, `format` |
+| `run.retry`, `run.export` | batch results (NEXT-034, migration 00033) | `run_id`, `new_run_id`, `plan_id`, `hosts`, `format` |
 | `audit.prune` | retention run (written before the delete, same transaction) | `count`, `denied_count`, `cutoff`, `denied_cutoff`, `older_than_days` |
 
 The action list is a database CHECK (the latest migration is the union of all earlier ones); the UI labels every action in

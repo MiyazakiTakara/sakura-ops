@@ -223,7 +223,7 @@ New claims skip runs with a cancel request.
 ### Batch results, read retry and export (NEXT-034, issue #33)
 
 `GET /api/v1/runs/{id}` already returns every host run; the UI shows counts per host state, a per-host status table and an "only failed"
-filter from it (no new read endpoint). Two routes were added (session only, no token; migration `00032` adds the audit actions):
+filter from it (no new read endpoint). Two routes were added (session only, no token; migration `00033` adds the audit actions):
 
 - `POST /api/v1/runs/{run_id}/retry` (needs `Idempotency-Key`; gate `run.plan` in some scope). The run must be visible as for `getRun`,
   **finished** (`409 run_not_finished`), of a **D0** task (`422 retry_not_read_only`) and have a `failed`, `unknown` or `blocked` host run
