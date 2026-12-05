@@ -57,7 +57,7 @@ mistake is not repeated on screen, in the live region or in history).
 | `logout` | `POST /api/v1/auth/logout` | In-terminal confirmation (`tak`/`nie`), then the session ends and history is cleared. |
 | `edit`, `draft show` | local | CodeMirror editor on a scratch buffer of this tab (memory only). |
 
-Mutations from skr are limited to `logout`. Creating users, groups or tokens, changing settings,
+Mutations from skr beyond `logout` are listed in [`skr-parity.md`](skr-parity.md) (enrolment, host suspend/resume/retire, plan and run cancel, run start), each confirmed and each decided by the server. Creating users, groups or tokens, changing settings,
 passwords and grants need a fresh password confirmation (re-authentication) and secrets; they are not
 offered in the terminal until a terminal-safe secret prompt exists (a command line is never a place for
 a password). `403 password_change_required` is rendered as "change the password first" with a pointer
