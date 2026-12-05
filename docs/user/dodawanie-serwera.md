@@ -29,6 +29,11 @@ Dla dodawania serwera z innej maszyny potrzebujesz dodatkowo (decyzje właścici
 | Wystawienie portów w LAN (jawna zgoda) | zmienne `SAKURAOPS_LAB_GATEWAY_BIND`, `SAKURAOPS_LAB_ENROLL_BIND` (i `SAKURAOPS_LAB_FRONT_BIND` dla UI) ustawione na **jeden adres IPv4 tej maszyny**, np. `192.0.2.10`; porty domyślnie 8443 (brama) i 8444 (rejestracja) | Domyślnie loopback. Bez `0.0.0.0`. Wyeksportuj je w **każdej** powłoce przed `scripts/lab-install.sh`. Dla UI w LAN także `SAKURAOPS_LAB_PUBLIC_ORIGIN=https://lab-hub.example.internal:9443` i `SAKURAOPS_LAB_PUBLIC_HOST=lab-hub.example.internal:9443` |
 | Zapora | decyzja właściciela | Żaden skrypt nie zmienia zapory. Port rejestracji (8444) to jedyna nieuwierzytelniona powierzchnia: otwieraj go tylko na czas dodawania serwera i trzymaj zaproszenia krótkie |
 
+**Zmiana nazw w certyfikatach po instalacji.** Jeśli zapomniałeś dodać nazwę, wygeneruj nowe certyfikaty bramy i rejestracji poleceniem
+`sudo -E scripts/lab-install.sh rekey-server-tls --secrets-dir "$SAKURAOPS_LAB_SECRETS_DIR" --state-dir "$SAKURAOPS_LAB_STATE_DIR" --gateway-name NAZWA,IP --enroll-name NAZWA,IP`
+(szczegóły: docs/dev/lab-deploy.md, „Changing the names in the server certificates”). Zmieniają się wtedy też pliki CA w `public/`, więc **każdy już dodany serwer trzeba zarejestrować od nowa**
+(polecenie odmawia, dopóki jest aktywna tożsamość agenta, chyba że dodasz `--i-know-agents-must-repin`); klucza podpisu, CA wystawcy ani haseł nie rusza.
+
 Pliki publiczne, które potem kopiujesz na serwer, leżą w `/srv/sakuraops-lab/secrets/public/` (nie są tajne):
 `enroll-server-ca.crt` (CA endpointu rejestracji) i `gateway-server-ca.crt` (CA bramy).
 

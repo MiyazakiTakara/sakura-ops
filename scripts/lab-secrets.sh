@@ -39,9 +39,11 @@ usage() {
   exit 2
 }
 
-gateway_names="gateway.lab.invalid,127.0.0.1"
-enroll_names="enroll.lab.invalid,127.0.0.1"
-front_names="localhost,127.0.0.1"
+# shellcheck source=scripts/lib/lab-tls.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/lab-tls.sh"
+gateway_names="${lab_gateway_default_names}"
+enroll_names="${lab_enroll_default_names}"
+front_names="${lab_front_default_names}"
 front_cert=""
 front_key=""
 bin_dir=""
@@ -67,15 +69,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "${dir}" ]] || usage
 [[ "${dir}" == /* ]] || { echo "lab-secrets: the directory must be an absolute path" >&2; exit 2; }
-if [[ ! "${gateway_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${gateway_names}"; then
   echo "lab-secrets: --gateway-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
-if [[ ! "${enroll_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${enroll_names}"; then
   echo "lab-secrets: --enroll-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
-if [[ ! "${front_names}" =~ ^[A-Za-z0-9.:_,-]+$ ]]; then
+if ! lab_tls_names_ok "${front_names}"; then
   echo "lab-secrets: --front-name takes DNS names or IP addresses separated by commas" >&2
   exit 2
 fi
@@ -149,18 +151,6 @@ if [[ "$(id -u)" == 0 ]]; then
   chown "${tool_uid}:${tool_gid}" "${stage}"
 fi
 
-# tool NAME ARGS...: runs sakuraops-NAME. Paths in ARGS are the same inside and outside the container.
-tool() {
-  local name="$1"
-  shift
-  if [[ -n "${bin_dir}" ]]; then
-    "${bin_dir}/sakuraops-${name}" "$@"
-  else
-    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --user "${tool_uid}:${tool_gid}" -v "${stage}:${stage}" "sakuraops-lab-${name}:${image_tag}" "$@"
-  fi
-}
-
 # place SRC NAME UID [GID]: install SRC as ${dir}/NAME, mode 0400, owned by UID (GID defaults to UID).
 place() {
   local src="$1" name="$2" uid="$3" gid="${4:-$3}"
@@ -218,12 +208,12 @@ place "${stage}/issuer-ca/ca.key" issuer_ca_key "${UID_ISSUER}" "${GID_ISSUER}"
 place "${stage}/issuer-ca/ca.crt" issuer_ca_crt "${UID_ISSUER}" "${GID_ISSUER}"
 place "${stage}/issuer-ca/ca.crt" gateway_client_ca "${UID_GATEWAY}"
 
-tool gateway init-tls -out-dir "${stage}/gateway-tls" -name "${gateway_names}" -valid-days 90 >/dev/null
+lab_tls_generate "${stage}/gateway-tls" "${gateway_names}"
 place "${stage}/gateway-tls/server.key" gateway_tls_key "${UID_GATEWAY}"
 place "${stage}/gateway-tls/server.crt" gateway_tls_crt "${UID_GATEWAY}"
 
 # The enrollment listener's own certificate (a lab CA whose key is discarded, like the gateway's): the agent pins enroll-server-ca.crt.
-tool gateway init-tls -out-dir "${stage}/enroll-tls" -name "${enroll_names}" -valid-days 90 >/dev/null
+lab_tls_generate "${stage}/enroll-tls" "${enroll_names}"
 place "${stage}/enroll-tls/server.key" enroll_tls_key "${UID_ENROLL}"
 place "${stage}/enroll-tls/server.crt" enroll_tls_crt "${UID_ENROLL}"
 
@@ -234,7 +224,7 @@ if [[ -n "${front_cert}" ]]; then
   place "${front_key}" front_tls_key "${UID_FRONT}"
   front_source="owner-provided"
 else
-  tool gateway init-tls -out-dir "${stage}/front-tls" -name "${front_names}" -valid-days 90 >/dev/null
+  lab_tls_generate "${stage}/front-tls" "${front_names}"
   place "${stage}/front-tls/server.crt" front_tls_crt "${UID_FRONT}"
   place "${stage}/front-tls/server.key" front_tls_key "${UID_FRONT}"
   cat -- "${stage}/front-tls/server-ca.crt" >"${dir}/public/front-ca.crt"

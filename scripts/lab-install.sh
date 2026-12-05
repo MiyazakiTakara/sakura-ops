@@ -16,6 +16,7 @@
 #   scripts/lab-install.sh update  --backup-dir DIR [--expect-sha SHA] [--project NAME]
 #   scripts/lab-install.sh restore --from BACKUP --project NAME --release SHA12 [--manifest-sha256 HASH] [--skip-commit-check]
 #   scripts/lab-install.sh restore --from BACKUP --project NAME --tag TAG        (backups made before release manifests existed)
+#   sudo -E scripts/lab-install.sh rekey-server-tls --secrets-dir DIR --state-dir DIR --gateway-name NAMES --enroll-name NAMES [--front-name NAMES] [--i-know-agents-must-repin]
 #
 # Every command takes --state-dir DIR (or SAKURAOPS_LAB_STATE_DIR): the directory OUTSIDE the repository (0700) that holds the release
 # manifests lab-release.<sha12>.json (0600), the index lab-release.sha256 and the pointer file "current". SAKURAOPS_LAB_SECRETS_DIR (the
@@ -56,6 +57,10 @@ compose_file="${root}/deployment/compose/compose.lab.yaml"
 min_engine="28.0"
 min_compose="2.24"
 default_project="sakuraops-lab"
+# The user the state directory and the manifests belong to: the invoking user (rekey-server-tls runs under sudo and then uses SUDO_UID).
+owner_uid="$(id -u)"
+# shellcheck source=scripts/lib/lab-tls.sh
+. "${root}/scripts/lib/lab-tls.sh"
 # The images of the stack (db-bootstrap uses the postgres image) and every container that must run one of them.
 img_services=(postgres migrate hub front signer issuer gateway worker enroll)
 all_containers=(postgres db-bootstrap migrate hub front signer issuer gateway worker enroll)
@@ -117,12 +122,12 @@ ensure_state_dir() {
   if [[ ! -e "${state_dir}" ]]; then mkdir -m 0700 -- "${state_dir}"; fi
   [[ -d "${state_dir}" && ! -L "${state_dir}" ]] || die "${state_dir} must be a real directory (not a symlink)"
   [[ "$(stat -c %a "${state_dir}")" == 700 ]] || die "${state_dir} must have mode 700"
-  [[ "$(stat -c %u "${state_dir}")" == "$(id -u)" ]] || die "${state_dir} must be owned by the current user"
+  [[ "$(stat -c %u "${state_dir}")" == "${owner_uid}" ]] || die "${state_dir} must be owned by the current user"
 }
 
 # regular_private FILE: a regular file (not a symlink), owned by this user, mode 600.
 regular_private() {
-  [[ -f "$1" && ! -L "$1" && "$(stat -c %u "$1")" == "$(id -u)" && "$(stat -c %a "$1")" == 600 ]]
+  [[ -f "$1" && ! -L "$1" && "$(stat -c %u "$1")" == "${owner_uid}" && "$(stat -c %a "$1")" == 600 ]]
 }
 
 # manifest_check SHA12 [EXPECTED_SHA256]: the file is intact: private regular file, exactly one index entry, hash equal to it (and to the expected
@@ -259,7 +264,7 @@ cmd_preflight() {
     case "$(cd "${secdir}" && pwd -P)/" in "${root}/"*) problem "the secrets directory is inside the repository" ;; *) ;; esac
     mode="$(stat -c %a "${secdir}")"
     if [[ "${mode}" != 700 ]]; then problem "${secdir} has mode ${mode}, want 700"; fi
-    if [[ "$(stat -c %u "${secdir}")" != "$(id -u)" && "$(id -u)" != 0 ]]; then problem "${secdir} is not owned by the current user (the user who ran sudo scripts/lab-secrets.sh)"; fi
+    if [[ "$(stat -c %u "${secdir}")" != "${owner_uid}" && "$(id -u)" != 0 ]]; then problem "${secdir} is not owned by the current user (the user who ran sudo scripts/lab-secrets.sh)"; fi
     for f in "${!secret_owner[@]}"; do
       if [[ ! -f "${secdir}/${f}" || -L "${secdir}/${f}" ]]; then problem "missing secret file ${f}"; continue; fi
       mode="$(stat -c %a "${secdir}/${f}")"
@@ -279,7 +284,7 @@ cmd_preflight() {
     if [[ "${state_dir}" != /* ]]; then problem "the state directory must be an absolute path"
     elif [[ -d "${state_dir}" ]]; then
       if ! outside_repo "${state_dir}"; then problem "the state directory is inside the repository"; fi
-      if [[ -L "${state_dir}" || "$(stat -c %a "${state_dir}")" != 700 || "$(stat -c %u "${state_dir}")" != "$(id -u)" ]]; then problem "${state_dir} must be a real directory, mode 700, owned by you"; fi
+      if [[ -L "${state_dir}" || "$(stat -c %a "${state_dir}")" != 700 || "$(stat -c %u "${state_dir}")" != "${owner_uid}" ]]; then problem "${state_dir} must be a real directory, mode 700, owned by you"; fi
       if has_pointer; then
         if ! v="$(current_release 2>/dev/null)"; then
           problem "the pointer ${state_dir}/current is not valid (a private regular file naming a release that has a manifest)"
@@ -905,6 +910,150 @@ cmd_restore() {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
+# rekey-server-tls: new names in the server certificates (docs/dev/lab-deploy.md "Changing the names in the server certificates")
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# The gateway, enrollment and (lab-made) UI certificates come from `sakuraops-gateway init-tls`: a per-listener lab CA whose key was discarded, so a name
+# cannot be added to an existing leaf. This makes NEW pairs (CA, leaf, key) for the listeners and replaces only their files. The issuer CA and its key, the
+# signer key, the database secrets and every other file are not read or written. Because the server CAs change, every enrolled agent pins a CA that
+# no longer signs the server: it must be re-enrolled/re-pinned. Needs root (sudo -E: the new files are chowned to the uid of their service).
+rk_stage=""
+rk_chown=1
+rk_cleanup() { if [[ -n "${rk_stage}" ]]; then rm -rf -- "${rk_stage}"; fi; }
+
+# rk_put SRC DST UID MODE: DST is replaced atomically (a private temporary file in the same directory, then rename).
+rk_put() {
+  local src="$1" dst="$2" uid="$3" mode="$4" t
+  t="$(dirname -- "${dst}")/.rekey.$(basename -- "${dst}").$$"
+  cat -- "${src}" >"${t}"
+  chmod "${mode}" "${t}"
+  if [[ "${rk_chown}" == 1 ]]; then chown "${uid}:${uid}" "${t}"; fi
+  mv -f -- "${t}" "${dst}"
+}
+
+active_agent_identities() { # read-only count of agent identities in state active
+  local n
+  n="$(compose exec -T postgres psql -X -A -t -U sakuraops_admin -d sakuraops -c "select count(*) from sakuraops.agent_identities where state = 'active'" 2>/dev/null | tr -d '[:space:]')" || true
+  [[ "${n}" =~ ^[0-9]+$ ]] || die "could not read the agent identities from the registry (is the database healthy?). Nothing was changed"
+  echo "${n}"
+}
+
+rk_names() { # NAME-FOR-MESSAGE VALUE
+  lab_tls_names_ok "$2" || die "$1 takes DNS names or IP addresses separated by commas. Nothing was changed"
+}
+
+cmd_rekey_server_tls() {
+  local gw="" en="" fr="" ack=0 secs="" bin="" n b bk f pub svc
+  local -a recreate files pubfiles
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --gateway-name) [[ $# -ge 2 ]] || die "--gateway-name needs a value"; gw="$2"; shift 2 ;;
+      --enroll-name) [[ $# -ge 2 ]] || die "--enroll-name needs a value"; en="$2"; shift 2 ;;
+      --front-name) [[ $# -ge 2 && -n "$2" ]] || die "--front-name needs a value"; fr="$2"; shift 2 ;;
+      --i-know-agents-must-repin) ack=1; shift ;;
+      --secrets-dir) [[ $# -ge 2 ]] || die "--secrets-dir needs a value"; secs="$2"; shift 2 ;;
+      --bin-dir) [[ $# -ge 2 ]] || die "--bin-dir needs a value"; bin="$2"; shift 2 ;; # tests only: key tools from a directory instead of the lab images
+      --no-chown) rk_chown=0; shift ;;                                                 # tests only: no root, no preflight, files keep the current owner
+      *) die "unknown argument $1" ;;
+    esac
+  done
+  [[ -n "${gw}" && -n "${en}" ]] || die "usage: rekey-server-tls --gateway-name NAMES --enroll-name NAMES [--front-name NAMES] [--i-know-agents-must-repin]"
+  rk_names --gateway-name "${gw}"
+  rk_names --enroll-name "${en}"
+  if [[ -n "${fr}" ]]; then rk_names --front-name "${fr}"; fi
+  if [[ -n "${secs}" ]]; then export SAKURAOPS_LAB_SECRETS_DIR="${secs}"; fi
+  local secdir="${SAKURAOPS_LAB_SECRETS_DIR:-}"
+  pub="${secdir}/public"
+  if [[ "${rk_chown}" == 1 ]]; then
+    [[ "$(id -u)" == 0 ]] || die "run it with sudo -E (the new files are given to the uid of their service)"
+    owner_uid="${SUDO_UID:-0}"
+  fi
+  [[ -n "${secdir}" && "${secdir}" == /* && -d "${pub}" ]] || die "--secrets-dir (or SAKURAOPS_LAB_SECRETS_DIR) must be the absolute directory made by scripts/lab-secrets.sh"
+  if [[ -n "${fr}" ]] && [[ ! -s "${pub}/front-ca.crt" ]]; then
+    die "--front-name: the UI certificate was provided by its owner (there is no public/front-ca.crt made here); it is not touched by this command. Nothing was changed"
+  fi
+  if [[ "${rk_chown}" == 1 ]]; then cmd_preflight; else note "--no-chown: preflight skipped (test run)"; fi
+  load_current
+  verify_running "$(manifest_file "${release}")"
+  wait_healthy || die "the running stack is not healthy; refusing to change its certificates. Nothing was changed"
+  n="$(active_agent_identities)"
+  if [[ "${n}" != 0 && "${ack}" != 1 ]]; then
+    die "${n} agent identity(ies) are active. New server CAs mean every enrolled agent must be re-enrolled/re-pinned; they would lose the controller until then. Nothing was changed. Run again with --i-know-agents-must-repin if that is acceptable"
+  fi
+  if [[ "${n}" != 0 ]]; then note "WARNING: ${n} active agent identity(ies): every enrolled agent pins the OLD server CAs and must be re-enrolled/re-pinned (new public/gateway-server-ca.crt and enroll-server-ca.crt)"; fi
+
+  # New pairs into a private stage first: a failure here changes nothing.
+  umask 077
+  rk_stage="$(mktemp -d "${secdir}/.rekey-stage.XXXXXX")"
+  trap rk_cleanup EXIT
+  image_tag="${release}"
+  bin_dir="${bin}"
+  stage="${rk_stage}"
+  tool_uid="$(id -u)"
+  tool_gid="$(id -g)"
+  if [[ "$(id -u)" == 0 ]]; then
+    tool_uid=10007 # the migrator uid: the key tools never run as root
+    tool_gid=10007
+    chown "${tool_uid}:${tool_gid}" "${stage}"
+  fi
+  guard_images
+  lab_tls_generate "${stage}/gateway" "$(lab_tls_merge "${lab_gateway_default_names}" "${gw}")"
+  lab_tls_generate "${stage}/enroll" "$(lab_tls_merge "${lab_enroll_default_names}" "${en}")"
+  recreate=(gateway enroll)
+  if [[ -n "${fr}" ]]; then
+    lab_tls_generate "${stage}/front" "$(lab_tls_merge "${lab_front_default_names}" "${fr}")"
+    recreate+=(front)
+  fi
+
+  # Backup of exactly what is replaced (and the enrollment information), next to the state directory.
+  b="${state_dir}.rekey-backups"
+  [[ -d "${b}" ]] || { mkdir -m 0700 -- "${b}" && if [[ "${rk_chown}" == 1 ]]; then chown "${owner_uid}:${owner_uid}" "${b}"; fi; }
+  bk="${b}/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  mkdir -m 0700 -- "${bk}"
+  files=(gateway_tls_key gateway_tls_crt enroll_tls_key enroll_tls_crt)
+  pubfiles=(gateway-server.crt gateway-server-ca.crt enroll-server-ca.crt enrollment-info.json)
+  if [[ -n "${fr}" ]]; then files+=(front_tls_key front_tls_crt); pubfiles+=(front-ca.crt); fi
+  for f in "${files[@]}"; do cat -- "${secdir}/${f}" >"${bk}/${f}"; chmod 0400 "${bk}/${f}"; done
+  for f in "${pubfiles[@]}"; do if [[ -f "${pub}/${f}" ]]; then cat -- "${pub}/${f}" >"${bk}/${f}"; chmod 0400 "${bk}/${f}"; fi; done
+  if [[ "${rk_chown}" == 1 ]]; then chown -R "${owner_uid}:${owner_uid}" "${bk}"; fi
+  note "the replaced files were copied to ${bk} (0400; they hold private keys: protect or delete them)"
+
+  rk_put "${stage}/gateway/server.key" "${secdir}/gateway_tls_key" "${secret_owner[gateway_tls_key]}" 0400
+  rk_put "${stage}/gateway/server.crt" "${secdir}/gateway_tls_crt" "${secret_owner[gateway_tls_crt]}" 0400
+  rk_put "${stage}/enroll/server.key" "${secdir}/enroll_tls_key" "${secret_owner[enroll_tls_key]}" 0400
+  rk_put "${stage}/enroll/server.crt" "${secdir}/enroll_tls_crt" "${secret_owner[enroll_tls_crt]}" 0400
+  rk_put "${stage}/gateway/server.crt" "${pub}/gateway-server.crt" "${owner_uid}" 0644
+  rk_put "${stage}/gateway/server-ca.crt" "${pub}/gateway-server-ca.crt" "${owner_uid}" 0644
+  rk_put "${stage}/enroll/server-ca.crt" "${pub}/enroll-server-ca.crt" "${owner_uid}" 0644
+  if [[ -n "${fr}" ]]; then
+    rk_put "${stage}/front/server.key" "${secdir}/front_tls_key" "${secret_owner[front_tls_key]}" 0400
+    rk_put "${stage}/front/server.crt" "${secdir}/front_tls_crt" "${secret_owner[front_tls_crt]}" 0400
+    rk_put "${stage}/front/server-ca.crt" "${pub}/front-ca.crt" "${owner_uid}" 0644
+  fi
+  note "new server certificates written"
+  if command -v openssl >/dev/null 2>&1; then
+    for svc in gateway enroll ${fr:+front}; do
+      echo "lab-install: ${svc} certificate names: $(openssl x509 -in "${stage}/${svc}/server.crt" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | sed 's/^ *//')"
+    done
+  fi
+  note "new gateway CA sha256 (public/gateway-server-ca.crt): $(sha "${pub}/gateway-server-ca.crt")"
+  note "new enrollment CA sha256 (public/enroll-server-ca.crt): $(sha "${pub}/enroll-server-ca.crt")"
+
+  # The hub reads the enrollment information at start and its file is bind-mounted: after the new file (the CA hashes changed) the hub is recreated too.
+  "${root}/scripts/lab-enroll-info.sh" --secrets-dir "${secdir}" \
+    || die "could not write the enrollment information with the new CA hashes; services were NOT recreated (they still serve the old certificates). Fix the cause and run lab-enroll-info.sh, or put back the files from ${bk}"
+  if [[ "${rk_chown}" == 1 && -f "${pub}/enrollment-info.json" ]]; then chown "${owner_uid}:${owner_uid}" "${pub}/enrollment-info.json"; fi
+  recreate+=(hub)
+  guard_images
+  compose up -d --no-build --no-deps --force-recreate --wait --wait-timeout 300 "${recreate[@]}" \
+    || die "the recreated services are not healthy. The old files are in ${bk}"
+  wait_healthy || die "the stack is not healthy after the change. The old files are in ${bk}"
+  verify_running "$(manifest_file "${release}")"
+  note "recreated: ${recreate[*]}. The issuer CA, the signer key and the database secrets were not touched."
+  note "every enrolled agent must be re-enrolled/re-pinned with the new CAs (docs/dev/lab-deploy.md)"
+  if [[ -n "${fr}" ]]; then note "the UI certificate changed: import ${pub}/front-ca.crt into the browser again"; fi
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
 # main: --state-dir may appear anywhere
 # ---------------------------------------------------------------------------------------------------------------------------------------
 sub="${1:-}"
@@ -929,5 +1078,6 @@ case "${sub}" in
   backup) cmd_backup "${rest[@]}" ;;
   update) cmd_update "${rest[@]}" ;;
   restore) cmd_restore "${rest[@]}" ;;
-  *) echo "usage: lab-install.sh preflight | build | install | verify | start | backup --backup-dir DIR | update --backup-dir DIR | restore --from BACKUP --project NAME --release SHA12   (all: [--state-dir DIR])" >&2; exit 2 ;;
+  rekey-server-tls) cmd_rekey_server_tls "${rest[@]}" ;;
+  *) echo "usage: lab-install.sh preflight | build | install | verify | start | backup --backup-dir DIR | update --backup-dir DIR | restore --from BACKUP --project NAME --release SHA12 | rekey-server-tls --gateway-name NAMES --enroll-name NAMES   (all: [--state-dir DIR])" >&2; exit 2 ;;
 esac
