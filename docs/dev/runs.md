@@ -220,6 +220,24 @@ It does not touch the queue. The worker then:
 
 New claims skip runs with a cancel request.
 
+### Batch results, read retry and export (NEXT-034, issue #33)
+
+`GET /api/v1/runs/{id}` already returns every host run; the UI shows counts per host state, a per-host status table and an "only failed"
+filter from it (no new read endpoint). Two routes were added (session only, no token; migration `00033` adds the audit actions):
+
+- `POST /api/v1/runs/{run_id}/retry` (needs `Idempotency-Key`; gate `run.plan` in some scope). The run must be visible as for `getRun`,
+  **finished** (`409 run_not_finished`), of a **D0** task (`422 retry_not_read_only`) and have a `failed`, `unknown` or `blocked` host run
+  (`409 nothing_to_retry`). The server then calls the ordinary plan creation (same task version, same bound inputs, ONLY those hosts) and the
+  ordinary run creation, so `run.plan` per host, recheck, capabilities and limits are exactly those of a manual run. The original run is not
+  changed. Audit `run.retry` (success with `run_id`, `new_run_id`, `plan_id`, `hosts`; refusals with the code).
+- `GET /api/v1/runs/{run_id}/export?format=csv|json` (gate `host.read`, visibility of `getRun`). The server builds the file (`internal/runs/batch.go`):
+  hosts by alias (never by id), control and format characters removed, 512-rune cells, output values under secret-like names or holding a
+  private, loopback or link-local address replaced, CSV cells starting with `=`, `+`, `-`, `@` prefixed with `'`. Audit `run.export` (`run_id`,
+  `format`, `hosts`).
+
+Known limits: the retry creates a new plan even when the same key is replayed (the key replays only the run of that new plan; the UI uses one
+key per decision and disables the button while busy); a plan whose run creation is refused after the plan was created stays `ready` until it expires.
+
 ### run_id, locks
 
 The signer reads `run_id` from `runs` (UNIQUE plan_id) and refuses a plan whose run is not `running` (`run_not_active`). Lock order everywhere:

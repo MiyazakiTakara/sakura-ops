@@ -1735,6 +1735,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run again the hosts of a finished read-only run that did not succeed
+         * @description Session only (NEXT-034). Needs `Idempotency-Key` as `createRun` and an empty body or `{}`. The run must be visible as for
+         *     `getRun` (else 404) and FINISHED (else 409 `run_not_finished`); its task must be read-only, risk D0 (else 422
+         *     `retry_not_read_only`); at least one host run must be `failed`, `unknown` or `blocked` (else 409 `nothing_to_retry`).
+         *     Succeeded and cancelled hosts are never run again. The server then freezes a NEW plan of the same task version and the same
+         *     bound inputs for those hosts only and queues a new run of it, exactly as `createPlan` and `createRun` do: `run.plan` on every
+         *     retried host, the recheck, capabilities and every other refusal of those two operations apply unchanged and answer with their
+         *     shapes. The original run is not modified. Audited `run.retry` (success and refusal). 201 means the new run is QUEUED.
+         */
+        post: operations["retryRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{run_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Sanitized export of the results of one run (CSV or JSON)
+         * @description Session only (NEXT-034). Same access as `getRun` (else 404). The server builds the file: hosts are named by alias (ids are not
+         *     exported), every text is stripped of control and format characters and bounded, outputs under secret-like names and values that
+         *     hold a private, loopback or link-local address are replaced, and a CSV cell that starts with `=`, `+`, `-` or `@` is prefixed
+         *     with `'` (spreadsheet formula injection). Served as an attachment. Audited `run.export` (format, run id). Nothing is stored.
+         */
+        get: operations["exportRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/events": {
         parameters: {
             query?: never;
@@ -3156,6 +3209,46 @@ export interface components {
         RunEventClosed: {
             /** @enum {string} */
             reason: "session_ended" | "not_visible" | "forbidden" | "lifetime" | "unavailable" | "shutdown";
+        };
+        /** @description Sanitized results of one run (NEXT-034). Hosts are named by alias; ids, signed bytes and agent identities are not part of it. */
+        RunExport: {
+            run_id: components["schemas"]["UUID"];
+            state: components["schemas"]["RunState"];
+            /** @description `<slug>@<version>`. */
+            task: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** @description Host runs per state. */
+            counts: {
+                [key: string]: number;
+            };
+            hosts: {
+                host: string;
+                state: components["schemas"]["HostRunState"];
+                reason?: string;
+                /** Format: date-time */
+                started_at?: string;
+                /** Format: date-time */
+                finished_at?: string;
+                steps: {
+                    step: string;
+                    state: components["schemas"]["StepRunState"];
+                    reason?: string;
+                    outcome?: string;
+                    effect?: string;
+                    code?: string;
+                    rejected?: string;
+                    /** Format: date-time */
+                    observed_at?: string;
+                    outputs?: {
+                        [key: string]: string;
+                    };
+                }[];
+            }[];
         };
         RunConflictError: {
             /** @enum {string} */
@@ -6088,6 +6181,96 @@ export interface operations {
                     "application/json": components["schemas"]["Run"];
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retryRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF token from the login response or `GET /api/v1/auth/session`; bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description Client-chosen key, 8-128 characters of `A-Za-z0-9._~:-`; unique per user. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Queued. `Location` names the new run. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ResourceNotFound"];
+            /**
+             * @description `run_not_finished`, `nothing_to_retry`, or any conflict of `createPlan` / `createRun` (`task_retired`, `plan_limit`,
+             *     `plan_stale`, `idempotency_conflict`, ...), each with its own shape (the code is always present).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `retry_not_read_only`, or any refusal of `createPlan` / `createRun` with its own shape. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            423: components["responses"]["SimulatorDisabled"];
+            424: components["responses"]["RunCapabilityRefused"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    exportRun: {
+        parameters: {
+            query?: {
+                /** @description `json` (default) or `csv`; anything else is 400. */
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export, served with `Content-Disposition: attachment`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunExport"];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ResourceNotFound"];

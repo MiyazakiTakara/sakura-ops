@@ -309,6 +309,29 @@ export function cancelRun(r: Requester, id: string): Promise<ApiResult<Run>> {
 	return call(r, 'POST', `/api/v1/runs/${enc(id)}/cancel`, { body: {}, parse: toRun });
 }
 
+/** True once the run reached a final state (the only time a retry is offered). */
+export const isFinishedRun = (s: RunState): boolean =>
+	s === 'succeeded' || s === 'failed' || s === 'partial' || s === 'cancelled';
+
+/** Host states a read-only retry runs again (the server decides again: finished, read-only, run.plan on every host). */
+export const RETRYABLE_HOST_STATES: readonly HostRunState[] = ['failed', 'unknown', 'blocked'];
+
+/**
+ * Starts a NEW run of the hosts of a finished read-only run that did not succeed (POST /api/v1/runs/{id}/retry), with the
+ * same task version and inputs. `key` is the Idempotency-Key; keep one per user decision so a double click cannot retry twice.
+ */
+export function retryRun(r: Requester, id: string, key: string): Promise<ApiResult<Run>> {
+	return call(r, 'POST', `/api/v1/runs/${enc(id)}/retry`, {
+		body: {},
+		headers: { 'Idempotency-Key': key },
+		parse: toRun
+	});
+}
+
+/** The URL of the sanitized export of a run (a plain GET with the session cookie; the server sets Content-Disposition). */
+export const exportPath = (id: string, format: 'csv' | 'json'): string =>
+	`/api/v1/runs/${enc(id)}/export?format=${format}`;
+
 /** True while a cancel can still change something: the run is not finished and no request exists yet. */
 export const canRequestCancel = (r: Pick<Run, 'state' | 'cancelRequestedAt'>): boolean =>
 	(r.state === 'queued' || r.state === 'running') && r.cancelRequestedAt === undefined;

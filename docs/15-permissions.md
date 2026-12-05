@@ -97,6 +97,8 @@ Viewer, Operator i Approver (bez osobnego `task.write`/`task.publish`, które na
 | `POST /plans/{id}/runs` | bramka: `run.plan` w dowolnym scope; w transakcji: plan widoczny (jak `GET /plans/{id}`), wywołujący = twórca planu, `run.plan` **na każdym celu**, recheck planu z blokadą hostów | tylko sesja; `Idempotency-Key` wymagany; plan niewidoczny = 404, nie-twórca albo brak `run.plan` = 403; stale = 409 `plan_stale`; audyt `run.create` (także odmowy). Viewer i Admin bez roli Operator odpadają na bramce |
 | `GET /runs` | `host.read` w dowolnym scope | tylko własne runy, dopóki twórca czyta KAŻDY cel |
 | `GET /runs/{id}` | `host.read` na każdym celu **i** (twórca albo `run.cancel.any` na każdym celu) | inaczej 404; bez bajtów koperty i podpisu |
+| `GET /runs/{id}/export` | jak `GET /runs/{id}` | NEXT-034; tylko sesja; plik budowany i oczyszczany przez serwer; audyt `run.export` |
+| `POST /runs/{id}/retry` | brama `run.plan` w jakimś zakresie, widoczność jak `GET /runs/{id}`, potem `run.plan` na każdym ponawianym serwerze (zwykłe tworzenie planu i runu) | NEXT-034; tylko sesja; tylko zakończony run zadania D0, tylko serwery `failed`/`unknown`/`blocked`; audyt `run.retry` |
 
 Anulowanie runu (`run.cancel.own`/`run.cancel.any`, audyt `run.cancel`) dochodzi w NEXT-018b; akcja jest już w słowniku audytu. Tokeny API nie mają dostępu do tras runów (`token_not_allowed`). Rola bazy `sakuraops_worker` nie jest użytkownikiem: nie ma dostępu do `audit_events`, `signer_journal`, haseł ani zapisu planów i hostów (docs/dev/runs.md).
 
