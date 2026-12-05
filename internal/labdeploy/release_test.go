@@ -700,7 +700,7 @@ func TestInstallScriptReleaseModelIsStatic(t *testing.T) {
 				continue
 			}
 			// the one container this script creates itself, to read a binary's build identity (verify_build_identity), is removed again
-			if banned == "docker rm " && strings.Contains(line, `docker rm -f "${cx}"`) {
+			if banned == "docker rm " && strings.TrimSpace(line) == buildCheckRemoval {
 				continue
 			}
 			if strings.Contains(line, banned) {

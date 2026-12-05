@@ -465,23 +465,36 @@ go_version() { sed -n 's/^# golang:\([0-9][0-9.]*\)-.*/\1/p' "$1/deployment/dock
 # verify_build_identity SHA40 SHA12: the binaries that report their build (hub, gateway, enroll: they import internal/buildinfo; the linker drops
 # the -X values from binaries that do not, so those cannot and need not carry it) contain exactly the commit of the manifest. It reads the
 # binary with docker create/cp; nothing is started or pulled.
+# The one temporary container verify_build_identity creates. It is removed by its own id at a single site, also when the script is interrupted.
+build_check_cx=""
+remove_build_check() {
+  if [[ -n "${build_check_cx}" ]]; then
+    docker rm -f "${build_check_cx}" >/dev/null 2>&1 || true
+    build_check_cx=""
+  fi
+}
+
 verify_build_identity() {
-  local sha40="$1" sha12="$2" s bin cx n
+  local sha40="$1" sha12="$2" s bin n
+  # An interrupt must not leave the (never started) container behind; the handlers are removed again on the way out.
+  trap 'remove_build_check; trap - INT TERM; exit 130' INT
+  trap 'remove_build_check; trap - INT TERM; exit 143' TERM
   for s in "${img_services[@]}"; do
     case "${s}" in hub|gateway|enroll) ;; *) continue ;; esac
     case "${s}" in
       hub) bin=/sakuraops-server ;;
       *) bin="/sakuraops-${s}" ;;
     esac
-    cx="$(docker create "sakuraops-lab-${s}:${sha12}")" || die "cannot create a container of sakuraops-lab-${s}:${sha12} to read its build identity"
+    build_check_cx="$(docker create "sakuraops-lab-${s}:${sha12}")" || die "cannot create a container of sakuraops-lab-${s}:${sha12} to read its build identity"
     # grep -c reads the whole stream: grep -q would close the pipe early and, under pipefail, fail the pipeline even on a match
-    n="$(docker cp "${cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -acF -e "${sha40}" || true)"
+    n="$(docker cp "${build_check_cx}:${bin}" - 2>/dev/null | tar -xO 2>/dev/null | grep -acF -e "${sha40}" || true)"
+    remove_build_check
     if [[ "${n:-0}" -lt 1 ]]; then
-      docker rm -f "${cx}" >/dev/null 2>&1 || true
+      trap - INT TERM
       die "image sakuraops-lab-${s}:${sha12}: the binary ${bin} does not carry the commit ${sha40} (build identity not injected)"
     fi
-    docker rm -f "${cx}" >/dev/null 2>&1 || true
   done
+  trap - INT TERM
   note "hub, gateway and enroll carry the commit ${sha40} and the release id lab-${sha12}"
 }
 

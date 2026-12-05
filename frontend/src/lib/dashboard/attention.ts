@@ -3,12 +3,12 @@
 // a source that was not readable produces no items and is reported as a source state by the
 // store. The server authorises every read; this module never decides visibility.
 //
-// EXTENSION POINT (NEXT-030, PR #122 not merged): resources and disk are NOT a source yet. When
-// the host resource API exists, add a reason (for example `disk_low`) and a function next to
-// `hostItems` that reads it; do not show any value before then.
+// Resources (NEXT-030, merged) are a source: the last stored observation of an active host. A reading that was never collected
+// produces no item (nothing is invented); an old reading is reported as old and its values are not judged.
 import type { HostAgent } from '../api/agents';
 import type { Enrollment } from '../api/enrollments';
 import type { Host } from '../api/hosts';
+import type { HostResources } from '../api/hostResources';
 import type { Run } from '../api/runs';
 
 export const ATTENTION_REASONS = [
@@ -23,6 +23,8 @@ export const ATTENTION_REASONS = [
 	'enrollment_approved',
 	'awaiting_agent',
 	'suspended',
+	'disk_low',
+	'resources_stale',
 	'run_failed'
 ] as const;
 export type AttentionReason = (typeof ATTENTION_REASONS)[number];
@@ -44,6 +46,8 @@ export const REASON_LABEL: Record<AttentionReason, string> = {
 	enrollment_approved: 'Zatwierdzone, agent jeszcze się nie połączył',
 	awaiting_agent: 'Serwer czeka na agenta',
 	suspended: 'Serwer wstrzymany',
+	disk_low: 'Dysk prawie pełny',
+	resources_stale: 'Odczyt zasobów jest nieaktualny',
 	run_failed: 'Uruchomienie zakończone błędem'
 };
 
@@ -74,6 +78,8 @@ export interface AttentionInput {
 	hosts: readonly Host[];
 	/** Agent record per host id; a host missing here was not read (see the store's agent source). */
 	agents: Readonly<Record<string, HostAgent | undefined>>;
+	/** Resource observation per host id; a host missing here was not read or has no observation. Optional: absent means no source. */
+	resources?: Readonly<Record<string, HostResources | undefined>>;
 	/** Null: the invites could not be read (no permission or an error). */
 	enrollments: readonly Enrollment[] | null;
 	/** Null: the runs could not be read. */
@@ -84,6 +90,9 @@ export interface AttentionInput {
 /** Remaining validity under which the half-life renewal has plainly not happened (docs/dev/cert-lifecycle.md: renewal from half of the life). */
 export const CERT_WARN_FRACTION = 0.25;
 export const CERT_CRITICAL_FRACTION = 0.1;
+/** Disk use (percent of the fullest mount) from which the dashboard asks for attention, and from which it is urgent. */
+export const DISK_WARN_PERCENT = 90;
+export const DISK_CRITICAL_PERCENT = 95;
 /** Failed runs older than this are history, not attention. */
 export const RUN_WINDOW_MS = 24 * 3600 * 1000;
 /** A gateway refusal older than the last heartbeat is history; a refusal within this window of "now" is shown. */
@@ -182,6 +191,40 @@ function agentItems(h: Host, a: HostAgent | undefined, now: number): AttentionIt
 	return out;
 }
 
+function resourceItems(h: Host, r: HostResources | undefined): AttentionItem[] {
+	if (!r || !r.collected) return [];
+	const base = { hostId: h.id, hostAlias: h.alias, href: hostLink(h), linkLabel: 'Karta serwera' };
+	if (r.stale) {
+		return [
+			{
+				...base,
+				id: `${h.id}:resources_stale`,
+				reason: 'resources_stale',
+				severity: 'info',
+				title: REASON_LABEL.resources_stale,
+				detail:
+					'Wartości z ostatniego odczytu nie są oceniane; uruchom zadanie linux-resources, aby je odświeżyć.',
+				at: r.receivedAt,
+				atLabel: 'Ostatni odczyt'
+			}
+		];
+	}
+	const used = r.diskMaxUsedPercent;
+	if (used === undefined || used < DISK_WARN_PERCENT) return [];
+	return [
+		{
+			...base,
+			id: `${h.id}:disk_low`,
+			reason: 'disk_low',
+			severity: used >= DISK_CRITICAL_PERCENT ? 'critical' : 'warning',
+			title: REASON_LABEL.disk_low,
+			detail: `Zajęte ${used}%${r.diskMaxUsedMount ? ` (${r.diskMaxUsedMount})` : ''} według ostatniego odczytu.`,
+			at: r.receivedAt,
+			atLabel: 'Odczytano'
+		}
+	];
+}
+
 function certItems(
 	h: Host,
 	certs: HostAgent['identities'][number]['certificates'],
@@ -277,7 +320,10 @@ function hostItems(
 			}
 		];
 	}
-	return agentItems(h, input.agents[h.id], input.now);
+	return [
+		...agentItems(h, input.agents[h.id], input.now),
+		...resourceItems(h, input.resources?.[h.id])
+	];
 }
 
 function inviteItem(e: Enrollment, h: Host): AttentionItem | null {

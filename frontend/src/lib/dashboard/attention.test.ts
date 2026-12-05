@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentConnection, HostAgent } from '../api/agents';
 import type { Enrollment } from '../api/enrollments';
 import type { Host } from '../api/hosts';
+import type { HostResources } from '../api/hostResources';
 import type { Run } from '../api/runs';
 import {
 	computeAttention,
@@ -280,6 +281,56 @@ describe('computeAttention', () => {
 		);
 		expect([...m.keys()]).toEqual(['1']);
 		expect(m.get('1')?.has('suspended')).toBe(true);
+	});
+});
+
+describe('resources', () => {
+	const online = (id: string) => agent(id, { status: 'online', lastHeartbeatAt: iso(-10_000) });
+	const res = (over: Partial<Extract<HostResources, { collected: true }>>): HostResources => ({
+		collected: true,
+		hostId: '1',
+		status: 'ok',
+		observedAt: iso(-MIN),
+		receivedAt: iso(-MIN),
+		stale: false,
+		staleAfterSeconds: 3600,
+		diskMaxUsedPercent: 50,
+		...over
+	});
+	const of = (r: HostResources | undefined) =>
+		computeAttention(
+			input({ hosts: [host('1')], agents: { '1': online('1') }, resources: { '1': r } })
+		);
+
+	it('is silent for a healthy reading, a missing one and one that was never collected', () => {
+		expect(of(res({}))).toEqual([]);
+		expect(of(undefined)).toEqual([]);
+		expect(of({ collected: false, hostId: '1' })).toEqual([]);
+		expect(of(res({ diskMaxUsedPercent: 89 }))).toEqual([]);
+	});
+
+	it('flags a nearly full disk with the mount and urgency from 95 percent', () => {
+		const [w] = of(res({ diskMaxUsedPercent: 92, diskMaxUsedMount: '/var' }));
+		expect(w).toMatchObject({ reason: 'disk_low', severity: 'warning', href: '/servers/1' });
+		expect(w?.detail).toContain('92%');
+		expect(w?.detail).toContain('/var');
+		expect(of(res({ diskMaxUsedPercent: 96 }))[0]?.severity).toBe('critical');
+	});
+
+	it('reports a stale reading as stale and does not judge its values', () => {
+		const out = of(res({ stale: true, diskMaxUsedPercent: 99 }));
+		expect(out.map((x) => x.reason)).toEqual(['resources_stale']);
+	});
+
+	it('shows nothing for a host that is not active', () => {
+		expect(
+			reasons(
+				input({
+					hosts: [host('1', { state: 'suspended' })],
+					resources: { '1': res({ diskMaxUsedPercent: 99 }) }
+				})
+			)
+		).toEqual(['suspended']);
 	});
 });
 

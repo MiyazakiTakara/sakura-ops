@@ -62,6 +62,12 @@
 					what: 'agentów'
 				});
 			}
+			const rs = dataOf(store.resources);
+			if (rs && rs.failed > 0)
+				out.push({
+					id: 'resources-failed',
+					text: `Nie odczytano zasobów dla ${rs.failed} aktywnych serwerów; ich dyski nie są tu sprawdzone.`
+				});
 			if (hosts.truncated)
 				out.push({
 					id: 'truncated',

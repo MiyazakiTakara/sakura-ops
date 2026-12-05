@@ -13,7 +13,15 @@ import {
 	watchPage,
 	win
 } from './helpers';
-import { activeHost, driveSigning, idFrom, publish } from './runs-support';
+import {
+	activeHost,
+	agentIdentity,
+	driveResult,
+	driveSigning,
+	idFrom,
+	publish,
+	reportCapabilities
+} from './runs-support';
 
 const menu = (p: Page) => p.getByRole('button', { name: 'Menu' });
 const nav = (p: Page) => p.getByRole('navigation', { name: 'Główna nawigacja' });
@@ -341,5 +349,63 @@ test.describe('phone, touch only', () => {
 		expect(head === null || head.height <= 1).toBe(true); // stacked rows, as the other tables
 		const runAxe = await axeScan(page).analyze();
 		expect(runAxe.violations.map((v) => v.id)).toEqual([]);
+	});
+
+	test('MVP smoke by tap (NEXT-036): dashboard, servers and the result of a run fit 360 px', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const api = await adminApi(playwright, baseURL!);
+		const host = await activeHost(api);
+		await agentIdentity(api, host.id);
+		reportCapabilities(host.id, ['agent.ping@1', 'agent.version@1', 'linux.facts@1']);
+		const operator = await api.makeUser('operator');
+		await api.dispose();
+		await tapLogin(page, operator);
+		await expect(page.getByRole('heading', { level: 1, name: 'Pulpit' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 2, name: 'Wymaga uwagi' })).toBeVisible();
+		await noOverflow(page);
+
+		await menu(page).tap();
+		await nav(page).getByRole('link', { name: 'Serwery' }).tap();
+		await expect(page).toHaveURL('/servers');
+		await expect(page.getByRole('link', { name: host.alias }).first()).toBeVisible();
+		await noOverflow(page);
+
+		await page.goto('/tasks/linux-facts/versions/1');
+		const form = page.getByTestId('plan-form');
+		const box = form.getByLabel(host.alias);
+		await box.scrollIntoViewIfNeeded();
+		await box.check();
+		await form.getByTestId('plan-submit').tap();
+		await expect(page).toHaveURL(/\/plans\//);
+		await page.getByTestId('plan-run').tap();
+		await expect(page).toHaveURL(/\/runs\//);
+		const runId = idFrom(page.url());
+		driveSigning(runId);
+		driveResult(runId, {
+			action: 'linux.facts',
+			outputs: {
+				os_id: 'ol',
+				os_version: '8.10',
+				kernel: '5.15.0-300.el8uek.x86_64',
+				arch: 'amd64',
+				uptime_seconds: 3600,
+				boot_id: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+				status: 'ok',
+				error_code: '',
+				changed: false,
+				adapter_id: 'linux-common',
+				adapter_version: '1'
+			}
+		});
+		await expect(page.getByTestId('run-state')).toHaveText('zakończone powodzeniem');
+		await expect(page.getByTestId('result-outputs').locator('[data-output="os_id"]')).toHaveText(
+			'ol'
+		);
+		await noOverflow(page);
+		const res = await axeScan(page).analyze();
+		expect(res.violations.map((v) => v.id)).toEqual([]);
 	});
 });

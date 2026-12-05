@@ -35,6 +35,8 @@
 
 	const filters = $derived(parseFilters(page.url.searchParams));
 	const key = $derived(toSearch(filters));
+	// A primitive: the effect below re-runs when the attention reason changes, not on every other filter edit.
+	const attention = $derived(filters.attention);
 	const canAdd = $derived(auth.hasGlobal('enrollment.manage'));
 	const data = $derived(dataOf(list.state));
 	const reasons = $derived(reasonsByHost(dash.items));
@@ -51,7 +53,7 @@
 	let groups = $state<Group[]>([]);
 
 	$effect(() => {
-		if (filters.attention !== '' && auth.state === 'signed_in') untrack(() => void dash.load());
+		if (attention !== '' && auth.state === 'signed_in') untrack(() => void dash.load());
 	});
 
 	$effect(() => {
