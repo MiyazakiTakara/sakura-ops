@@ -172,6 +172,7 @@ test.describe('the whole flow', () => {
 			expect(install).not.toContain('--release-key-id');
 			expect(install).not.toContain('--verifier-sha256');
 			await expect(page.getByTestId('cmd-note').first()).toBeVisible();
+			await expect(page.getByTestId('cmd-ids')).toHaveCount(0); // the ids for a hand-made command appear only when the hub cannot build it
 			expect(check + install).not.toContain(token);
 			await expect(page.getByText(token)).toHaveCount(0);
 			expect(await page.content()).not.toContain(token);

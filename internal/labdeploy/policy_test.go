@@ -240,6 +240,12 @@ func TestComposePolicyCatchesViolations(t *testing.T) {
 		{"env_file", "  worker:\n", "  worker:\n    env_file: .env\n", "env_file"},
 		// Issue #99: the separate enrollment process.
 		{"issuer with a direct uid", "      - \"-renew-uid\"\n      - \"10005\"\n", "      - \"-renew-uid\"\n      - \"10005\"\n      - \"-direct-uid\"\n      - \"10008\"\n", "-direct-uid"},
+		// NEXT-029b: the hub reads one PUBLIC file through a read-only bind mount, and the flag is pinned to that path.
+		{"hub info flag points elsewhere", "      - \"-enrollment-info-file\"\n      - \"/etc/sakuraops-enrollment-info.json\"\n", "      - \"-enrollment-info-file\"\n      - \"/run/secrets/app_database_url\"\n", "service hub: -enrollment-info-file"},
+		{"hub info flag missing", "      - \"-enrollment-info-file\"\n      - \"/etc/sakuraops-enrollment-info.json\"\n", "", "-enrollment-info-file must be mentioned exactly once"},
+		{"hub info mount writable", "/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json:ro", "/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json", "not allowed"},
+		{"hub mounts the whole secrets directory", "/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json:ro", ":/etc/sakuraops-enrollment-info.json:ro", "not allowed"},
+		{"another service takes the info mount", "      - signer_run:/run/sakuraops/signer:ro", "      - ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json:ro", "not allowed"},
 		// NEXT-027: the issuer's peers and the gateway's issuer socket are pinned.
 		{"issuer admits another peer", "\"10008,10005\"", "\"10008,10005,10002\"", "-allowed-uid must be"},
 		{"the enrollment process may renew", "      - \"-renew-uid\"\n      - \"10005\"\n", "      - \"-renew-uid\"\n      - \"10008\"\n", "-renew-uid must be"},

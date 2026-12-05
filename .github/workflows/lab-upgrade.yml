@@ -39,7 +39,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: ShellCheck
-        run: shellcheck scripts/lab-upgrade-drill.sh scripts/lab-install.sh
+        run: shellcheck scripts/lab-upgrade-drill.sh scripts/lab-install.sh scripts/lab-enroll-info.sh
       - name: Docker Engine version (at least 28.0, printed in the log)
         run: scripts/lab-compose-check.sh preflight
       - name: Install the baseline, seed, update to this commit, assert, roll back
