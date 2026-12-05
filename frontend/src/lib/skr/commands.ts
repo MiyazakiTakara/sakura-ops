@@ -46,6 +46,7 @@ import { sanitizeLine } from './text';
 import { RUN_SPECS } from './runCommands';
 import { ENROLL_SPECS } from './enrollCommands';
 import { RESOURCE_SPECS } from './resourceCommands';
+import { LIFECYCLE_SPECS } from './lifecycleCommands';
 
 export const PLACES = {
 	pulpit: '/',
@@ -813,6 +814,7 @@ function withRunCommands(list: CommandSpec<SkrContext>[]): CommandSpec<SkrContex
 		...RUN_SPECS,
 		...ENROLL_SPECS,
 		...RESOURCE_SPECS,
+		...LIFECYCLE_SPECS,
 		...list.slice(at)
 	];
 }
