@@ -91,7 +91,7 @@ Known limits are listed in `docs/dev/spike-results.md` ("Limitations assigned to
 
 [`ci.md`](ci.md) (workflows, required checks), [`tasks.md`](tasks.md) (Sakura Task v1 parser and registry), [`plans.md`](plans.md) (immutable plans, digest, recheck), [`signing.md`](signing.md) (signed commands, signer, journal), [`runs.md`](runs.md) (runs, durable queue, worker: claim/lease/fence), [`issuer.md`](issuer.md) (lab certificate issuer, agent identity, persistent revocation), [`cert-lifecycle.md`](cert-lifecycle.md) (NEXT-027: renewal over mTLS, revoke, suspend, de-enrol, reinstall, uninstall order), [`gateway.md`](gateway.md) (agent gateway: gRPC/mTLS, heartbeat, fencing, revocation closing, agent transport), [`agent.md`](agent.md) (agent core, local journal, crash semantics), [`lab.md`](lab.md) (local full-stack lab: real processes on loopback, simulated and real agents, boundary and no-root checks), [`security-review-p07.md`](security-review-p07.md) (P03–P07 security review: threat checklist, findings, mutation spot-checks, rules for new routes and grants), [`contracts.md`](contracts.md),
 [`database.md`](database.md), [`auth.md`](auth.md) (local login, sessions, CSRF, bootstrap), [`compose.md`](compose.md), [`lab-deploy.md`](lab-deploy.md) (LAB-ONLY central Compose deployment, #105: topology, identities, secrets, trust model, parts B and C), [`e2e.md`](e2e.md),
-[`ux-shell.md`](ux-shell.md) (UX shell prototype), [`terminal.md`](terminal.md) (skr terminal),
+[`ux-shell.md`](ux-shell.md) (UX shell prototype), [`terminal.md`](terminal.md) (skr terminal), [`skr-parity.md`](skr-parity.md) (GUI/skr parity),
 [`supply-chain.md`](supply-chain.md), [`spike-results.md`](spike-results.md).
 
 ## Not here yet (P02 and later)

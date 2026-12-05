@@ -131,16 +131,30 @@ describe('host', () => {
 });
 
 describe('registry and completion', () => {
-	it('has no mutating host commands', () => {
+	it('has only the documented host commands', () => {
 		const paths = registry.specs.map((x) => x.path.join(' '));
 		expect(paths).toContain('hosts');
 		expect(paths).toContain('host');
-		// host-resources (NEXT-030) only reads, too: it never starts a task.
-		expect(paths.filter((p) => /^host/.test(p))).toEqual(['hosts', 'host', 'host-resources']);
+		// host-resources (NEXT-030) only reads. The lifecycle commands (NEXT-035) mirror the GUI buttons and need confirmation.
+		expect(paths.filter((p) => /^host/.test(p))).toEqual([
+			'hosts',
+			'host',
+			'host-resources',
+			'host-suspend',
+			'host-resume',
+			'host-retire'
+		]);
 	});
 	it('Tab completes the command names', async () => {
 		const c = await complete('hos', registry);
-		expect(c?.candidates).toEqual(['host', 'host-resources', 'hosts']);
+		expect(c?.candidates).toEqual([
+			'host',
+			'host-resources',
+			'host-resume',
+			'host-retire',
+			'host-suspend',
+			'hosts'
+		]);
 	});
 	it('help describes both commands in Polish', async () => {
 		const { s } = make(() => json(200, {}));

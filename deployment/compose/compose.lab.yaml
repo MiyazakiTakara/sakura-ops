@@ -159,6 +159,10 @@ services:
       - "/run/secrets/app_database_url"
       - "-public-origin"
       - "${SAKURAOPS_LAB_PUBLIC_ORIGIN:-https://127.0.0.1:9443}"
+      # The PUBLIC values the "Dodaj serwer" wizard builds the host command from (no secret in it): written by scripts/lab-install.sh
+      # (scripts/lab-enroll-info.sh) before every start, read once by the hub. A bind mount of that one file, read-only.
+      - "-enrollment-info-file"
+      - "/etc/sakuraops-enrollment-info.json"
       # The test simulator is off in a deployment (issue #105, owner decision of 2026-12-02): stated explicitly; the default is off too.
       - "-simulator"
       - "off"
@@ -168,6 +172,8 @@ services:
       - "${SAKURAOPS_LAB_FRONT_HUB_PREFIX:-10.250.99}.2"
     secrets:
       - app_database_url
+    volumes:
+      - ${SAKURAOPS_LAB_SECRETS_DIR:?set SAKURAOPS_LAB_SECRETS_DIR to the directory made by scripts/lab-secrets.sh}/public/enrollment-info.json:/etc/sakuraops-enrollment-info.json:ro
     networks:
       - db_hub
       - front_hub

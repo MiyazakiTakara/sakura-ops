@@ -201,10 +201,14 @@ func TestLabSecretsScript(t *testing.T) {
 		}
 	}
 	pub := readAll(t, filepath.Join(dir, "public"))
-	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "enroll-server-ca.crt", "gateway-server.crt", "front-ca.crt", "signer-key-id.txt", "LAB-ONLY.txt"} {
+	for _, n := range []string{"issuer-ca.crt", "gateway-server-ca.crt", "enroll-server-ca.crt", "gateway-server.crt", "front-ca.crt", "signer-key-id.txt", "signer-public-key.txt", "LAB-ONLY.txt"} {
 		if len(pub[n]) == 0 {
 			t.Errorf("public/%s is missing", n)
 		}
+	}
+	// The command-signing key a host pins (--trust-key ID=HEX): exactly the two public lines, and the id matches the id file.
+	if got, want := string(pub["signer-public-key.txt"]), "key_id="+strings.TrimSpace(string(pub["signer-key-id.txt"]))+"\npublic_key_hex="; !strings.HasPrefix(got, want) || len(strings.TrimSpace(strings.TrimPrefix(got, want))) != 64 {
+		t.Errorf("public/signer-public-key.txt is not key_id=<id of signer-key-id.txt> and a 64-digit public_key_hex")
 	}
 	for n, b := range pub {
 		if bytes.Contains(b, []byte("PRIVATE KEY")) {

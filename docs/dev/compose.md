@@ -36,7 +36,7 @@ Start order, enforced with `depends_on` conditions: `postgres` (`service_healthy
 
 | Service | Image | Notes |
 | --- | --- | --- |
-| `postgres` | `deployment/docker/postgres.Dockerfile`, built locally: `FROM postgres:18-trixie` pinned by digest, `/usr/local/bin/gosu` deleted in a derived layer, `postgres` user renumbered to the developer uid:gid | runs as `SAKURAOPS_DEV_UID:GID` (never root), `POSTGRES_PASSWORD_FILE` from the admin secret, named volume `pgdata`, `pg_isready` health check, `cap_drop: ALL` with no `cap_add`, `no-new-privileges` |
+| `postgres` | `deployment/docker/postgres.Dockerfile`, built locally: `FROM postgres:18-trixie` pinned by digest, `/usr/local/bin/gosu` deleted in a derived layer, OpenSSL raised to the exact Debian security version until the base digest contains it, `postgres` user renumbered to the developer uid:gid | runs as `SAKURAOPS_DEV_UID:GID` (never root), `POSTGRES_PASSWORD_FILE` from the admin secret, named volume `pgdata`, `pg_isready` health check, `cap_drop: ALL` with no `cap_add`, `no-new-privileges` |
 | `db-bootstrap` | same derived postgres image (ships `psql`) | runs `db/bootstrap/roles.sql` once per `up` with the admin credential; idempotent, resets the two role passwords; read-only rootfs, `cap_drop: ALL`, non-root |
 | `migrate` | `hub.Dockerfile` target `migrator` (distroless, only `sakuraops-migrate`) | `sakuraops-migrate -database-url-file ... up` with the migrator DSN only; exits 0 when done; read-only rootfs, `cap_drop: ALL`, non-root |
 | `hub` | `hub.Dockerfile` target `hub` | Node 22 builds the SPA, Go 1.27.4 builds a static `CGO_ENABLED=0 -trimpath` binary with the embedded UI, runtime is `distroless/static-debian13:nonroot` (no shell); started with `-database-url-file` for the app DSN only |
