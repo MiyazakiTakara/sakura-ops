@@ -99,8 +99,8 @@ a changed scriptlet, an expected manifest that disagrees, a corrupted package, a
 
 **Validation shared by both writers** (`ValidateMeta`, `ValidateLayout`, `ValidateScriptlets`): metadata fields are one line without `%`, description lines non-empty or `.`, dependency names plain, owners and groups match `^[a-z_][a-z0-9_-]{0,31}$`, paths satisfy `path.Clean(p) == p` and are not `/`, hook names are plain lower-case. Pre-release identifiers may not contain `-` (`1.0.0-rc-1` is refused up front, in `ParseVersion` and in `release-build.sh`, because rpm cannot take it).
 
-**The skeleton configuration.** Issue #97 (coordinator decision): the installed configuration allows exactly `agent.ping`,
-`agent.version` and `linux.facts` (version 1). `agent.json` also needs a `host_id` and 1 to 8 `trust_keys` before the agent accepts it, and
+**The skeleton configuration.** Issue #97 (coordinator decision): the installed configuration allowed exactly `agent.ping`,
+`agent.version` and `linux.facts` (version 1); since NEXT-037 it also allows `linux.resources@2`, `linux.status@1` and `linux.updates.status@1` (six in all, D0 read-only). `agent.json` also needs a `host_id` and 1 to 8 `trust_keys` before the agent accepts it, and
 neither exists before enrollment. The package ships `host_id` = the all-zero UUID and `"trust_keys": []`, so `sakuraops-agent check` and `run`
 **refuse** it until the installer (NEXT-025) provisions both: the all-zero `host_id` is refused (`config: host_id is the all-zero placeholder UUID`, added in the NEXT-024 review) and so is an empty `trust_keys`. `sakuraops-agent enroll` (NEXT-023) needs that pre-provisioned configuration (docs/dev/enrollment.md) and adds only `agent_id`, the certificate and the gateway. The binary's built-in
 default is no longer the simulator: since issue #105 an absent `allow` allows nothing and the simulator needs `"simulator": true` (docs/dev/simulator.md); the skeleton lists its three actions explicitly. A test provisions the skeleton with a real-looking host id and a throwaway trust key and asserts `allow` is exactly the three actions.

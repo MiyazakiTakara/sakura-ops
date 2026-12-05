@@ -209,7 +209,7 @@ func TestShippedConfig(t *testing.T) {
 		got = append(got, a.ID+"@"+strconv.FormatInt(a.Version, 10))
 	}
 	sort.Strings(got)
-	if strings.Join(got, ",") != "agent.ping@1,agent.version@1,linux.facts@1" {
+	if strings.Join(got, ",") != "agent.ping@1,agent.version@1,linux.facts@1,linux.resources@2,linux.status@1,linux.updates.status@1" {
 		t.Errorf("allow = %v", got)
 	}
 	if l.StateDir != config.DefaultStateDir || l.AgentID != "" || l.Gateway != nil || l.CertFile != "" || l.MaxConcurrent != 1 {

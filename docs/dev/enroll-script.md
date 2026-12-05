@@ -93,7 +93,7 @@ The service account owns `/var/lib/sakuraops-agent` and must be assumed compromi
 * **`--check` runs the verifier under the same rules** (owner, mode, directory chain, `--verifier-sha256`, `--release-key-id`) and, when root, as `nobody` with no stdin and a clean environment; inputs that `nobody` cannot read make the check fail.
 * **Signals.** HUP, QUIT, PIPE, INT and TERM run the cleanup (staged token and config removed as the account, echo restored, a rollback if one applies). A SIGKILL cannot be handled: the next run removes a stale `.enroll-token` and `.enroll-config.json` as the account before doing anything else.
 * **The run lock is not inherited** by the account's processes.
-* **Config content.** `host_id`, `trust_keys` (1 to 8), `agent_id` empty, `allow` exactly `agent.ping@1`, `agent.version@1`, `linux.facts@1`, `simulator: false`, `max_concurrent: 1`, `max_skew_seconds: 30`. Nothing
+* **Config content.** `host_id`, `trust_keys` (1 to 8), `agent_id` empty, `allow` exactly `agent.ping@1`, `agent.version@1`, `linux.facts@1`, `linux.resources@2`, `linux.status@1`, `linux.updates.status@1` (an existing `agent.json` is never rewritten, docs/dev/agent.md), `simulator: false`, `max_concurrent: 1`, `max_skew_seconds: 30`. Nothing
   else can be set from the command line: no arbitrary action, no systemd option, no URL payload. The controller must be a plain `https://host[:port]`; the agent pins TLS to the given CA with no system roots.
 * **Fingerprint.** The agent prints it on the script's console (the script does not capture or reformat it). The script additionally prints the release key id that verified the package
   (compare with the release owner's copy) and the package SHA-256.

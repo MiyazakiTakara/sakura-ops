@@ -158,6 +158,23 @@ ss -ltnup | grep -i sakuraops || echo "agent nie nasluchuje"   # agent nie otwie
 
 Ponowne uruchomienie tego samego polecenia na zarejestrowanym serwerze nic nie zmienia („already enrolled ... nothing changed”, kod 0).
 
+### Serwer dodany wcześniej: dopisanie nowych akcji odczytu
+
+Nowa instalacja zezwala agentowi na sześć akcji tylko do odczytu (bez roota): `agent.ping`, `agent.version`, `linux.facts`, `linux.resources` (zasoby), `linux.status` (usługi, pakiety, restart) i `linux.updates.status` (aktualizacje). Skrypt **nie zmienia** istniejącego `/etc/sakuraops/agent.json` – lokalna polityka należy do właściciela serwera. Jeśli serwer został dodany wcześniej, a karty zasobów i statusu są puste, dopisz trzy wpisy ręcznie:
+
+1. Jako root edytuj `/etc/sakuraops/agent.json` i dopisz na końcu listy `allow` (pamiętaj o przecinku po poprzednim wpisie):
+
+```json
+    { "action_id": "linux.resources", "version": 2 },
+    { "action_id": "linux.status", "version": 1 },
+    { "action_id": "linux.updates.status", "version": 1 }
+```
+
+2. Sprawdź plik jako użytkownik usługi: `sudo -u sakuraops-agent /usr/lib/sakuraops/agent/sakuraops-agent check -config /etc/sakuraops/agent.json`
+3. Uruchom agenta ponownie: `sudo systemctl restart sakuraops-agent`
+
+Nie dopisuj nic poza tymi trzema wpisami.
+
 ## 6. Rozwiązywanie problemów (po typie błędu)
 
 Każda odmowa przed uruchomieniem agenta nic nie zmienia na serwerze; skrypt wycofuje pakiet, który sam zainstalował. Kody wyjścia: `0` gotowe, `1` błąd (komunikat mówi, czy wycofano),
