@@ -87,6 +87,9 @@ func TestRestoreComparesTheComposeFileWithTheReleaseCommit(t *testing.T) {
 	// The release's commit is not in this clone: refused (fails closed), allowed with the explicit override.
 	e2 := newReleaseEnv(t)
 	e2.git("commit", "-q", "--amend", "--allow-empty", "-m", "a different first commit")
+	// Created in the same second as e, the replaced first commit is byte-identical to e's release commit and would stay in the object store: prune it.
+	e2.git("reflog", "expire", "--expire=now", "--all")
+	e2.git("gc", "-q", "--prune=now")
 	if err := os.MkdirAll(e2.state, 0o700); err != nil {
 		t.Fatal(err)
 	}
