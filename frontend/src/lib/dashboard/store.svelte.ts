@@ -8,6 +8,7 @@ import type { ApiFailure, Requester } from '../api/client';
 import type { CallResult } from '../api/system';
 import { listRecentEnrollments, type Enrollment } from '../api/enrollments';
 import { listHosts, type Host } from '../api/hosts';
+import { getHostResources, type HostResources } from '../api/hostResources';
 import { LOADING, dataOf, reduceResource, type ResourceState } from '../api/resource';
 import { listRuns, type Run } from '../api/runs';
 import { toCallResult } from '../hosts/adapt';
@@ -33,11 +34,18 @@ export interface AgentsData {
 	skipped: number;
 }
 
+export interface ResourcesData {
+	byHost: Record<string, HostResources | undefined>;
+	/** Active hosts whose observation could not be read (any error). */
+	failed: number;
+}
+
 export type SourceId = 'hosts' | 'agents' | 'invites' | 'runs';
 
 export class DashboardStore {
 	hosts = $state<ResourceState<HostsData>>(LOADING);
 	agents = $state<ResourceState<AgentsData>>(LOADING);
+	resources = $state<ResourceState<ResourcesData>>(LOADING);
 	/** Null: not requested because the session hints that the account has no enrollment.manage. */
 	invites = $state<ResourceState<Enrollment[]> | null>(LOADING);
 	runs = $state<ResourceState<Run[]>>(LOADING);
@@ -59,6 +67,7 @@ export class DashboardStore {
 		return computeAttention({
 			hosts: hosts.items,
 			agents: dataOf(this.agents)?.byHost ?? {},
+			resources: dataOf(this.resources)?.byHost ?? {},
 			enrollments: this.invites ? (dataOf(this.invites) ?? null) : null,
 			runs: dataOf(this.runs),
 			now: this.now
@@ -79,7 +88,7 @@ export class DashboardStore {
 				wantInvites ? this.#loadInvites(gen) : Promise.resolve()
 			]);
 			if (gen !== this.#gen) return;
-			await this.#loadAgents(gen, hostsRes);
+			await Promise.all([this.#loadAgents(gen, hostsRes), this.#loadResources(gen, hostsRes)]);
 		} finally {
 			if (gen === this.#gen) {
 				this.now = Date.now();
@@ -164,5 +173,34 @@ export class DashboardStore {
 				? toCallResult<AgentsData>(firstFailure)
 				: { ok: true, data };
 		this.agents = reduceResource(this.agents, res, Date.now());
+	}
+
+	/** The last stored observation of each active host (one GET each, like the agents). A failure leaves that host without an item. */
+	async #loadResources(gen: number, hosts: Host[] | null): Promise<void> {
+		if (hosts === null) return;
+		const todo = hosts.filter((h) => h.state === 'active').slice(0, MAX_AGENT_READS);
+		const byHost: Record<string, HostResources | undefined> = {};
+		let failed = 0;
+		let firstFailure: ApiFailure | null = null;
+		let next = 0;
+		const worker = async (): Promise<void> => {
+			while (next < todo.length) {
+				const h = todo[next++]!;
+				const res = await getHostResources(this.#r, h.id);
+				if (gen !== this.#gen) return;
+				if (res.ok) byHost[h.id] = res.data;
+				else {
+					failed++;
+					firstFailure ??= res;
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(AGENT_CONCURRENCY, todo.length) }, worker));
+		if (gen !== this.#gen) return;
+		const res: CallResult<ResourcesData> =
+			todo.length > 0 && failed === todo.length && firstFailure
+				? toCallResult<ResourcesData>(firstFailure)
+				: { ok: true, data: { byHost, failed } };
+		this.resources = reduceResource(this.resources, res, Date.now());
 	}
 }

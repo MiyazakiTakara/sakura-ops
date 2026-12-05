@@ -95,6 +95,34 @@ async function noViolations(page: Page): Promise<void> {
 	).toEqual([]);
 }
 
+test.describe('resources on the dashboard (NEXT-036)', () => {
+	test('a nearly full disk of a fresh reading is listed under "Wymaga uwagi" with the card as the link', async ({
+		page,
+		playwright,
+		baseURL
+	}) => {
+		const w = await world(playwright, baseURL);
+		await signIn(page, w.op, '/');
+		const runId = await runResources(page, w.host.alias);
+		driveSigning(runId);
+		driveResult(runId, {
+			action: 'linux.resources',
+			actionVersion: 2,
+			outputs: OUTPUTS,
+			resources: { status: 'ok', values: COLUMNS }
+		});
+		await page.goto('/');
+		const item = page
+			.locator('[data-testid="attention-item"][data-reason="disk_low"]')
+			.filter({ hasText: w.host.alias });
+		await expect(item).toContainText('Dysk prawie pełny');
+		await expect(item).toContainText('95%');
+		await expect(item).toContainText('/data');
+		await item.getByRole('link', { name: 'Karta serwera' }).click();
+		await expect(page).toHaveURL(new RegExp(`/servers/${w.host.id}$`));
+	});
+});
+
 test.describe('resources on the host card', () => {
 	test('none yet, then fresh from the run (values, both times, no invented numbers), and skr prints the same', async ({
 		page,

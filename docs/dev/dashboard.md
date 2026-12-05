@@ -37,7 +37,8 @@ server's. Quick actions are links to the page that owns the action (card, wizard
 
 ## Not covered (stated in the UI)
 
-- Resources and disk (NEXT-030, PR #122): extension point in `frontend/src/lib/dashboard/attention.ts`; nothing is shown before the API exists.
+- Resources (NEXT-036): the last stored observation of each active host (`GET /hosts/{id}/resources`, one read per host like the agents) gives two reasons: `disk_low` (fullest mount at 90% or more, urgent from 95%) and `resources_stale` (the hub says the reading is older than the host's TTL; its values are then not judged). A host with no observation, or whose read failed, produces no item (the panel counts the failed reads).
+- Polling: the dashboard reloads every 60 s only while the tab is visible; returning to the tab reloads at once when the last load is older than that.
 - Agent-reported action lists: the host list does not return them. A missing action shows up as the refusal reason of a run.
 - An aggregate endpoint (one request, server-side scoping) would replace the per-host agent reads; not part of this change.
 

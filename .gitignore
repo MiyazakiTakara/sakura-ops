@@ -1,5 +1,7 @@
 # Build output
 /bin/
+# Written by scripts/lab-install.sh into its temporary export; ignored in case a run is interrupted inside the repository
+.lab-build-id
 /coverage/
 coverage.out
 *.test

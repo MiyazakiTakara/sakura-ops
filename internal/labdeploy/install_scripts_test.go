@@ -16,6 +16,29 @@ const (
 	bootstrapPath = "../../scripts/lab-bootstrap-admin.sh"
 )
 
+// buildCheckRemoval is the ONE line the "no docker rm" guards exempt: the removal, by its own id, of the temporary container
+// verify_build_identity creates to read a binary's build identity. The whole trimmed line must match, not a substring.
+const buildCheckRemoval = `docker rm -f "${build_check_cx}" >/dev/null 2>&1 || true`
+
+// The temporary build-check container is removed once (a single site) and an interrupt removes it too (NEXT-036 backlog from NEXT-033).
+func TestBuildCheckContainerIsRemovedOnInterrupt(t *testing.T) {
+	text := read(t, installPath)
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == buildCheckRemoval {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the exempt removal line appears %d times, want exactly 1", n)
+	}
+	for _, want := range []string{"trap 'remove_build_check; trap - INT TERM; exit 130' INT", "trap 'remove_build_check; trap - INT TERM; exit 143' TERM"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("lab-install.sh has no %q", want)
+		}
+	}
+}
+
 // pathWithoutDocker is a PATH that has the basic tools the scripts use and never a docker binary, whatever this machine has.
 func pathWithoutDocker(t *testing.T) string {
 	t.Helper()
@@ -130,7 +153,7 @@ func TestInstallScriptsNeverTouchFirewallsPackagesOrData(t *testing.T) {
 			}
 			for _, banned := range []string{"iptables", "nft ", "ufw ", "firewall-cmd", "apt-get", "apt install", "yum ", "dnf ", "systemctl", "volume rm", "volume prune", "down -v", "--volumes", "system prune", "docker rm -f", "docker rmi"} {
 				// the one temporary container verify_build_identity creates itself (to read a binary's build identity) and removes by its own id
-				if banned == "docker rm -f" && strings.Contains(line, `docker rm -f "${cx}"`) {
+				if banned == "docker rm -f" && strings.TrimSpace(line) == buildCheckRemoval {
 					continue
 				}
 				if strings.Contains(line, banned) {

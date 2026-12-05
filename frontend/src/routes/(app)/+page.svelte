@@ -12,6 +12,17 @@
 	const store = new DashboardStore(auth, () => auth.hasGlobal('enrollment.manage'));
 	const REFRESH_MS = 60_000;
 	let timer: ReturnType<typeof setInterval> | undefined;
+	let loadedAt = 0;
+
+	/** Reads the sources, unless the tab is in the background: a hidden dashboard makes no requests (it catches up on return). */
+	function refresh(force = false): void {
+		if (document.hidden && !force) return;
+		loadedAt = Date.now();
+		void store.load();
+	}
+	function onVisibility(): void {
+		if (!document.hidden && signedIn && Date.now() - loadedAt >= REFRESH_MS) refresh();
+	}
 
 	const signedIn = $derived(auth.state === 'signed_in');
 	const hosts = $derived(dataOf(store.hosts));
@@ -26,12 +37,14 @@
 
 	onMount(() => {
 		if (signedIn) {
-			void store.load();
-			timer = setInterval(() => void store.load(), REFRESH_MS);
+			refresh(true);
+			timer = setInterval(() => refresh(), REFRESH_MS);
 		}
 	});
 	onDestroy(() => clearInterval(timer));
 </script>
+
+<svelte:document onvisibilitychange={onVisibility} />
 
 <svelte:head>
 	<title>Pulpit — SakuraOps</title>
